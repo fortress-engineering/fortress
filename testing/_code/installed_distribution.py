@@ -179,11 +179,11 @@ def selected_python_worker(run, exe, slot, manifest, results):
             "observation": "sha256:" + distribution.digest(emitted), "source_unchanged": True}
 
 
-def selected_python_scalar_worker(run, exe, slot, manifest, results, lexical):
-    """Exercise the separate installed scalar mode and its pinned lexical bootstrap."""
+def installed_python_workers(slot, manifest, edition):
+    """Bind a worker and its lexical bootstrap to their installed archive members."""
     resources = {
         name: slot / "share/fortress/workers" / name
-        for name in ("python_scalar_worker.py", "python_lexical_worker.py")
+        for name in (edition, "python_lexical_worker.py")
     }
     asset_refs = {}
     for name, asset in resources.items():
@@ -192,6 +192,12 @@ def selected_python_scalar_worker(run, exe, slot, manifest, results, lexical):
         assert asset_refs[name] == "sha256:" + next(
             record["sha256"] for record in manifest["files"] if record["path"] == path
         )
+    return resources, asset_refs
+
+
+def selected_python_scalar_worker(run, exe, slot, manifest, results, lexical):
+    """Exercise the separate installed scalar mode and its pinned lexical bootstrap."""
+    resources, asset_refs = installed_python_workers(slot, manifest, "python_scalar_worker.py")
     if lexical["status"] != "PASS":
         return {"status": "UNAVAILABLE", "reason": lexical["reason"], "assets": asset_refs}
 
@@ -235,6 +241,77 @@ def selected_python_scalar_worker(run, exe, slot, manifest, results, lexical):
     assert run(exe, "source-artifacts", "--observe-python-scalar", subject, invalid, success=(2,)) == b""
     assert snapshot(subject) == before
     return {"status": "PASS", "assets": asset_refs, "runtime": lexical["runtime"],
+            "observation": "sha256:" + distribution.digest(emitted), "source_unchanged": True,
+            "stale_subject_refused": True}
+
+
+def selected_python_environment_worker(run, exe, slot, manifest, results, lexical):
+    """Exercise the installed environment observer only in its reviewed interpreter context."""
+    edition = "python_environment_worker.py"
+    resources, asset_refs = installed_python_workers(slot, manifest, edition)
+    profiles = {
+        ("win32", (3, 13, 5)): (
+            "sha256:c3c97417572f780314efe1ac3c4d5ce5e3cef99b1d5a93e5faec954a7c3fb7ce",
+            "windows/amd64",
+        ),
+        ("linux", (3, 12, 3)): (
+            "sha256:043f738ca7ba9a9f6ee42cb1cf8a5a0cd453a1528d47d45cc021647dcd36802a",
+            "linux/amd64",
+        ),
+    }
+    selected = profiles.get((sys.platform, sys.version_info[:3]))
+    if selected is None or lexical.get("runtime") != selected[0]:
+        return {"status": "UNAVAILABLE", "reason": "Pinned CPython build unavailable",
+                "assets": asset_refs}
+
+    runtime, target = selected
+    interpreter = Path(sys.executable).resolve(strict=True)
+    project = results / "isolated python environment project"
+    project.mkdir()
+    source = project / "subject.py"
+    call = b"os.getenv('FORTRESS_INSTALLATION_PROBE')"
+    text = b"import os\n\ndef inspect():\n    return " + call + b"\n"
+    source.write_bytes(text)
+    before = snapshot(project)
+    registration = results / "python-environment-registration.json"
+    record = {
+        "$schema": "urn:fortress:host:v1:python-environment-read-registration",
+        "schema_version": 1,
+        "interpreter": str(interpreter),
+        "interpreter_sha256": "sha256:" + distribution.hash_file(interpreter)[1],
+        "worker": str(resources[edition]),
+        "bootstrap": str(resources["python_lexical_worker.py"]),
+        "runtime_ref": runtime,
+        "subject": {"source_path": "subject.py", "source_ref": "sha256:" + before["subject.py"],
+                    "function": "inspect", "exact_bool_parameters": []},
+    }
+    registration.write_text(json.dumps(record), encoding="utf-8")
+    mode = ("source-artifacts", "--observe-python-environment-read", project)
+    emitted = run(exe, *mode, registration)
+    assert emitted == run(exe, *mode, registration)
+    report = json.loads(emitted)
+    assert report["$schema"] == "urn:fortress:derived:v1:python-environment-read-source"
+    assert report["scope"] == "COMPILE_ONLY_SOURCE_WITH_ISOLATED_DEFINITION"
+    data = report["observation"]
+    assert data["request"]["source_ref"] == record["subject"]["source_ref"]
+    assert data["request"]["producer"]["worker"] == asset_refs[edition]
+    assert data["request"]["producer"]["bootstrap"] == asset_refs["python_lexical_worker.py"]
+    assert data["installed_definition"]["target"] == target
+    assert data["installed_definition"]["origin"] == "FROZEN"
+    start = text.index(call)
+    assert data["outcome"] == {"status": "CLOSED_LITERAL_SHAPE",
+                               "site": {"start_byte": start, "end_byte": start + len(call)}}
+    assert data["project_runtime_import_binding"] == "UNESTABLISHED"
+    assert data["target_execution"] == "NOT_RUN"
+    assert data["effect_projection"] == "NOT_PERFORMED"
+    assert data["environment_values_read"] is False
+    stale = results / "stale-python-environment-registration.json"
+    stale.write_text(json.dumps(record | {"subject": record["subject"] | {
+        "source_ref": "sha256:" + "0" * 64,
+    }}), encoding="utf-8")
+    assert run(exe, *mode, stale, success=(2,)) == b""
+    assert snapshot(project) == before
+    return {"status": "PASS", "assets": asset_refs, "runtime": runtime,
             "observation": "sha256:" + distribution.digest(emitted), "source_unchanged": True,
             "stale_subject_refused": True}
 
@@ -332,6 +409,7 @@ def execute(package, results, history=None):
     external_evidence = selected_external_evidence(run, exe, slot, results)
     python_worker = selected_python_worker(run, exe, slot, m, results)
     python_scalar = selected_python_scalar_worker(run, exe, slot, m, results, python_worker)
+    python_environment = selected_python_environment_worker(run, exe, slot, m, results, python_worker)
     native = results / "uninitialized project"
     (native/"src").mkdir(parents=True)
     (native/"src/lib.rs").write_bytes(b"pub fn original() -> u8 { 7 }\n")
@@ -352,7 +430,8 @@ def execute(package, results, history=None):
         "fixture_source_ref":edition["source_ref"],"runtime_path":"isolated empty working directory",
         "source_unchanged":True,"bootstrap_preserved_source":True,"mcp":"PASS","optional_verifier":evidence_state,
         "extension_kits":extensions,"external_evidence":external_evidence,
-        "python_lexical_worker":python_worker,"python_scalar_worker":python_scalar},indent=2),encoding="utf-8")
+        "python_lexical_worker":python_worker,"python_scalar_worker":python_scalar,
+        "python_environment_worker":python_environment},indent=2),encoding="utf-8")
     return slot
 
 

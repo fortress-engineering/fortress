@@ -95,6 +95,20 @@ Run fortress source-artifacts --observe-python PROJECT HOST_REGISTRATION SOURCE_
 The report preserves exact source, authority, lexical limitations and scoped
 static candidates. Runtime imports remain unresolved.
 
+## Optional Python environment-source inspection
+
+Select the installed share/fortress/workers/python_environment_worker.py and
+its sibling python_lexical_worker.py. Use the installed python_env_registration_v1.json
+schema to register the absolute interpreter and worker paths, pinned runtime,
+and exact source file and function. The reviewed profiles select CPython
+3.13.5 on Windows x64 or CPython 3.12.3 on Linux x64 by exact build identity.
+
+    fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION
+
+The isolated installed definition and original source shape are reported
+separately. Actual project import binding, execution and effects remain
+unestablished. No environment values are read.
+
 ## Optional Go native inspection
 
 A package may contain prebuilt Go workers in its bin directory. Check
