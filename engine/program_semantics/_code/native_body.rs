@@ -842,14 +842,26 @@ impl NativeBodyInput<'_> {
         self.admit_body(response, BodyMode::FirstOrder)
     }
 
-    pub(crate) fn admit_bound_calls(
-        &self,
-        response: &[u8],
-    ) -> Result<NativeBodyOutcome, NativeBodyError> {
+    /// Lowers a bounded body containing producer-reported local call sites.
+    ///
+    /// This checks the body shape and source spans. It neither links a target to
+    /// the caller nor establishes that a call executes.
+    ///
+    /// # Errors
+    /// Rejects invalid bindings, malformed replies and unsupported body forms.
+    pub fn admit_bound_calls(&self, response: &[u8]) -> Result<NativeBodyOutcome, NativeBodyError> {
         self.admit_body(response, BodyMode::BoundCalls)
     }
 
-    pub(crate) fn admit_integer_operations(
+    /// Lowers the explicitly selected integer-operation body format.
+    ///
+    /// Keeps native integer types and spans in the shared body model. The caller
+    /// supplies the trusted compiler context. Admission establishes no runtime,
+    /// authored-governance or certification result.
+    ///
+    /// # Errors
+    /// Rejects invalid bindings, malformed replies and unsupported body forms.
+    pub fn admit_integer_operations(
         &self,
         response: &[u8],
     ) -> Result<NativeBodyOutcome, NativeBodyError> {
