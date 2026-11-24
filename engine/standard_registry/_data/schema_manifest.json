@@ -5,6 +5,7 @@
   "schemas": [
     "engine/snapshot_governance/_data/python_fs_policy_v1.json",
     "engine/snapshot_governance/_data/go_fs_policy_v1.json",
+    "engine/snapshot_governance/_data/go_environment_read_policy_v1.json",
     "cli/_data/python_fs_registration_v1.json",
     "engine/snapshot_governance/_data/python_fs_schema_v1.json",
     "cli/_data/python_environment_read_registration_v1.json",

@@ -330,3 +330,9 @@ Defines the source-only lookup observation, including the original evaluation
 key, exact worker exchange and separately pinned isolated interpreter
 definition. The result records when the source is unresolved or unavailable.
 It has no field for environment values or inferred effects.
+
+### [`go_environment_read_policy_v1.json`](../_data/go_environment_read_policy_v1.json)
+
+Binds the environment-read observation to the original declared Module
+and contract. The model reports the governing authored disposition for
+a modeled site. Reachability and conformance remain unevaluated.

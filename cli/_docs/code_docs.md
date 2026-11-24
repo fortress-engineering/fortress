@@ -934,3 +934,12 @@ definition separately. Local shadowing, rebinding, dynamic targets, and
 unsupported function forms remain explicit. A direct source shape establishes
 neither actual runtime import binding nor execution, environment values,
 effects, findings, or certification.
+
+### Inspect original policy for a Go environment read
+
+Append `--policy SOURCE_PATH` to `psm --observe-go-environment-read`
+and supply the exact path of the selected source file. The result includes
+the original declared Module and contract identity where available, the
+authored disposition of each modeled environment read, and the original
+effect observation. Local or unresolved calls receive no invented policy
+decision. A denial and the observed conditional effect remain separate.

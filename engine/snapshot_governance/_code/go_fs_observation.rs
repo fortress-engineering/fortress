@@ -123,7 +123,7 @@ pub fn observe_go_environment_reads(
             manifest,
             selection,
             host,
-            GoEffectScope::EnvironmentRead,
+            GoEffectScope::EnvironmentRead(None),
             launch,
             |_| (),
         )?;
@@ -131,9 +131,18 @@ pub fn observe_go_environment_reads(
     })
 }
 
-/// One exact original Module selection attached to independently observed effects.
+/// An original Module selection attached to observed filesystem effects.
 #[derive(Serialize)]
-pub struct ActualGoFilesystemPolicyObservation {
+#[serde(transparent)]
+pub struct ActualGoFilesystemPolicyObservation(ActualGoStandardPolicyObservation);
+
+/// An original Module selection attached to observed environment-read effects.
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct ActualGoEnvironmentPolicyObservation(ActualGoStandardPolicyObservation);
+
+#[derive(Serialize)]
+struct ActualGoStandardPolicyObservation {
     #[serde(rename = "$schema")]
     schema: &'static str,
     schema_version: u16,
@@ -145,7 +154,7 @@ pub struct ActualGoFilesystemPolicyObservation {
     original_contract_path: Option<String>,
     original_contract_digest: Option<String>,
     authored_policy: Option<NativeFilesystemPolicyProjection>,
-    native_receipt: ActualGoFilesystemEffectObservation,
+    native_receipt: ActualGoStandardEffectObservation,
 }
 
 /// Appraises applicable original authored policy at the observed Go source sites.
@@ -165,6 +174,51 @@ pub fn observe_go_filesystem_policy(
     host: GoFilesystemHost<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<ActualGoFilesystemPolicyObservation, GoObservationError> {
+    observe_go_effect_policy(
+        project_root,
+        source_path,
+        selection,
+        host,
+        GoEffectScope::Filesystem(Some(source_path)),
+        launch,
+    )
+    .map(ActualGoFilesystemPolicyObservation)
+}
+
+/// Inspects the original declared Module's policy for exact Go environment-read sites.
+///
+/// This preserves the observed receipt and uses the existing effective-policy
+/// decisions. Reachability and canonical conformance remain unevaluated.
+///
+/// # Errors
+/// Refuses invalid trusted input, a mismatched selected source path, and source
+/// or original authority drift before publication.
+pub fn observe_go_environment_policy(
+    project_root: &Path,
+    source_path: &str,
+    selection: GoPackageSelection<'_>,
+    host: GoFilesystemHost<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ActualGoEnvironmentPolicyObservation, GoObservationError> {
+    observe_go_effect_policy(
+        project_root,
+        source_path,
+        selection,
+        host,
+        GoEffectScope::EnvironmentRead(Some(source_path)),
+        launch,
+    )
+    .map(ActualGoEnvironmentPolicyObservation)
+}
+
+fn observe_go_effect_policy(
+    project_root: &Path,
+    source_path: &str,
+    selection: GoPackageSelection<'_>,
+    host: GoFilesystemHost<'_>,
+    scope: GoEffectScope<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ActualGoStandardPolicyObservation, GoObservationError> {
     if !qualified_sdk(selection, host) {
         return Err(GoObservationError::UnsupportedContext);
     }
@@ -180,15 +234,15 @@ pub fn observe_go_filesystem_policy(
         &source.binding.source_manifest_digest,
         selection,
         host,
-        GoEffectScope::Filesystem(Some(source_path)),
+        scope,
         launch,
         |effect| {
             owner.map(|binding| project_native_filesystem_policy(effect, binding.policy.as_ref()))
         },
     )?;
     source.revalidate().map_err(source_failure)?;
-    Ok(ActualGoFilesystemPolicyObservation {
-        schema: "urn:fortress:derived:v1:go-filesystem-policy",
+    Ok(ActualGoStandardPolicyObservation {
+        schema: scope.policy_schema(),
         schema_version: 1,
         source_path: source_path.to_owned(),
         scope: "EXACT_ORIGINAL_DECLARED_MODULE",
@@ -198,17 +252,30 @@ pub fn observe_go_filesystem_policy(
         original_contract_path: owner.map(|binding| binding.contract_path.clone()),
         original_contract_digest: owner.map(|binding| binding.contract_digest.clone()),
         authored_policy: result.projection.flatten(),
-        native_receipt: ActualGoFilesystemEffectObservation(result.receipt),
+        native_receipt: result.receipt,
     })
 }
 
 #[derive(Clone, Copy)]
 enum GoEffectScope<'a> {
     Filesystem(Option<&'a str>),
-    EnvironmentRead,
+    EnvironmentRead(Option<&'a str>),
 }
 
-impl GoEffectScope<'_> {
+impl<'a> GoEffectScope<'a> {
+    const fn selected_source(self) -> Option<&'a str> {
+        match self {
+            Self::Filesystem(path) | Self::EnvironmentRead(path) => path,
+        }
+    }
+
+    const fn policy_schema(self) -> &'static str {
+        match self {
+            Self::Filesystem(_) => "urn:fortress:derived:v1:go-filesystem-policy",
+            Self::EnvironmentRead(_) => "urn:fortress:derived:v1:go-environment-read-policy",
+        }
+    }
+
     const fn model(self) -> (&'static str, &'static str, NativeFilesystemOperation) {
         match self {
             Self::Filesystem(_) => (
@@ -216,7 +283,7 @@ impl GoEffectScope<'_> {
                 "fortress-go-filesystem-effect-v1",
                 NativeFilesystemOperation::GoOsWriteFile,
             ),
-            Self::EnvironmentRead => (
+            Self::EnvironmentRead(_) => (
                 "urn:fortress:derived:v1:go-environment-read-effects",
                 "fortress-go-environment-read-effect-v1",
                 NativeFilesystemOperation::GoOsLookupEnv,
@@ -241,21 +308,24 @@ fn collect_effects<T>(
 ) -> Result<GoEffectCapture<T>, GoObservationError> {
     let plan = match scope {
         GoEffectScope::Filesystem(_) => admit_go_filesystem(source, host.collector, host.library)?,
-        GoEffectScope::EnvironmentRead => admit_go_standard_call(
+        GoEffectScope::EnvironmentRead(_) => admit_go_standard_call(
             source,
             host.collector,
             host.library,
             GoStandardOperation::LookupEnv,
         )?,
     };
-    if matches!(scope, GoEffectScope::Filesystem(Some(path)) if path != plan.source_path()) {
+    if scope
+        .selected_source()
+        .is_some_and(|path| path != plan.source_path())
+    {
         return Err(GoObservationError::UnsupportedContext);
     }
     let native = plan.verify(host.collector, &launch(plan.request_bytes())?)?;
     let (schema, context_edition, operation) = scope.model();
     let catalog_ref = match scope {
         GoEffectScope::Filesystem(_) => native_filesystem_catalog_source_ref(),
-        GoEffectScope::EnvironmentRead => go_environment_catalog_source_ref(),
+        GoEffectScope::EnvironmentRead(_) => go_environment_catalog_source_ref(),
     };
     let effect_context = canonical(&json!(
         [context_edition, native.binding_ref(), catalog_ref,]

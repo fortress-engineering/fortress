@@ -36,9 +36,10 @@ mod body_domains;
 mod filesystem;
 pub use body_domains::ActualGoNativeBodyObservation;
 pub use filesystem::{
-    ActualGoEnvironmentReadObservation, ActualGoFilesystemEffectObservation,
-    ActualGoFilesystemPolicyObservation, GoFilesystemHost, observe_go_environment_reads,
-    observe_go_filesystem_effects, observe_go_filesystem_policy,
+    ActualGoEnvironmentPolicyObservation, ActualGoEnvironmentReadObservation,
+    ActualGoFilesystemEffectObservation, ActualGoFilesystemPolicyObservation, GoFilesystemHost,
+    observe_go_environment_policy, observe_go_environment_reads, observe_go_filesystem_effects,
+    observe_go_filesystem_policy,
 };
 
 #[path = "go_callable.rs"]

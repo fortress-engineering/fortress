@@ -3240,56 +3240,19 @@ mod filesystem {
         use fortress_core::go_observation::observe_go_environment_reads;
 
         let fixture = Fixture::new("go-exact-environment-read");
-        let source = b"package effects\nimport \"os\"\nfunc selected() (string, bool) { return os.LookupEnv(\"FORTRESS_NATIVE_REFERENCE_KEY\") }\n";
+        let source = ENVIRONMENT_SOURCE;
         let path = fixture.root.join("fixture.go");
         fs::write(&path, source).unwrap();
         let host = GoFilesystemHost {
             collector: &WORKER,
             library: LIBRARY,
         };
-        let reference = fortress_core::portable::digest(
-            &serde_json::to_vec(&[
-                "os",
-                "LookupEnv",
-                LIBRARY.package_source_ref,
-                LIBRARY.export_set_ref,
-                WORKER.go_toolchain,
-                SELECTED.target_os,
-                SELECTED.target_arch,
-            ])
-            .unwrap(),
-        );
-        let receipt = |request: &[u8], producer: &str| {
-            let input: Value = serde_json::from_slice(request).unwrap();
-            let selected = &input["files"][0];
-            assert_eq!(selected["path"], "fixture.go");
-            assert_eq!(selected["sha256"], fortress_core::portable::digest(source));
-            assert_eq!(
-                STANDARD
-                    .decode(selected["source_base64"].as_str().unwrap())
-                    .unwrap(),
-                source
-            );
-            let text = std::str::from_utf8(source).unwrap();
-            let prefix = "os.LookupEnv(\"FORTRESS_NATIVE_REFERENCE_KEY\")";
-            let start = text.find(prefix).unwrap();
-            let line_start = text[..start].rfind('\n').unwrap() + 1;
-            let data = json!({
-                "schema_version":1,"producer":producer,
-                "request_ref":fortress_core::portable::digest(request),
-                "status":"OBSERVED","package_source_ref":LIBRARY.package_source_ref,
-                "export_set_ref":LIBRARY.export_set_ref,"declaration_ref":reference,
-                "source":{"path":"fixture.go","sha256":fortress_core::portable::digest(source)},
-                "calls":[{"span":{"path":"fixture.go","start_byte":start,"end_byte":start+prefix.len(),
-                            "start_line":3,"start_byte_column":start-line_start+1},
-                          "resolution":"RESOLVED_STANDARD_LIBRARY"}],
-            });
-            let mut encoded = serde_json::to_vec(&data).unwrap();
-            encoded.push(b'\n');
-            encoded
-        };
+        let reference = environment_ref();
         let result = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
-            Ok(receipt(request, "fortress.go-environment-read@0.1.0"))
+            Ok(environment_reply(
+                request,
+                "fortress.go-environment-read@0.1.0",
+            ))
         })
         .unwrap();
         let data = serde_json::to_value(result).unwrap();
@@ -3307,15 +3270,156 @@ mod filesystem {
         assert_eq!(operation["operation"], "go_os_lookup_env");
         assert_eq!(fs::read(&path).unwrap(), source);
         let forged = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
-            Ok(receipt(request, "fortress.go-filesystem@0.1.0"))
+            Ok(environment_reply(request, "fortress.go-filesystem@0.1.0"))
         });
         assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
         let stale = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
-            let record = receipt(request, "fortress.go-environment-read@0.1.0");
+            let record = environment_reply(request, "fortress.go-environment-read@0.1.0");
             fs::write(&path, b"package effects\n").unwrap();
             Ok(record)
         });
         assert!(matches!(stale, Err(GoObservationError::SourceChanged)));
+    }
+
+    const ENVIRONMENT_SOURCE: &[u8] = b"package effects\nimport \"os\"\nfunc selected() (string, bool) { return os.LookupEnv(\"FORTRESS_NATIVE_REFERENCE_KEY\") }\n";
+
+    fn environment_ref() -> String {
+        fortress_core::portable::digest(
+            &serde_json::to_vec(&[
+                "os",
+                "LookupEnv",
+                LIBRARY.package_source_ref,
+                LIBRARY.export_set_ref,
+                WORKER.go_toolchain,
+                SELECTED.target_os,
+                SELECTED.target_arch,
+            ])
+            .unwrap(),
+        )
+    }
+
+    fn environment_reply(request: &[u8], producer: &str) -> Vec<u8> {
+        let reference = environment_ref();
+        let input: Value = serde_json::from_slice(request).unwrap();
+        let selected = &input["files"][0];
+        assert_eq!(selected["path"], "fixture.go");
+        assert_eq!(
+            selected["sha256"],
+            fortress_core::portable::digest(ENVIRONMENT_SOURCE)
+        );
+        assert_eq!(
+            STANDARD
+                .decode(selected["source_base64"].as_str().unwrap())
+                .unwrap(),
+            ENVIRONMENT_SOURCE
+        );
+        let text = std::str::from_utf8(ENVIRONMENT_SOURCE).unwrap();
+        let prefix = "os.LookupEnv(\"FORTRESS_NATIVE_REFERENCE_KEY\")";
+        let start = text.find(prefix).unwrap();
+        let line_start = text[..start].rfind('\n').unwrap() + 1;
+        let data = json!({
+            "schema_version":1,"producer":producer,
+            "request_ref":fortress_core::portable::digest(request),
+            "status":"OBSERVED","package_source_ref":LIBRARY.package_source_ref,
+            "export_set_ref":LIBRARY.export_set_ref,"declaration_ref":reference,
+            "source":{"path":"fixture.go","sha256":fortress_core::portable::digest(ENVIRONMENT_SOURCE)},
+            "calls":[{"span":{"path":"fixture.go","start_byte":start,"end_byte":start+prefix.len(),
+                        "start_line":3,"start_byte_column":start-line_start+1},
+                      "resolution":"RESOLVED_STANDARD_LIBRARY"}],
+        });
+        let mut encoded = serde_json::to_vec(&data).unwrap();
+        encoded.push(b'\n');
+        encoded
+    }
+
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-033`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
+    #[test]
+    fn go_environment_policy_preserves_original_ownership_and_separate_effect_truth() {
+        use fortress_core::go_observation::observe_go_environment_policy;
+
+        let fixture = Fixture::new("go-exact-environment-policy");
+        let path = fixture.root.join("fixture.go");
+        fs::write(&path, ENVIRONMENT_SOURCE).unwrap();
+        let host = GoFilesystemHost {
+            collector: &WORKER,
+            library: LIBRARY,
+        };
+        let source = "fixture.go";
+        let inspect = || {
+            let result =
+                observe_go_environment_policy(&fixture.root, source, SELECTED, host, |request| {
+                    Ok(environment_reply(
+                        request,
+                        "fortress.go-environment-read@0.1.0",
+                    ))
+                })
+                .unwrap();
+            serde_json::to_value(result).unwrap()
+        };
+
+        let unowned = inspect();
+        assert_eq!(unowned["ownership"], Value::Null);
+        assert_eq!(unowned["authored_policy"], Value::Null);
+        super::filesystem_policy::select_owner(&fixture.root, source);
+        let set_policy = |allow| {
+            super::filesystem_policy::countervailing_policy(
+                &fixture.root,
+                "environment.read",
+                "environment",
+                allow,
+            )
+        };
+        let mut prior_authority = None;
+        for (allow, expected) in [(false, "DENY"), (true, "ALLOW")] {
+            set_policy(allow);
+            let report = inspect();
+            assert_eq!(report, inspect());
+            assert_eq!(
+                report["$schema"],
+                "urn:fortress:derived:v1:go-environment-read-policy"
+            );
+            assert_eq!(report["ownership"]["authority"], "DECLARED_MODULE");
+            assert_eq!(report["ownership"]["basis"], "LOGICAL_PATH_BINDING");
+            assert_eq!(report["ownership"]["owner"], "AF-GO-EFFECTS-0001");
+            assert_eq!(report["canonical_conformance"], "NOT_EVALUATED");
+            assert_eq!(report["runtime_reachability"], "UNKNOWN");
+            let site = &report["authored_policy"]["sites"][0];
+            assert_eq!(site["operation"], "go_os_lookup_env");
+            let decision = &site["effects"][0]["disposition"]["decision"];
+            assert_eq!(decision["effect"], "environment.read");
+            assert_eq!(decision["governing_target_kind"], "EFFECT");
+            assert_eq!(decision["governing_target"], "environment.read");
+            assert_eq!(decision["disposition"], expected);
+            let receipt = &report["native_receipt"];
+            assert_eq!(receipt["runtime_execution"], "NOT_RUN");
+            assert_eq!(receipt["canonical_finding_or_certificate"], "NOT_ISSUED");
+            assert_eq!(
+                receipt["effects"]["upper_bound"],
+                json!({"state":"UNKNOWN"})
+            );
+            let authority = report["original_contract_digest"].as_str().unwrap();
+            assert_ne!(prior_authority.as_deref(), Some(authority));
+            prior_authority = Some(authority.to_owned());
+            assert_eq!(fs::read(&path).unwrap(), ENVIRONMENT_SOURCE);
+        }
+        let mismatch =
+            observe_go_environment_policy(&fixture.root, "other.go", SELECTED, host, |_| {
+                panic!("a different policy source may not reach the selected worker")
+            });
+        assert!(matches!(
+            mismatch,
+            Err(GoObservationError::UnsupportedContext)
+        ));
+        let drift =
+            observe_go_environment_policy(&fixture.root, source, SELECTED, host, |request| {
+                set_policy(false);
+                Ok(environment_reply(
+                    request,
+                    "fortress.go-environment-read@0.1.0",
+                ))
+            });
+        assert!(matches!(drift, Err(GoObservationError::SourceChanged)));
     }
 
     const DIRECT_INPUT: &[u8] = include_bytes!("../_data/go_direct_request_v1.json");
@@ -3525,7 +3629,7 @@ mod filesystem_policy {
         fs::write(output, contract.to_canonical_json().unwrap()).unwrap();
     }
 
-    fn select_owner(root: &Path) {
+    pub(super) fn select_owner(root: &Path, path: &str) {
         write_contract(root, "contract.json", "PF-GO-EFFECTS", None);
         fs::create_dir(root.join("__fortress")).unwrap();
         fs::write(
@@ -3538,7 +3642,7 @@ mod filesystem_policy {
                     "module": OWNER,
                     "parent": "PF-GO-EFFECTS",
                     "contract": CONTRACT,
-                    "bindings": [{"path": PATH, "kind": "file"}],
+                    "bindings": [{"path": path, "kind": "file"}],
                 }],
             }))
             .unwrap(),
@@ -3546,21 +3650,16 @@ mod filesystem_policy {
         .unwrap();
     }
 
-    fn countervailing_policy(root: &Path, allow_write: bool) {
-        let (effect_allow, effect_deny, capability_allow, capability_deny) = if allow_write {
-            (
-                json!(["filesystem.write"]),
-                json!([]),
-                json!([]),
-                json!(["filesystem"]),
-            )
+    pub(super) fn countervailing_policy(
+        root: &Path,
+        effect: &str,
+        capability: &str,
+        allow_effect: bool,
+    ) {
+        let (effect_allow, effect_deny, capability_allow, capability_deny) = if allow_effect {
+            (json!([effect]), json!([]), json!([]), json!([capability]))
         } else {
-            (
-                json!([]),
-                json!(["filesystem.write"]),
-                json!(["filesystem"]),
-                json!([]),
-            )
+            (json!([]), json!([effect]), json!([capability]), json!([]))
         };
         write_contract(
             root,
@@ -3611,8 +3710,8 @@ mod filesystem_policy {
         assert_eq!(report["authored_policy"], Value::Null);
         assert_eq!(report["runtime_reachability"], "UNKNOWN");
 
-        select_owner(&fixture.root);
-        countervailing_policy(&fixture.root, false);
+        select_owner(&fixture.root, PATH);
+        countervailing_policy(&fixture.root, "filesystem.write", "filesystem", false);
         let denied = selected_report(&fixture);
         assert_eq!(denied["ownership"]["owner"], OWNER);
         assert_eq!(denied["original_contract_path"], CONTRACT);
@@ -3632,7 +3731,7 @@ mod filesystem_policy {
             "NOT_ISSUED"
         );
 
-        countervailing_policy(&fixture.root, true);
+        countervailing_policy(&fixture.root, "filesystem.write", "filesystem", true);
         let allowed = selected_report(&fixture);
         let allowed_decision =
             &allowed["authored_policy"]["sites"][0]["effects"][0]["disposition"]["decision"];
@@ -3660,7 +3759,7 @@ mod filesystem_policy {
             });
         assert!(matches!(wrong, Err(GoObservationError::UnsupportedContext)));
         let stale = observe_go_filesystem_policy(&fixture.root, PATH, SELECTED, HOST, |bytes| {
-            countervailing_policy(&fixture.root, false);
+            countervailing_policy(&fixture.root, "filesystem.write", "filesystem", false);
             Ok(reply(bytes))
         });
         assert!(matches!(stale, Err(GoObservationError::SourceChanged)));

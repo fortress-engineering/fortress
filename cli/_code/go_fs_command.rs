@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use fortress_core::go_observation::{
     GoCollectorPin, GoFilesystemHost, GoFilesystemLibraryPin, GoPackageSelection,
-    observe_go_environment_reads, observe_go_filesystem_effects, observe_go_filesystem_policy,
+    observe_go_environment_policy, observe_go_environment_reads, observe_go_filesystem_effects,
+    observe_go_filesystem_policy,
 };
 use fortress_core::portable::{canonical, digest};
 use fortress_core::wire::{
@@ -60,7 +61,7 @@ impl Mode {
             Self::Filesystem => ("Go filesystem observation failed", USAGE),
             Self::EnvironmentRead => (
                 "Go environment read observation failed",
-                "fortress psm --observe-go-environment-read project host-registration directory package-path go-version target-os target-arch",
+                "fortress psm --observe-go-environment-read project host-registration directory package-path go-version target-os target-arch [--policy source-path]",
             ),
         }
     }
@@ -121,7 +122,7 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     };
     let policy_source = match extras {
         [] => None,
-        [flag, path] if mode == Mode::Filesystem && flag == "--policy" => Some(path.as_str()),
+        [flag, path] if flag == "--policy" => Some(path.as_str()),
         _ => return Err("Expected an optional exact authored policy source selection.".into()),
     };
     let root = Path::new(root)
@@ -172,21 +173,23 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
         },
     };
     let dispatch = |request: &[u8]| launch.run(request);
-    let value = if mode == Mode::EnvironmentRead {
-        serde_json::to_value(
+    let value = match (mode, policy_source) {
+        (Mode::EnvironmentRead, Some(path)) => serde_json::to_value(
+            observe_go_environment_policy(&root, path, selection, host, dispatch)
+                .map_err(|failure| failure.to_string())?,
+        ),
+        (Mode::EnvironmentRead, None) => serde_json::to_value(
             observe_go_environment_reads(&root, selection, host, dispatch)
                 .map_err(|failure| failure.to_string())?,
-        )
-    } else if let Some(source_path) = policy_source {
-        serde_json::to_value(
-            observe_go_filesystem_policy(&root, source_path, selection, host, dispatch)
+        ),
+        (Mode::Filesystem, Some(path)) => serde_json::to_value(
+            observe_go_filesystem_policy(&root, path, selection, host, dispatch)
                 .map_err(|failure| failure.to_string())?,
-        )
-    } else {
-        serde_json::to_value(
+        ),
+        (Mode::Filesystem, None) => serde_json::to_value(
             observe_go_filesystem_effects(&root, selection, host, dispatch)
                 .map_err(|failure| failure.to_string())?,
-        )
+        ),
     }
     .map_err(|failure| failure.to_string())?;
     require_external_asset(registration, &root)?;
