@@ -3265,7 +3265,6 @@ mod filesystem {
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R29
 #[test]
 fn python_environment_reports_only_correlated_source_and_isolated_definition() {
-    use fortress_core::portable::canonical;
     use fortress_core::python_observation::{
         PythonFilesystemError, PythonFilesystemProfile, PythonSourceCallHost,
         observe_python_environment_read,
@@ -3305,25 +3304,10 @@ fn python_environment_reports_only_correlated_source_and_isolated_definition() {
             profile,
             supervisor_ref: CONTEXT,
         };
-        let reply = |request: &[u8], ready: &[u8], forge: bool| {
-            let request: serde_json::Value = serde_json::from_slice(request).unwrap();
-            let ready: serde_json::Value = serde_json::from_slice(ready).unwrap();
-            assert_eq!(&ready, expected_ready);
-            assert_eq!(request["source_ref"], subject.source_ref);
-            assert_eq!(request["source_path"], subject.source_path);
-            let mut raw = case["reply"].clone();
-            raw["id"] = request["id"].clone();
-            if forge {
-                raw["environment_values_read"] = json!(true);
-            }
-            let mut response = canonical(&raw).unwrap();
-            response.push(b'\n');
-            response
-        };
         let inspect = || {
             let observation =
                 observe_python_environment_read(&fixture.root, &subject, host, |request, ready| {
-                    Ok(reply(request, ready, false))
+                    Ok(replay_environment_frame(case, request, ready, false))
                 })
                 .unwrap();
             serde_json::to_value(observation).unwrap()
@@ -3350,7 +3334,7 @@ fn python_environment_reports_only_correlated_source_and_isolated_definition() {
         }
         let forged =
             observe_python_environment_read(&fixture.root, &subject, host, |request, ready| {
-                Ok(reply(request, ready, true))
+                Ok(replay_environment_frame(case, request, ready, true))
             });
         assert!(matches!(
             forged,
@@ -3361,11 +3345,34 @@ fn python_environment_reports_only_correlated_source_and_isolated_definition() {
         let drifted =
             observe_python_environment_read(&fixture.root, &subject, host, |request, ready| {
                 fs::write(fixture.root.join("note.txt"), b"changed during admission").unwrap();
-                Ok(reply(request, ready, false))
+                Ok(replay_environment_frame(case, request, ready, false))
             });
         assert!(matches!(
             drifted,
             Err(PythonObservationError::SourceChanged)
         ));
     }
+}
+
+fn replay_environment_frame(
+    case: &serde_json::Value,
+    request: &[u8],
+    ready: &[u8],
+    forge: bool,
+) -> Vec<u8> {
+    use fortress_core::portable::canonical;
+
+    let request: serde_json::Value = serde_json::from_slice(request).unwrap();
+    let ready: serde_json::Value = serde_json::from_slice(ready).unwrap();
+    assert_eq!(ready, case["ready"]);
+    assert_eq!(request["source_ref"], case["expected"]["source_ref"]);
+    assert_eq!(request["source_path"], case["path"]);
+    let mut raw = case["reply"].clone();
+    raw["id"] = request["id"].clone();
+    if forge {
+        raw["environment_values_read"] = json!(true);
+    }
+    let mut response = canonical(&raw).unwrap();
+    response.push(b'\n');
+    response
 }
