@@ -569,7 +569,7 @@ pub fn project_hypothetical_python_filesystem<'a>(
     })
 }
 
-/// Models a possible standard lookup within an explicitly qualified CPython context.
+/// Models a possible standard lookup within an explicitly qualified `CPython` context.
 ///
 /// Snapshot Governance supplies closed source, selected origin, and invocation
 /// premises. This operation reads no values and gives no runtime binding.

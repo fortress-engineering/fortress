@@ -3358,11 +3358,10 @@ fn python_environment_reports_only_correlated_source_and_isolated_definition() {
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R29
 #[test]
 fn closed_python_environment_reads_require_independent_origin_and_complete_scope() {
-    use fortress_core::portable::canonical;
     use fortress_core::python_observation::{
         PythonFilesystemProfile, PythonSourceCallHost, observe_hypothetical_python_environment,
     };
-    use serde_json::{Value, json};
+    use serde_json::Value;
 
     let records: Vec<Value> = serde_json::from_slice(include_bytes!(
         "../_data/python_environment_exchange_v1.json"
@@ -3381,12 +3380,8 @@ fn closed_python_environment_reads_require_independent_origin_and_complete_scope
         function: case["function"].as_str().unwrap().into(),
         exact_bool_parameters: vec![],
     };
-    let scope = canonical(&json!({
-        "$schema":"urn:fortress:host:v1:python-static-import-scope",
-        "schema_version":1,"inventory":"COMPLETE_SOURCE_ONLY","roots":["src"]
-    }))
-    .unwrap();
-    let scope = PythonImportScope::admit(&scope, &digest(&scope)).unwrap();
+    let (scope, scope_ref) = import_scope(&["src"], "COMPLETE_SOURCE_ONLY");
+    let scope = PythonImportScope::admit(&scope, &scope_ref).unwrap();
     let ready = &case["ready"];
     let producer = PythonScalarProducer::new(
         ready["worker_ref"].as_str().unwrap(),
@@ -3418,15 +3413,7 @@ fn closed_python_environment_reads_require_independent_origin_and_complete_scope
     };
     let result = inspect();
     assert_eq!(result, inspect());
-    assert_eq!(result["status"], "CONDITIONAL");
-    assert_eq!(result["installed_origin_ref"], digest(exact));
-    assert_eq!(result["actual_project_binding"], "UNESTABLISHED");
-    assert_eq!(
-        result["effect"]["catalog_disposition"]["effects"],
-        json!(["environment.read"])
-    );
-    assert_eq!(result["effect"]["upper_bound"]["state"], "UNKNOWN");
-    assert_eq!(result["effect"]["environment_values_read"], false);
+    assert_conditional_environment_read(&result, exact);
     let forged = observe_hypothetical_python_environment(
         &fixture.root,
         &subject,
@@ -3467,6 +3454,18 @@ fn closed_python_environment_reads_require_independent_origin_and_complete_scope
     assert_eq!(local["status"], "LOCAL_IMPORT_OR_SCOPE_UNRESOLVED");
     assert!(local["effect"].is_null());
     assert!(local["installed_origin_ref"].is_null());
+}
+
+fn assert_conditional_environment_read(result: &serde_json::Value, origin: &[u8]) {
+    assert_eq!(result["status"], "CONDITIONAL");
+    assert_eq!(result["installed_origin_ref"], digest(origin));
+    assert_eq!(result["actual_project_binding"], "UNESTABLISHED");
+    assert_eq!(
+        result["effect"]["catalog_disposition"]["effects"],
+        serde_json::json!(["environment.read"])
+    );
+    assert_eq!(result["effect"]["upper_bound"]["state"], "UNKNOWN");
+    assert_eq!(result["effect"]["environment_values_read"], false);
 }
 
 fn replay_environment_frame(
