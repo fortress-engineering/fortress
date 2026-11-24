@@ -15,7 +15,7 @@ fn literal(value: &str) -> Value {
     json!({"kind": "integer", "value": value})
 }
 
-fn binary(operator: &str, left: Value, right: Value) -> Value {
+fn binary(operator: &str, left: &Value, right: &Value) -> Value {
     json!({"kind": "binary", "operator": operator, "left": left, "right": right})
 }
 
@@ -23,7 +23,7 @@ fn output(
     language: NativeBodyLanguage,
     initial: Option<&str>,
     expression: &str,
-    value: Value,
+    value: &Value,
     boolean_output: bool,
 ) -> Option<SemanticDomain> {
     let (path, source, selected) = match language {
@@ -119,19 +119,19 @@ fn native_go_integer_domains_wrap_instead_of_saturating() {
         (
             max,
             "seed + 1",
-            binary("+", seed(), literal("1")),
+            binary("+", &seed(), &literal("1")),
             i128::from(i64::MIN),
         ),
         (
             min,
             "seed - 1",
-            binary("-", seed(), literal("1")),
+            binary("-", &seed(), &literal("1")),
             i128::from(i64::MAX),
         ),
         (
             max,
             "(seed * 2) * -1",
-            binary("*", binary("*", seed(), literal("2")), literal("-1")),
+            binary("*", &binary("*", &seed(), &literal("2")), &literal("-1")),
             2,
         ),
     ];
@@ -141,7 +141,7 @@ fn native_go_integer_domains_wrap_instead_of_saturating() {
                 NativeBodyLanguage::Go,
                 Some(initial),
                 source,
-                expression,
+                &expression,
                 false
             ),
             Some(domain("native_scalar:go:int64", expected)),
@@ -160,7 +160,7 @@ fn native_python_integer_interpretation_requires_representable_intermediates() {
             NativeBodyLanguage::Python,
             None,
             &format!("{i64_max} * 2"),
-            binary("*", literal(i64_max), literal("2")),
+            &binary("*", &literal(i64_max), &literal("2")),
             false,
         ),
         Some(domain(
@@ -173,7 +173,7 @@ fn native_python_integer_interpretation_requires_representable_intermediates() {
             NativeBodyLanguage::Python,
             None,
             &format!("({high} + 1) - 1"),
-            binary("-", binary("+", literal(high), literal("1")), literal("1")),
+            &binary("-", &binary("+", &literal(high), &literal("1")), &literal("1")),
             false,
         ),
         None,
@@ -183,10 +183,10 @@ fn native_python_integer_interpretation_requires_representable_intermediates() {
             NativeBodyLanguage::Python,
             None,
             &format!("{i64_max} + 1 > 0"),
-            binary(
+            &binary(
                 ">",
-                binary("+", literal(i64_max), literal("1")),
-                literal("0")
+                &binary("+", &literal(i64_max), &literal("1")),
+                &literal("0")
             ),
             true,
         ),
