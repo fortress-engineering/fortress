@@ -758,6 +758,91 @@ pub fn infer_native_scalar_output(body: &NativeScalarBody) -> Option<SemanticDom
     interpret_native_body(body, &context, values)
 }
 
+/// Exact decimal representation of an inferred native scalar upper bound.
+///
+/// The representation is safe for canonical JSON even when an integer
+/// endpoint is larger than the interoperable JSON number range.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NativeScalarOutputBound {
+    /// Finite Boolean upper bound under the admitted premises.
+    Boolean {
+        /// The retained native Boolean type identity.
+        type_id: String,
+        /// All possible represented Boolean values in canonical order.
+        values: Vec<bool>,
+    },
+    /// Conservative represented integer union with any known exclusions.
+    Integer {
+        /// The exact native integer type identity.
+        type_id: String,
+        /// Sorted ranges represented as decimal strings.
+        intervals: Vec<NativeDecimalInterval>,
+        /// Exact excluded values represented as canonical decimal strings.
+        excluded: Vec<String>,
+    },
+}
+
+/// One inclusive decimal interval in a native result bound.
+#[derive(Serialize)]
+pub struct NativeDecimalInterval {
+    min: String,
+    max: String,
+}
+
+impl NativeScalarOutputBound {
+    /// Projects a typed inferred domain without altering the underlying semantic bound.
+    #[must_use]
+    pub fn from_inference(scalar: NativeScalar, domain: &SemanticDomain) -> Option<Self> {
+        if domain.type_id() != native_type_id(scalar) {
+            return None;
+        }
+        match (scalar, domain) {
+            (NativeScalar::Bool, SemanticDomain::Boolean { type_id, values }) => {
+                Some(Self::Boolean {
+                    type_id: type_id.clone(),
+                    values: values.clone(),
+                })
+            }
+            (
+                NativeScalar::SignedI64 | NativeScalar::PythonBoundedInteger,
+                SemanticDomain::Integer {
+                    type_id,
+                    intervals,
+                    excluded,
+                },
+            ) => {
+                let decimal = |value: i128| {
+                    if scalar == NativeScalar::SignedI64 && i64::try_from(value).is_err() {
+                        return None;
+                    }
+                    Some(value.to_string())
+                };
+                let intervals = intervals
+                    .iter()
+                    .map(|interval| {
+                        Some(NativeDecimalInterval {
+                            min: decimal(interval.lower())?,
+                            max: decimal(interval.upper())?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let excluded = excluded
+                    .iter()
+                    .copied()
+                    .map(decimal)
+                    .collect::<Option<Vec<_>>>()?;
+                Some(Self::Integer {
+                    type_id: type_id.clone(),
+                    intervals,
+                    excluded,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 fn exact_native_bool(domain: SemanticDomain) -> Option<bool> {
     match domain {
         SemanticDomain::Boolean { type_id, values } if type_id == NATIVE_BOOL => {

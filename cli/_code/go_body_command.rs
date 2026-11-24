@@ -164,11 +164,10 @@ fn collect_integer_domains(
     registration: &Path,
     selection: GoPackageSelection<'_>,
 ) -> Result<Vec<u8>, String> {
-    let result = with_registered_body_process(
+    let result = with_registered_body_edition(
         root,
         registration,
-        "--lower-go-integer-operations",
-        "pinned-go-integer-body-host-v1",
+        BodyWorkerEdition::IntegerOperations,
         |pin, collector| {
             observe_go_native_integer_body(root, selection, pin, |input| collector.run(input))
                 .map_err(|failure| failure.to_string())
@@ -214,21 +213,36 @@ pub(super) fn with_registered_body_mode<T>(
     with_calls: bool,
     observe: impl FnOnce(&GoCollectorPin<'_>, BodyLaunch<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let (selector, format) = if with_calls {
-        ("--lower-go-bound-calls", "pinned-go-bound-call-host-v1")
+    let edition = if with_calls {
+        BodyWorkerEdition::BoundCalls
     } else {
-        ("--lower-first-order-go", "pinned-go-body-collector-host-v1")
+        BodyWorkerEdition::FirstOrder
     };
-    with_registered_body_process(root, registration, selector, format, observe)
+    with_registered_body_edition(root, registration, edition, observe)
 }
 
-fn with_registered_body_process<T>(
+pub(super) enum BodyWorkerEdition {
+    FirstOrder,
+    BoundCalls,
+    IntegerOperations,
+}
+
+pub(super) fn with_registered_body_edition<T>(
     root: &Path,
     registration: &Path,
-    selector: &str,
-    format: &str,
+    edition: BodyWorkerEdition,
     observe: impl FnOnce(&GoCollectorPin<'_>, BodyLaunch<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    let (selector, format) = match edition {
+        BodyWorkerEdition::FirstOrder => {
+            ("--lower-first-order-go", "pinned-go-body-collector-host-v1")
+        }
+        BodyWorkerEdition::BoundCalls => ("--lower-go-bound-calls", "pinned-go-bound-call-host-v1"),
+        BodyWorkerEdition::IntegerOperations => (
+            "--lower-go-integer-operations",
+            "pinned-go-integer-body-host-v1",
+        ),
+    };
     let (declared, original) = read_host_registration(registration, root)?;
     let host_directory = registration
         .parent()

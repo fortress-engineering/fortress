@@ -4,7 +4,9 @@ use fortress_core::candidate::{CandidateRequest, CandidateWorkspace, NativeCandi
 use fortress_core::development_governance::{NoGrantValidator, UnmediatedHost};
 use fortress_core::migration_adapter::CanonicalMigrationAuthority;
 use fortress_core::migration_governance::MigrationOperation;
-use fortress_core::python_observation::observe_python_candidate_sensitivity;
+use fortress_core::python_observation::{
+    observe_python_candidate_integer_domain, observe_python_candidate_sensitivity,
+};
 use fortress_core::state_governance::ComparisonContext;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1724,10 +1726,17 @@ fn python_candidate_sensitivity_keeps_candidate_source_and_refuses_interrupted_p
     );
     assert_eq!(fs::read(fixture.root.join(PATH)).unwrap(), actual);
 
+    assert_python_candidate_integer_domain(
+        &workspace,
+        selected,
+        &subject,
+        &producer,
+        proposal.evaluation_ref(),
+    );
     let mut stale = subject.clone();
     stale.source_ref = digest(actual);
     let refusal =
-        observe_python_candidate_sensitivity(&workspace, selected, &stale, &producer, |_| {
+        observe_python_candidate_integer_domain(&workspace, selected, &stale, &producer, |_| {
             panic!("actual preimage cannot stand in for proposed source")
         })
         .err()
@@ -1756,6 +1765,37 @@ fn python_candidate_sensitivity_keeps_candidate_source_and_refuses_interrupted_p
         .unwrap();
     assert_eq!(stale_base.code, "STALE_BASE");
     assert_eq!(fs::read(fixture.root.join(PATH)).unwrap(), actual);
+}
+
+fn assert_python_candidate_integer_domain(
+    workspace: &CandidateWorkspace,
+    selected: NativeCandidateSelection<'_>,
+    subject: &PythonScalarSubject,
+    producer: &PythonScalarProducer,
+    proposal_ref: &str,
+) {
+    let integer =
+        observe_python_candidate_integer_domain(workspace, selected, subject, producer, |bytes| {
+            let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                request["schema"],
+                "fortress:python:scalar-integer-request:2"
+            );
+            let mut reply: serde_json::Value =
+                serde_json::from_slice(&scalar_reply(&bytes)?).unwrap();
+            reply["schema"] = json!("fortress:python:scalar-integer-response:2");
+            serde_json::to_vec(&reply).map_err(|error| PythonScalarError::Json(error).into())
+        })
+        .unwrap();
+    let integer = serde_json::to_value(integer).unwrap();
+    assert_eq!(integer["schema_version"], 4);
+    assert_eq!(integer["proposal_ref"], proposal_ref);
+    assert_eq!(integer["source_ref"], digest(SCALAR_SOURCE));
+    assert_eq!(integer["native"]["status"], "INFERRED");
+    assert_eq!(
+        integer["native"]["output_bound"]["values"],
+        json!([false, true])
+    );
 }
 
 const IMPORT_SOURCE: &[u8] = b"import chosen\r\n";

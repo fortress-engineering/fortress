@@ -9,8 +9,12 @@ use crate::audit::{
 use crate::migration_governance::MigrationError;
 use crate::observation::SourceView;
 use crate::portable::digest;
+use crate::program_semantics::native_body::NativeScalarBody;
 use crate::project::EvaluationKey;
-use crate::semantic_analysis::{NativeBooleanCallEvaluation, NativeBooleanSensitivity};
+use crate::semantic_analysis::{
+    NativeBooleanCallEvaluation, NativeBooleanSensitivity, NativeScalarOutputBound,
+    infer_native_scalar_output,
+};
 
 /// Exact postimage and declaration selected by the local native inspection host.
 #[derive(Clone, Copy)]
@@ -80,8 +84,77 @@ pub(crate) struct NativeCandidateBody {
 #[serde(untagged)]
 enum NativeCandidateAnalysis {
     Scalar(NativeCandidateBody),
+    IntegerDomain(NativeCandidateIntegerDomain),
     Calls(NativeCandidateCalls),
     CallBoundaries(NativeCandidateCallBoundaries),
+}
+
+impl NativeCandidateAnalysis {
+    fn wire_contract(&self) -> (&'static str, u16, &'static str) {
+        match self {
+            Self::Scalar(_) => (
+                "urn:fortress:derived:v1:hypothetical-native-body-inspection",
+                1,
+                "NOT_COMPARED",
+            ),
+            Self::Calls(_) => (
+                "urn:fortress:derived:v2:hypothetical-native-body-inspection",
+                2,
+                "NOT_COMPARED",
+            ),
+            Self::IntegerDomain(_) => (
+                "urn:fortress:derived:v4:hypothetical-native-body-inspection",
+                4,
+                "NOT_COMPARED",
+            ),
+            Self::CallBoundaries(boundaries) => (
+                "urn:fortress:derived:v3:hypothetical-native-body-inspection",
+                3,
+                match boundaries {
+                    NativeCandidateCallBoundaries::Projected { .. } => {
+                        "ORIGINAL_DEPENDENCY_INTENT_ONLY"
+                    }
+                    NativeCandidateCallBoundaries::Unavailable { .. } => "NOT_COMPARED",
+                },
+            ),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct NativeCandidateIntegerDomain {
+    evaluation_key: EvaluationKey,
+    response_ref: String,
+    body_ref: Option<String>,
+    status: &'static str,
+    output_bound: Option<NativeScalarOutputBound>,
+}
+
+impl NativeCandidateIntegerDomain {
+    pub(crate) fn analyzed(
+        evaluation_key: EvaluationKey,
+        response_ref: String,
+        body: Option<&NativeScalarBody>,
+    ) -> Self {
+        let output_bound = body.and_then(|body| {
+            infer_native_scalar_output(body)
+                .and_then(|bound| NativeScalarOutputBound::from_inference(body.result(), &bound))
+        });
+        let status = if output_bound.is_some() {
+            "INFERRED"
+        } else if body.is_some() {
+            "DOMAIN_UNAVAILABLE"
+        } else {
+            "BODY_UNAVAILABLE"
+        };
+        Self {
+            evaluation_key,
+            response_ref,
+            body_ref: body.map(|body| body.binding().to_owned()),
+            status,
+            output_bound,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -118,6 +191,29 @@ pub(crate) fn inspect_hypothetical_native_body(
         NativeAuthorityScope::Observation,
         |view, _, binding, proposal| {
             inspect(view, binding, proposal).map(NativeCandidateAnalysis::Scalar)
+        },
+    )
+}
+
+pub(crate) fn inspect_hypothetical_native_integer_domain(
+    workspace: &CandidateWorkspace,
+    selected: NativeCandidateSelection<'_>,
+    subject: NativeCandidateSubject<'_>,
+    language: &'static str,
+    inspect: impl FnOnce(
+        &SourceView,
+        &NativeObservationBinding,
+        &HypotheticalEvaluation,
+    ) -> Result<NativeCandidateIntegerDomain, MigrationError>,
+) -> Result<HypotheticalNativeBodyInspection, MigrationError> {
+    inspect_hypothetical_native(
+        workspace,
+        selected,
+        subject,
+        language,
+        NativeAuthorityScope::Observation,
+        |view, _, binding, proposal| {
+            inspect(view, binding, proposal).map(NativeCandidateAnalysis::IntegerDomain)
         },
     )
 }
@@ -244,28 +340,7 @@ fn inspect_hypothetical_native(
             let candidate =
                 bind_native_observation_source(target, language, scope).map_err(native_error)?;
             let native = inspect(target, &original, &candidate, proposal)?;
-            let (schema, schema_version, comparison) = match &native {
-                NativeCandidateAnalysis::Scalar(_) => (
-                    "urn:fortress:derived:v1:hypothetical-native-body-inspection",
-                    1,
-                    "NOT_COMPARED",
-                ),
-                NativeCandidateAnalysis::Calls(_) => (
-                    "urn:fortress:derived:v2:hypothetical-native-body-inspection",
-                    2,
-                    "NOT_COMPARED",
-                ),
-                NativeCandidateAnalysis::CallBoundaries(boundaries) => (
-                    "urn:fortress:derived:v3:hypothetical-native-body-inspection",
-                    3,
-                    match boundaries {
-                        NativeCandidateCallBoundaries::Projected { .. } => {
-                            "ORIGINAL_DEPENDENCY_INTENT_ONLY"
-                        }
-                        NativeCandidateCallBoundaries::Unavailable { .. } => "NOT_COMPARED",
-                    },
-                ),
-            };
+            let (schema, schema_version, comparison) = native.wire_contract();
             Ok(HypotheticalNativeBodyInspection {
                 schema,
                 schema_version,

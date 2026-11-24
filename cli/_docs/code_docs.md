@@ -890,3 +890,11 @@ Python host selection pins the exact postimage. Edition 1 descriptors retain
 their original finite single-body sensitivity behavior.
 
 A version 3 `--native-inspection` descriptor selects `ORIGINAL_CALL_DEPENDENCIES` for the retained overlay. The projection inspects native Go or Python calls in the exact proposed source. It uses original dependency intent when the governing graph and authority agree. Changed authority or governing graph makes the projection unavailable. The overlay stays unapplied and carries both source identities.
+
+A version 4 `--native-inspection` descriptor selects `INTEGER_DOMAIN` for
+the retained overlay. Both independently configured workers use the same
+integer semantics as the matching current-state inspection. The report
+identifies the exact selected postimage and both governing authorities.
+It supplies the candidate's conservative result bounds or an explicit
+unavailable disposition. The report establishes no comparison, execution,
+applied change or actual certificate.

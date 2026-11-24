@@ -9,9 +9,10 @@ use crate::audit::NativeAuthorityScope;
 use crate::audit::NativeObservationBinding;
 use crate::candidate::{
     CandidateWorkspace, HypotheticalNativeBodyInspection, NativeCandidateBody,
-    NativeCandidateCalls, NativeCandidateSelection, NativeCandidateSubject,
-    inspect_hypothetical_native_body, inspect_hypothetical_native_call_boundaries,
-    inspect_hypothetical_native_calls, native_error,
+    NativeCandidateCalls, NativeCandidateIntegerDomain, NativeCandidateSelection,
+    NativeCandidateSubject, inspect_hypothetical_native_body,
+    inspect_hypothetical_native_call_boundaries, inspect_hypothetical_native_calls,
+    inspect_hypothetical_native_integer_domain, native_error,
 };
 use crate::information_flow::{NativeScalarFlowObservation, observe_native_scalar_flow};
 use crate::migration_governance::MigrationError;
@@ -935,6 +936,62 @@ pub fn observe_python_candidate_sensitivity(
                 key,
                 sha256(&response),
                 body.map(Box::as_ref),
+            ))
+        },
+    )
+}
+
+/// Observes an exact unapplied Python candidate using the bounded integer edition.
+///
+/// The selected source, authority and proposed state remain independently bound.
+///
+/// # Errors
+/// Refuses stale or cancelled candidates, untrusted source or incompatible replies.
+pub fn observe_python_candidate_integer_domain(
+    workspace: &CandidateWorkspace,
+    retained: NativeCandidateSelection<'_>,
+    subject: &PythonScalarSubject,
+    producer: &PythonScalarProducer,
+    exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<HypotheticalNativeBodyInspection, MigrationError> {
+    let selection = NativeCandidateSubject {
+        source_path: &subject.source_path,
+        source_ref: &subject.source_ref,
+        function: &subject.function,
+    };
+    inspect_hypothetical_native_integer_domain(
+        workspace,
+        retained,
+        selection,
+        "python",
+        |view, binding, proposal| {
+            let context = serde_json_canonicalizer::to_vec(&(
+                "fortress-python-candidate-integer-context-v2",
+                proposal.evaluation_ref(),
+                proposal.context_ref(),
+                subject,
+                producer,
+            ))
+            .map_err(native_error)?;
+            let key = EvaluationKey::new(
+                &binding.source_manifest_digest,
+                sha256(&context),
+                &binding.authority_digest,
+            );
+            let request = bind_scalar_request(view, subject, producer, &key)
+                .and_then(|request| request.into_integer_operations().map_err(Into::into))
+                .map_err(native_error)?;
+            let payload = request.worker_payload(view, &key).map_err(native_error)?;
+            let response = exchange(payload).map_err(native_error)?;
+            let outcome = request.admit(view, &key, &response).map_err(native_error)?;
+            let body = match &outcome {
+                NativeBodyOutcome::Lowered(body) => Some(body.as_ref()),
+                NativeBodyOutcome::Unavailable(_) => None,
+            };
+            Ok(NativeCandidateIntegerDomain::analyzed(
+                key,
+                sha256(&response),
+                body,
             ))
         },
     )

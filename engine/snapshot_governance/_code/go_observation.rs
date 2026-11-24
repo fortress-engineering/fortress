@@ -7,9 +7,10 @@ use serde::Serialize;
 use crate::audit::{NativeAuthorityScope, NativeObservationBinding};
 use crate::candidate::{
     CandidateWorkspace, HypotheticalNativeBodyInspection, NativeCandidateBody,
-    NativeCandidateCalls, NativeCandidateSelection, NativeCandidateSubject,
-    inspect_hypothetical_native_body, inspect_hypothetical_native_call_boundaries,
-    inspect_hypothetical_native_calls, native_error,
+    NativeCandidateCalls, NativeCandidateIntegerDomain, NativeCandidateSelection,
+    NativeCandidateSubject, inspect_hypothetical_native_body,
+    inspect_hypothetical_native_call_boundaries, inspect_hypothetical_native_calls,
+    inspect_hypothetical_native_integer_domain, native_error,
 };
 use crate::implementation_observation::{NativeDependencyContext, SourceOwnershipDiagnostic};
 use crate::information_flow::NativeScalarFlowObservation;
@@ -633,6 +634,44 @@ pub fn observe_go_candidate_sensitivity(
             body.as_deref(),
         ))
     })
+}
+
+/// Observes the integer return scope of one exact Go candidate subject.
+///
+/// Retains native context and both authority identities. The result is an
+/// isolated conservative candidate observation.
+///
+/// # Errors
+/// Refuses unsupported or stale selections and incompatible worker replies.
+pub fn observe_go_candidate_integer_domain(
+    workspace: &CandidateWorkspace,
+    retained: NativeCandidateSelection<'_>,
+    package: GoPackageSelection<'_>,
+    subject: NativeCandidateSubject<'_>,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<HypotheticalNativeBodyInspection, MigrationError> {
+    inspect_hypothetical_native_integer_domain(
+        workspace,
+        retained,
+        subject,
+        "go",
+        |view, binding, _| {
+            let source = scoped_package(view, binding, package, false);
+            let admitted = admit_go(source, collector).map_err(native_error)?;
+            let output = launch(admitted.request_bytes()).map_err(native_error)?;
+            let observed = admitted
+                .verify_integer_bodies(collector, &binding.source_manifest_digest, &output)
+                .map_err(native_error)?;
+            let (evaluation, response, body) =
+                observed.into_selected_body(subject.source_path, subject.function);
+            Ok(NativeCandidateIntegerDomain::analyzed(
+                evaluation,
+                response,
+                body.as_deref(),
+            ))
+        },
+    )
 }
 
 /// Compose exact Go calls from a retained unapplied candidate postimage.

@@ -4,8 +4,9 @@
 mod native;
 pub use native::{HypotheticalNativeBodyInspection, NativeCandidateSubject};
 pub(crate) use native::{
-    NativeCandidateBody, NativeCandidateCalls, inspect_hypothetical_native_body,
-    inspect_hypothetical_native_call_boundaries, inspect_hypothetical_native_calls, native_error,
+    NativeCandidateBody, NativeCandidateCalls, NativeCandidateIntegerDomain,
+    inspect_hypothetical_native_body, inspect_hypothetical_native_call_boundaries,
+    inspect_hypothetical_native_calls, inspect_hypothetical_native_integer_domain, native_error,
 };
 
 use std::collections::BTreeMap;

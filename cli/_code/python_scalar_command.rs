@@ -16,13 +16,13 @@ use fortress_core::python_observation::{
     PythonCallableSelection, PythonObservationError, PythonScalarError, PythonScalarProducer,
     PythonScalarSubject, observe_python_authored_call_return,
     observe_python_authored_native_return, observe_python_candidate_call_module_boundaries,
-    observe_python_candidate_call_return, observe_python_candidate_sensitivity,
-    observe_python_integer_scalar, observe_python_native_call_module_boundaries,
-    observe_python_native_call_return, observe_python_native_call_sensitivity,
-    observe_python_native_call_topology, observe_python_scalar, observe_python_scalar_flow,
-    observe_python_scalar_sensitivity,
+    observe_python_candidate_call_return, observe_python_candidate_integer_domain,
+    observe_python_candidate_sensitivity, observe_python_integer_scalar,
+    observe_python_native_call_module_boundaries, observe_python_native_call_return,
+    observe_python_native_call_sensitivity, observe_python_native_call_topology,
+    observe_python_scalar, observe_python_scalar_flow, observe_python_scalar_sensitivity,
 };
-use fortress_core::semantic_analysis::SemanticDomain;
+use fortress_core::semantic_analysis::NativeScalarOutputBound;
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
 };
@@ -258,19 +258,6 @@ struct RegisteredScalarHost<'a> {
 }
 
 impl<'a> RegisteredScalarHost<'a> {
-    fn load(
-        root: &'a Path,
-        registration_path: &'a Path,
-        lexical_calls: bool,
-    ) -> Result<Self, String> {
-        let mode = if lexical_calls {
-            WorkerMode::LexicalCalls
-        } else {
-            WorkerMode::Scalar
-        };
-        Self::load_mode(root, registration_path, mode)
-    }
-
     fn load_mode(
         root: &'a Path,
         registration_path: &'a Path,
@@ -365,7 +352,14 @@ pub(super) fn inspect_candidate(
     retained: NativeCandidateSelection<'_>,
     mode: NativeCandidateMode,
 ) -> Result<HypotheticalNativeBodyInspection, MigrationError> {
-    let host = RegisteredScalarHost::load(root, registration_path, mode.requires_call_worker())
+    let worker = match mode {
+        NativeCandidateMode::ScalarSensitivity => WorkerMode::Scalar,
+        NativeCandidateMode::FiniteCallReturn | NativeCandidateMode::OriginalCallDependencies => {
+            WorkerMode::LexicalCalls
+        }
+        NativeCandidateMode::IntegerDomain => WorkerMode::IntegerOperations,
+    };
+    let host = RegisteredScalarHost::load_mode(root, registration_path, worker)
         .map_err(candidate_host_error)?;
     let subject = &host.registration.subject;
     let exchange = |request| host.exchange(request);
@@ -378,6 +372,13 @@ pub(super) fn inspect_candidate(
             exchange,
         ),
         NativeCandidateMode::FiniteCallReturn => observe_python_candidate_call_return(
+            workspace,
+            retained,
+            subject,
+            &host.producer,
+            exchange,
+        ),
+        NativeCandidateMode::IntegerDomain => observe_python_candidate_integer_domain(
             workspace,
             retained,
             subject,
@@ -638,14 +639,17 @@ fn projection(
     let integer_operations = result.request().uses_integer_operations();
     let observation = match result.outcome() {
         NativeBodyOutcome::Lowered(body) => {
-            let inference = result.inferred_output().map_or_else(
+            let output = result.inferred_output().and_then(|domain| {
+                if integer_operations {
+                    NativeScalarOutputBound::from_inference(body.result(), domain)
+                        .map(|bound| json!(bound))
+                } else {
+                    Some(json!(domain))
+                }
+            });
+            let inference = output.map_or_else(
                 || json!({"status":"UNAVAILABLE","output_domain":null}),
-                |domain| {
-                    json!({
-                        "status": "UPPER_BOUND_UNDER_EXACT_INPUT_ASSUMPTIONS",
-                        "output_domain": serialize_output_domain(domain, integer_operations),
-                    })
-                },
+                |domain| json!({"status":"UPPER_BOUND_UNDER_EXACT_INPUT_ASSUMPTIONS","output_domain":domain}),
             );
             json!({
                 "status":"LOWERED",
@@ -681,25 +685,4 @@ fn projection(
             "assessment": "NOT_PERFORMED",
         },
     })
-}
-
-fn serialize_output_domain(domain: &SemanticDomain, decimal_integers: bool) -> Value {
-    if decimal_integers
-        && let SemanticDomain::Integer {
-            type_id,
-            intervals,
-            excluded,
-        } = domain
-    {
-        return json!({
-            "kind": "integer",
-            "type_id": type_id,
-            "intervals": intervals.iter().map(|interval| json!({
-                "min": interval.lower().to_string(),
-                "max": interval.upper().to_string(),
-            })).collect::<Vec<_>>(),
-            "excluded": excluded.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        });
-    }
-    json!(domain)
 }

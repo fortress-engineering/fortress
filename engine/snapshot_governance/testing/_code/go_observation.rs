@@ -1211,8 +1211,10 @@ mod bodies {
         CandidateRequest, CandidateWorkspace, NativeCandidateSelection, NativeCandidateSubject,
     };
     use fortress_core::development_governance::{NoGrantValidator, UnmediatedHost};
-    use fortress_core::go_observation::observe_go_candidate_sensitivity;
     use fortress_core::go_observation::observe_go_native_body;
+    use fortress_core::go_observation::{
+        observe_go_candidate_integer_domain, observe_go_candidate_sensitivity,
+    };
     use fortress_core::migration_adapter::CanonicalMigrationAuthority;
     use fortress_core::migration_governance::MigrationOperation;
     use fortress_core::state_governance::ComparisonContext;
@@ -1498,6 +1500,7 @@ mod bodies {
             fs::read_to_string(fixture.root.join("fixture.go")).unwrap(),
             actual
         );
+        assert_go_candidate_integer_domain(&workspace, selected, package, subject);
         let foreign = NativeCandidateSelection {
             client: "foreign",
             ..selected
@@ -1511,16 +1514,54 @@ mod bodies {
         assert_eq!(refusal.code, "NOT_FOUND");
 
         workspace.release("owner", "edit");
-        let refused =
-            observe_go_candidate_sensitivity(&workspace, selected, package, subject, &PIN, |_| {
-                panic!("released candidate must be stopped before dispatch")
-            })
-            .err()
-            .unwrap();
+        let refused = observe_go_candidate_integer_domain(
+            &workspace,
+            selected,
+            package,
+            subject,
+            &PIN,
+            |_| panic!("released candidate must be stopped before dispatch"),
+        )
+        .err()
+        .unwrap();
         assert_eq!(refused.code, "NOT_FOUND");
         assert_eq!(
             fs::read_to_string(fixture.root.join("fixture.go")).unwrap(),
             actual
+        );
+    }
+
+    fn assert_go_candidate_integer_domain(
+        workspace: &CandidateWorkspace,
+        selected: NativeCandidateSelection<'_>,
+        package: GoPackageSelection<'_>,
+        subject: NativeCandidateSubject<'_>,
+    ) {
+        let integer = observe_go_candidate_integer_domain(
+            workspace,
+            selected,
+            package,
+            subject,
+            &PIN,
+            |request| {
+                let mut response: serde_json::Value =
+                    serde_json::from_slice(&replay(request)).unwrap();
+                response["schema_version"] = json!(3);
+                response["producer"] = json!("fortress.go-integer-bodies@0.1.0");
+                let mut bytes = serde_json::to_vec(&response).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .unwrap();
+        let integer = serde_json::to_value(integer).unwrap();
+        assert_eq!(integer["schema_version"], 4);
+        assert_eq!(integer["actual_state"], false);
+        assert_eq!(integer["source_ref"], subject.source_ref);
+        assert_eq!(integer["native"]["status"], "INFERRED");
+        assert_eq!(
+            integer["native"]["output_bound"]["values"],
+            json!([false, true])
         );
     }
 

@@ -315,3 +315,7 @@ The retained candidate's exact source identities and original call dependency in
 ### [`candidate_call_ownership_v1.json`](../_data/candidate_call_ownership_v1.json)
 
 Exact native call Module ownership for retained postimage source. This schema shares the existing call, ownership and dependency comparison structures. The retained Go observation explicitly records hypothetical provenance. The enclosing candidate inspection retains original and target identities.
+
+### [`native_candidate_body_v4.json`](../_data/native_candidate_body_v4.json)
+
+Defines decimal native Go or Python result bounds for one exact candidate postimage, including unsupported body and domain states.

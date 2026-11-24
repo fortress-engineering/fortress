@@ -8,7 +8,8 @@ use fortress_core::development_governance::{
 };
 use fortress_core::go_observation::{
     GoPackageSelection, observe_go_candidate_call_module_boundaries,
-    observe_go_candidate_call_return, observe_go_candidate_sensitivity,
+    observe_go_candidate_call_return, observe_go_candidate_integer_domain,
+    observe_go_candidate_sensitivity,
 };
 use fortress_core::migration_adapter::CanonicalMigrationAuthority;
 use fortress_core::migration_governance::MigrationError;
@@ -20,6 +21,8 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+
+use super::go_body_command::BodyWorkerEdition;
 
 fn error(message: impl Into<String>) -> MigrationError {
     MigrationError {
@@ -49,6 +52,7 @@ struct PreviewSelection {
 const NATIVE_DESCRIPTOR_SCHEMA: &str = "urn:fortress:host:v1:native-candidate-inspection";
 const NATIVE_CALL_DESCRIPTOR_SCHEMA: &str = "urn:fortress:host:v2:native-candidate-inspection";
 const NATIVE_BOUNDARY_DESCRIPTOR_SCHEMA: &str = "urn:fortress:host:v3:native-candidate-inspection";
+const NATIVE_INTEGER_DESCRIPTOR_SCHEMA: &str = "urn:fortress:host:v4:native-candidate-inspection";
 const NATIVE_DESCRIPTOR_LIMIT: usize = 16 * 1024;
 
 #[derive(Deserialize)]
@@ -75,11 +79,39 @@ pub(super) enum NativeCandidateMode {
     ScalarSensitivity,
     FiniteCallReturn,
     OriginalCallDependencies,
+    IntegerDomain,
 }
 
 impl NativeCandidateMode {
-    pub(super) const fn requires_call_worker(self) -> bool {
-        !matches!(self, Self::ScalarSensitivity)
+    const fn go_edition(self) -> BodyWorkerEdition {
+        match self {
+            Self::ScalarSensitivity => BodyWorkerEdition::FirstOrder,
+            Self::FiniteCallReturn | Self::OriginalCallDependencies => {
+                BodyWorkerEdition::BoundCalls
+            }
+            Self::IntegerDomain => BodyWorkerEdition::IntegerOperations,
+        }
+    }
+
+    const fn output(self) -> (&'static str, u16) {
+        match self {
+            Self::ScalarSensitivity => (
+                "urn:fortress:derived:v1:overlay-native-candidate-inspection",
+                1,
+            ),
+            Self::FiniteCallReturn => (
+                "urn:fortress:derived:v2:overlay-native-candidate-inspection",
+                2,
+            ),
+            Self::OriginalCallDependencies => (
+                "urn:fortress:derived:v3:overlay-native-candidate-inspection",
+                3,
+            ),
+            Self::IntegerDomain => (
+                "urn:fortress:derived:v4:overlay-native-candidate-inspection",
+                4,
+            ),
+        }
     }
 }
 
@@ -162,7 +194,10 @@ impl<'a> NativeInspection<'a> {
                     || (descriptor.schema == NATIVE_BOUNDARY_DESCRIPTOR_SCHEMA
                         && descriptor.schema_version == 3
                         && descriptor.analysis
-                            == NativeCandidateMode::OriginalCallDependencies) =>
+                            == NativeCandidateMode::OriginalCallDependencies)
+                    || (descriptor.schema == NATIVE_INTEGER_DESCRIPTOR_SCHEMA
+                        && descriptor.schema_version == 4
+                        && descriptor.analysis == NativeCandidateMode::IntegerDomain) =>
             {
                 (descriptor.inspection, descriptor.analysis)
             }
@@ -217,10 +252,10 @@ impl<'a> NativeInspection<'a> {
                     source_ref: &subject.source_ref,
                     function: &subject.function,
                 };
-                super::go_body_command::with_registered_body_mode(
+                super::go_body_command::with_registered_body_edition(
                     root,
                     registration,
-                    self.mode.requires_call_worker(),
+                    self.mode.go_edition(),
                     |pin, collector| {
                         let launch = |input: &[u8]| collector.run(input);
                         Ok(match self.mode {
@@ -236,6 +271,11 @@ impl<'a> NativeInspection<'a> {
                             }
                             NativeCandidateMode::OriginalCallDependencies => {
                                 observe_go_candidate_call_module_boundaries(
+                                    workspace, retained, package, subject, pin, launch,
+                                )
+                            }
+                            NativeCandidateMode::IntegerDomain => {
+                                observe_go_candidate_integer_domain(
                                     workspace, retained, package, subject, pin, launch,
                                 )
                             }
@@ -256,20 +296,7 @@ impl<'a> NativeInspection<'a> {
         };
         self.revalidate(root)?;
         let native_inspection = result?;
-        let (schema, version) = match self.mode {
-            NativeCandidateMode::ScalarSensitivity => (
-                "urn:fortress:derived:v1:overlay-native-candidate-inspection",
-                1,
-            ),
-            NativeCandidateMode::FiniteCallReturn => (
-                "urn:fortress:derived:v2:overlay-native-candidate-inspection",
-                2,
-            ),
-            NativeCandidateMode::OriginalCallDependencies => (
-                "urn:fortress:derived:v3:overlay-native-candidate-inspection",
-                3,
-            ),
-        };
+        let (schema, version) = self.mode.output();
         Ok(json!({
             "$schema": schema,
             "schema_version": version,

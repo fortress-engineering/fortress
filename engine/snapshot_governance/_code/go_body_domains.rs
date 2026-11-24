@@ -5,9 +5,9 @@ use serde::Serialize;
 use crate::information_flow::{NativeScalarFlowObservation, observe_lowered_native_scalar_flow};
 
 use crate::program_semantics::go_observation::GoNativeBodyObservation;
-use crate::program_semantics::native_body::{NativeScalar, NativeScalarBody};
+use crate::program_semantics::native_body::NativeScalarBody;
 use crate::semantic_analysis::{
-    NativeBooleanSensitivity, SemanticDomain, infer_native_scalar_output,
+    NativeBooleanSensitivity, NativeScalarOutputBound, infer_native_scalar_output,
     inspect_native_boolean_sensitivity,
 };
 
@@ -81,7 +81,7 @@ enum FunctionDomain {
     Inferred {
         function_index: usize,
         binding: String,
-        domain: GoOutputDomain,
+        domain: NativeScalarOutputBound,
     },
     Unavailable {
         function_index: usize,
@@ -108,7 +108,7 @@ impl FunctionDomain {
         };
         let binding = body.binding().to_owned();
         let Some(domain) = infer_native_scalar_output(body)
-            .and_then(|domain| GoOutputDomain::from_inference(body.result(), domain))
+            .and_then(|domain| NativeScalarOutputBound::from_inference(body.result(), &domain))
         else {
             return Self::Unavailable {
                 function_index,
@@ -122,67 +122,4 @@ impl FunctionDomain {
             domain,
         }
     }
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum GoOutputDomain {
-    Boolean {
-        type_id: String,
-        values: Vec<bool>,
-    },
-    Integer {
-        type_id: String,
-        intervals: Vec<DecimalInterval>,
-        excluded: Vec<String>,
-    },
-}
-
-#[derive(Serialize)]
-struct DecimalInterval {
-    min: String,
-    max: String,
-}
-
-impl GoOutputDomain {
-    fn from_inference(scalar: NativeScalar, domain: SemanticDomain) -> Option<Self> {
-        match (scalar, domain) {
-            (NativeScalar::Bool, SemanticDomain::Boolean { type_id, values }) => {
-                Some(Self::Boolean { type_id, values })
-            }
-            (
-                NativeScalar::SignedI64,
-                SemanticDomain::Integer {
-                    type_id,
-                    intervals,
-                    excluded,
-                },
-            ) => {
-                let intervals = intervals
-                    .into_iter()
-                    .map(|interval| {
-                        Some(DecimalInterval {
-                            min: i64_decimal(interval.lower())?,
-                            max: i64_decimal(interval.upper())?,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                let excluded = excluded
-                    .into_iter()
-                    .map(i64_decimal)
-                    .collect::<Option<Vec<_>>>()?;
-                Some(Self::Integer {
-                    type_id,
-                    intervals,
-                    excluded,
-                })
-            }
-            _ => None,
-        }
-    }
-}
-
-fn i64_decimal(value: i128) -> Option<String> {
-    // RFC 8785 number serialization cannot represent both signed 64-bit endpoints.
-    i64::try_from(value).ok().map(|exact| exact.to_string())
 }

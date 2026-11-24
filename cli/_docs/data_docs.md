@@ -189,3 +189,11 @@ The independently selected local host descriptor for original call dependency in
 ### [`native_candidate_overlay_v3.json`](../_data/native_candidate_overlay_v3.json)
 
 Overlay proposal and its version 3 native call dependency inspection. The envelope retains the proposal and exact descriptor identities. Its status is proposed and its actual-state flag is false.
+
+### [`native_candidate_host_v4.json`](../_data/native_candidate_host_v4.json)
+
+Declares the trusted local host selection for one retained Go or Python integer-domain observation.
+
+### [`native_candidate_overlay_v4.json`](../_data/native_candidate_overlay_v4.json)
+
+Defines the unchanged hypothetical envelope carrying an explicitly selected native integer-domain observation.

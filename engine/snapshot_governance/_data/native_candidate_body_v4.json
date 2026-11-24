@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v4:hypothetical-native-body-inspection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "status",
+    "actual_state",
+    "language",
+    "proposal_ref",
+    "proposal_digest",
+    "overlay_context_ref",
+    "original_source_view_ref",
+    "candidate_source_view_ref",
+    "original_authority_ref",
+    "candidate_authority_ref",
+    "source_path",
+    "source_ref",
+    "function",
+    "comparison",
+    "runtime_execution",
+    "actual_certificate",
+    "native"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v4:hypothetical-native-body-inspection"
+    },
+    "schema_version": {
+      "const": 4
+    },
+    "status": {
+      "const": "PROPOSED"
+    },
+    "actual_state": {
+      "const": false
+    },
+    "language": {
+      "enum": [
+        "go",
+        "python"
+      ]
+    },
+    "proposal_ref": {
+      "$ref": "#/$defs/sha256"
+    },
+    "proposal_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "overlay_context_ref": {
+      "$ref": "#/$defs/sha256"
+    },
+    "original_source_view_ref": {
+      "$ref": "#/$defs/sha256"
+    },
+    "candidate_source_view_ref": {
+      "$ref": "#/$defs/sha256"
+    },
+    "original_authority_ref": {
+      "$ref": "#/$defs/sha256"
+    },
+    "candidate_authority_ref": {
+      "$ref": "#/$defs/sha256"
+    },
+    "source_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "source_ref": {
+      "$ref": "#/$defs/sha256"
+    },
+    "function": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^[A-Za-z_][A-Za-z_0-9]*$"
+    },
+    "comparison": {
+      "const": "NOT_COMPARED"
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "actual_certificate": {
+      "const": "NOT_ISSUED"
+    },
+    "native": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluation_key",
+        "response_ref",
+        "body_ref",
+        "status",
+        "output_bound"
+      ],
+      "properties": {
+        "evaluation_key": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source_manifest_digest",
+            "program_context_digest",
+            "authority_binding_digest"
+          ],
+          "properties": {
+            "source_manifest_digest": {
+              "$ref": "#/$defs/sha256"
+            },
+            "program_context_digest": {
+              "$ref": "#/$defs/sha256"
+            },
+            "authority_binding_digest": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        },
+        "response_ref": {
+          "$ref": "#/$defs/sha256"
+        },
+        "status": {
+          "enum": [
+            "INFERRED",
+            "BODY_UNAVAILABLE",
+            "DOMAIN_UNAVAILABLE"
+          ]
+        },
+        "body_ref": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+            }
+          ]
+        },
+        "output_bound": {
+          "type": [
+            "null",
+            "object"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "INFERRED"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "body_ref": {
+                "type": "string",
+                "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+              },
+              "output_bound": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "DOMAIN_UNAVAILABLE"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "body_ref": {
+                "type": "string",
+                "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+              },
+              "output_bound": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "BODY_UNAVAILABLE"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "body_ref": {
+                "type": "null"
+              },
+              "output_bound": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "language": {
+            "const": "go"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "native": {
+            "properties": {
+              "output_bound": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "urn:fortress:derived:v2:go-native-body#/$defs/domain"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "language": {
+            "const": "python"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "native": {
+            "properties": {
+              "output_bound": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "urn:fortress:derived:v2:python-scalar-observation#/$defs/domain"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
