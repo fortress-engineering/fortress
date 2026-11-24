@@ -316,6 +316,62 @@ def selected_python_environment_worker(run, exe, slot, manifest, results, lexica
             "stale_subject_refused": True}
 
 
+def selected_go_environment_worker(run, exe, slot, manifest, results):
+    """Exercise the exact packaged environment-read protocol in a clean working directory."""
+    attachment = manifest["build"].get("native_go_filesystem")
+    if attachment is None or attachment.get("format") != "fortress-native-go-standard-operations-v2":
+        return {"status": "UNAVAILABLE", "reason": "Packaged environment-read protocol unavailable"}
+    assert attachment["protocols"] == ["observe-go-filesystem-v1", "observe-go-environment-read-v1"]
+    worker = attachment["worker"]
+    path = slot / worker["path"]
+    size, stamp = distribution.hash_file(path)
+    assert (size, stamp) == (worker["bytes"], worker["sha256"])
+    assert worker == next(row for row in manifest["files"] if row["path"] == worker["path"])
+
+    project = results / "isolated go environment project"
+    project.mkdir()
+    call = b'os.LookupEnv("FORTRESS_INSTALLATION_PROBE")'
+    text = b'package specimen\nimport "os"\nfunc observe() (string, bool) { return ' + call + b' }\n'
+    (project / "fixture.go").write_bytes(text)
+    before = snapshot(project)
+    library = attachment["library"]
+    record = {
+        "$schema": "urn:fortress:host:v1:go-environment-read-registration",
+        "schema_version": 1,
+        "executable": str(path),
+        "executable_sha256": "sha256:" + stamp,
+        "toolchain": attachment["sdk"]["version"],
+        "package_source_ref": library["package_source_ref"],
+        "export_set_ref": library["export_set_ref"],
+        "preparation": library["preparation"],
+    }
+    registration = results / "go-environment-registration.json"
+    registration.write_text(json.dumps(record), encoding="utf-8")
+    target = attachment["target"].split("-", 1)[0]
+    mode = ("psm", "--observe-go-environment-read", project)
+    args = (".", "fixture.local/environment", "go1.22", target, "amd64")
+    observed = run(exe, *mode, registration, *args)
+    assert observed == run(exe, *mode, registration, *args)
+    report = json.loads(observed)
+    assert report["$schema"] == "urn:fortress:derived:v1:go-environment-read-effects"
+    assert report["runtime_execution"] == "NOT_RUN"
+    assert report["canonical_finding_or_certificate"] == "NOT_ISSUED"
+    assert report["native"]["source"] == {"path": "fixture.go", "sha256": "sha256:" + before["fixture.go"]}
+    effects = report["effects"]
+    assert effects["upper_bound"] == {"state": "UNKNOWN"}
+    [site] = effects["sites"]
+    assert text[site["start_byte"]:site["end_byte"]] == call
+    assert site["disposition"]["operation"] == "go_os_lookup_env"
+    assert site["disposition"]["effects"] == ["environment.read"]
+    stale = results / "stale-go-environment-registration.json"
+    stale.write_text(json.dumps(record | {"export_set_ref": "sha256:" + "0" * 64}), encoding="utf-8")
+    assert run(exe, *mode, stale, *args, success=(2,)) == b""
+    assert snapshot(project) == before
+    return {"status": "PASS", "worker": "sha256:" + stamp, "protocol": attachment["protocols"][1],
+            "observation": "sha256:" + distribution.digest(observed), "source_unchanged": True,
+            "stale_exports_refused": True}
+
+
 def execute(package, results, history=None):
     results.mkdir()
     transfer = results / "received"
@@ -410,6 +466,7 @@ def execute(package, results, history=None):
     python_worker = selected_python_worker(run, exe, slot, m, results)
     python_scalar = selected_python_scalar_worker(run, exe, slot, m, results, python_worker)
     python_environment = selected_python_environment_worker(run, exe, slot, m, results, python_worker)
+    go_environment = selected_go_environment_worker(run, exe, slot, m, results)
     native = results / "uninitialized project"
     (native/"src").mkdir(parents=True)
     (native/"src/lib.rs").write_bytes(b"pub fn original() -> u8 { 7 }\n")
@@ -431,7 +488,7 @@ def execute(package, results, history=None):
         "source_unchanged":True,"bootstrap_preserved_source":True,"mcp":"PASS","optional_verifier":evidence_state,
         "extension_kits":extensions,"external_evidence":external_evidence,
         "python_lexical_worker":python_worker,"python_scalar_worker":python_scalar,
-        "python_environment_worker":python_environment},indent=2),encoding="utf-8")
+        "python_environment_worker":python_environment,"go_environment_worker":go_environment},indent=2),encoding="utf-8")
     return slot
 
 

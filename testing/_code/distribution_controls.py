@@ -402,6 +402,36 @@ class GoFilesystemTransport(unittest.TestCase):
         with self.assertRaisesRegex(installer.PackageError, "no matching build attachment"):
             installer.verify(self.archive, installer.canonical(original))
 
+    def test_standard_operation_attachment_requires_exact_protocols(self):
+        manifest = self.filesystem_manifest()
+        legacy = deepcopy(manifest)
+        attachment = manifest["build"]["native_go_filesystem"]
+        attachment["format"] = "fortress-native-go-standard-operations-v2"
+        attachment["protocols"] = ["observe-go-filesystem-v1", "observe-go-environment-read-v1"]
+        original = installer.canonical(manifest)
+        self.assertEqual(installer.verify(self.archive, original), manifest)
+        legacy_bytes = installer.canonical(legacy)
+        self.assertEqual(installer.canonical(installer.verify(self.archive, legacy_bytes)), legacy_bytes)
+        for protocols in ([], ["observe-go-environment-read-v1"],
+                          ["observe-go-filesystem-v1", "unchecked"],
+                          ["observe-go-environment-read-v1", "observe-go-filesystem-v1"]):
+            rejected = deepcopy(manifest)
+            rejected["build"]["native_go_filesystem"]["protocols"] = protocols
+            with self.subTest(protocols=protocols):
+                with self.assertRaisesRegex(installer.PackageError, "invalid Go standard-operation protocols"):
+                    installer.verify(self.archive, installer.canonical(rejected))
+        missing = deepcopy(manifest)
+        del missing["build"]["native_go_filesystem"]["protocols"]
+        with self.assertRaisesRegex(installer.PackageError, "invalid Go standard-operation protocols"):
+            installer.verify(self.archive, installer.canonical(missing))
+        malformed = deepcopy(manifest)
+        malformed["build"]["native_go_filesystem"]["protocols"] = None
+        with self.assertRaisesRegex(installer.PackageError, "manifest value outside the canonical subset"):
+            installer.canonical(malformed)
+        legacy["build"]["native_go_filesystem"]["protocols"] = attachment["protocols"]
+        with self.assertRaisesRegex(installer.PackageError, "unsupported Go filesystem build attachment"):
+            installer.verify(self.archive, installer.canonical(legacy))
+
     def test_new_asset_cannot_use_an_old_recipe_path_or_wrong_machine(self):
         manifest = self.filesystem_manifest(content=b"not an x64 executable" * 8)
         with self.assertRaisesRegex(installer.PackageError, "executable format or architecture"):

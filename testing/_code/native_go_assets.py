@@ -11,7 +11,8 @@ import shutil
 from bounded_io import strict_json
 
 from package_install import (
-    GO_FILESYSTEM_EDITION, GO_FILESYSTEM_FORMAT, GO_FILESYSTEM_PINS, GO_FILESYSTEM_RECIPE, GO_FILESYSTEM_SOURCES,
+    GO_FILESYSTEM_EDITION, GO_FILESYSTEM_PINS, GO_FILESYSTEM_RECIPE, GO_FILESYSTEM_SOURCES,
+    GO_STANDARD_OPERATION_FORMAT, GO_STANDARD_OPERATION_PROTOCOLS,
     GO_NOTICE_BYTES_LIMIT, GO_SDK_BYTES_LIMIT, GO_SDK_FILES_LIMIT, GO_WORKER_BUILD_FLAGS, GO_WORKER_BYTES_LIMIT,
     GO_WORKER_FORMAT, GO_WORKER_SOURCE_ROOT, GO_WORKER_VERSIONS, GO_WORKERS, HEX,
     PackageError, canonical, digest, directories, hash_file, native_go_environment, native_go_path,
@@ -326,7 +327,8 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         attachments["native_go"] = common | {"format": GO_WORKER_FORMAT, "workers": workers, "notices": notices}
     if filesystem:
         attachments["native_go_filesystem"] = common | {
-            "format": GO_FILESYSTEM_FORMAT, "worker": filesystem_worker, "sources": filesystem_sources,
+            "format": GO_STANDARD_OPERATION_FORMAT, "protocols": list(GO_STANDARD_OPERATION_PROTOCOLS),
+            "worker": filesystem_worker, "sources": filesystem_sources,
             "notices": filesystem_notices, "library": filesystem_library,
         }
     return members, attachments

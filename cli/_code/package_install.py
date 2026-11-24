@@ -58,6 +58,8 @@ GO_WORKERS = {
     ),
 }
 GO_FILESYSTEM_FORMAT = "fortress-native-go-filesystem-v1"
+GO_STANDARD_OPERATION_FORMAT = "fortress-native-go-standard-operations-v2"
+GO_STANDARD_OPERATION_PROTOCOLS = ("observe-go-filesystem-v1", "observe-go-environment-read-v1")
 GO_FILESYSTEM_EDITION = "filesystem-v1"
 GO_FILESYSTEM_RECIPE = "INSTALLED_STDLIB_GC_NO_CGO_V1"
 GO_FILESYSTEM_BASE = "bin/fortress-go-filesystem"
@@ -238,10 +240,17 @@ def native_go_filesystem_members(manifest, files):
             raise PackageError("Go filesystem member has no matching build attachment")
         return []
     target = manifest["target"]
-    if (not isinstance(details, dict)
-            or set(details) != {"format", "target", "source_commit", "source_fingerprint", "build_flags",
-                               "environment", "sdk", "worker", "sources", "notices", "library"}
-            or details["format"] != GO_FILESYSTEM_FORMAT
+    if not isinstance(details, dict):
+        raise PackageError("unsupported Go filesystem build attachment")
+    fields = {"format", "target", "source_commit", "source_fingerprint", "build_flags",
+              "environment", "sdk", "worker", "sources", "notices", "library"}
+    edition = details.get("format")
+    if edition == GO_STANDARD_OPERATION_FORMAT:
+        fields.add("protocols")
+        if details.get("protocols") != list(GO_STANDARD_OPERATION_PROTOCOLS):
+            raise PackageError("invalid Go standard-operation protocols")
+    if (set(details) != fields
+            or edition not in (GO_FILESYSTEM_FORMAT, GO_STANDARD_OPERATION_FORMAT)
             or target not in GO_FILESYSTEM_PINS or details["target"] != target
             or details["source_commit"] != manifest["source_commit"]
             or details["source_fingerprint"] != manifest["source_fingerprint"]

@@ -141,6 +141,20 @@ without runtime execution. An independently verified closed model may report a
 conditional standard-library filesystem operation while actual project import
 binding, write success, and complete effects remain unavailable.
 
+The current native_go_filesystem build attachment can advertise both the
+filesystem and environment-read protocols for the same packaged standard-library
+worker. Earlier attachments retain their filesystem-only meaning. Check the
+verified attachment and configure the absolute installed worker path and exact
+SDK export identity in the environment-read registration outside the target
+project. Select a dedicated Go source directory and use
+
+    fortress psm --observe-go-environment-read PROJECT REGISTRATION DIRECTORY PACKAGE go1.22 TARGET_OS amd64
+
+Append --policy SOURCE_PATH to inspect applicable authored policy for the
+original declared Module. The source path must name the exact selected file.
+The result reports conditional effects and an unknown upper bound. It does not
+run Go code or read environment values.
+
 Select the asset for the command and use its corresponding independently
 configured external registration.
 
