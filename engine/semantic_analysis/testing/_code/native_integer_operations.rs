@@ -24,6 +24,7 @@ fn output(
     initial: Option<&str>,
     expression: &str,
     value: Value,
+    boolean_output: bool,
 ) -> Option<SemanticDomain> {
     let (path, source, selected) = match language {
         NativeBodyLanguage::Go => (
@@ -72,7 +73,7 @@ fn output(
         "symbol": {"name": "selected", "span": span(name, name + "selected".len()),
                    "declaration_span": span(declaration_start, source.len())},
         "parameters": [],
-        "result_scalar": selected,
+        "result_scalar": if boolean_output { "BOOL" } else { selected },
         "locals": locals,
         "body": body,
     }))
@@ -136,7 +137,13 @@ fn native_go_integer_domains_wrap_instead_of_saturating() {
     ];
     for (initial, source, expression, expected) in cases {
         assert_eq!(
-            output(NativeBodyLanguage::Go, Some(initial), source, expression),
+            output(
+                NativeBodyLanguage::Go,
+                Some(initial),
+                source,
+                expression,
+                false
+            ),
             Some(domain("native_scalar:go:int64", expected)),
         );
     }
@@ -154,6 +161,7 @@ fn native_python_integer_interpretation_requires_representable_intermediates() {
             None,
             &format!("{i64_max} * 2"),
             binary("*", literal(i64_max), literal("2")),
+            false,
         ),
         Some(domain(
             "native_scalar:python:bounded_integer",
@@ -166,7 +174,22 @@ fn native_python_integer_interpretation_requires_representable_intermediates() {
             None,
             &format!("({high} + 1) - 1"),
             binary("-", binary("+", literal(high), literal("1")), literal("1")),
+            false,
         ),
         None,
+    );
+    assert_eq!(
+        output(
+            NativeBodyLanguage::Python,
+            None,
+            &format!("{i64_max} + 1 > 0"),
+            binary(
+                ">",
+                binary("+", literal(i64_max), literal("1")),
+                literal("0")
+            ),
+            true,
+        ),
+        Some(SemanticDomain::boolean("native_scalar:bool", [true])),
     );
 }

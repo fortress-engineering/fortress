@@ -2748,7 +2748,10 @@ fn native_comparison(
                 excluded: right_excluded,
             },
         ) if left_id == right_id
-            && matches!(left_id.as_str(), NATIVE_GO_INT64 | NATIVE_PYTHON_LITERAL)
+            && matches!(
+                left_id.as_str(),
+                NATIVE_GO_INT64 | NATIVE_PYTHON_LITERAL | NATIVE_PYTHON_INTEGER
+            )
             && left_excluded.is_empty()
             && right_excluded.is_empty()
             && let ([left], [right]) = (left_values.as_slice(), right_values.as_slice())
