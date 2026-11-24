@@ -334,7 +334,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:go-environment-read-policy",
-      "schema_path": "engine/snapshot_governance/_data/go_environment_read_policy_v1.json",
+      "schema_path": "engine/snapshot_governance/_data/go_env_policy_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
@@ -400,7 +400,7 @@
     },
     {
       "schema_id": "urn:fortress:host:v1:python-environment-read-registration",
-      "schema_path": "cli/_data/python_environment_read_registration_v1.json",
+      "schema_path": "cli/_data/python_env_registration_v1.json",
       "version": 1,
       "writer": {
         "status": "AUTHORED",
@@ -422,7 +422,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:python-environment-read-source",
-      "schema_path": "engine/snapshot_governance/_data/python_environment_read_source_v1.json",
+      "schema_path": "engine/snapshot_governance/_data/python_env_source_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
@@ -488,7 +488,7 @@
     },
     {
       "schema_id": "urn:fortress:host:v1:go-environment-read-registration",
-      "schema_path": "cli/_data/go_environment_read_registration_v1.json",
+      "schema_path": "cli/_data/go_env_registration_v1.json",
       "version": 1,
       "writer": {
         "status": "AUTHORED",
@@ -510,7 +510,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:go-environment-read-effects",
-      "schema_path": "engine/snapshot_governance/_data/go_environment_read_schema_v1.json",
+      "schema_path": "engine/snapshot_governance/_data/go_env_schema_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",

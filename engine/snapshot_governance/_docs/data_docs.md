@@ -235,7 +235,7 @@ Retains the existing exact maintenance proposal shape when the postimage has fin
 
 Binds the native effect sidecar to the exact original Module, authored contract and policy decision. Runtime reachability stays unknown and canonical conformance remains unevaluated.
 
-### [`go_environment_read_schema_v1.json`](../_data/go_environment_read_schema_v1.json)
+### [`go_env_schema_v1.json`](../_data/go_env_schema_v1.json)
 
 Binds verified Go environment call sites to their original source and exact SDK. A scoped result carries no environment value, actual execution, or certification conclusion.
 
@@ -324,14 +324,14 @@ Exact native call Module ownership for retained postimage source. This schema sh
 
 Defines decimal native Go or Python result bounds for one exact candidate postimage, including unsupported body and domain states.
 
-### [`python_environment_read_source_v1.json`](../_data/python_environment_read_source_v1.json)
+### [`python_env_source_v1.json`](../_data/python_env_source_v1.json)
 
 Defines the source-only lookup observation, including the original evaluation
 key, exact worker exchange and separately pinned isolated interpreter
 definition. The result records when the source is unresolved or unavailable.
 It has no field for environment values or inferred effects.
 
-### [`go_environment_read_policy_v1.json`](../_data/go_environment_read_policy_v1.json)
+### [`go_env_policy_v1.json`](../_data/go_env_policy_v1.json)
 
 Binds the environment-read observation to the original declared Module
 and contract. The model reports the governing authored disposition for

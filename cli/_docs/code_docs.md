@@ -56,6 +56,15 @@ for the exact selected Go source. The report retains authored effect and
 capability precedence alongside the read-only evidence. Runtime reachability
 and canonical conformance remain unevaluated.
 
+#### Inspect original policy for a Go environment read
+
+Append `--policy SOURCE_PATH` to `psm --observe-go-environment-read`
+and supply the exact path of the selected source file. The result includes
+the original declared Module and contract identity where available, the
+authored disposition of each modeled environment read, and the original
+effect observation. Local or unresolved calls receive no invented policy
+decision. A denial and the observed conditional effect remain separate.
+
 ### [`go_observation_command.rs`](../_code/go_observation_command.rs)
 
 Select the original Go module and target context using the existing module
@@ -767,6 +776,25 @@ shape. A local alternative, unsupported source, missing installed origin or
 changed source prevents the conditional projection. Actual project imports,
 runtime execution, physical write effects and their upper bound stay unresolved.
 
+#### Inspect a Python environment lookup
+
+```text
+fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION
+```
+
+Use the environment-read registration schema to bind the selected source
+digest, function, and trusted interpreter. Store the exact reviewed
+`python_environment_worker.py` and `python_lexical_worker.py` side by
+side outside the project. The supported interpreter descriptors bind CPython
+3.13.5 on Windows x64 and CPython 3.12.3 on Linux x64. Admission checks their
+exact component hashes and installed definitions.
+
+The result describes the physical source call and the isolated installed
+definition separately. Local shadowing, rebinding, dynamic targets, and
+unsupported function forms remain explicit. A direct source shape establishes
+neither actual runtime import binding nor execution, environment values,
+effects, findings, or certification.
+
 ### [`python_scalar_command.rs`](../_code/python_scalar_command.rs)
 
 Implements explicit scalar inspection using a separately registered external
@@ -915,31 +943,3 @@ identifies the exact selected postimage and both governing authorities.
 It supplies the candidate's conservative result bounds or an explicit
 unavailable disposition. The report establishes no comparison, execution,
 applied change or actual certificate.
-
-### Inspect a Python environment lookup
-
-```text
-fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION
-```
-
-Use the environment-read registration schema to bind the selected source
-digest, function, and trusted interpreter. Store the exact reviewed
-`python_environment_worker.py` and `python_lexical_worker.py` side by
-side outside the project. The supported interpreter descriptors bind CPython
-3.13.5 on Windows x64 and CPython 3.12.3 on Linux x64. Admission checks their
-exact component hashes and installed definitions.
-
-The result describes the physical source call and the isolated installed
-definition separately. Local shadowing, rebinding, dynamic targets, and
-unsupported function forms remain explicit. A direct source shape establishes
-neither actual runtime import binding nor execution, environment values,
-effects, findings, or certification.
-
-### Inspect original policy for a Go environment read
-
-Append `--policy SOURCE_PATH` to `psm --observe-go-environment-read`
-and supply the exact path of the selected source file. The result includes
-the original declared Module and contract identity where available, the
-authored disposition of each modeled environment read, and the original
-effect observation. Local or unresolved calls receive no invented policy
-decision. A denial and the observed conditional effect remain separate.

@@ -87,7 +87,7 @@ Versioned host registration for the independently selected interpreter. The sche
 
 Versioned Python lexical observation envelope. It records the exact source, context, authority, selected interpreter, registration and resource profile. The nested Source Architecture report retains syntax, scope, module validity, source spans and explicit runtime limitations. This shape is an observational projection, with no portable authority or assessment meaning.
 
-### [`go_environment_read_registration_v1.json`](../_data/go_environment_read_registration_v1.json)
+### [`go_env_registration_v1.json`](../_data/go_env_registration_v1.json)
 
 Selects the independently pinned Go standard-library collector and exact SDK premise for environment-read inspection.
 
@@ -202,7 +202,7 @@ Declares the trusted local host selection for one retained Go or Python integer-
 
 Defines the unchanged hypothetical envelope carrying an explicitly selected native integer-domain observation.
 
-### [`python_environment_read_registration_v1.json`](../_data/python_environment_read_registration_v1.json)
+### [`python_env_registration_v1.json`](../_data/python_env_registration_v1.json)
 
 Selects an exact interpreter, reviewed source worker and lexical bootstrap
 outside the observed project. The registration also selects the source path,
