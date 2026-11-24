@@ -221,6 +221,7 @@ pub(super) fn with_registered_body_mode<T>(
     with_registered_body_edition(root, registration, edition, observe)
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum BodyWorkerEdition {
     FirstOrder,
     BoundCalls,
