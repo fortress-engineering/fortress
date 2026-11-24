@@ -10,7 +10,7 @@ use fortress_core::go_observation::{
     observe_go_native_body, observe_go_native_body_flow, observe_go_native_body_sensitivity,
     observe_go_native_bound_calls, observe_go_native_call_module_boundaries,
     observe_go_native_call_return, observe_go_native_call_sensitivity,
-    observe_go_native_call_topology,
+    observe_go_native_call_topology, observe_go_native_integer_body,
 };
 use fortress_core::information_flow::NativeScalarFlowObservation;
 use fortress_core::portable::{canonical, digest};
@@ -53,7 +53,7 @@ pub(super) fn run<O: Write, E: Write>(
         Err(failure) => {
             writeln!(
                 error,
-                "Go body observation failed: {}\nusage: fortress psm --observe-go-body project host-registration directory package-path go-version target-os target-arch [--flow exact-occurrence | --return-sensitivity exact-occurrence | --bound-calls | --call-return exact-occurrence | --call-topology exact-occurrence | --call-sensitivity exact-occurrence | --call-module-boundaries exact-occurrence]",
+                "Go body observation failed: {}\nusage: fortress psm --observe-go-body project host-registration directory package-path go-version target-os target-arch [--integer-domains | --flow exact-occurrence | --return-sensitivity exact-occurrence | --bound-calls | --call-return exact-occurrence | --call-topology exact-occurrence | --call-sensitivity exact-occurrence | --call-module-boundaries exact-occurrence]",
                 readable_text(&failure)
             )?;
             Ok(super::EXIT_USAGE)
@@ -91,6 +91,7 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
             (Some(binding.as_str()), false, true)
         }
         [] => (None, false, false),
+        [flag] if flag == "--integer-domains" => (None, false, false),
         [flag, binding] if flag == "--flow" => (Some(binding.as_str()), false, false),
         [flag, binding] if flag == "--return-sensitivity" => (Some(binding.as_str()), true, false),
         _ => return Err("Expected an exact body occurrence selection.".into()),
@@ -106,6 +107,19 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         target_os,
         target_arch,
     };
+    if matches!(mode, [flag] if flag == "--integer-domains") {
+        let result = with_registered_body_process(
+            &root,
+            registration,
+            "--lower-go-integer-operations",
+            "pinned-go-integer-body-host-v1",
+            |pin, collector| {
+                observe_go_native_integer_body(&root, selection, pin, |input| collector.run(input))
+                    .map_err(|failure| failure.to_string())
+            },
+        )?;
+        return serialize_report(result, None, None);
+    }
     if with_calls {
         let report = with_registered_body_mode(&root, registration, true, |pin, collector| {
             let launch = |input: &[u8]| collector.run(input);
@@ -192,15 +206,25 @@ pub(super) fn with_registered_body_mode<T>(
     with_calls: bool,
     observe: impl FnOnce(&GoCollectorPin<'_>, BodyLaunch<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
-    let (declared, original) = read_host_registration(registration, root)?;
-    let host_directory = registration
-        .parent()
-        .ok_or("Host registration needs an external working directory.")?;
     let (selector, format) = if with_calls {
         ("--lower-go-bound-calls", "pinned-go-bound-call-host-v1")
     } else {
         ("--lower-first-order-go", "pinned-go-body-collector-host-v1")
     };
+    with_registered_body_process(root, registration, selector, format, observe)
+}
+
+fn with_registered_body_process<T>(
+    root: &Path,
+    registration: &Path,
+    selector: &str,
+    format: &str,
+    observe: impl FnOnce(&GoCollectorPin<'_>, BodyLaunch<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let (declared, original) = read_host_registration(registration, root)?;
+    let host_directory = registration
+        .parent()
+        .ok_or("Host registration needs an external working directory.")?;
     let (launch, system_root) = prepare_native_go_launch(
         &declared.executable,
         &declared.executable_sha256,

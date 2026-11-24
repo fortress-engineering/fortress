@@ -32,3 +32,8 @@ Checks the exact typed Boolean scope against frozen native returned-value
 tables with independent expectations, including both direct and branch-driven
 changes. It covers no-change results, deterministic witnesses, bounded counts,
 literal guard overapproximation and absent residual returns.
+
+### [`native_integer_operations.rs`](../_code/native_integer_operations.rs)
+
+Verifies explicit integer-edition admission, signed int64 wrapping, Python
+range limits, and preservation of the historical scalar admission boundary.

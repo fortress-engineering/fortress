@@ -817,6 +817,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:derived:v2:go-native-body",
+      "schema_path": "engine/program_semantics/_data/go_body_schema_v2.json",
+      "version": 2,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/snapshot_governance/_code/go_body_domains.rs"
+      },
+      "reader": {
+        "status": "UNSUPPORTED",
+        "source": null
+      },
+      "migration": "NOT_APPLICABLE",
+      "identity_algorithm": {
+        "id": "sha256-owner-exact-go-body-occurrences",
+        "source": "engine/program_semantics/_code/go_body_observation.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "engine/program_semantics/_code/go_body_observation.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:host:v1:go-body-registration",
       "schema_path": "cli/_data/go_body_registration_v1.json",
       "version": 1,
@@ -930,6 +952,28 @@
       "schema_id": "urn:fortress:derived:v1:python-scalar-observation",
       "schema_path": "cli/_data/python_scalar_schema_v1.json",
       "version": 1,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "cli/_code/python_scalar_command.rs"
+      },
+      "reader": {
+        "status": "UNSUPPORTED",
+        "source": null
+      },
+      "migration": "NOT_APPLICABLE",
+      "identity_algorithm": {
+        "id": "sha256-owner-exact-python-scalar-binding",
+        "source": "engine/program_semantics/_code/python_scalar.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "cli/_code/python_scalar_command.rs"
+      }
+    },
+    {
+      "schema_id": "urn:fortress:derived:v2:python-scalar-observation",
+      "schema_path": "cli/_data/python_scalar_schema_v2.json",
+      "version": 2,
       "writer": {
         "status": "ACTIVE",
         "source": "cli/_code/python_scalar_command.rs"

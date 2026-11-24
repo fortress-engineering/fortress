@@ -704,12 +704,14 @@ impl<'a> BodySubject<'a> {
 const NATIVE_BOOL: &str = "native_scalar:bool";
 const NATIVE_GO_INT64: &str = "native_scalar:go:int64";
 const NATIVE_PYTHON_LITERAL: &str = "native_scalar:python:bounded_integer_literal";
+const NATIVE_PYTHON_INTEGER: &str = "native_scalar:python:bounded_integer";
 
 const fn native_type_id(scalar: NativeScalar) -> &'static str {
     match scalar {
         NativeScalar::Bool => NATIVE_BOOL,
         NativeScalar::SignedI64 => NATIVE_GO_INT64,
         NativeScalar::IntegerLiteral => NATIVE_PYTHON_LITERAL,
+        NativeScalar::PythonBoundedInteger => NATIVE_PYTHON_INTEGER,
     }
 }
 
@@ -719,6 +721,7 @@ fn native_scalar_domain(scalar: NativeScalar) -> SemanticDomain {
         NativeScalar::Bool => return SemanticDomain::boolean(type_id, [false, true]),
         NativeScalar::SignedI64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
         NativeScalar::IntegerLiteral => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        NativeScalar::PythonBoundedInteger => (i128::MIN, i128::MAX),
     };
     SemanticDomain::integer(
         type_id,
@@ -732,6 +735,7 @@ fn native_domain_for_type(type_id: &str) -> Option<SemanticDomain> {
         NATIVE_BOOL => NativeScalar::Bool,
         NATIVE_GO_INT64 => NativeScalar::SignedI64,
         NATIVE_PYTHON_LITERAL => NativeScalar::IntegerLiteral,
+        NATIVE_PYTHON_INTEGER => NativeScalar::PythonBoundedInteger,
         _ => return None,
     };
     Some(native_scalar_domain(scalar))
@@ -809,6 +813,7 @@ fn interpret_native_body(
     );
     if remainder.reachable
         || state.native_call_unresolved
+        || state.native_integer_unresolved
         || !state.checks.is_empty()
         || !state.exceptional.is_empty()
         || !matches!(
@@ -2384,8 +2389,23 @@ impl<'a> AnalysisContext<'a> {
                 }
                 left_domain
             }
-            "+" | "-" | "*" => integer_arithmetic(operator, &left_domain, &right_domain)
-                .unwrap_or_else(|| self.static_domain(expected_type)),
+            "+" | "-" | "*" => {
+                if let BodySubject::Native(body) = symbol {
+                    let result = native_integer_arithmetic(
+                        body.integer_scalar(),
+                        operator,
+                        &left_domain,
+                        &right_domain,
+                    );
+                    if let Some(domain) = result {
+                        return domain;
+                    }
+                    state.native_integer_unresolved = true;
+                    return self.static_domain(expected_type);
+                }
+                integer_arithmetic(operator, &left_domain, &right_domain)
+                    .unwrap_or_else(|| self.static_domain(expected_type))
+            }
             _ => self.static_domain(expected_type),
         }
     }
@@ -2481,6 +2501,7 @@ struct AnalysisState {
     violations: Vec<SemanticViolation>,
     exceptional: BTreeMap<String, Vec<String>>,
     native_call_unresolved: bool,
+    native_integer_unresolved: bool,
 }
 
 #[derive(Serialize)]
@@ -2934,6 +2955,109 @@ fn domain_for_pattern(pattern: &ProgramPattern, source: &SemanticDomain) -> Sema
             _ => SemanticDomain::bottom(source.type_id()),
         },
     }
+}
+
+fn native_integer_arithmetic(
+    scalar: NativeScalar,
+    operator: &str,
+    left: &SemanticDomain,
+    right: &SemanticDomain,
+) -> Option<SemanticDomain> {
+    let (
+        SemanticDomain::Integer {
+            type_id,
+            intervals: left,
+            ..
+        },
+        SemanticDomain::Integer {
+            type_id: right_type,
+            intervals: right,
+            ..
+        },
+    ) = (left, right)
+    else {
+        return None;
+    };
+    if type_id != right_type
+        || type_id != native_type_id(scalar)
+        || !matches!(
+            scalar,
+            NativeScalar::SignedI64 | NativeScalar::PythonBoundedInteger
+        )
+    {
+        return None;
+    }
+    if left.len().saturating_mul(right.len()) > 64 {
+        // A full int64 range bounds wrapping operations. A full i128 range
+        // cannot bound an arbitrary Python integer result.
+        return (scalar == NativeScalar::SignedI64).then(|| native_scalar_domain(scalar));
+    }
+    let mut intervals = Vec::new();
+    for &a in left {
+        for &b in right {
+            let (low, high) = checked_native_bounds(operator, a, b)?;
+            if scalar == NativeScalar::SignedI64 {
+                if operator == "*"
+                    && low != high
+                    && (i64::try_from(low).is_err() || i64::try_from(high).is_err())
+                {
+                    return Some(native_scalar_domain(scalar));
+                }
+                if !append_wrapping_i64(&mut intervals, low, high)? {
+                    return Some(native_scalar_domain(scalar));
+                }
+            } else {
+                intervals.push(IntegerInterval::new(low, high)?);
+            }
+        }
+    }
+    Some(SemanticDomain::integer(type_id, intervals, []))
+}
+
+fn checked_native_bounds(
+    operator: &str,
+    a: IntegerInterval,
+    b: IntegerInterval,
+) -> Option<(i128, i128)> {
+    match operator {
+        "+" => Some((
+            a.lower().checked_add(b.lower())?,
+            a.upper().checked_add(b.upper())?,
+        )),
+        "-" => Some((
+            a.lower().checked_sub(b.upper())?,
+            a.upper().checked_sub(b.lower())?,
+        )),
+        "*" => {
+            let endpoints = [
+                a.lower().checked_mul(b.lower())?,
+                a.lower().checked_mul(b.upper())?,
+                a.upper().checked_mul(b.lower())?,
+                a.upper().checked_mul(b.upper())?,
+            ];
+            Some((*endpoints.iter().min()?, *endpoints.iter().max()?))
+        }
+        _ => None,
+    }
+}
+
+fn append_wrapping_i64(output: &mut Vec<IntegerInterval>, low: i128, high: i128) -> Option<bool> {
+    const WIDTH: i128 = 1 << 64;
+    let minimum = i128::from(i64::MIN);
+    let maximum = i128::from(i64::MAX);
+    if high.checked_sub(low)? >= WIDTH - 1 {
+        return Some(false);
+    }
+    let normalize = |value: i128| Some(value.checked_sub(minimum)?.rem_euclid(WIDTH) + minimum);
+    let low = normalize(low)?;
+    let high = normalize(high)?;
+    if low <= high {
+        output.push(IntegerInterval::new(low, high)?);
+    } else {
+        output.push(IntegerInterval::new(minimum, high)?);
+        output.push(IntegerInterval::new(low, maximum)?);
+    }
+    Some(true)
 }
 
 fn integer_arithmetic(

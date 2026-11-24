@@ -150,6 +150,10 @@ and UTF-8 byte spans for downstream observational projections.
 
 A return expression may contain a homogeneous chain of two to four exact Boolean operands. The worker preserves operand order through existing Program Body branches and withholds the projection for non-Boolean operands or unsupported nested constructs.
 
+The separate integer edition recognizes exact integer literals, values and
+closed operation expressions. The worker continues to compile observed
+source without executing it.
+
 Projects an exact, compile-only Python scalar function into a bounded native
 body witness. The worker loads its fixed sibling lexical bootstrap only after
 verifying the reviewed bootstrap digest against independently selected pins.

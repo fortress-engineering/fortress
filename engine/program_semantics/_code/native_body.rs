@@ -52,10 +52,11 @@ impl NativeBodyLanguage {
         }
     }
 
-    const fn integer(self) -> NativeScalar {
-        match self {
-            Self::Go => NativeScalar::SignedI64,
-            Self::Python => NativeScalar::IntegerLiteral,
+    const fn integer(self, mode: BodyMode) -> NativeScalar {
+        match (self, mode) {
+            (Self::Go, _) => NativeScalar::SignedI64,
+            (Self::Python, BodyMode::IntegerOperations) => NativeScalar::PythonBoundedInteger,
+            (Self::Python, _) => NativeScalar::IntegerLiteral,
         }
     }
 }
@@ -71,6 +72,15 @@ pub enum NativeScalar {
     SignedI64,
     /// A bounded Python integer literal or copy, not a Python integer type.
     IntegerLiteral,
+    /// A Python integer computed within the explicitly representable signed 128-bit range.
+    PythonBoundedInteger,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BodyMode {
+    FirstOrder,
+    BoundCalls,
+    IntegerOperations,
 }
 
 /// Exact metadata supplied by the existing owner of a native exchange.
@@ -146,6 +156,7 @@ pub struct NativeScalarBody {
     locals: Vec<(String, NativeScalar)>,
     result: NativeScalar,
     calls: Vec<NativeBoundCall>,
+    mode: BodyMode,
 }
 
 /// An occurrence and an exact source declaration supplied by the separately
@@ -253,7 +264,7 @@ impl NativeScalarBody {
     }
 
     pub(crate) const fn integer_scalar(&self) -> NativeScalar {
-        self.language.integer()
+        self.language.integer(self.mode)
     }
 
     /// Returns the digest-bound occurrence identity.
@@ -585,7 +596,7 @@ struct Lowering<'a> {
     result: NativeScalar,
     bindings: BTreeMap<String, NativeScalar>,
     parameters: BTreeSet<String>,
-    allow_bound_calls: bool,
+    mode: BodyMode,
     calls: Vec<NativeBoundCall>,
 }
 
@@ -615,18 +626,19 @@ impl Lowering<'_> {
             }
             Expression::Integer { value } => {
                 let integer = value
-                    .parse::<i64>()
+                    .parse::<i128>()
                     .map_err(|_| NativeBodyError::InvalidResponse)?;
-                if integer.to_string() != value
-                    || self.language == NativeBodyLanguage::Python
-                        && i32::try_from(integer).is_err()
-                {
+                let scalar = self.language.integer(self.mode);
+                let fits = match scalar {
+                    NativeScalar::SignedI64 => i64::try_from(integer).is_ok(),
+                    NativeScalar::IntegerLiteral => i32::try_from(integer).is_ok(),
+                    NativeScalar::PythonBoundedInteger => true,
+                    NativeScalar::Bool => false,
+                };
+                if !fits || integer.to_string() != value {
                     return Err(NativeBodyError::InvalidResponse);
                 }
-                (
-                    ProgramExpression::Integer { value },
-                    self.language.integer(),
-                )
+                (ProgramExpression::Integer { value }, scalar)
             }
             Expression::Unary { operator, value } if operator == "!" => (
                 ProgramExpression::Unary {
@@ -641,12 +653,15 @@ impl Lowering<'_> {
                 right,
             } => {
                 let (left, scalar) = self.expression(*left, enclosure)?;
-                if !(matches!(operator.as_str(), "==" | "!=")
-                    || scalar == self.language.integer()
-                        && matches!(operator.as_str(), "<" | "<=" | ">" | ">="))
-                {
-                    return Err(NativeBodyError::InvalidResponse);
-                }
+                let integer = scalar == self.language.integer(self.mode);
+                let result = match operator.as_str() {
+                    "==" | "!=" => NativeScalar::Bool,
+                    "<" | "<=" | ">" | ">=" if integer => NativeScalar::Bool,
+                    "+" | "-" | "*" if integer && self.mode == BodyMode::IntegerOperations => {
+                        scalar
+                    }
+                    _ => return Err(NativeBodyError::InvalidResponse),
+                };
                 let right = self.typed(*right, scalar, enclosure)?;
                 (
                     ProgramExpression::Binary {
@@ -654,10 +669,10 @@ impl Lowering<'_> {
                         left: Box::new(left),
                         right: Box::new(right),
                     },
-                    NativeScalar::Bool,
+                    result,
                 )
             }
-            Expression::Call { call } if self.allow_bound_calls => {
+            Expression::Call { call } if self.mode == BodyMode::BoundCalls => {
                 (self.bound_call(*call, enclosure)?, NativeScalar::Bool)
             }
             Expression::Unary { .. } | Expression::Call { .. } => {
@@ -824,20 +839,27 @@ impl NativeBodyInput<'_> {
     /// Rejects invalid input bindings, oversized input, malformed replies and
     /// records that disagree with the bounded source or scalar scope.
     pub fn admit(&self, response: &[u8]) -> Result<NativeBodyOutcome, NativeBodyError> {
-        self.admit_body(response, false)
+        self.admit_body(response, BodyMode::FirstOrder)
     }
 
     pub(crate) fn admit_bound_calls(
         &self,
         response: &[u8],
     ) -> Result<NativeBodyOutcome, NativeBodyError> {
-        self.admit_body(response, true)
+        self.admit_body(response, BodyMode::BoundCalls)
+    }
+
+    pub(crate) fn admit_integer_operations(
+        &self,
+        response: &[u8],
+    ) -> Result<NativeBodyOutcome, NativeBodyError> {
+        self.admit_body(response, BodyMode::IntegerOperations)
     }
 
     fn admit_body(
         &self,
         response: &[u8],
-        bound_calls: bool,
+        mode: BodyMode,
     ) -> Result<NativeBodyOutcome, NativeBodyError> {
         if self.source.len() > MAX_SOURCE_BYTES || self.python_bool_parameters.len() > MAX_BINDINGS
         {
@@ -889,7 +911,7 @@ impl NativeBodyInput<'_> {
                 result_scalar,
                 &locals,
                 body,
-                bound_calls,
+                mode,
             ),
             Reply::Unavailable {
                 symbol,
@@ -936,12 +958,12 @@ impl NativeBodyInput<'_> {
         result: NativeScalar,
         locals: &[Binding],
         body: Vec<Statement>,
-        allow_bound_calls: bool,
+        mode: BodyMode,
     ) -> Result<NativeBodyOutcome, NativeBodyError> {
         if parameters.len().saturating_add(locals.len()) > MAX_BINDINGS {
             return Err(NativeBodyError::ResourceLimit);
         }
-        if body.is_empty() || !self.accepts(result) {
+        if body.is_empty() || !self.accepts(result, mode) {
             return Err(NativeBodyError::InvalidResponse);
         }
         if self.language == NativeBodyLanguage::Python
@@ -963,7 +985,7 @@ impl NativeBodyInput<'_> {
         for binding in parameters.iter().chain(locals) {
             let name = source.identifier(&binding.span, &binding.name)?;
             within(&name, &declaration)?;
-            if !self.accepts(binding.scalar)
+            if !self.accepts(binding.scalar, mode)
                 || self.language == NativeBodyLanguage::Go && binding.name == "_"
                 || bindings
                     .insert(binding.name.clone(), binding.scalar)
@@ -993,7 +1015,7 @@ impl NativeBodyInput<'_> {
             result,
             bindings,
             parameters: parameters.iter().map(|item| item.name.clone()).collect(),
-            allow_bound_calls,
+            mode,
             calls: Vec::new(),
         };
         let (statements, _) = lowering.statements(body, &declaration)?;
@@ -1016,11 +1038,12 @@ impl NativeBodyInput<'_> {
             locals: scalar_bindings(locals),
             result,
             calls,
+            mode,
         })))
     }
 
-    fn accepts(&self, scalar: NativeScalar) -> bool {
-        scalar == NativeScalar::Bool || scalar == self.language.integer()
+    fn accepts(&self, scalar: NativeScalar, mode: BodyMode) -> bool {
+        scalar == NativeScalar::Bool || scalar == self.language.integer(mode)
     }
 }
 

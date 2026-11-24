@@ -20,11 +20,13 @@ use crate::wire::parse_strict_json_bytes;
 
 const PRODUCER: &str = "fortress.go-bodies@0.1.0";
 const CALL_PRODUCER: &str = "fortress.go-call-bodies@0.1.0";
+const INTEGER_PRODUCER: &str = "fortress.go-integer-bodies@0.1.0";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     FirstOrder,
     BoundCalls,
+    IntegerOperations,
 }
 
 impl Mode {
@@ -32,6 +34,7 @@ impl Mode {
         match self {
             Self::FirstOrder => (1, PRODUCER),
             Self::BoundCalls => (2, CALL_PRODUCER),
+            Self::IntegerOperations => (3, INTEGER_PRODUCER),
         }
     }
 }
@@ -239,6 +242,15 @@ impl GoRequest<'_> {
         self.verify_body_payload(launched, source_manifest, stdout, Mode::FirstOrder)
     }
 
+    pub(crate) fn verify_integer_bodies(
+        &self,
+        launched: &GoCollectorPin<'_>,
+        source_manifest: &str,
+        stdout: &[u8],
+    ) -> Result<GoNativeBodyObservation, GoObservationError> {
+        self.verify_body_payload(launched, source_manifest, stdout, Mode::IntegerOperations)
+    }
+
     pub(crate) fn verify_call_bodies(
         &self,
         launched: &GoCollectorPin<'_>,
@@ -397,6 +409,7 @@ impl GoRequest<'_> {
         let outcome = match mode {
             Mode::FirstOrder => input.admit(&row_bytes),
             Mode::BoundCalls => input.admit_bound_calls(&row_bytes),
+            Mode::IntegerOperations => input.admit_integer_operations(&row_bytes),
         }
         .map_err(|failure| match failure {
             NativeBodyError::ResourceLimit => GoObservationError::ResourceLimit,

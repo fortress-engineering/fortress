@@ -21,6 +21,10 @@ READY = "fortress-host/python-scalar-ready/1"
 CALL_REQUEST = "fortress:python:lexical-call-request:1"
 CALL_RESPONSE = "fortress:python:lexical-call-response:1"
 CALL_READY = "fortress-host/python-lexical-call-ready/1"
+INTEGER_REQUEST = "fortress:python:scalar-integer-request:2"
+INTEGER_RESPONSE = "fortress:python:scalar-integer-response:2"
+INTEGER_READY = "fortress-host/python-scalar-integer-ready/2"
+INTEGER_OPERATORS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}
 BOOTSTRAP_REF = "sha256:19ca652a6ed8908d128ac231da47b45d0b0a86a9baffaff9626fb2d1609c9836"
 MAX_BOOTSTRAP_BYTES = 64 * 1024
 MAX_SOURCE_BYTES = 32 * 1024
@@ -67,7 +71,7 @@ def publish(value):
 
 
 def chosen_pins(args):
-    if len(args) != 7 or args[0] not in ("--serve", "--serve-calls"):
+    if len(args) != 7 or args[0] not in ("--serve", "--serve-calls", "--serve-integers"):
         raise Refuse("UNSUPPORTED_INVOCATION")
     expected_flags = ["--worker-ref", "--bootstrap-ref", "--runtime-ref"]
     if args[1::2] != expected_flags or not all(REF.fullmatch(value) for value in args[2::2]):
@@ -90,7 +94,7 @@ def trusted_bootstrap(expected):
     return tool
 
 
-def prepare(args, with_calls):
+def prepare(args, ready_schema):
     pins = chosen_pins(args)
     tool = trusted_bootstrap(pins["bootstrap_ref"])
     try:
@@ -101,12 +105,12 @@ def prepare(args, with_calls):
         raise Refuse("WORKER_BINDING_MISMATCH")
     if tool["stamp"](tool["exact_json"](tool["runtime"]())) != pins["runtime_ref"]:
         raise Refuse("RUNTIME_BINDING_MISMATCH")
-    publish({"schema": CALL_READY if with_calls else READY, "status": "READY", "grammar": f"cpython{sys.version_info.major}.{sys.version_info.minor}",
+    publish({"schema": ready_schema, "status": "READY", "grammar": f"cpython{sys.version_info.major}.{sys.version_info.minor}",
              "profile": profile, "limits": limits, **pins})
     return tool, pins
 
 
-def load_request(tool, pins, with_calls):
+def load_request(tool, pins, with_calls, schema):
     payload = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
     if len(payload) > MAX_REQUEST_BYTES:
         raise Refuse("INPUT_LIMIT")
@@ -114,7 +118,6 @@ def load_request(tool, pins, with_calls):
         record = json.loads(payload, object_pairs_hook=tool["duplicate_free"], parse_constant=tool["no_constant"])
     except (ValueError, UnicodeError, RecursionError) as error:
         raise Refuse("MALFORMED_INPUT") from error
-    schema = CALL_REQUEST if with_calls else REQUEST
     if not isinstance(record, dict) or set(record) != SOURCE_KEYS or record["schema"] != schema:
         raise Refuse("MALFORMED_INPUT")
     if any(record[key] != pins[key] for key in PIN_KEYS):
@@ -185,9 +188,12 @@ class Source:
 
 
 class Lower:
-    def __init__(self, source, parameters, callees=None):
+    def __init__(self, source, parameters, callees=None, integer_operations=False):
         self.source = source
         self.callees = callees
+        self.integer_operations = integer_operations
+        self.integer_scalar = "PYTHON_BOUNDED_INTEGER" if integer_operations else "INTEGER_LITERAL"
+        self.integer_limit = 2 ** (127 if integer_operations else 31)
         self.parameters = dict.fromkeys(parameters, "BOOL")
         self.locals = {}
         self.result = None
@@ -199,9 +205,9 @@ class Lower:
             raise Refuse("SCALAR_COMPLEXITY_LIMIT", node)
 
     def integer(self, value, node):
-        if not -(2 ** 31) <= value < 2 ** 31:
+        if not -self.integer_limit <= value < self.integer_limit:
             raise Refuse("INTEGER_RANGE_UNSUPPORTED", node)
-        return "INTEGER_LITERAL", {"kind": "integer", "value": str(value)}
+        return self.integer_scalar, {"kind": "integer", "value": str(value)}
 
     def expression(self, node, initialized, depth):
         self.charge(node, depth)
@@ -230,7 +236,14 @@ class Lower:
         if isinstance(node, ast.Call):
             return self.call(node, initialized, depth)
         if isinstance(node, ast.BinOp):
-            raise Refuse("INTEGER_OPERATION_UNSUPPORTED", node)
+            operator = INTEGER_OPERATORS.get(type(node.op)) if self.integer_operations else None
+            if operator is None:
+                raise Refuse("INTEGER_OPERATION_UNSUPPORTED", node)
+            left_type, left = self.expression(node.left, initialized, depth + 1)
+            right_type, right = self.expression(node.right, initialized, depth + 1)
+            if left_type != self.integer_scalar or right_type != self.integer_scalar:
+                raise Refuse("INTEGER_OPERATION_UNSUPPORTED", node)
+            return self.integer_scalar, {"kind": "binary", "operator": operator, "left": left, "right": right}
         if isinstance(node, MODULE_VALUE_KINDS):
             raise Refuse("OBJECT_OR_ALIAS_UNSUPPORTED", node)
         raise Refuse("EXPRESSION_UNSUPPORTED", node)
@@ -368,8 +381,8 @@ def function_signature(function, source, name, report, expected_count=None):
             for param in params]
 
 
-def lower_body(function, source, statements, parameters, report, callees=None):
-    analysis = Lower(source, [row["name"] for row in parameters], callees)
+def lower_body(function, source, statements, parameters, report, callees=None, integer_operations=False):
+    analysis = Lower(source, [row["name"] for row in parameters], callees, integer_operations)
     body, after = analysis.block(statements, analysis.parameters.copy())
     if after is not None or analysis.result is None:
         raise Refuse("FALLTHROUGH_UNSUPPORTED", function)
@@ -377,10 +390,10 @@ def lower_body(function, source, statements, parameters, report, callees=None):
                   parameters=parameters, locals=list(analysis.locals.values()), body=body)
 
 
-def describe_function(function, source, request, report):
+def describe_function(function, source, request, report, integer_operations):
     parameters = function_signature(function, source, request["function"], report,
                                     len(request["parameter_domains"]))
-    lower_body(function, source, function.body, parameters, report)
+    lower_body(function, source, function.body, parameters, report, integer_operations=integer_operations)
 
 
 def describe_lexical_calls(function, source, request, report, top_scope):
@@ -459,7 +472,7 @@ def selected_module_function(statements, source, name):
     return selected
 
 
-def observe(tool, request, raw, report, with_calls):
+def observe(tool, request, raw, report, with_calls, integer_operations):
     source = Source(request["source_path"], raw, tool)
     try:
         text = tool["source_text"](raw)
@@ -477,7 +490,7 @@ def observe(tool, request, raw, report, with_calls):
                 scope = tool["symtable"].symtable(text, "<fortress-scalar-source>", "exec")
             describe_lexical_calls(function, source, request, report, scope)
         else:
-            describe_function(function, source, request, report)
+            describe_function(function, source, request, report, integer_operations)
     except (SyntaxError, UnicodeError):
         report["diagnostic"] = {"code": "INVALID_SOURCE", "span": None}
     except Refuse as error:
@@ -490,16 +503,21 @@ def observe(tool, request, raw, report, with_calls):
 
 def main():
     with_calls = sys.argv[1:2] == ["--serve-calls"]
-    ready_schema = CALL_READY if with_calls else READY
-    response_schema = CALL_RESPONSE if with_calls else RESPONSE
+    integer_operations = sys.argv[1:2] == ["--serve-integers"]
+    if integer_operations:
+        request_schema, ready_schema, response_schema = INTEGER_REQUEST, INTEGER_READY, INTEGER_RESPONSE
+    elif with_calls:
+        request_schema, ready_schema, response_schema = CALL_REQUEST, CALL_READY, CALL_RESPONSE
+    else:
+        request_schema, ready_schema, response_schema = REQUEST, READY, RESPONSE
     try:
-        tool, pins = prepare(sys.argv[1:], with_calls)
+        tool, pins = prepare(sys.argv[1:], ready_schema)
     except (Refuse, OSError, ImportError, ValueError, MemoryError) as error:
         code = error.code if isinstance(error, Refuse) else "TRUST_OR_RESOURCE_UNAVAILABLE"
         publish({"schema": ready_schema, "status": "UNAVAILABLE", "reason": code})
         return 3
     try:
-        request, raw = load_request(tool, pins, with_calls)
+        request, raw = load_request(tool, pins, with_calls, request_schema)
     except (Refuse, tool["Refuse"]) as error:
         code = error.code if isinstance(error, Refuse) else "MALFORMED_INPUT"
         publish({"schema": response_schema, "status": "UNAVAILABLE", "diagnostic": {"code": code, "span": None}})
@@ -514,7 +532,7 @@ def main():
     }
     if with_calls:
         report["helpers"] = []
-    observe(tool, request, raw, report, with_calls)
+    observe(tool, request, raw, report, with_calls, integer_operations)
     try:
         publish(report)
     except Refuse as error:

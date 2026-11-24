@@ -508,6 +508,23 @@ pub fn observe_python_scalar(
         .map(|(observation, ())| observation)
 }
 
+/// Observes bounded integer operations in one exact original Python function.
+///
+/// The admitted compile-only worker uses the separately selected integer edition.
+/// Evaluation becomes unavailable when a calculation lacks a representable bound.
+///
+/// # Errors
+/// Refuses stale subject bytes, unavailable authority or incompatible replies.
+pub fn observe_python_integer_scalar(
+    project_root: &Path,
+    subject: &PythonScalarSubject,
+    producer: &PythonScalarProducer,
+    exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<ActualPythonScalarObservation, PythonObservationError> {
+    observe_scalar_edition(project_root, subject, producer, true, exchange, |_| ())
+        .map(|(observation, ())| observation)
+}
+
 /// Observes scoped direct data movement for the exact admitted Python scalar subject.
 ///
 /// The independently selected subject, host and compile-only profile retain
@@ -930,16 +947,36 @@ fn observe_scalar_with<T>(
     exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
     project: impl FnOnce(&NativeBodyOutcome) -> T,
 ) -> Result<(ActualPythonScalarObservation, T), PythonObservationError> {
+    observe_scalar_edition(project_root, subject, producer, false, exchange, project)
+}
+
+fn observe_scalar_edition<T>(
+    project_root: &Path,
+    subject: &PythonScalarSubject,
+    producer: &PythonScalarProducer,
+    integer_operations: bool,
+    exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
+    project: impl FnOnce(&NativeBodyOutcome) -> T,
+) -> Result<(ActualPythonScalarObservation, T), PythonObservationError> {
     let source = NativeSource::capture(project_root, "Python")?;
-    let context =
-        serde_json_canonicalizer::to_vec(&("fortress-python-scalar-context-v1", subject, producer))
-            .map_err(PythonScalarError::Json)?;
+    let edition = if integer_operations {
+        "fortress-python-integer-context-v2"
+    } else {
+        "fortress-python-scalar-context-v1"
+    };
+    let context = serde_json_canonicalizer::to_vec(&(edition, subject, producer))
+        .map_err(PythonScalarError::Json)?;
     let evaluation_key = EvaluationKey::new(
         &source.binding.source_manifest_digest,
         sha256(&context),
         &source.binding.authority_digest,
     );
     let request = bind_scalar_request(&source.view, subject, producer, &evaluation_key)?;
+    let request = if integer_operations {
+        request.into_integer_operations()?
+    } else {
+        request
+    };
     let payload = request.worker_payload(&source.view, &evaluation_key)?;
     let response = exchange(payload)?;
     let outcome = request.admit(&source.view, &evaluation_key, &response)?;

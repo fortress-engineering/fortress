@@ -65,6 +65,12 @@ Boolean values remain JSON booleans. Integer bounds and exclusions use
 canonical signed decimal strings within int64. Unavailable package or body
 results retain explicit dispositions.
 
+### [`go_body_schema_v2.json`](../_data/go_body_schema_v2.json)
+
+Defines exact native Go integer-operation observations. Addition, subtraction
+and multiplication produce conservative result domains within the native
+signed int64 range. The original v1 schema and identities retain their meaning.
+
 ### [`go_observation_schema_v2.json`](../_data/go_observation_schema_v2.json)
 
 Defines the standalone version 2 Go build-selection projection. It binds the separately admitted target context, complete selected and excluded source inventory, physical declaration and call positions, and the original observed source and authority. No certification obligation is inferred from a matching source.

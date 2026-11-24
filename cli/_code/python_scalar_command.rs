@@ -17,10 +17,12 @@ use fortress_core::python_observation::{
     PythonScalarSubject, observe_python_authored_call_return,
     observe_python_authored_native_return, observe_python_candidate_call_module_boundaries,
     observe_python_candidate_call_return, observe_python_candidate_sensitivity,
-    observe_python_native_call_module_boundaries, observe_python_native_call_return,
-    observe_python_native_call_sensitivity, observe_python_native_call_topology,
-    observe_python_scalar, observe_python_scalar_flow, observe_python_scalar_sensitivity,
+    observe_python_integer_scalar, observe_python_native_call_module_boundaries,
+    observe_python_native_call_return, observe_python_native_call_sensitivity,
+    observe_python_native_call_topology, observe_python_scalar, observe_python_scalar_flow,
+    observe_python_scalar_sensitivity,
 };
+use fortress_core::semantic_analysis::SemanticDomain;
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
 };
@@ -34,13 +36,15 @@ use super::python_observe_command::{
 use super::verifier_process::{require_external_asset, run_pinned_input_after_ready};
 
 const USAGE: &str = concat!(
-    "fortress source-artifacts --observe-python-scalar project host-registration [--flow|--return-sensitivity|--call-return|--call-topology|--call-sensitivity|--call-module-boundaries]",
+    "fortress source-artifacts --observe-python-scalar project host-registration [--integer-domains|--flow|--return-sensitivity|--call-return|--call-topology|--call-sensitivity|--call-module-boundaries]",
     "\n       fortress source-artifacts --observe-python-scalar project host-registration --contract module root-scope root-scope-sha256",
     "\n       fortress source-artifacts --observe-python-scalar project host-registration --contract-call-return module root-scope root-scope-sha256",
 );
 const REGISTRATION_SCHEMA: &str = "urn:fortress:host:v1:python-scalar-registration";
 const OBSERVATION_SCHEMA: &str = "urn:fortress:derived:v1:python-scalar-observation";
+const INTEGER_OBSERVATION_SCHEMA: &str = "urn:fortress:derived:v2:python-scalar-observation";
 const READY_SCHEMA: &str = "fortress-host/python-scalar-ready/1";
+const INTEGER_READY_SCHEMA: &str = "fortress-host/python-scalar-integer-ready/2";
 const CALL_READY_SCHEMA: &str = "fortress-host/python-lexical-call-ready/1";
 const BOOTSTRAP_NAME: &str = "python_lexical_worker.py";
 const WORKER_NAME: &str = "python_scalar_worker.py";
@@ -51,6 +55,8 @@ const ORDERED_BOOLEAN_WORKER_REF: &str =
     "sha256:7182cb5d525b9a54b255388d33c008f34aa2811f59b56fae56459b4c812989ea";
 const MODULE_DECLARATION_WORKER_REF: &str =
     "sha256:e45d99c4572862455562ab23a8124272a4e10793c52cdcb877cd1dec56e1f39c";
+const TRANSITIVE_LEXICAL_WORKER_REF: &str =
+    "sha256:9fa9ae808af84429efa9238ec269256b70fb5aeea67a4d0f69b017281df75fe3";
 const PREVIOUS_WORKERS: &[(usize, &str)] = &[
     (
         16_457,
@@ -63,9 +69,35 @@ const PREVIOUS_WORKERS: &[(usize, &str)] = &[
     (22_039, LEXICAL_CALL_WORKER_REF),
     (23_476, ORDERED_BOOLEAN_WORKER_REF),
     (24_373, MODULE_DECLARATION_WORKER_REF),
+    (24_925, TRANSITIVE_LEXICAL_WORKER_REF),
 ];
 const REGISTRATION_MAX: usize = 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorkerMode {
+    Scalar,
+    LexicalCalls,
+    IntegerOperations,
+}
+
+impl WorkerMode {
+    const fn argument(self) -> &'static str {
+        match self {
+            Self::Scalar => "--serve",
+            Self::LexicalCalls => "--serve-calls",
+            Self::IntegerOperations => "--serve-integers",
+        }
+    }
+
+    const fn ready_schema(self) -> &'static str {
+        match self {
+            Self::Scalar => READY_SCHEMA,
+            Self::LexicalCalls => CALL_READY_SCHEMA,
+            Self::IntegerOperations => INTEGER_READY_SCHEMA,
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -161,7 +193,7 @@ impl Registration {
         cwd: &Path,
         worker_ref: &str,
         bootstrap_ref: &str,
-        lexical_calls: bool,
+        mode: WorkerMode,
     ) -> Command {
         let mut command = Command::new(&self.interpreter);
         command
@@ -170,11 +202,7 @@ impl Registration {
             .args(["-I", "-S", "-B"])
             .arg(&self.worker)
             .args([
-                if lexical_calls {
-                    "--serve-calls"
-                } else {
-                    "--serve"
-                },
+                mode.argument(),
                 "--worker-ref",
                 worker_ref,
                 "--bootstrap-ref",
@@ -193,14 +221,14 @@ impl Registration {
         &self,
         worker_ref: &str,
         bootstrap_ref: &str,
-        lexical_calls: bool,
+        mode: WorkerMode,
     ) -> Result<(Vec<u8>, &'static str), String> {
         if std::env::consts::ARCH != "x86_64" {
             return Err("PYTHON_SCALAR_PLATFORM_UNAVAILABLE".into());
         }
         let (profile, limits) = resource_profile()?;
         let mut frame = canonical(&json!({
-            "schema": if lexical_calls { CALL_READY_SCHEMA } else { READY_SCHEMA },
+            "schema": mode.ready_schema(),
             "status": "READY",
             "grammar": self.grammar.wire_name(),
             "profile": profile,
@@ -226,7 +254,7 @@ struct RegisteredScalarHost<'a> {
     producer: PythonScalarProducer,
     ready: Vec<u8>,
     profile: &'static str,
-    lexical_calls: bool,
+    mode: WorkerMode,
 }
 
 impl<'a> RegisteredScalarHost<'a> {
@@ -235,21 +263,42 @@ impl<'a> RegisteredScalarHost<'a> {
         registration_path: &'a Path,
         lexical_calls: bool,
     ) -> Result<Self, String> {
+        let mode = if lexical_calls {
+            WorkerMode::LexicalCalls
+        } else {
+            WorkerMode::Scalar
+        };
+        Self::load_mode(root, registration_path, mode)
+    }
+
+    fn load_mode(
+        root: &'a Path,
+        registration_path: &'a Path,
+        mode: WorkerMode,
+    ) -> Result<Self, String> {
         let (registration, registration_bytes, worker_ref) =
             Registration::load(root, registration_path)?;
-        if lexical_calls
-            && worker_ref != digest(PYTHON_SCALAR_WORKER)
-            && worker_ref != LEXICAL_CALL_WORKER_REF
-            && worker_ref != ORDERED_BOOLEAN_WORKER_REF
-            && worker_ref != MODULE_DECLARATION_WORKER_REF
-        {
-            return Err("PYTHON_LEXICAL_CALL_WORKER_UNAVAILABLE".into());
+        let active_worker = digest(PYTHON_SCALAR_WORKER);
+        match mode {
+            WorkerMode::LexicalCalls
+                if worker_ref != active_worker
+                    && worker_ref != LEXICAL_CALL_WORKER_REF
+                    && worker_ref != ORDERED_BOOLEAN_WORKER_REF
+                    && worker_ref != MODULE_DECLARATION_WORKER_REF
+                    && worker_ref != TRANSITIVE_LEXICAL_WORKER_REF =>
+            {
+                return Err("PYTHON_LEXICAL_CALL_WORKER_UNAVAILABLE".into());
+            }
+            WorkerMode::IntegerOperations if worker_ref != active_worker => {
+                return Err("PYTHON_INTEGER_WORKER_UNAVAILABLE".into());
+            }
+            _ => {}
         }
         let bootstrap_ref = digest(PYTHON_LEXICAL_WORKER);
         let producer =
             PythonScalarProducer::new(&worker_ref, &bootstrap_ref, &registration.runtime_ref)
                 .map_err(|error| error.to_string())?;
-        let (ready, profile) = registration.ready(&worker_ref, &bootstrap_ref, lexical_calls)?;
+        let (ready, profile) = registration.ready(&worker_ref, &bootstrap_ref, mode)?;
         let working_directory = registration_path
             .parent()
             .ok_or("Missing trusted registration parent")?;
@@ -264,7 +313,7 @@ impl<'a> RegisteredScalarHost<'a> {
             producer,
             ready,
             profile,
-            lexical_calls,
+            mode,
         })
     }
 
@@ -283,7 +332,7 @@ impl<'a> RegisteredScalarHost<'a> {
             self.working_directory,
             &self.worker_ref,
             &self.bootstrap_ref,
-            self.lexical_calls,
+            self.mode,
         );
         let (bytes, status) = run_pinned_input_after_ready(
             command,
@@ -373,6 +422,7 @@ pub(super) fn run<O: Write, E: Write>(
 #[derive(Clone, Copy)]
 enum ScalarInspection {
     Observation,
+    IntegerOperations,
     Flow,
     ReturnSensitivity,
     CallReturn,
@@ -387,6 +437,7 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     };
     let (inspection, authored) = match mode {
         [] => (ScalarInspection::Observation, None),
+        [flag] if flag == "--integer-domains" => (ScalarInspection::IntegerOperations, None),
         [flag] if flag == "--flow" => (ScalarInspection::Flow, None),
         [flag] if flag == "--return-sensitivity" => (ScalarInspection::ReturnSensitivity, None),
         [flag] if flag == "--call-return" => (ScalarInspection::CallReturn, None),
@@ -428,7 +479,14 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     ) || authored
         .as_ref()
         .is_some_and(|(_, _, _, _, call_returns)| *call_returns);
-    let host = RegisteredScalarHost::load(&root, Path::new(registration_path), lexical_calls)?;
+    let worker_mode = if matches!(inspection, ScalarInspection::IntegerOperations) {
+        WorkerMode::IntegerOperations
+    } else if lexical_calls {
+        WorkerMode::LexicalCalls
+    } else {
+        WorkerMode::Scalar
+    };
+    let host = RegisteredScalarHost::load_mode(&root, Path::new(registration_path), worker_mode)?;
     if lexical_calls && authored.is_none() {
         return inspect_registered_calls(&root, &host, inspection);
     }
@@ -516,12 +574,17 @@ fn serialize_scalar_inspection(
             sensitivity.as_ref(),
         );
     }
-    let (result, flow) = if matches!(inspection, ScalarInspection::Flow) {
-        observe_python_scalar_flow(root, &registration.subject, producer, exchange)
-            .map(|(report, flow)| (report, Some(flow)))
-    } else {
-        observe_python_scalar(root, &registration.subject, producer, exchange)
-            .map(|report| (report, None))
+    let (result, flow) = match inspection {
+        ScalarInspection::Flow => {
+            observe_python_scalar_flow(root, &registration.subject, producer, exchange)
+                .map(|(report, flow)| (report, Some(flow)))
+        }
+        ScalarInspection::IntegerOperations => {
+            observe_python_integer_scalar(root, &registration.subject, producer, exchange)
+                .map(|report| (report, None))
+        }
+        _ => observe_python_scalar(root, &registration.subject, producer, exchange)
+            .map(|report| (report, None)),
     }
     .map_err(|error| error.to_string())?;
     let receipt = projection(registration, registration_bytes, profile, &result);
@@ -572,11 +635,17 @@ fn projection(
     profile: &str,
     result: &ActualPythonScalarObservation,
 ) -> Value {
+    let integer_operations = result.request().uses_integer_operations();
     let observation = match result.outcome() {
         NativeBodyOutcome::Lowered(body) => {
             let inference = result.inferred_output().map_or_else(
                 || json!({"status":"UNAVAILABLE","output_domain":null}),
-                |domain| json!({"status":"UPPER_BOUND_UNDER_EXACT_INPUT_ASSUMPTIONS","output_domain":domain}),
+                |domain| {
+                    json!({
+                        "status": "UPPER_BOUND_UNDER_EXACT_INPUT_ASSUMPTIONS",
+                        "output_domain": serialize_output_domain(domain, integer_operations),
+                    })
+                },
             );
             json!({
                 "status":"LOWERED",
@@ -595,8 +664,8 @@ fn projection(
         }),
     };
     json!({
-        "$schema": OBSERVATION_SCHEMA,
-        "schema_version": 1,
+        "$schema": if integer_operations { INTEGER_OBSERVATION_SCHEMA } else { OBSERVATION_SCHEMA },
+        "schema_version": if integer_operations { 2 } else { 1 },
         "evaluation": result.evaluation_key(),
         "registration_ref": digest(registration_bytes),
         "interpreter_ref": registration.interpreter_sha256,
@@ -612,4 +681,25 @@ fn projection(
             "assessment": "NOT_PERFORMED",
         },
     })
+}
+
+fn serialize_output_domain(domain: &SemanticDomain, decimal_integers: bool) -> Value {
+    if decimal_integers
+        && let SemanticDomain::Integer {
+            type_id,
+            intervals,
+            excluded,
+        } = domain
+    {
+        return json!({
+            "kind": "integer",
+            "type_id": type_id,
+            "intervals": intervals.iter().map(|interval| json!({
+                "min": interval.lower().to_string(),
+                "max": interval.upper().to_string(),
+            })).collect::<Vec<_>>(),
+            "excluded": excluded.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        });
+    }
+    json!(domain)
 }

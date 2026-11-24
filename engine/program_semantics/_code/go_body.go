@@ -92,10 +92,12 @@ type observedBody struct {
 	depth        int
 	nodes        int
 	calls        map[*types.Func]*ast.FuncDecl
+	integerOps   bool
 }
 
 const bodyProducer = "fortress.go-bodies@0.1.0"
 const bodyCallProducer = "fortress.go-call-bodies@0.1.0"
+const bodyIntegerProducer = "fortress.go-integer-bodies@0.1.0"
 const scalarBool = "BOOL"
 const scalarInt64 = "SIGNED_I64"
 const maxBodyBindings = 128
@@ -221,6 +223,17 @@ func (state *observedBody) expr(node ast.Expr, expected string) (*expression, *d
 		}
 	case *ast.BinaryExpr:
 		if expected == scalarInt64 {
+			if state.integerOps && (item.Op == token.ADD || item.Op == token.SUB || item.Op == token.MUL) {
+				left, refusal := state.expr(item.X, scalarInt64)
+				if refusal != nil {
+					return nil, refusal
+				}
+				right, refusal := state.expr(item.Y, scalarInt64)
+				if refusal != nil {
+					return nil, refusal
+				}
+				return &expression{Kind: "binary", Operator: item.Op.String(), Left: left, Right: right}, nil
+			}
 			return nil, state.error(node, "RUNTIME_INTEGER_ARITHMETIC_UNAVAILABLE")
 		}
 		return state.comparison(item)
@@ -482,9 +495,9 @@ func (state *observedBody) lower(node ast.Stmt) (statement, *diagnostic) {
 	}
 }
 
-func functionBody(decl *ast.FuncDecl, info *types.Info, places *token.FileSet, calls map[*types.Func]*ast.FuncDecl) bodyObservation {
+func functionBody(decl *ast.FuncDecl, info *types.Info, places *token.FileSet, calls map[*types.Func]*ast.FuncDecl, integerOps bool) bodyObservation {
 	state := observedBody{info: info, positions: places, names: map[string]bool{},
-		objects: map[types.Object]scalarBinding{}, locals: []scalarBinding{}, calls: calls}
+		objects: map[types.Object]scalarBinding{}, locals: []scalarBinding{}, calls: calls, integerOps: integerOps}
 	result := bodyObservation{
 		Status: "UNAVAILABLE", Parameters: []scalarBinding{}, Locals: []scalarBinding{}, Body: []statement{},
 	}
@@ -538,13 +551,15 @@ func functionBody(decl *ast.FuncDecl, info *types.Info, places *token.FileSet, c
 	return result
 }
 
-func observeFirstOrder(raw []byte, withCalls bool) firstOrderReceipt {
+func observeFirstOrder(raw []byte, withCalls, integerOps bool) firstOrderReceipt {
 	result := firstOrderReceipt{Version: 1, Producer: bodyProducer,
 		Toolchain: runtime.Version(), RequestSHA: sha(raw), Status: "INVALID_REQUEST",
 		Inventory: []identity{}, Functions: []bodyObservation{},
 	}
 	if withCalls {
 		result.Version, result.Producer = 2, bodyCallProducer
+	} else if integerOps {
+		result.Version, result.Producer = 3, bodyIntegerProducer
 	}
 	req, code := decodeRequest(raw)
 	if code != "" {
@@ -591,7 +606,7 @@ func observeFirstOrder(raw []byte, withCalls bool) firstOrderReceipt {
 				if len(result.Functions) >= maxBodyRows {
 					return result.resourceLimit("GO_OBSERVATION_LIMIT")
 				}
-				result.Functions = append(result.Functions, functionBody(decl, &info, places, admitted))
+				result.Functions = append(result.Functions, functionBody(decl, &info, places, admitted, integerOps))
 			}
 		}
 	}
@@ -613,14 +628,15 @@ func init() {
 		os.Exit(2)
 	}
 	withCalls := os.Args[1] == "--lower-go-bound-calls"
-	if os.Args[1] != "--lower-first-order-go" && !withCalls {
+	integerOps := os.Args[1] == "--lower-go-integer-operations"
+	if os.Args[1] != "--lower-first-order-go" && !withCalls && !integerOps {
 		os.Exit(2)
 	}
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
 	if err != nil || len(raw) > maxWireBytes {
 		os.Exit(2)
 	}
-	result := observeFirstOrder(raw, withCalls)
+	result := observeFirstOrder(raw, withCalls, integerOps)
 	wire, err := json.Marshal(result)
 	if err == nil && len(wire)+1 > maxWireBytes {
 		wire, err = json.Marshal(result.resourceLimit("GO_OBSERVATION_LIMIT"))

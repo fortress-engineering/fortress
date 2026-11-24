@@ -28,6 +28,8 @@ const REQUEST_SCHEMA: &str = "fortress:python:scalar-request:1";
 const RESPONSE_SCHEMA: &str = "fortress:python:scalar-response:1";
 const CALL_REQUEST_SCHEMA: &str = "fortress:python:lexical-call-request:1";
 const CALL_RESPONSE_SCHEMA: &str = "fortress:python:lexical-call-response:1";
+const INTEGER_REQUEST_SCHEMA: &str = "fortress:python:scalar-integer-request:2";
+const INTEGER_RESPONSE_SCHEMA: &str = "fortress:python:scalar-integer-response:2";
 const MAX_CALL_PARAMETERS: usize = 4;
 const MAX_SOURCE_BYTES: usize = 32 * 1024;
 const MAX_NAMES: usize = 8;
@@ -90,6 +92,8 @@ pub struct PythonScalarRequest {
     producer: PythonScalarProducer,
     #[serde(skip)]
     lexical_calls: bool,
+    #[serde(skip)]
+    integer_operations: bool,
 }
 
 impl PythonScalarRequest {
@@ -147,6 +151,7 @@ impl PythonScalarRequest {
                 .collect(),
             producer: producer.clone(),
             lexical_calls: false,
+            integer_operations: false,
         })
     }
 
@@ -159,6 +164,21 @@ impl PythonScalarRequest {
         self.exchange_ref = digest(&material);
         self.lexical_calls = true;
         Ok(self)
+    }
+
+    pub(crate) fn into_integer_operations(mut self) -> Result<Self, PythonScalarError> {
+        let material =
+            serde_json_canonicalizer::to_vec(&(INTEGER_REQUEST_SCHEMA, &self.exchange_ref))
+                .map_err(PythonScalarError::Json)?;
+        self.exchange_ref = digest(&material);
+        self.integer_operations = true;
+        Ok(self)
+    }
+
+    /// Indicates the explicitly selected integer-operation edition.
+    #[must_use]
+    pub const fn uses_integer_operations(&self) -> bool {
+        self.integer_operations
     }
 
     /// Returns the unique source, policy, producer and assumption binding.
@@ -199,7 +219,13 @@ impl PythonScalarRequest {
     ) -> Result<Vec<u8>, PythonScalarError> {
         let source = self.source_bytes(view, evaluation)?;
         serde_json_canonicalizer::to_vec(&json!({
-            "schema": if self.lexical_calls { CALL_REQUEST_SCHEMA } else { REQUEST_SCHEMA },
+            "schema": if self.integer_operations {
+                INTEGER_REQUEST_SCHEMA
+            } else if self.lexical_calls {
+                CALL_REQUEST_SCHEMA
+            } else {
+                REQUEST_SCHEMA
+            },
             "id": self.wire_id(),
             "source": STANDARD.encode(source),
             "byte_count": source.len(),
@@ -234,11 +260,16 @@ impl PythonScalarRequest {
         admit_json(response, RESPONSE_LIMITS).map_err(|_| PythonScalarError::ResourceLimit)?;
         let raw: WorkerResponse =
             parse_strict_json_bytes(response).map_err(|_| PythonScalarError::InvalidResponse)?;
-        self.validate_response(source, &raw, RESPONSE_SCHEMA)?;
+        let schema = if self.integer_operations {
+            INTEGER_RESPONSE_SCHEMA
+        } else {
+            RESPONSE_SCHEMA
+        };
+        self.validate_response(source, &raw, schema)?;
         let native = raw.into_native()?;
         let producer_ref =
             serde_json_canonicalizer::to_vec(&self.producer).map_err(PythonScalarError::Json)?;
-        NativeBodyInput {
+        let input = NativeBodyInput {
             language: NativeBodyLanguage::Python,
             evaluation,
             exchange_ref: self.exchange_ref(),
@@ -251,8 +282,12 @@ impl PythonScalarRequest {
                 .iter()
                 .map(String::as_str)
                 .collect::<Vec<_>>(),
+        };
+        if self.integer_operations {
+            input.admit_integer_operations(&native)
+        } else {
+            input.admit(&native)
         }
-        .admit(&native)
         .map_err(PythonScalarError::Native)
     }
 

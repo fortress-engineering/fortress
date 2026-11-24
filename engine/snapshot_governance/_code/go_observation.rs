@@ -321,6 +321,27 @@ pub fn observe_go_native_body(
         .map(|(observation, ())| observation)
 }
 
+/// Observes signed int64 arithmetic within a bounded, exactly selected native package.
+///
+/// The independently pinned worker emits its integer-bodies edition.
+/// Output domains conservatively include signed int64 wrapping.
+///
+/// # Errors
+/// Refuses source drift, invalid context or replies from another edition.
+pub fn observe_go_native_integer_body(
+    project_root: &Path,
+    selection: GoPackageSelection<'_>,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ActualGoNativeBodyObservation, GoObservationError> {
+    observe_bound_exact(project_root, selection, |source, manifest| {
+        let admitted = admit_go(source, collector)?;
+        let output = launch(admitted.request_bytes())?;
+        let observation = admitted.verify_integer_bodies(collector, manifest, &output)?;
+        Ok(ActualGoNativeBodyObservation::derive_integer(observation))
+    })
+}
+
 /// Produces scoped flow evidence for one exact occurrence in an admitted Go body report.
 ///
 /// The occurrence must match the selected source, context and producer exchange.

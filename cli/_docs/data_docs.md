@@ -140,6 +140,13 @@ scope. For Go it also identifies the exact proposed source and package context.
 Defines the opt-in proposed inspection with the canonical Overlay assessment,
 the native observation and the exact host descriptor digest.
 
+### [`python_scalar_schema_v2.json`](../_data/python_scalar_schema_v2.json)
+
+Defines exact compile-only Python integer-operation observations. Integer bounds
+use decimal strings to preserve all represented signed 128-bit values. An
+unrepresentable intermediate produces an unavailable inference. The v1 scalar
+observation retains its bounded literal vocabulary and numeric representation.
+
 ### [`native_sensitivity_schema_v1.json`](../_data/native_sensitivity_schema_v1.json)
 
 Describes the finite exact Boolean return report for Go and Python. It retains the original native receipt, selected occurrence, bounded comparisons and unavailable states.

@@ -116,6 +116,9 @@ Uses the Go standard library parser and type checker to observe one explicit sou
 
 Return expressions with a homogeneous chain of two to four exact Boolean operands lower to the existing ordered Program Body branches. Nonconstant direct conjunction and disjunction short-circuit at the tested operand. Branch provenance retains its source span. Unadmitted operands and mixed operators remain unavailable.
 
+The explicitly selected integer edition also lowers signed int64 addition,
+subtraction and multiplication from the verified package type check.
+
 Adds an explicit scalar body mode when built together with the single-file
 collector. Native Go name resolution and type checking verify ordered local
 bindings. Admitted statements include short declarations, assignment,

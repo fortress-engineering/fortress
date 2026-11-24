@@ -82,6 +82,9 @@ pub mod module_index;
 #[cfg(test)]
 #[path = "../program_semantics/testing/_code/native_callable_binding.rs"]
 mod native_callable_binding_tests;
+#[cfg(test)]
+#[path = "../semantic_analysis/testing/_code/native_integer_operations.rs"]
+mod native_integer_operations_tests;
 #[path = "../snapshot_governance/_code/native_observation.rs"]
 mod native_observation;
 #[path = "../snapshot_governance/_code/native_regions.rs"]

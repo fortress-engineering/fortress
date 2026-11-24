@@ -651,6 +651,17 @@ frame. It checks an independently pinned external ordered root scope before
 dispatch, then rechecks the external scope and host assets after the exchange.
 Snapshot Governance supplies the actual-state result and scoped limitations.
 
+**Native integer domains**
+
+Append `--integer-domains` to the explicit Go body or Python scalar command.
+Go uses its independently registered integer worker for closed signed int64
+bodies. Python uses the reviewed integer edition of the pinned compile-only
+worker. Both analyze addition, subtraction and multiplication in the existing
+scalar interpreter. Bounds remain conservative. Python reports unavailable
+inference when a calculation exceeds the represented signed 128-bit range.
+Both version 2 reports encode integer endpoints as decimal strings.
+The previously supported invocation continues to use its original edition.
+
 **Exact native source regions**
 
 The Go command accepts `--source-regions SOURCE_PATH` for a canonical

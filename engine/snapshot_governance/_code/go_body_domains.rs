@@ -48,14 +48,26 @@ impl ActualGoNativeBodyObservation {
     }
 
     pub(super) fn derive(observation: GoNativeBodyObservation) -> Self {
+        Self::for_schema(observation, "urn:fortress:derived:v1:go-native-body", 1)
+    }
+
+    pub(super) fn derive_integer(observation: GoNativeBodyObservation) -> Self {
+        Self::for_schema(observation, "urn:fortress:derived:v2:go-native-body", 2)
+    }
+
+    fn for_schema(
+        observation: GoNativeBodyObservation,
+        schema: &'static str,
+        schema_version: u16,
+    ) -> Self {
         let value_domains = observation
             .lowered_bodies()
             .enumerate()
             .map(|(function_index, body)| FunctionDomain::derive(function_index, body))
             .collect();
         Self {
-            schema: "urn:fortress:derived:v1:go-native-body",
-            schema_version: 1,
+            schema,
+            schema_version,
             observation,
             value_domain_semantics: "CONSERVATIVE_SCALAR_RETURN_UPPER_BOUND",
             value_domains,
