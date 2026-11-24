@@ -108,17 +108,7 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         target_arch,
     };
     if matches!(mode, [flag] if flag == "--integer-domains") {
-        let result = with_registered_body_process(
-            &root,
-            registration,
-            "--lower-go-integer-operations",
-            "pinned-go-integer-body-host-v1",
-            |pin, collector| {
-                observe_go_native_integer_body(&root, selection, pin, |input| collector.run(input))
-                    .map_err(|failure| failure.to_string())
-            },
-        )?;
-        return serialize_report(result, None, None);
+        return collect_integer_domains(&root, registration, selection);
     }
     if with_calls {
         let report = with_registered_body_mode(&root, registration, true, |pin, collector| {
@@ -167,6 +157,24 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         .map_err(|failure| failure.to_string())
     })?;
     serialize_report(result, occurrence, flow.as_ref())
+}
+
+fn collect_integer_domains(
+    root: &Path,
+    registration: &Path,
+    selection: GoPackageSelection<'_>,
+) -> Result<Vec<u8>, String> {
+    let result = with_registered_body_process(
+        root,
+        registration,
+        "--lower-go-integer-operations",
+        "pinned-go-integer-body-host-v1",
+        |pin, collector| {
+            observe_go_native_integer_body(root, selection, pin, |input| collector.run(input))
+                .map_err(|failure| failure.to_string())
+        },
+    )?;
+    serialize_report(result, None, None)
 }
 
 pub(super) struct BodyLaunch<'a> {
