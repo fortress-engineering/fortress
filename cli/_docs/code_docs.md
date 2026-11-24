@@ -56,8 +56,6 @@ for the exact selected Go source. The report retains authored effect and
 capability precedence alongside the read-only evidence. Runtime reachability
 and canonical conformance remain unevaluated.
 
-#### Inspect original policy for a Go environment read
-
 Append `--policy SOURCE_PATH` to `psm --observe-go-environment-read`
 and supply the exact path of the selected source file. Select an ordinary
 one-file Go package directory that contains only the admitted Go source.
@@ -777,8 +775,6 @@ The supported operation has one closed literal `pathlib.Path.write_bytes`
 shape. A local alternative, unsupported source, missing installed origin or
 changed source prevents the conditional projection. Actual project imports,
 runtime execution, physical write effects and their upper bound stay unresolved.
-
-#### Inspect a Python environment lookup
 
 ```text
 fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION
