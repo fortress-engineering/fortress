@@ -1784,7 +1784,17 @@ fn go_native_regions_reuse_exact_declarations_without_ownership_or_absence() {
     );
     assert!(document["layout"].is_null());
     assert!(document.get("ownership").is_none());
-    assert_go_regions_compose_into_source_model(&fixture, &receipt, &document);
+    assert!(matches!(
+        fortress_core::audit::compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[fortress_core::audit::NativeSourceArtifactInput {
+                path: "src/api.go",
+                receipt: NativeRegionInput::Go(&receipt),
+            }],
+        ),
+        Err(NativeRegionError::ArtifactMembershipUnavailable)
+    ));
+    assert_go_regions_compose_into_source_model();
     let repeated = project_native_source_regions(
         &fixture.root,
         "src/api.go",
@@ -1798,20 +1808,59 @@ fn go_native_regions_reuse_exact_declarations_without_ownership_or_absence() {
     );
 }
 
-fn assert_go_regions_compose_into_source_model(
-    fixture: &Fixture,
-    receipt: &fortress_core::go_observation::GoNativeObservation,
-    scoped: &serde_json::Value,
-) {
+fn assert_go_regions_compose_into_source_model() {
     use fortress_core::audit::{
         NativeSourceArtifactInput, compile_repository_source_artifact_model,
         compile_repository_source_artifact_model_with_native,
     };
+    use fortress_core::contract_coherency::ModuleContract;
+    use serde_json::json;
 
+    let fixture = Fixture::new("go-owned-source-model");
+    let write = |relative: &str, id: &str, declares_standard: bool| {
+        let mut contract = json!({
+            "$schema":"urn:fortress:schema:v2:module-contract","schema_version":2,
+            "id":id,"display_name":id,"provides":[],"requires":[],"relationships":[],"constraints":[],
+            "guarantees":[],"features":[],"behavior":[]
+        });
+        if declares_standard {
+            contract["ecosystem"] = json!({
+                "repository_grammar":1,
+                "standard":{"id":"STD-FORTRESS-ENGINEERING","edition":"1.0.0-draft.2"}
+            });
+        }
+        let contract: ModuleContract = serde_json::from_value(contract).unwrap();
+        let path = fixture.root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contract.to_canonical_json().unwrap()).unwrap();
+    };
+    write("contract.json", "PF-GO-FIXTURE", true);
+    let module = "_data/logical_modules/app/contract.json";
+    write(module, "AF-GO-FIXTURE-0001", false);
+    fs::create_dir_all(fixture.root.join("__fortress")).unwrap();
+    fs::write(
+        fixture.root.join("__fortress/.fsconfig"),
+        serde_json::to_vec(&json!({
+            "$schema":"urn:fortress:schema:v3:project-configuration","schema_version":3,
+            "observation_exclusions":[],"logical_modules":[{"module":"AF-GO-FIXTURE-0001",
+                "parent":"PF-GO-FIXTURE","contract":module,
+                "bindings":[{"kind":"file","path":"src/api.go"}]}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let receipt = observe_go_native(&fixture.root, Fixture::select(), &PIN, |request| {
+        Ok(run_frozen(request))
+    })
+    .unwrap();
     let input = NativeSourceArtifactInput {
         path: "src/api.go",
-        receipt: NativeRegionInput::Go(receipt),
+        receipt: NativeRegionInput::Go(&receipt),
     };
+    let scoped = serde_json::to_value(
+        project_native_source_regions(&fixture.root, input.path, input.receipt, &[]).unwrap(),
+    )
+    .unwrap();
     let ordinary = compile_repository_source_artifact_model(&fixture.root).unwrap();
     let selected =
         compile_repository_source_artifact_model_with_native(&fixture.root, &[input]).unwrap();
@@ -1831,6 +1880,7 @@ fn assert_go_regions_compose_into_source_model(
     let original = find_source(&ordinary);
     assert_eq!(new_artifact["content_digest"], scoped["source_ref"]);
     assert_eq!(new_artifact["semantic_regions"], scoped["regions"]);
+    assert_eq!(new_artifact["module_id"], "AF-GO-FIXTURE-0001");
     assert_eq!(new_artifact["module_id"], original["module_id"]);
     assert_eq!(
         new_artifact["ownership_authority"],

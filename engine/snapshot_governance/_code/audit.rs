@@ -1085,7 +1085,8 @@ pub struct NativeSourceArtifactInput<'a> {
 /// The caller chooses exact process-local receipts. Their source view, admitted
 /// file bytes and original authority must match one independently captured
 /// snapshot. Ownership, profile selection, responsibilities and verification
-/// stay with their existing producers. The result is an observation without
+/// stay with their existing producers. The selected file must have existing Source Artifact membership.
+/// The result is an observation without
 /// execution, source mutation, cached certification, or manufactured coverage.
 ///
 /// # Errors
@@ -1124,7 +1125,7 @@ pub fn compile_repository_source_artifact_model_with_native(
             .iter()
             .any(|artifact| artifact.path() == entry.path)
     }) {
-        return Err(NativeRegionError::SubjectMismatch);
+        return Err(NativeRegionError::ArtifactMembershipUnavailable);
     }
     revalidate_native_source(root, &directory, &view)?;
     Ok(result.model().clone())

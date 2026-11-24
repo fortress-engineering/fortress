@@ -683,7 +683,8 @@ Use `fortress source-artifacts --observe-python PROJECT HOST_REGISTRATION SOURCE
 Use `--source-model SOURCE_PATH` on the explicit Go package and module commands,
 or `--source-model` after Python lexical, syntax, or static import selection.
 This returns the ordinary Source Artifact Model with the selected file's
-revalidated native observations. Ownership, responsibility, verification and
+revalidated native observations when the file has existing Source Artifact
+membership. Use the scoped region report for unowned files. Ownership, responsibility, verification and
 profile selection still come from their existing inputs. A missing native fact
 leaves its coverage unsupported, and the model carries no certification
 conclusion. Run `--source-regions` to inspect the producer's availability.

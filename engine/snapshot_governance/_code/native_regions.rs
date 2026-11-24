@@ -56,6 +56,8 @@ pub enum NativeRegionError {
     MissingSource,
     /// The selected file is outside the admitted receipt's subject or language.
     SubjectMismatch,
+    /// The source has no independently established Source Artifact membership.
+    ArtifactMembershipUnavailable,
     /// More than one receipt selected the same exact source artifact.
     DuplicateSubject,
     /// The retained receipt refers to a different original source or authority.
@@ -86,6 +88,9 @@ impl std::fmt::Display for NativeRegionError {
             Self::MissingSource => output.write_str("selected source bytes are missing"),
             Self::SubjectMismatch => {
                 output.write_str("selected source is outside the admitted native receipt")
+            }
+            Self::ArtifactMembershipUnavailable => {
+                output.write_str("selected source has no established Source Artifact membership")
             }
             Self::DuplicateSubject => {
                 output.write_str("each source artifact requires one selected native receipt")
