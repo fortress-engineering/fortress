@@ -915,3 +915,22 @@ identifies the exact selected postimage and both governing authorities.
 It supplies the candidate's conservative result bounds or an explicit
 unavailable disposition. The report establishes no comparison, execution,
 applied change or actual certificate.
+
+### Inspect a Python environment lookup
+
+```text
+fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION
+```
+
+Use the environment-read registration schema to bind the selected source
+digest, function, and trusted interpreter. Store the exact reviewed
+`python_environment_worker.py` and `python_lexical_worker.py` side by
+side outside the project. The supported interpreter descriptors bind CPython
+3.13.5 on Windows x64 and CPython 3.12.3 on Linux x64. Admission checks their
+exact component hashes and installed definitions.
+
+The result describes the physical source call and the isolated installed
+definition separately. Local shadowing, rebinding, dynamic targets, and
+unsupported function forms remain explicit. A direct source shape establishes
+neither actual runtime import binding nor execution, environment values,
+effects, findings, or certification.

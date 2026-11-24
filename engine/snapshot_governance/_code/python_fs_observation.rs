@@ -14,6 +14,9 @@ use crate::implementation_observation::SourceOwnership;
 use crate::native_observation::NativeSource;
 use crate::portable::{canonical, digest};
 use crate::program_semantics::ContextKnowledge;
+use crate::program_semantics::python_scalar::python_filesystem::environment::{
+    PythonEnvironmentObservation, PythonEnvironmentRequest,
+};
 use crate::project::EvaluationKey;
 use crate::semantic_conformance::{
     HypotheticalPythonFilesystemPolicyProjection, project_hypothetical_python_filesystem_policy,
@@ -29,14 +32,17 @@ pub use crate::source_architecture::python_lexical::PYTHON_ORIGIN_WORKER;
 
 /// Independently selected exact runtime and the supervised execution context.
 #[derive(Clone, Copy)]
-pub struct PythonFilesystemHost<'a> {
-    /// Pinned filesystem worker, admitted bootstrap, and installed runtime.
+pub struct PythonSourceCallHost<'a> {
+    /// Pinned source-shape worker, admitted bootstrap, and installed runtime.
     pub producer: &'a PythonScalarProducer,
     /// One qualified isolated runtime profile.
     pub profile: PythonFilesystemProfile,
     /// Exact independently established executable, supervisor, and registration context.
     pub supervisor_ref: &'a str,
 }
+
+/// The exact host used by the filesystem source-shape and closed-reference exchange.
+pub use PythonSourceCallHost as PythonFilesystemHost;
 
 /// The original input identities and the conditional effect, where established.
 #[derive(Serialize)]
@@ -354,4 +360,72 @@ fn context_ref(value: &Value) -> Result<String, PythonObservationError> {
     Ok(digest(
         &canonical(value).map_err(PythonObservationError::FilesystemCanonical)?,
     ))
+}
+
+/// Exact original source and the separate isolated installed lookup definition.
+#[derive(Serialize)]
+pub struct ActualPythonEnvironmentReadObservation {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    schema_version: u16,
+    scope: &'static str,
+    snapshot_fingerprint: String,
+    evaluation_key: EvaluationKey,
+    observation: PythonEnvironmentObservation,
+}
+
+/// Inspects one original Python source without reading environment values.
+///
+/// The host matches exact readiness before releasing the source bytes. The
+/// observation establishes neither runtime import binding nor an effect.
+///
+/// # Errors
+/// Refuses stale source or authority, invalid host inputs and uncorrelated
+/// worker responses.
+pub fn observe_python_environment_read(
+    root: &Path,
+    subject: &PythonScalarSubject,
+    host: PythonSourceCallHost<'_>,
+    compile: impl FnOnce(&[u8], &[u8]) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<ActualPythonEnvironmentReadObservation, PythonObservationError> {
+    if !subject.exact_bool_parameters.is_empty() {
+        return Err(PythonObservationError::SubjectIdentityMismatch);
+    }
+    let source = capture(root, host, NativeAuthorityScope::Observation)?;
+    let context = context_ref(&json!([
+        "fortress-python-environment-source-v1",
+        subject,
+        host.producer,
+        host.profile.runtime_ref(),
+        host.supervisor_ref,
+    ]))?;
+    let evaluation_key = EvaluationKey::new(
+        &source.binding.source_manifest_digest,
+        context,
+        &source.binding.authority_digest,
+    );
+    let request = PythonEnvironmentRequest::bind(
+        &source.view,
+        &evaluation_key,
+        &subject.source_path,
+        &subject.function,
+        host.producer,
+        host.profile,
+    )?;
+    if request.source_ref() != subject.source_ref {
+        return Err(PythonObservationError::SubjectIdentityMismatch);
+    }
+    let ready = request.expected_ready()?;
+    let payload = request.worker_payload(&source.view, &evaluation_key)?;
+    let reply = compile(&payload, &ready)?;
+    let observation = request.admit(&source.view, &evaluation_key, &ready, &reply)?;
+    source.revalidate()?;
+    Ok(ActualPythonEnvironmentReadObservation {
+        schema: "urn:fortress:derived:v1:python-environment-read-source",
+        schema_version: 1,
+        scope: "COMPILE_ONLY_SOURCE_WITH_ISOLATED_DEFINITION",
+        snapshot_fingerprint: source.binding.source_fingerprint,
+        evaluation_key,
+        observation,
+    })
 }

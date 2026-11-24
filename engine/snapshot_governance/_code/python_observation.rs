@@ -64,11 +64,15 @@ pub use callable::{
 
 #[path = "python_fs_observation.rs"]
 mod filesystem;
-pub use crate::source_architecture::python_lexical::PYTHON_FILESYSTEM_WORKER;
+pub use crate::source_architecture::python_lexical::{
+    PYTHON_ENVIRONMENT_WORKER, PYTHON_FILESYSTEM_WORKER,
+};
 pub use filesystem::{
-    HypotheticalPythonFilesystemObservation, HypotheticalPythonFilesystemPolicyObservation,
-    PYTHON_ORIGIN_WORKER, PythonFilesystemHost, observe_hypothetical_python_filesystem,
-    observe_hypothetical_python_filesystem_policy, python_filesystem_origin_manifest,
+    ActualPythonEnvironmentReadObservation, HypotheticalPythonFilesystemObservation,
+    HypotheticalPythonFilesystemPolicyObservation, PYTHON_ORIGIN_WORKER, PythonFilesystemHost,
+    PythonSourceCallHost, observe_hypothetical_python_filesystem,
+    observe_hypothetical_python_filesystem_policy, observe_python_environment_read,
+    python_filesystem_origin_manifest,
 };
 
 /// Registered schema for declaration-only Python test observations.

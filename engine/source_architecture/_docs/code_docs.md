@@ -193,3 +193,12 @@ Reads bounded UTF-8 TOML using the existing locked parser. Projects selected
 Python packaging declarations and preserves static, dynamic, absent, malformed,
 and resource-limited states. It executes no packaging hooks, derives no
 dependency closure, and reports no effective runtime.
+
+### [`python_environment_worker.py`](../_code/python_environment_worker.py)
+
+Uses the pinned lexical worker's compiler and resource admission, then checks
+one direct return call with a single literal key. The supported forms use
+`import os` or `from os import getenv`, optionally with a simple alias.
+The worker verifies the isolated interpreter's frozen definition against the
+pinned installed reference source. It reads no environment values and runs no
+project code.

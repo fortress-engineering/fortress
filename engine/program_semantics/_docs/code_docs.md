@@ -272,3 +272,11 @@ Sibling helpers may call one another through closure cells established before
 the root starts evaluating statements. Local shadows, nonlocal writes and
 unresolved globals cannot establish a call target. Recursive edges remain
 visible in topology while finite return evaluation reports their limitation.
+
+### [`python_environment.rs`](../_code/python_environment.rs)
+
+Binds the compile-only environment lookup exchange to the same immutable
+source and evaluation model used by the filesystem exchange. It checks exact
+readiness and the installed frozen `os.getenv` definition independently of
+the lexical source occurrence. It keeps distinct unsupported call reasons and
+refuses any environment value or runtime claim in the worker result.

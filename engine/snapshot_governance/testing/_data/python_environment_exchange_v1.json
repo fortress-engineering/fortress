@@ -1,0 +1,122 @@
+[
+  {
+    "expected": {
+      "reason": null,
+      "site": [
+        67,
+        95
+      ],
+      "source_ref": "sha256:7432d773c707db2c68fc5c5099b7abbfe9b9f84994ce174cdf2fa57257a1db15",
+      "status": "CLOSED_LITERAL_SHAPE"
+    },
+    "function": "selected",
+    "path": "src/probe.py",
+    "platform": "windows",
+    "ready": {
+      "bootstrap_ref": "sha256:19ca652a6ed8908d128ac231da47b45d0b0a86a9baffaff9626fb2d1609c9836",
+      "limits": {
+        "active_processes": 1,
+        "commit_bytes": 100663296,
+        "kill_on_close": true
+      },
+      "profile": "WINDOWS_JOB_WALL_V1",
+      "runtime_ref": "sha256:c3c97417572f780314efe1ac3c4d5ce5e3cef99b1d5a93e5faec954a7c3fb7ce",
+      "schema": "fortress-host/python-environment-reads-ready/1",
+      "status": "READY",
+      "stdlib_definition": {
+        "context_ref": "sha256:0dc92a843896bf79b19820ab06e5fedf3175f36da4e4a1c568d0a0402cd74a7c",
+        "origin": "FROZEN",
+        "receiver": "os._Environ",
+        "relative_source": "Lib/os.py",
+        "source_ref": "sha256:c23fca3eb2b489a0cebd2e9ff65d8af8403c1b0d080da68b3afb2e9666e43394",
+        "symbol": "os.getenv",
+        "target": "windows/amd64",
+        "version": "3.13.5"
+      },
+      "worker_ref": "sha256:d37a3b97235f3daa9715ab00a69f75b3ebb15eb53c8ff26a2e86eb2598cfaee1"
+    },
+    "reply": {
+      "bootstrap_ref": "sha256:19ca652a6ed8908d128ac231da47b45d0b0a86a9baffaff9626fb2d1609c9836",
+      "byte_count": 97,
+      "effect_projection": "NOT_PERFORMED",
+      "environment_values_read": false,
+      "function": "selected",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "installed_context_ref": "sha256:0dc92a843896bf79b19820ab06e5fedf3175f36da4e4a1c568d0a0402cd74a7c",
+      "project_runtime_import_binding": "UNESTABLISHED",
+      "reason": null,
+      "runtime_ref": "sha256:c3c97417572f780314efe1ac3c4d5ce5e3cef99b1d5a93e5faec954a7c3fb7ce",
+      "schema": "fortress:python:environment-reads-response:1",
+      "site": [
+        67,
+        95
+      ],
+      "source_path": "src/probe.py",
+      "source_ref": "sha256:7432d773c707db2c68fc5c5099b7abbfe9b9f84994ce174cdf2fa57257a1db15",
+      "status": "CLOSED_LITERAL_SHAPE",
+      "target_execution": "NOT_RUN",
+      "worker_ref": "sha256:d37a3b97235f3daa9715ab00a69f75b3ebb15eb53c8ff26a2e86eb2598cfaee1"
+    },
+    "source": "# é\r\nfrom os import getenv as lookup\r\ndef selected():\r\n    return lookup('FORTRESS_REFERENCE')\r\n"
+  },
+  {
+    "expected": {
+      "reason": "MODULE_FORM_UNSUPPORTED",
+      "site": [
+        60,
+        93
+      ],
+      "source_ref": "sha256:e04a84a96903010c696dde3ccf7d5716174057c4638bb4bf9783dc2e0aef83f5",
+      "status": "UNRESOLVED"
+    },
+    "function": "selected",
+    "path": "src/probe.py",
+    "platform": "linux",
+    "ready": {
+      "bootstrap_ref": "sha256:19ca652a6ed8908d128ac231da47b45d0b0a86a9baffaff9626fb2d1609c9836",
+      "limits": {
+        "address_space_bytes": 100663296,
+        "core_bytes": 0,
+        "cpu_seconds": 1
+      },
+      "profile": "LINUX_AS_CPU_V1",
+      "runtime_ref": "sha256:043f738ca7ba9a9f6ee42cb1cf8a5a0cd453a1528d47d45cc021647dcd36802a",
+      "schema": "fortress-host/python-environment-reads-ready/1",
+      "status": "READY",
+      "stdlib_definition": {
+        "context_ref": "sha256:c8f59f0f0529200728d83b0b00d6ff4e4c63614ee1ca162e85e1cc145eb9d7c7",
+        "origin": "FROZEN",
+        "receiver": "os._Environ",
+        "relative_source": "lib/python3.12/os.py",
+        "source_ref": "sha256:316d1b7307fd851bded3423c9d437e0a383c725d993f0fcff2e8b749fe560b62",
+        "symbol": "os.getenv",
+        "target": "linux/amd64",
+        "version": "3.12.3"
+      },
+      "worker_ref": "sha256:d37a3b97235f3daa9715ab00a69f75b3ebb15eb53c8ff26a2e86eb2598cfaee1"
+    },
+    "reply": {
+      "bootstrap_ref": "sha256:19ca652a6ed8908d128ac231da47b45d0b0a86a9baffaff9626fb2d1609c9836",
+      "byte_count": 94,
+      "effect_projection": "NOT_PERFORMED",
+      "environment_values_read": false,
+      "function": "selected",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "installed_context_ref": "sha256:c8f59f0f0529200728d83b0b00d6ff4e4c63614ee1ca162e85e1cc145eb9d7c7",
+      "project_runtime_import_binding": "UNESTABLISHED",
+      "reason": "MODULE_FORM_UNSUPPORTED",
+      "runtime_ref": "sha256:043f738ca7ba9a9f6ee42cb1cf8a5a0cd453a1528d47d45cc021647dcd36802a",
+      "schema": "fortress:python:environment-reads-response:1",
+      "site": [
+        60,
+        93
+      ],
+      "source_path": "src/probe.py",
+      "source_ref": "sha256:e04a84a96903010c696dde3ccf7d5716174057c4638bb4bf9783dc2e0aef83f5",
+      "status": "UNRESOLVED",
+      "target_execution": "NOT_RUN",
+      "worker_ref": "sha256:d37a3b97235f3daa9715ab00a69f75b3ebb15eb53c8ff26a2e86eb2598cfaee1"
+    },
+    "source": "import os as host\nhost = another\ndef selected():\n    return host.getenv('FORTRESS_REFERENCE')\n"
+  }
+]

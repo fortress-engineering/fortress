@@ -323,3 +323,10 @@ Exact native call Module ownership for retained postimage source. This schema sh
 ### [`native_candidate_body_v4.json`](../_data/native_candidate_body_v4.json)
 
 Defines decimal native Go or Python result bounds for one exact candidate postimage, including unsupported body and domain states.
+
+### [`python_environment_read_source_v1.json`](../_data/python_environment_read_source_v1.json)
+
+Defines the source-only lookup observation, including the original evaluation
+key, exact worker exchange and separately pinned isolated interpreter
+definition. The result records when the source is unresolved or unavailable.
+It has no field for environment values or inferred effects.

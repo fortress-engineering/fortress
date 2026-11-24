@@ -1,0 +1,405 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:python-environment-read-source",
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_byte",
+        "end_byte"
+      ],
+      "properties": {
+        "start_byte": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32767
+        },
+        "end_byte": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32768
+        }
+      }
+    },
+    "outcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "site"
+          ],
+          "properties": {
+            "status": {
+              "const": "CLOSED_LITERAL_SHAPE"
+            },
+            "site": {
+              "$ref": "#/$defs/site"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "site"
+          ],
+          "properties": {
+            "status": {
+              "const": "LOCAL_OR_SHADOWED"
+            },
+            "site": {
+              "$ref": "#/$defs/site"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "site",
+            "reason"
+          ],
+          "properties": {
+            "status": {
+              "const": "UNRESOLVED"
+            },
+            "site": {
+              "$ref": "#/$defs/site"
+            },
+            "reason": {
+              "enum": [
+                "INDIRECT_CALLEE",
+                "DYNAMIC_ARGUMENT",
+                "LEXICAL_SCOPE_UNESTABLISHED",
+                "MODULE_FORM_UNSUPPORTED",
+                "IMPORT_BINDING_UNESTABLISHED",
+                "NONCANONICAL_BINDING_SPELLING",
+                "FUNCTION_FORM_UNSUPPORTED"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "reason"
+          ],
+          "properties": {
+            "status": {
+              "const": "UNAVAILABLE"
+            },
+            "reason": {
+              "enum": [
+                "MISSING_FUNCTION",
+                "AMBIGUOUS_FUNCTION",
+                "DIRECT_RETURN_CALL_UNESTABLISHED",
+                "INADMISSIBLE_SOURCE"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "installed_definition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "symbol",
+            "receiver",
+            "origin",
+            "target",
+            "version",
+            "relative_source",
+            "source_ref",
+            "context_ref"
+          ],
+          "properties": {
+            "symbol": {
+              "const": "os.getenv"
+            },
+            "receiver": {
+              "const": "os._Environ"
+            },
+            "origin": {
+              "const": "FROZEN"
+            },
+            "target": {
+              "const": "windows/amd64"
+            },
+            "version": {
+              "const": "3.13.5"
+            },
+            "relative_source": {
+              "const": "Lib/os.py"
+            },
+            "source_ref": {
+              "const": "sha256:c23fca3eb2b489a0cebd2e9ff65d8af8403c1b0d080da68b3afb2e9666e43394"
+            },
+            "context_ref": {
+              "const": "sha256:0dc92a843896bf79b19820ab06e5fedf3175f36da4e4a1c568d0a0402cd74a7c"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "symbol",
+            "receiver",
+            "origin",
+            "target",
+            "version",
+            "relative_source",
+            "source_ref",
+            "context_ref"
+          ],
+          "properties": {
+            "symbol": {
+              "const": "os.getenv"
+            },
+            "receiver": {
+              "const": "os._Environ"
+            },
+            "origin": {
+              "const": "FROZEN"
+            },
+            "target": {
+              "const": "linux/amd64"
+            },
+            "version": {
+              "const": "3.12.3"
+            },
+            "relative_source": {
+              "const": "lib/python3.12/os.py"
+            },
+            "source_ref": {
+              "const": "sha256:316d1b7307fd851bded3423c9d437e0a383c725d993f0fcff2e8b749fe560b62"
+            },
+            "context_ref": {
+              "const": "sha256:c8f59f0f0529200728d83b0b00d6ff4e4c63614ee1ca162e85e1cc145eb9d7c7"
+            }
+          }
+        }
+      ]
+    },
+    "source_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "ready_ref",
+        "response_ref",
+        "installed_definition",
+        "outcome",
+        "project_runtime_import_binding",
+        "target_execution",
+        "effect_projection",
+        "environment_values_read"
+      ],
+      "properties": {
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "exchange_ref",
+            "source_view_ref",
+            "evaluation_ref",
+            "source_ref",
+            "source_path",
+            "function",
+            "producer",
+            "profile"
+          ],
+          "properties": {
+            "exchange_ref": {
+              "$ref": "#/$defs/sha256"
+            },
+            "source_view_ref": {
+              "$ref": "#/$defs/sha256"
+            },
+            "evaluation_ref": {
+              "$ref": "#/$defs/sha256"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/sha256"
+            },
+            "source_path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "function": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+            },
+            "producer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "worker",
+                "bootstrap",
+                "runtime"
+              ],
+              "properties": {
+                "worker": {
+                  "const": "sha256:d37a3b97235f3daa9715ab00a69f75b3ebb15eb53c8ff26a2e86eb2598cfaee1"
+                },
+                "bootstrap": {
+                  "const": "sha256:19ca652a6ed8908d128ac231da47b45d0b0a86a9baffaff9626fb2d1609c9836"
+                },
+                "runtime": {
+                  "enum": [
+                    "sha256:c3c97417572f780314efe1ac3c4d5ce5e3cef99b1d5a93e5faec954a7c3fb7ce",
+                    "sha256:043f738ca7ba9a9f6ee42cb1cf8a5a0cd453a1528d47d45cc021647dcd36802a"
+                  ]
+                }
+              }
+            },
+            "profile": {
+              "enum": [
+                "windows_x64",
+                "linux_x64"
+              ]
+            }
+          }
+        },
+        "ready_ref": {
+          "$ref": "#/$defs/sha256"
+        },
+        "response_ref": {
+          "$ref": "#/$defs/sha256"
+        },
+        "installed_definition": {
+          "$ref": "#/$defs/installed_definition"
+        },
+        "outcome": {
+          "$ref": "#/$defs/outcome"
+        },
+        "project_runtime_import_binding": {
+          "const": "UNESTABLISHED"
+        },
+        "target_execution": {
+          "const": "NOT_RUN"
+        },
+        "effect_projection": {
+          "const": "NOT_PERFORMED"
+        },
+        "environment_values_read": {
+          "const": false
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "request": {
+              "properties": {
+                "profile": {
+                  "const": "windows_x64"
+                },
+                "producer": {
+                  "properties": {
+                    "runtime": {
+                      "const": "sha256:c3c97417572f780314efe1ac3c4d5ce5e3cef99b1d5a93e5faec954a7c3fb7ce"
+                    }
+                  }
+                }
+              }
+            },
+            "installed_definition": {
+              "properties": {
+                "target": {
+                  "const": "windows/amd64"
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "request": {
+              "properties": {
+                "profile": {
+                  "const": "linux_x64"
+                },
+                "producer": {
+                  "properties": {
+                    "runtime": {
+                      "const": "sha256:043f738ca7ba9a9f6ee42cb1cf8a5a0cd453a1528d47d45cc021647dcd36802a"
+                    }
+                  }
+                }
+              }
+            },
+            "installed_definition": {
+              "properties": {
+                "target": {
+                  "const": "linux/amd64"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "snapshot_fingerprint",
+    "evaluation_key",
+    "observation"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:python-environment-read-source"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "COMPILE_ONLY_SOURCE_WITH_ISOLATED_DEFINITION"
+    },
+    "snapshot_fingerprint": {
+      "$ref": "#/$defs/sha256"
+    },
+    "evaluation_key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_manifest_digest",
+        "program_context_digest",
+        "authority_binding_digest"
+      ],
+      "properties": {
+        "source_manifest_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "program_context_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "authority_binding_digest": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "observation": {
+      "$ref": "#/$defs/source_result"
+    }
+  }
+}

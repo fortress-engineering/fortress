@@ -3260,3 +3260,112 @@ mod filesystem {
         assert!(!fixture.root.join("sentinel.bin").exists());
     }
 }
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R29-020`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R29
+#[test]
+fn python_environment_reports_only_correlated_source_and_isolated_definition() {
+    use fortress_core::portable::canonical;
+    use fortress_core::python_observation::{
+        PythonFilesystemError, PythonFilesystemProfile, PythonSourceCallHost,
+        observe_python_environment_read,
+    };
+
+    let cases: Vec<serde_json::Value> = serde_json::from_slice(include_bytes!(
+        "../_data/python_environment_exchange_v1.json"
+    ))
+    .unwrap();
+    for case in &cases {
+        let label = case["platform"].as_str().unwrap();
+        let fixture = Fixture::new(&format!("environment-source-{label}"));
+        fs::create_dir(fixture.root.join("src")).unwrap();
+        let source = case["source"].as_str().unwrap().as_bytes();
+        let path = case["path"].as_str().unwrap();
+        fs::write(fixture.root.join(path), source).unwrap();
+        let subject = PythonScalarSubject {
+            source_path: path.into(),
+            source_ref: digest(source),
+            function: case["function"].as_str().unwrap().into(),
+            exact_bool_parameters: vec![],
+        };
+        let profile = match label {
+            "windows" => PythonFilesystemProfile::WindowsX64,
+            "linux" => PythonFilesystemProfile::LinuxX64,
+            _ => panic!("unknown fixed fixture platform"),
+        };
+        let expected_ready = &case["ready"];
+        let producer = PythonScalarProducer::new(
+            expected_ready["worker_ref"].as_str().unwrap(),
+            expected_ready["bootstrap_ref"].as_str().unwrap(),
+            expected_ready["runtime_ref"].as_str().unwrap(),
+        )
+        .unwrap();
+        let host = PythonSourceCallHost {
+            producer: &producer,
+            profile,
+            supervisor_ref: CONTEXT,
+        };
+        let reply = |request: &[u8], ready: &[u8], forge: bool| {
+            let request: serde_json::Value = serde_json::from_slice(request).unwrap();
+            let ready: serde_json::Value = serde_json::from_slice(ready).unwrap();
+            assert_eq!(&ready, expected_ready);
+            assert_eq!(request["source_ref"], subject.source_ref);
+            assert_eq!(request["source_path"], subject.source_path);
+            let mut raw = case["reply"].clone();
+            raw["id"] = request["id"].clone();
+            if forge {
+                raw["environment_values_read"] = json!(true);
+            }
+            let mut response = canonical(&raw).unwrap();
+            response.push(b'\n');
+            response
+        };
+        let inspect = || {
+            let observation =
+                observe_python_environment_read(&fixture.root, &subject, host, |request, ready| {
+                    Ok(reply(request, ready, false))
+                })
+                .unwrap();
+            serde_json::to_value(observation).unwrap()
+        };
+        let report = inspect();
+        assert_eq!(report, inspect());
+        let observation = &report["observation"];
+        assert_eq!(observation["request"]["source_ref"], subject.source_ref);
+        assert_eq!(observation["outcome"]["status"], case["expected"]["status"]);
+        assert_eq!(
+            observation["project_runtime_import_binding"],
+            "UNESTABLISHED"
+        );
+        assert_eq!(observation["target_execution"], "NOT_RUN");
+        assert_eq!(observation["effect_projection"], "NOT_PERFORMED");
+        assert_eq!(observation["environment_values_read"], false);
+        assert_eq!(
+            observation["installed_definition"],
+            case["ready"]["stdlib_definition"]
+        );
+        if let Some(site) = case["expected"]["site"].as_array() {
+            assert_eq!(observation["outcome"]["site"]["start_byte"], site[0]);
+            assert_eq!(observation["outcome"]["site"]["end_byte"], site[1]);
+        }
+        let forged =
+            observe_python_environment_read(&fixture.root, &subject, host, |request, ready| {
+                Ok(reply(request, ready, true))
+            });
+        assert!(matches!(
+            forged,
+            Err(PythonObservationError::Filesystem(
+                PythonFilesystemError::InvalidResponse
+            ))
+        ));
+        let drifted =
+            observe_python_environment_read(&fixture.root, &subject, host, |request, ready| {
+                fs::write(fixture.root.join("note.txt"), b"changed during admission").unwrap();
+                Ok(reply(request, ready, false))
+            });
+        assert!(matches!(
+            drifted,
+            Err(PythonObservationError::SourceChanged)
+        ));
+    }
+}

@@ -260,3 +260,9 @@ Frozen Python source and compile-only responses for sibling closure calls. Nativ
 Boolean results cover forward and backward lexical references and a shared
 callee. The records also cover recursion, mutable bindings, shadowing, and
 unresolved globals. CPython executes only the independent fixture oracle.
+
+### [`python_environment_exchange_v1.json`](../_data/python_environment_exchange_v1.json)
+
+Retains two actual isolated worker exchanges captured on Windows x64 and Linux
+x64. The selected cases exercise a Unicode comment with CRLF coordinates and a
+module-level rebinding. The test uses separately frozen source expectations.

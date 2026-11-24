@@ -788,6 +788,12 @@ fn run_source_artifacts<O: Write, E: Write>(
     }
     if arguments
         .first()
+        .is_some_and(|argument| argument == "--observe-python-environment-read")
+    {
+        return python_fs_command::run_environment(&arguments[1..], output, error);
+    }
+    if arguments
+        .first()
         .is_some_and(|argument| argument == "--observe-python-filesystem")
     {
         return python_fs_command::run(&arguments[1..], output, error);

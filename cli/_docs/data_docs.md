@@ -201,3 +201,10 @@ Declares the trusted local host selection for one retained Go or Python integer-
 ### [`native_candidate_overlay_v4.json`](../_data/native_candidate_overlay_v4.json)
 
 Defines the unchanged hypothetical envelope carrying an explicitly selected native integer-domain observation.
+
+### [`python_environment_read_registration_v1.json`](../_data/python_environment_read_registration_v1.json)
+
+Selects an exact interpreter, reviewed source worker and lexical bootstrap
+outside the observed project. The registration also selects the source path,
+physical source digest and top-level function. Select the Windows x64 or Linux
+x64 interpreter descriptor for the supported installed environment.

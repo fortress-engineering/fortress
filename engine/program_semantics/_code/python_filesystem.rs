@@ -1,11 +1,15 @@
-//! Bounded exact observation of one Python filesystem call shape.
+//! Bounded exact observation of Python standard-library call shapes.
+
+/// Exact compile-only Python environment-read exchange.
+#[path = "python_environment.rs"]
+pub mod environment;
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use super::{
@@ -167,8 +171,28 @@ impl PythonFilesystemRequest {
         producer: &PythonScalarProducer,
         profile: PythonFilesystemProfile,
     ) -> Result<Self, PythonFilesystemError> {
+        Self::bind_for(
+            view,
+            evaluation,
+            path,
+            function,
+            producer,
+            profile,
+            (REQUEST_SCHEMA, FILESYSTEM_WORKER_REF),
+        )
+    }
+
+    fn bind_for(
+        view: &SourceView,
+        evaluation: &EvaluationKey,
+        path: &str,
+        function: &str,
+        producer: &PythonScalarProducer,
+        profile: PythonFilesystemProfile,
+        (request_schema, approved_worker): (&str, &str),
+    ) -> Result<Self, PythonFilesystemError> {
         if !identifier(function)
-            || producer.worker != FILESYSTEM_WORKER_REF
+            || producer.worker != approved_worker
             || producer.bootstrap != LEXICAL_BOOTSTRAP_REF
             || producer.runtime != profile.runtime_ref()
             || ![
@@ -185,7 +209,7 @@ impl PythonFilesystemRequest {
         let source_ref = digest(source);
         let evaluation_ref = evaluation.digest();
         let material = canonical(&(
-            REQUEST_SCHEMA,
+            request_schema,
             view.digest(),
             &evaluation_ref,
             path,
@@ -255,9 +279,18 @@ impl PythonFilesystemRequest {
         view: &SourceView,
         evaluation: &EvaluationKey,
     ) -> Result<Vec<u8>, PythonFilesystemError> {
+        self.payload_for(view, evaluation, REQUEST_SCHEMA)
+    }
+
+    fn payload_for(
+        &self,
+        view: &SourceView,
+        evaluation: &EvaluationKey,
+        schema: &str,
+    ) -> Result<Vec<u8>, PythonFilesystemError> {
         let source = self.source_bytes(view, evaluation)?;
         canonical(&json!({
-            "schema": REQUEST_SCHEMA,
+            "schema": schema,
             "id": self.wire_id(),
             "source": STANDARD.encode(source),
             "byte_count": source.len(),
@@ -290,6 +323,29 @@ impl PythonFilesystemRequest {
         if observed_ready != self.expected_ready()? {
             return Err(PythonFilesystemError::InvalidReady);
         }
+        let receiver = self.profile.installed_receiver();
+        let outcome =
+            self.admit_reply(source, reply, RESPONSE_SCHEMA, receiver.context_ref, None)?;
+        Ok(PythonFilesystemObservation {
+            request: self.clone(),
+            ready_ref: digest(observed_ready),
+            response_ref: digest(reply),
+            installed_receiver: receiver,
+            outcome,
+            project_runtime_import_binding: "UNESTABLISHED",
+            target_execution: "NOT_RUN",
+            effect_projection: "NOT_PERFORMED",
+        })
+    }
+
+    fn admit_reply<R: CallReason + Serialize + DeserializeOwned>(
+        &self,
+        source: &[u8],
+        reply: &[u8],
+        response_schema: &str,
+        context_ref: &str,
+        environment_values_read: Option<bool>,
+    ) -> Result<PythonCallOutcome<R>, PythonFilesystemError> {
         if reply.len() > MAX_FRAME {
             return Err(PythonFilesystemError::ResponseLimit);
         }
@@ -298,11 +354,10 @@ impl PythonFilesystemRequest {
             .filter(|body| body.is_ascii() && !body.contains(&b'\n'))
             .ok_or(PythonFilesystemError::InvalidResponse)?;
         admit_json(message, RESPONSE_LIMITS).map_err(|_| PythonFilesystemError::InvalidResponse)?;
-        let raw: RawReply =
+        let raw: RawReply<R> =
             parse_strict_json_bytes(message).map_err(|_| PythonFilesystemError::InvalidResponse)?;
-        let receiver = self.profile.installed_receiver();
         if canonical(&raw)? != message
-            || raw.schema != RESPONSE_SCHEMA
+            || raw.schema != response_schema
             || raw.id != self.wire_id()
             || raw.byte_count != source.len()
             || raw.source_path != self.source_path
@@ -311,23 +366,16 @@ impl PythonFilesystemRequest {
             || raw.worker_ref != self.producer.worker
             || raw.bootstrap_ref != self.producer.bootstrap
             || raw.runtime_ref != self.producer.runtime
-            || raw.installed_context_ref != receiver.context_ref
+            || raw.installed_context_ref != context_ref
+            || raw.environment_values_read != environment_values_read
+            || raw.reason.is_some_and(|reason| !reason.is_applicable())
             || raw.target_execution != "NOT_RUN"
             || raw.project_runtime_import_binding != "UNESTABLISHED"
             || raw.effect_projection != "NOT_PERFORMED"
         {
             return Err(PythonFilesystemError::InvalidResponse);
         }
-        Ok(PythonFilesystemObservation {
-            request: self.clone(),
-            ready_ref: digest(observed_ready),
-            response_ref: digest(reply),
-            installed_receiver: receiver,
-            outcome: raw.outcome(source)?,
-            project_runtime_import_binding: "UNESTABLISHED",
-            target_execution: "NOT_RUN",
-            effect_projection: "NOT_PERFORMED",
-        })
+        raw.outcome(source)
     }
 
     fn source_bytes<'a>(
@@ -360,7 +408,18 @@ pub struct PythonFilesystemSite {
     pub end_byte: usize,
 }
 
-/// Fixed v1 reasons for unsupported or unavailable source shapes.
+/// Filesystem edition of an exact compile-only call disposition.
+pub type PythonFilesystemOutcome = PythonCallOutcome<PythonFilesystemReason>;
+
+trait CallReason: Copy {
+    fn is_unavailable(self) -> bool;
+
+    fn is_applicable(self) -> bool {
+        true
+    }
+}
+
+/// Fixed reasons for unsupported or unavailable source shapes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum PythonFilesystemReason {
@@ -388,8 +447,8 @@ pub enum PythonFilesystemReason {
     InadmissibleSource,
 }
 
-impl PythonFilesystemReason {
-    const fn is_unavailable(self) -> bool {
+impl CallReason for PythonFilesystemReason {
+    fn is_unavailable(self) -> bool {
         matches!(
             self,
             Self::MissingFunction
@@ -403,7 +462,7 @@ impl PythonFilesystemReason {
 /// Exact compiler observation with no runtime import or effect disposition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum PythonFilesystemOutcome {
+pub enum PythonCallOutcome<R> {
     /// One closed literal source shape, without actual callee authority.
     ClosedLiteralShape {
         /// Physical call range in the original bytes.
@@ -419,12 +478,12 @@ pub enum PythonFilesystemOutcome {
         /// Physical call range in the original bytes.
         site: PythonFilesystemSite,
         /// Why the call shape is unresolved.
-        reason: PythonFilesystemReason,
+        reason: R,
     },
     /// The observation did not establish a specific physical call.
     Unavailable {
         /// Why the selected source or declaration is unavailable.
-        reason: PythonFilesystemReason,
+        reason: R,
     },
 }
 
@@ -483,8 +542,11 @@ enum RawStatus {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct RawReply {
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "R: Deserialize<'de>", serialize = "R: Serialize")
+)]
+struct RawReply<R> {
     schema: String,
     id: String,
     byte_count: usize,
@@ -498,16 +560,18 @@ struct RawReply {
     target_execution: String,
     project_runtime_import_binding: String,
     effect_projection: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment_values_read: Option<bool>,
     status: RawStatus,
     #[serde(deserialize_with = "required_nullable")]
-    reason: Option<PythonFilesystemReason>,
+    reason: Option<R>,
     #[serde(deserialize_with = "required_nullable")]
     site: Option<[usize; 2]>,
 }
 
-impl RawReply {
-    fn outcome(&self, source: &[u8]) -> Result<PythonFilesystemOutcome, PythonFilesystemError> {
-        use PythonFilesystemOutcome as Outcome;
+impl<R: CallReason> RawReply<R> {
+    fn outcome(&self, source: &[u8]) -> Result<PythonCallOutcome<R>, PythonFilesystemError> {
+        use PythonCallOutcome as Outcome;
         let site = self
             .site
             .map(|[start_byte, end_byte]| {

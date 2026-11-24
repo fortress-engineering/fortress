@@ -1,4 +1,4 @@
-//! Explicit local host for a conditional Python filesystem observation.
+//! Explicit pinned host for scoped Python standard-library call observations.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -7,14 +7,16 @@ use std::time::Duration;
 
 use fortress_core::portable::{canonical, digest};
 use fortress_core::python_observation::{
-    PYTHON_FILESYSTEM_WORKER, PYTHON_LEXICAL_WORKER, PYTHON_ORIGIN_WORKER, PythonFilesystemHost,
-    PythonFilesystemProfile, PythonObservationError, PythonScalarProducer, PythonScalarSubject,
+    PYTHON_ENVIRONMENT_WORKER, PYTHON_FILESYSTEM_WORKER, PYTHON_LEXICAL_WORKER,
+    PYTHON_ORIGIN_WORKER, PythonFilesystemHost, PythonFilesystemProfile, PythonObservationError,
+    PythonScalarProducer, PythonScalarSubject, PythonSourceCallHost,
     observe_hypothetical_python_filesystem, observe_hypothetical_python_filesystem_policy,
+    observe_python_environment_read,
 };
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
 use super::provider_command::read_bounded;
@@ -45,19 +47,7 @@ struct Registration {
 
 impl Registration {
     fn load(path: &Path, root: &Path) -> Result<(Self, Vec<u8>), String> {
-        require_external_asset(path, root)?;
-        let raw = read_bounded(path, REGISTRATION_LIMIT)?;
-        admit_json(
-            &raw,
-            JsonAdmissionLimits {
-                bytes: REGISTRATION_LIMIT,
-                depth: 5,
-                nodes: 64,
-                token_bytes: 4096,
-            },
-        )
-        .map_err(|failure| failure.to_string())?;
-        let config: Self = parse_strict_json_bytes(&raw).map_err(|failure| failure.to_string())?;
+        let (config, raw): (Self, _) = read_registration(path, root)?;
         if config.schema != REGISTRATION_SCHEMA
             || config.schema_version != 1
             || config.model != MODELS
@@ -108,17 +98,7 @@ impl Registration {
     }
 
     fn command(&self, cwd: &Path, script: &Path) -> Command {
-        let mut command = Command::new(&self.interpreter);
-        command
-            .env_clear()
-            .current_dir(cwd)
-            .args(["-I", "-S", "-B"])
-            .arg(script);
-        #[cfg(windows)]
-        if let Some(value) = std::env::var_os("SystemRoot") {
-            command.env("SystemRoot", value);
-        }
-        command
+        pinned_python_command(&self.interpreter, cwd, script)
     }
 }
 
@@ -161,11 +141,7 @@ fn collect(arguments: &[String], policy: bool) -> Result<Vec<u8>, String> {
     let cwd = registration
         .parent()
         .ok_or("Missing trusted registration directory")?;
-    let profile = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => PythonFilesystemProfile::WindowsX64,
-        ("linux", "x86_64") => PythonFilesystemProfile::LinuxX64,
-        _ => return Err("PYTHON_FILESYSTEM_PLATFORM_UNAVAILABLE".into()),
-    };
+    let profile = supported_python_profile().ok_or("PYTHON_FILESYSTEM_PLATFORM_UNAVAILABLE")?;
     let worker_ref = digest(PYTHON_FILESYSTEM_WORKER);
     let bootstrap_ref = digest(PYTHON_LEXICAL_WORKER);
     let producer = PythonScalarProducer::new(&worker_ref, &bootstrap_ref, &selected.runtime_ref)
@@ -253,5 +229,179 @@ fn checked(
     match process {
         Ok((stdout, 0)) => Ok(stdout),
         _ => Err(PythonObservationError::HostUnavailable),
+    }
+}
+
+const ENVIRONMENT_REGISTRATION_SCHEMA: &str =
+    "urn:fortress:host:v1:python-environment-read-registration";
+const ENVIRONMENT_USAGE: &str =
+    "fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnvironmentRegistration {
+    #[serde(rename = "$schema")]
+    schema: String,
+    schema_version: u16,
+    interpreter: PathBuf,
+    interpreter_sha256: String,
+    worker: PathBuf,
+    bootstrap: PathBuf,
+    runtime_ref: String,
+    subject: PythonScalarSubject,
+}
+
+impl EnvironmentRegistration {
+    fn verify_files(&self, root: &Path) -> Result<(), String> {
+        require_external_asset(&self.interpreter, root)?;
+        if self.worker.file_name().and_then(|name| name.to_str())
+            != Some("python_environment_worker.py")
+            || self.bootstrap != self.worker.with_file_name("python_lexical_worker.py")
+        {
+            return Err("PYTHON_ENVIRONMENT_WORKER_SIBLING_MISMATCH".into());
+        }
+        for (path, approved) in [
+            (&self.worker, PYTHON_ENVIRONMENT_WORKER),
+            (&self.bootstrap, PYTHON_LEXICAL_WORKER),
+        ] {
+            require_external_asset(path, root)?;
+            if read_bounded(path, approved.len())? != approved {
+                return Err("PYTHON_ENVIRONMENT_WORKER_BYTES_MISMATCH".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn run_environment<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    match collect_environment(arguments) {
+        Ok(bytes) => {
+            super::write_projection(None, output, &bytes)?;
+            Ok(super::EXIT_SUCCESS)
+        }
+        Err(failure) => {
+            writeln!(
+                error,
+                "Python environment inspection failed: {}\nusage: {ENVIRONMENT_USAGE}",
+                readable_text(&failure)
+            )?;
+            Ok(super::EXIT_USAGE)
+        }
+    }
+}
+
+fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
+    let [root, registration] = arguments else {
+        return Err("An exact project and external trusted registration are required.".into());
+    };
+    let root = Path::new(root)
+        .canonicalize()
+        .map_err(|failure| failure.to_string())?;
+    let path = Path::new(registration);
+    let cwd = path
+        .parent()
+        .ok_or("Missing trusted registration directory")?;
+    let (selected, raw): (EnvironmentRegistration, _) = read_registration(path, &root)?;
+    let profile = supported_python_profile().ok_or("PYTHON_ENVIRONMENT_PLATFORM_UNAVAILABLE")?;
+    if selected.schema != ENVIRONMENT_REGISTRATION_SCHEMA
+        || selected.schema_version != 1
+        || selected.runtime_ref != profile.runtime_ref()
+    {
+        return Err("UNSUPPORTED_PYTHON_ENVIRONMENT_CONTEXT".into());
+    }
+    selected.verify_files(&root)?;
+    let worker_ref = digest(PYTHON_ENVIRONMENT_WORKER);
+    let bootstrap_ref = digest(PYTHON_LEXICAL_WORKER);
+    let producer = PythonScalarProducer::new(&worker_ref, &bootstrap_ref, &selected.runtime_ref)
+        .map_err(|failure| failure.to_string())?;
+    let manifest = canonical(&json!({
+        "format":"pinned-python-environment-host-v1",
+        "registration_ref":digest(&raw),
+        "flags":["-I","-S","-B"],
+        "deadline_ms":DEADLINE.as_millis(),
+    }))
+    .map_err(|failure| failure.to_string())?;
+    let host = PythonSourceCallHost {
+        producer: &producer,
+        profile,
+        supervisor_ref: &digest(&manifest),
+    };
+    let revalidate = || -> Result<(), String> {
+        require_external_asset(path, &root)?;
+        if read_bounded(path, REGISTRATION_LIMIT)? != raw {
+            return Err("PYTHON_ENVIRONMENT_REGISTRATION_CHANGED".into());
+        }
+        selected.verify_files(&root)
+    };
+    let observation =
+        observe_python_environment_read(&root, &selected.subject, host, |payload, ready| {
+            revalidate().map_err(|_| PythonObservationError::HostUnavailable)?;
+            let mut command = pinned_python_command(&selected.interpreter, cwd, &selected.worker);
+            command.args([
+                "--serve",
+                "--worker-ref",
+                &worker_ref,
+                "--bootstrap-ref",
+                &bootstrap_ref,
+                "--runtime-ref",
+                &selected.runtime_ref,
+            ]);
+            checked(run_pinned_input_after_ready(
+                command,
+                payload.to_vec(),
+                DEADLINE,
+                &selected.interpreter_sha256,
+                ready.to_vec(),
+            ))
+        })
+        .map_err(|failure| failure.to_string())?;
+    revalidate()?;
+    let value = serde_json::to_value(observation).map_err(|failure| failure.to_string())?;
+    canonical(&value).map_err(|failure| failure.to_string())
+}
+
+fn read_registration<T: DeserializeOwned>(
+    path: &Path,
+    root: &Path,
+) -> Result<(T, Vec<u8>), String> {
+    require_external_asset(path, root)?;
+    let raw = read_bounded(path, REGISTRATION_LIMIT)?;
+    admit_json(
+        &raw,
+        JsonAdmissionLimits {
+            bytes: REGISTRATION_LIMIT,
+            depth: 5,
+            nodes: 64,
+            token_bytes: 4096,
+        },
+    )
+    .map_err(|failure| failure.to_string())?;
+    let config = parse_strict_json_bytes(&raw).map_err(|failure| failure.to_string())?;
+    Ok((config, raw))
+}
+
+fn pinned_python_command(interpreter: &Path, cwd: &Path, script: &Path) -> Command {
+    let mut command = Command::new(interpreter);
+    command
+        .env_clear()
+        .current_dir(cwd)
+        .args(["-I", "-S", "-B"])
+        .arg(script);
+    #[cfg(windows)]
+    if let Some(value) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", value);
+    }
+    command
+}
+
+fn supported_python_profile() -> Option<PythonFilesystemProfile> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some(PythonFilesystemProfile::WindowsX64),
+        ("linux", "x86_64") => Some(PythonFilesystemProfile::LinuxX64),
+        _ => None,
     }
 }
