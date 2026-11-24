@@ -359,20 +359,19 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
         profile,
         supervisor_ref: &supervisor_ref,
     };
-    let value = match scope_args {
-        Some((scope, scope_ref)) => collect_closed_environment(
+    let value = if let Some((scope, scope_ref)) = scope_args {
+        collect_closed_environment(
             &root,
             &selected,
             host,
             (Path::new(scope), scope_ref.as_str()),
             cwd,
             compile,
-        )?,
-        None => {
-            let result = observe_python_environment_read(&root, &selected.subject, host, compile)
-                .map_err(|failure| failure.to_string())?;
-            serde_json::to_value(result).map_err(|failure| failure.to_string())?
-        }
+        )?
+    } else {
+        let result = observe_python_environment_read(&root, &selected.subject, host, compile)
+            .map_err(|failure| failure.to_string())?;
+        serde_json::to_value(result).map_err(|failure| failure.to_string())?
     };
     revalidate()?;
     canonical(&value).map_err(|failure| failure.to_string())
