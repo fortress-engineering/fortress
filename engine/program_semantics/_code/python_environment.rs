@@ -223,3 +223,23 @@ pub struct PythonEnvironmentObservation {
     effect_projection: &'static str,
     environment_values_read: bool,
 }
+
+impl PythonEnvironmentObservation {
+    /// Source shape established by the bounded compile-only worker.
+    #[must_use]
+    pub const fn outcome(&self) -> &PythonEnvironmentOutcome {
+        &self.outcome
+    }
+
+    /// Identity of the correlated source response.
+    #[must_use]
+    pub fn response_ref(&self) -> &str {
+        &self.response_ref
+    }
+
+    /// Independently validated installed standard definition.
+    #[must_use]
+    pub const fn installed_definition(&self) -> PythonInstalledEnvironmentDefinition {
+        self.installed_definition
+    }
+}

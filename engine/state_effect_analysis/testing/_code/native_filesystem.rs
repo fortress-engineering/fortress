@@ -6,7 +6,8 @@ use fortress_core::state_effect_analysis::{
     HypotheticalPythonFilesystemCall, NativeFilesystemBatch, NativeFilesystemBinding,
     NativeFilesystemCall, NativeFilesystemCallee, NativeFilesystemDisposition,
     NativeFilesystemError, NativeFilesystemLanguage, NativeFilesystemOperation, SummaryContext,
-    SummaryEffectBound, project_hypothetical_python_filesystem, project_native_filesystem_effects,
+    SummaryEffectBound, project_hypothetical_python_environment,
+    project_hypothetical_python_filesystem, project_native_filesystem_effects,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -15,6 +16,96 @@ use sha2::{Digest, Sha256};
 const RECORD: &[u8] = include_bytes!("../_data/native_filesystem_reference_v1.json");
 const IDENTITY: &str = "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
 const OTHER: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+/// `T-AF-STATE-EFFECT-ANALYSIS-0001-R08-007`
+/// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R08
+#[test]
+fn conditional_python_environment_reads_require_exact_context_and_original_source() {
+    let source = b"import os\ndef selected():\n    return os.getenv(\"FIXTURE_FLAG\")\n";
+    let binding = NativeFilesystemBinding {
+        snapshot_fingerprint: IDENTITY,
+        source_view_sha256: IDENTITY,
+        authority_sha256: IDENTITY,
+        evaluation_sha256: IDENTITY,
+        source_path: "fixture.py",
+        source_sha256: "sha256:0c8106f7f7c9ba319d3413c29a2281cc57e55f279fa3746c664fe823160e7ec0",
+    };
+    let controls = [
+        (
+            "3.12.3",
+            "linux/amd64",
+            "sha256:c8f59f0f0529200728d83b0b00d6ff4e4c63614ee1ca162e85e1cc145eb9d7c7",
+            "operation:python_stdlib::os::getenv:linux-amd64",
+        ),
+        (
+            "3.13.5",
+            "windows/amd64",
+            "sha256:0dc92a843896bf79b19820ab06e5fedf3175f36da4e4a1c568d0a0402cd74a7c",
+            "operation:python_stdlib::os::getenv:windows-amd64",
+        ),
+    ];
+    for (version, target, definition, row) in controls {
+        let context = SummaryContext {
+            source_digest: ContextKnowledge::Known(definition.into()),
+            version: ContextKnowledge::Known(version.into()),
+            target: ContextKnowledge::Known(target.into()),
+            features: ContextKnowledge::Known(vec!["isolated".into(), "no-site".into()]),
+            type_bindings: ContextKnowledge::Known(vec!["os._Environ".into()]),
+        };
+        let call = HypotheticalPythonFilesystemCall {
+            binding,
+            source_observation_sha256: IDENTITY,
+            source_scope_sha256: IDENTITY,
+            installed_origin_sha256: IDENTITY,
+            startup_assumptions_sha256: OTHER,
+            declaration_sha256: definition,
+            summary_context: &context,
+            site: [37, 62],
+        };
+        let receipt = project_hypothetical_python_environment(binding, source, &call).unwrap();
+        assert_eq!(receipt.site(), [37, 62]);
+        assert_eq!(&source[37..62], b"os.getenv(\"FIXTURE_FLAG\")");
+        assert!(matches!(
+            receipt.catalog_disposition(),
+            NativeFilesystemDisposition::ModeledOperation { operation: NativeFilesystemOperation::PythonOsGetenv,
+                effects, summary_id, .. }
+                if effects == &[FunctionEffect::EnvironmentRead] && summary_id == row
+        ));
+        let wire = serde_json::to_value(&receipt).unwrap();
+        assert_eq!(wire["scope"], "HYPOTHETICAL_CLOSED_REFERENCE_ONLY");
+        assert_eq!(wire["actual_project_binding"], "UNESTABLISHED");
+        assert_eq!(wire["execution"], "NOT_RUN_BY_ANALYSIS");
+        assert_eq!(wire["environment_values_read"], false);
+        assert_eq!(wire["authorization"], "NOT_ESTABLISHED");
+        assert_eq!(wire["upper_bound"], serde_json::json!({"state":"UNKNOWN"}));
+        let unqualified = SummaryContext {
+            type_bindings: ContextKnowledge::Known(vec!["other.Mapping".into()]),
+            ..context.clone()
+        };
+        let unqualified_call = HypotheticalPythonFilesystemCall {
+            summary_context: &unqualified,
+            ..call
+        };
+        assert!(matches!(
+            project_hypothetical_python_environment(binding, source, &unqualified_call)
+                .unwrap()
+                .catalog_disposition(),
+            NativeFilesystemDisposition::ContextUnavailable { .. }
+        ));
+        assert!(matches!(
+            project_hypothetical_python_environment(binding, b"stale", &call),
+            Err(NativeFilesystemError::SourceMismatch)
+        ));
+        let invalid_origin = HypotheticalPythonFilesystemCall {
+            installed_origin_sha256: "unsigned claim",
+            ..call
+        };
+        assert!(matches!(
+            project_hypothetical_python_environment(binding, source, &invalid_origin),
+            Err(NativeFilesystemError::InvalidObservation)
+        ));
+    }
+}
 
 #[derive(Deserialize)]
 struct CatalogWitness {

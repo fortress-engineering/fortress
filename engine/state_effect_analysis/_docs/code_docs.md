@@ -72,3 +72,5 @@ shape, and the trusted host must obtain the installed-origin observation
 without running the project. Source-side payloads cannot nominate those
 independent premises. The projection is separate from the actual call report
 and provides no source change, runtime success, or authorization.
+
+The closed environment lookup selects its own pinned catalog using the same source and premise validation. It reports one conditional `environment.read` lower effect for the admitted literal lookup, with an unknown upper bound and no environment values.

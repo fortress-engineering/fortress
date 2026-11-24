@@ -1,0 +1,76 @@
+{
+  "$schema": "urn:fortress:schema:v1:operation-summary-catalog",
+  "schema_version": 1,
+  "id": "fortress-scoped-python-environment-operation-summaries",
+  "producer_version": "native-environment-v1.0",
+  "summaries": [
+    {
+      "id": "operation:python_stdlib::os::getenv:linux-amd64",
+      "operation_selector": "python_stdlib::os::getenv",
+      "toolchain_or_package_source_digest": "sha256:c8f59f0f0529200728d83b0b00d6ff4e4c63614ee1ca162e85e1cc145eb9d7c7",
+      "supported_versions": [
+        "3.12.3"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "linux/amd64"
+        ],
+        "features": [
+          "isolated",
+          "no-site"
+        ]
+      },
+      "type_constraints": [
+        "os._Environ"
+      ],
+      "observed_effects": [
+        "environment.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:b11bc437a356b5384b8854df844e37d5d95777842e6add1be109bd83a5e73b8a",
+        "source-inventory:sha256:316d1b7307fd851bded3423c9d437e0a383c725d993f0fcff2e8b749fe560b62"
+      ]
+    },
+    {
+      "id": "operation:python_stdlib::os::getenv:windows-amd64",
+      "operation_selector": "python_stdlib::os::getenv",
+      "toolchain_or_package_source_digest": "sha256:0dc92a843896bf79b19820ab06e5fedf3175f36da4e4a1c568d0a0402cd74a7c",
+      "supported_versions": [
+        "3.13.5"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "windows/amd64"
+        ],
+        "features": [
+          "isolated",
+          "no-site"
+        ]
+      },
+      "type_constraints": [
+        "os._Environ"
+      ],
+      "observed_effects": [
+        "environment.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:792e30401a0770c74264600b2399325797fa5745fc9c98220d98fac0b8c78c91",
+        "source-inventory:sha256:c23fca3eb2b489a0cebd2e9ff65d8af8403c1b0d080da68b3afb2e9666e43394"
+      ]
+    }
+  ]
+}

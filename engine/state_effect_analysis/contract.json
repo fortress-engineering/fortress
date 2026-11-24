@@ -148,12 +148,13 @@
         },
         {
           "id": "AF-STATE-EFFECT-ANALYSIS-0001-R08",
-          "statement": "The standalone native filesystem projection accepts exact admitted Go and Python declarations and original source bindings. The same checked scope accepts a separately selected Go environment read catalog that retains no observed value, presence, runtime reaching, or whole-operation upper bound. It selects only a reviewed matching Operation Summary and retains positive scoped write facts with unknown runtime and whole-operation bounds. Local, shadowed, indirect and unsupported contexts confer no effects or authority. A separately typed hypothetical Python observation requires independently selected closed runtime assumptions and preserves the existing original findings, runtime uncertainty and authorization boundaries.",
+          "statement": "The standalone native filesystem projection accepts exact admitted Go and Python declarations and original source bindings. Environment-read projections use separately selected Go and Python catalogs that retain no observed value, presence, runtime reachability, or whole-operation upper bound. They select only reviewed matching Operation Summaries. Local, shadowed, indirect and unsupported contexts confer no effects or authority. Hypothetical Python observations require independent closed runtime assumptions and retain original findings, runtime uncertainty and authorization boundaries.",
           "tests": [
             "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-001",
             "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-002",
             "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-003",
-            "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-006"
+            "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-006",
+            "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-007"
           ]
         }
       ]

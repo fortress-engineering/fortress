@@ -194,6 +194,10 @@ Python packaging declarations and preserves static, dynamic, absent, malformed,
 and resource-limited states. It executes no packaging hooks, derives no
 dependency closure, and reports no effective runtime.
 
+### [`python_env_origin.py`](../_code/python_env_origin.py)
+
+Checks the pinned interpreter's pristine import machinery before the frozen environment module has been loaded. The process receives no project input. It produces a fixed, versioned frame only for a supported origin.
+
 ### [`python_environment_worker.py`](../_code/python_environment_worker.py)
 
 Uses the pinned lexical worker's compiler and resource admission, then checks

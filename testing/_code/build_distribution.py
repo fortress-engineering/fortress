@@ -76,6 +76,7 @@ def source_assets():
         "share/fortress/workers/python_scalar_worker.py": ROOT / "engine/source_architecture/_code/python_scalar_worker.py",
         "share/fortress/workers/python_filesystem_worker.py": ROOT / "engine/source_architecture/_code/python_filesystem_worker.py",
         "share/fortress/workers/python_environment_worker.py": ROOT / "engine/source_architecture/_code/python_environment_worker.py",
+        "share/fortress/workers/python_env_origin.py": ROOT / "engine/source_architecture/_code/python_env_origin.py",
         "share/fortress/workers/python_origin_worker.py": ROOT / "engine/source_architecture/_code/python_origin_worker.py",
         sdk + "guide.md": ROOT / "cli/_data/extension_guide.txt",
         sdk + "extension_conformance.py": ROOT / "testing/_code/extension_conformance.py",

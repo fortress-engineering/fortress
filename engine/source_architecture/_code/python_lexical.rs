@@ -32,6 +32,9 @@ pub const PYTHON_FILESYSTEM_WORKER: &[u8] = include_bytes!("python_filesystem_wo
 /// Reviewed compile-only Python environment-read call-shape worker.
 pub const PYTHON_ENVIRONMENT_WORKER: &[u8] = include_bytes!("python_environment_worker.py");
 
+/// Exact isolated startup probe for the frozen Python environment module.
+pub const PYTHON_ENVIRONMENT_ORIGIN: &[u8] = include_bytes!("python_env_origin.py");
+
 /// Reviewed isolated worker that observes an installed import spec without loading it.
 pub const PYTHON_ORIGIN_WORKER: &[u8] = include_bytes!("python_origin_worker.py");
 

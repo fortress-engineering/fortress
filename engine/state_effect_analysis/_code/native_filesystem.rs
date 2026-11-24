@@ -17,6 +17,7 @@ use crate::semantic_analysis::FunctionEffect;
 
 const CATALOG: &str = include_str!("../_data/native_filesystem_catalog_v1.json");
 const ENVIRONMENT_CATALOG: &str = include_str!("../_data/go_environment_catalog_v1.json");
+const PYTHON_ENVIRONMENT_CATALOG: &str = include_str!("../_data/python_env_catalog_v1.json");
 const MAX_SOURCE: usize = 64 << 10;
 const MAX_SITES: usize = 64;
 const MAX_METADATA: usize = 240;
@@ -31,6 +32,12 @@ pub(crate) fn go_environment_catalog_source_ref() -> String {
         "sha256:{:x}",
         Sha256::digest(ENVIRONMENT_CATALOG.as_bytes())
     )
+}
+
+/// Identity of the exact installed catalog for the closed Python lookup model.
+#[must_use]
+pub fn python_environment_catalog_source_ref() -> String {
+    format!("sha256:{:x}", Sha256::digest(PYTHON_ENVIRONMENT_CATALOG))
 }
 
 /// Native language associated with already verified call evidence.
@@ -62,13 +69,15 @@ pub enum NativeFilesystemOperation {
     GoOsLookupEnv,
     /// Exact Python pathlib declaration and concrete standard receiver are bound.
     PythonPathWriteBytes,
+    /// The closed `CPython` model binds the stock `os.getenv` function.
+    PythonOsGetenv,
 }
 
 impl NativeFilesystemOperation {
     fn language(self) -> NativeFilesystemLanguage {
         match self {
             Self::GoOsWriteFile | Self::GoOsLookupEnv => NativeFilesystemLanguage::Go,
-            Self::PythonPathWriteBytes => NativeFilesystemLanguage::Python,
+            Self::PythonPathWriteBytes | Self::PythonOsGetenv => NativeFilesystemLanguage::Python,
         }
     }
 
@@ -77,6 +86,7 @@ impl NativeFilesystemOperation {
             Self::GoOsWriteFile => "go_stdlib::os::WriteFile",
             Self::GoOsLookupEnv => "go_stdlib::os::LookupEnv",
             Self::PythonPathWriteBytes => "python_stdlib::pathlib::Path::write_bytes",
+            Self::PythonOsGetenv => "python_stdlib::os::getenv",
         }
     }
 }
@@ -85,7 +95,7 @@ impl NativeFilesystemOperation {
     const fn expected_effect(self) -> FunctionEffect {
         match self {
             Self::GoOsWriteFile | Self::PythonPathWriteBytes => FunctionEffect::FilesystemWrite,
-            Self::GoOsLookupEnv => FunctionEffect::EnvironmentRead,
+            Self::GoOsLookupEnv | Self::PythonOsGetenv => FunctionEffect::EnvironmentRead,
         }
     }
 }
@@ -250,7 +260,7 @@ impl<'a> NativeFilesystemProjection<'a> {
 /// startup assumptions. A receipt, digest, or source-only observation cannot
 /// establish these premises. This input has no actual callee or write authority.
 #[derive(Clone, Copy, Debug)]
-pub struct HypotheticalPythonFilesystemCall<'a> {
+pub struct HypotheticalPythonOperationCall<'a> {
     /// Exact independently observed original source endpoint.
     pub binding: NativeFilesystemBinding<'a>,
     /// Receipt for the source-bearing compile-only observation.
@@ -268,6 +278,9 @@ pub struct HypotheticalPythonFilesystemCall<'a> {
     /// Inclusive and exclusive UTF-8 byte offsets of the exact observed call.
     pub site: [usize; 2],
 }
+
+/// Closed Python call premises used by existing filesystem clients.
+pub use HypotheticalPythonOperationCall as HypotheticalPythonFilesystemCall;
 
 /// Conditional catalog evidence for the selected closed model only.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -298,6 +311,41 @@ impl<'a> HypotheticalPythonFilesystemProjection<'a> {
     }
 
     /// Existing catalog resolution under the independently selected assumptions.
+    #[must_use]
+    pub const fn catalog_disposition(&self) -> &NativeFilesystemDisposition<'a> {
+        &self.catalog_disposition
+    }
+}
+
+/// Scoped environment lookup under an explicit closed reference model.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct HypotheticalPythonEnvironmentProjection<'a> {
+    model_version: u16,
+    scope: &'static str,
+    condition: &'static str,
+    binding: NativeFilesystemBinding<'a>,
+    source_observation_sha256: &'a str,
+    source_scope_sha256: &'a str,
+    installed_origin_sha256: &'a str,
+    startup_assumptions_sha256: &'a str,
+    site: [usize; 2],
+    catalog_sha256: String,
+    catalog_disposition: NativeFilesystemDisposition<'a>,
+    actual_project_binding: &'static str,
+    execution: &'static str,
+    environment_values_read: bool,
+    authorization: &'static str,
+    upper_bound: SummaryEffectBound,
+}
+
+impl<'a> HypotheticalPythonEnvironmentProjection<'a> {
+    /// Exact byte range of the original call under the closed model.
+    #[must_use]
+    pub const fn site(&self) -> [usize; 2] {
+        self.site
+    }
+
+    /// The independently scoped catalog result.
     #[must_use]
     pub const fn catalog_disposition(&self) -> &NativeFilesystemDisposition<'a> {
         &self.catalog_disposition
@@ -494,6 +542,79 @@ pub fn project_hypothetical_python_filesystem<'a>(
     source: &[u8],
     proposed: &HypotheticalPythonFilesystemCall<'a>,
 ) -> Result<HypotheticalPythonFilesystemProjection<'a>, NativeFilesystemError> {
+    let (catalog_sha256, catalog_disposition) = classify_hypothetical_python_site(
+        expected,
+        source,
+        proposed,
+        NativeFilesystemOperation::PythonPathWriteBytes,
+        CATALOG,
+    )?;
+    Ok(HypotheticalPythonFilesystemProjection {
+        model_version: 1,
+        scope: "HYPOTHETICAL_CLOSED_REFERENCE_ONLY",
+        condition: "BOUND_FUNCTION_INVOKED_UNDER_CLOSED_ASSUMPTIONS_AND_REACHES_METHOD_CALL",
+        binding: proposed.binding,
+        source_observation_sha256: proposed.source_observation_sha256,
+        source_scope_sha256: proposed.source_scope_sha256,
+        installed_origin_sha256: proposed.installed_origin_sha256,
+        startup_assumptions_sha256: proposed.startup_assumptions_sha256,
+        site: proposed.site,
+        catalog_sha256,
+        catalog_disposition,
+        actual_project_binding: "UNESTABLISHED",
+        execution: "NOT_RUN_BY_ANALYSIS",
+        filesystem_result: "UNESTABLISHED",
+        authorization: "NOT_ESTABLISHED",
+        upper_bound: SummaryEffectBound::Unknown,
+    })
+}
+
+/// Models a possible standard lookup within an explicitly qualified CPython context.
+///
+/// Snapshot Governance supplies closed source, selected origin, and invocation
+/// premises. This operation reads no values and gives no runtime binding.
+///
+/// # Errors
+/// Refuses malformed source, positions, and premise or catalog identities.
+pub fn project_hypothetical_python_environment<'a>(
+    expected: NativeFilesystemBinding<'_>,
+    source: &[u8],
+    proposed: &HypotheticalPythonOperationCall<'a>,
+) -> Result<HypotheticalPythonEnvironmentProjection<'a>, NativeFilesystemError> {
+    let (catalog_sha256, catalog_disposition) = classify_hypothetical_python_site(
+        expected,
+        source,
+        proposed,
+        NativeFilesystemOperation::PythonOsGetenv,
+        PYTHON_ENVIRONMENT_CATALOG,
+    )?;
+    Ok(HypotheticalPythonEnvironmentProjection {
+        model_version: 1,
+        scope: "HYPOTHETICAL_CLOSED_REFERENCE_ONLY",
+        condition: "BOUND_FUNCTION_INVOKED_UNDER_CLOSED_ASSUMPTIONS_AND_REACHES_LOOKUP",
+        binding: proposed.binding,
+        source_observation_sha256: proposed.source_observation_sha256,
+        source_scope_sha256: proposed.source_scope_sha256,
+        installed_origin_sha256: proposed.installed_origin_sha256,
+        startup_assumptions_sha256: proposed.startup_assumptions_sha256,
+        site: proposed.site,
+        catalog_sha256,
+        catalog_disposition,
+        actual_project_binding: "UNESTABLISHED",
+        execution: "NOT_RUN_BY_ANALYSIS",
+        environment_values_read: false,
+        authorization: "NOT_ESTABLISHED",
+        upper_bound: SummaryEffectBound::Unknown,
+    })
+}
+
+fn classify_hypothetical_python_site<'a>(
+    expected: NativeFilesystemBinding<'_>,
+    source: &[u8],
+    proposed: &HypotheticalPythonOperationCall<'a>,
+    operation: NativeFilesystemOperation,
+    catalog_source: &str,
+) -> Result<(String, NativeFilesystemDisposition<'a>), NativeFilesystemError> {
     let language = NativeFilesystemLanguage::Python;
     // Reuse exact source admission. No actual callee or actual site is formed.
     let batch = NativeFilesystemBatch {
@@ -516,33 +637,16 @@ pub fn project_hypothetical_python_filesystem<'a>(
     {
         return Err(NativeFilesystemError::InvalidObservation);
     }
-    let catalog =
-        OperationSummaryCatalog::from_json_str(CATALOG).map_err(NativeFilesystemError::Catalog)?;
+    let catalog = OperationSummaryCatalog::from_json_str(catalog_source)
+        .map_err(NativeFilesystemError::Catalog)?;
     let disposition = classify_standard(
         language,
         &catalog,
-        NativeFilesystemOperation::PythonPathWriteBytes,
+        operation,
         proposed.declaration_sha256,
         proposed.summary_context,
     )?;
-    Ok(HypotheticalPythonFilesystemProjection {
-        model_version: 1,
-        scope: "HYPOTHETICAL_CLOSED_REFERENCE_ONLY",
-        condition: "BOUND_FUNCTION_INVOKED_UNDER_CLOSED_ASSUMPTIONS_AND_REACHES_METHOD_CALL",
-        binding: proposed.binding,
-        source_observation_sha256: proposed.source_observation_sha256,
-        source_scope_sha256: proposed.source_scope_sha256,
-        installed_origin_sha256: proposed.installed_origin_sha256,
-        startup_assumptions_sha256: proposed.startup_assumptions_sha256,
-        site: proposed.site,
-        catalog_sha256: catalog.digest().into(),
-        catalog_disposition: disposition,
-        actual_project_binding: "UNESTABLISHED",
-        execution: "NOT_RUN_BY_ANALYSIS",
-        filesystem_result: "UNESTABLISHED",
-        authorization: "NOT_ESTABLISHED",
-        upper_bound: SummaryEffectBound::Unknown,
-    })
+    Ok((catalog.digest().into(), disposition))
 }
 
 /// Projects exact native filesystem operation evidence through the reviewed scoped catalog.

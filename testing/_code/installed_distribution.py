@@ -179,11 +179,11 @@ def selected_python_worker(run, exe, slot, manifest, results):
             "observation": "sha256:" + distribution.digest(emitted), "source_unchanged": True}
 
 
-def installed_python_workers(slot, manifest, edition):
+def installed_python_workers(slot, manifest, edition, *companions):
     """Bind a worker and its lexical bootstrap to their installed archive members."""
     resources = {
         name: slot / "share/fortress/workers" / name
-        for name in (edition, "python_lexical_worker.py")
+        for name in (edition, "python_lexical_worker.py", *companions)
     }
     asset_refs = {}
     for name, asset in resources.items():
@@ -248,7 +248,7 @@ def selected_python_scalar_worker(run, exe, slot, manifest, results, lexical):
 def selected_python_environment_worker(run, exe, slot, manifest, results, lexical):
     """Exercise the installed environment observer only in its reviewed interpreter context."""
     edition = "python_environment_worker.py"
-    resources, asset_refs = installed_python_workers(slot, manifest, edition)
+    resources, asset_refs = installed_python_workers(slot, manifest, edition, "python_env_origin.py")
     profiles = {
         ("win32", (3, 13, 5)): (
             "sha256:c3c97417572f780314efe1ac3c4d5ce5e3cef99b1d5a93e5faec954a7c3fb7ce",
@@ -267,8 +267,8 @@ def selected_python_environment_worker(run, exe, slot, manifest, results, lexica
     runtime, target = selected
     interpreter = Path(sys.executable).resolve(strict=True)
     project = results / "isolated python environment project"
-    project.mkdir()
-    source = project / "subject.py"
+    (project / "src").mkdir(parents=True)
+    source = project / "src/subject.py"
     call = b"os.getenv('FORTRESS_INSTALLATION_PROBE')"
     text = b"import os\n\ndef inspect():\n    return " + call + b"\n"
     source.write_bytes(text)
@@ -282,7 +282,7 @@ def selected_python_environment_worker(run, exe, slot, manifest, results, lexica
         "worker": str(resources[edition]),
         "bootstrap": str(resources["python_lexical_worker.py"]),
         "runtime_ref": runtime,
-        "subject": {"source_path": "subject.py", "source_ref": "sha256:" + before["subject.py"],
+        "subject": {"source_path": "src/subject.py", "source_ref": "sha256:" + before["src/subject.py"],
                     "function": "inspect", "exact_bool_parameters": []},
     }
     registration.write_text(json.dumps(record), encoding="utf-8")
@@ -310,10 +310,35 @@ def selected_python_environment_worker(run, exe, slot, manifest, results, lexica
         "source_ref": "sha256:" + "0" * 64,
     }}), encoding="utf-8")
     assert run(exe, *mode, stale, success=(2,)) == b""
+    closed = inspect_installed_python_closed_environment(run, exe, (*mode, registration), results)
     assert snapshot(project) == before
     return {"status": "PASS", "assets": asset_refs, "runtime": runtime,
             "observation": "sha256:" + distribution.digest(emitted), "source_unchanged": True,
-            "stale_subject_refused": True}
+            "stale_subject_refused": True, "conditional_lookup": closed}
+
+
+def inspect_installed_python_closed_environment(run, exe, args, results):
+    scope = results / "python-environment-root-scope.json"
+    scope.write_text(json.dumps({
+        "$schema": "urn:fortress:host:v1:python-static-import-scope",
+        "schema_version": 1, "inventory": "COMPLETE_SOURCE_ONLY", "roots": ["src"],
+    }, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    scope_ref = "sha256:" + distribution.hash_file(scope)[1]
+    receipt = run(exe, *args, scope, scope_ref)
+    assert receipt == run(exe, *args, scope, scope_ref)
+    report = json.loads(receipt)
+    assert report["$schema"] == "urn:fortress:derived:v1:python-hypothetical-environment-read"
+    assert report["status"] == "CONDITIONAL"
+    assert report["runtime_execution"] == "NOT_RUN"
+    assert report["actual_project_binding"] == "UNESTABLISHED"
+    assert report["canonical_finding_or_certificate"] == "NOT_ISSUED"
+    effect = report["effect"]
+    assert effect["catalog_disposition"]["effects"] == ["environment.read"]
+    assert effect["environment_values_read"] is False
+    assert effect["upper_bound"] == {"state": "UNKNOWN"}
+    assert run(exe, *args, scope, "sha256:" + "0" * 64, success=(2,)) == b""
+    return {"status": "PASS", "receipt": "sha256:" + distribution.digest(receipt),
+            "stale_scope_refused": True}
 
 
 def selected_go_environment_worker(run, exe, slot, manifest, results):

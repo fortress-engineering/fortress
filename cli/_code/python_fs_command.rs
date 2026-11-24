@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use fortress_core::portable::{canonical, digest};
 use fortress_core::python_observation::{
-    PYTHON_ENVIRONMENT_WORKER, PYTHON_FILESYSTEM_WORKER, PYTHON_LEXICAL_WORKER,
-    PYTHON_ORIGIN_WORKER, PythonFilesystemHost, PythonFilesystemProfile, PythonObservationError,
-    PythonScalarProducer, PythonScalarSubject, PythonSourceCallHost,
-    observe_hypothetical_python_filesystem, observe_hypothetical_python_filesystem_policy,
-    observe_python_environment_read,
+    PYTHON_ENVIRONMENT_ORIGIN, PYTHON_ENVIRONMENT_WORKER, PYTHON_FILESYSTEM_WORKER,
+    PYTHON_LEXICAL_WORKER, PYTHON_ORIGIN_WORKER, PythonFilesystemHost, PythonFilesystemProfile,
+    PythonObservationError, PythonScalarProducer, PythonScalarSubject, PythonSourceCallHost,
+    observe_hypothetical_python_environment, observe_hypothetical_python_filesystem,
+    observe_hypothetical_python_filesystem_policy, observe_python_environment_read,
 };
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
@@ -234,8 +234,7 @@ fn checked(
 
 const ENVIRONMENT_REGISTRATION_SCHEMA: &str =
     "urn:fortress:host:v1:python-environment-read-registration";
-const ENVIRONMENT_USAGE: &str =
-    "fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION";
+const ENVIRONMENT_USAGE: &str = "fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION [ROOT_SCOPE ROOT_SCOPE_SHA256]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -295,8 +294,10 @@ pub(super) fn run_environment<O: Write, E: Write>(
 }
 
 fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
-    let [root, registration] = arguments else {
-        return Err("An exact project and external trusted registration are required.".into());
+    let (root, registration, scope_args) = match arguments {
+        [root, registration] => (root, registration, None),
+        [root, registration, scope, scope_ref] => (root, registration, Some((scope, scope_ref))),
+        _ => return Err("An exact project and external trusted registration are required.".into()),
     };
     let root = Path::new(root)
         .canonicalize()
@@ -325,11 +326,6 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
         "deadline_ms":DEADLINE.as_millis(),
     }))
     .map_err(|failure| failure.to_string())?;
-    let host = PythonSourceCallHost {
-        producer: &producer,
-        profile,
-        supervisor_ref: &digest(&manifest),
-    };
     let revalidate = || -> Result<(), String> {
         require_external_asset(path, &root)?;
         if read_bounded(path, REGISTRATION_LIMIT)? != raw {
@@ -337,31 +333,106 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
         }
         selected.verify_files(&root)
     };
-    let observation =
-        observe_python_environment_read(&root, &selected.subject, host, |payload, ready| {
-            revalidate().map_err(|_| PythonObservationError::HostUnavailable)?;
-            let mut command = pinned_python_command(&selected.interpreter, cwd, &selected.worker);
-            command.args([
-                "--serve",
-                "--worker-ref",
-                &worker_ref,
-                "--bootstrap-ref",
-                &bootstrap_ref,
-                "--runtime-ref",
-                &selected.runtime_ref,
-            ]);
-            checked(run_pinned_input_after_ready(
-                command,
-                payload.to_vec(),
+    let compile = |payload: &[u8], ready: &[u8]| {
+        revalidate().map_err(|_| PythonObservationError::HostUnavailable)?;
+        let mut command = pinned_python_command(&selected.interpreter, cwd, &selected.worker);
+        command.args([
+            "--serve",
+            "--worker-ref",
+            &worker_ref,
+            "--bootstrap-ref",
+            &bootstrap_ref,
+            "--runtime-ref",
+            &selected.runtime_ref,
+        ]);
+        checked(run_pinned_input_after_ready(
+            command,
+            payload.to_vec(),
+            DEADLINE,
+            &selected.interpreter_sha256,
+            ready.to_vec(),
+        ))
+    };
+    let supervisor_ref = digest(&manifest);
+    let host = PythonSourceCallHost {
+        producer: &producer,
+        profile,
+        supervisor_ref: &supervisor_ref,
+    };
+    let value = match scope_args {
+        Some((scope, scope_ref)) => collect_closed_environment(
+            &root,
+            &selected,
+            host,
+            (Path::new(scope), scope_ref.as_str()),
+            cwd,
+            compile,
+        )?,
+        None => {
+            let result = observe_python_environment_read(&root, &selected.subject, host, compile)
+                .map_err(|failure| failure.to_string())?;
+            serde_json::to_value(result).map_err(|failure| failure.to_string())?
+        }
+    };
+    revalidate()?;
+    canonical(&value).map_err(|failure| failure.to_string())
+}
+
+fn collect_closed_environment(
+    root: &Path,
+    selected: &EnvironmentRegistration,
+    host: PythonSourceCallHost<'_>,
+    (scope_path, scope_ref): (&Path, &str),
+    cwd: &Path,
+    compile: impl FnOnce(&[u8], &[u8]) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<serde_json::Value, String> {
+    let (scope, scope_raw) = load_import_scope(root, scope_path, scope_ref)?;
+    let origin_worker = selected.worker.with_file_name("python_env_origin.py");
+    let revalidate_scope = || {
+        verify_import_scope(root, scope_path, &scope_raw)?;
+        require_external_asset(&origin_worker, root)
+            .map_err(|_| PythonObservationError::HostUnavailable)?;
+        let bytes = read_bounded(&origin_worker, PYTHON_ENVIRONMENT_ORIGIN.len())
+            .map_err(|_| PythonObservationError::HostUnavailable)?;
+        if bytes != PYTHON_ENVIRONMENT_ORIGIN {
+            return Err(PythonObservationError::HostUnavailable);
+        }
+        Ok(())
+    };
+    revalidate_scope().map_err(|failure| failure.to_string())?;
+    let supervisor = canonical(&json!([
+        "fortress-pinned-python-environment-origin-host-v1",
+        host.supervisor_ref,
+        digest(PYTHON_ENVIRONMENT_ORIGIN),
+        scope_ref,
+    ]))
+    .map_err(|failure| failure.to_string())?;
+    let supervisor_ref = digest(&supervisor);
+    let host = PythonSourceCallHost {
+        supervisor_ref: &supervisor_ref,
+        ..host
+    };
+    let result = observe_hypothetical_python_environment(
+        root,
+        &selected.subject,
+        &scope,
+        host,
+        |payload, ready| {
+            revalidate_scope()?;
+            compile(payload, ready)
+        },
+        || {
+            revalidate_scope()?;
+            checked(run_pinned(
+                pinned_python_command(&selected.interpreter, cwd, &origin_worker),
                 DEADLINE,
                 &selected.interpreter_sha256,
-                ready.to_vec(),
             ))
-        })
-        .map_err(|failure| failure.to_string())?;
-    revalidate()?;
-    let value = serde_json::to_value(observation).map_err(|failure| failure.to_string())?;
-    canonical(&value).map_err(|failure| failure.to_string())
+        },
+    )
+    .map_err(|failure| failure.to_string())?;
+    revalidate_scope().map_err(|failure| failure.to_string())?;
+    serde_json::to_value(result).map_err(|failure| failure.to_string())
 }
 
 fn read_registration<T: DeserializeOwned>(

@@ -65,3 +65,7 @@ Supplies two exact SDK contexts for the conditional Go `os.LookupEnv` lower effe
 ### [`native_filesystem_catalog_v1.json`](../_data/native_filesystem_catalog_v1.json)
 
 Uses the existing Operation Summary v1 schema and exact selector semantics. It binds four reviewed Go and Python native contexts to the same filesystem write effect vocabulary. Its records are observed and partial. This catalog serves the standalone projection and leaves the installed Rust catalog and its canonical evaluation identity intact.
+
+### [`python_env_catalog_v1.json`](../_data/python_env_catalog_v1.json)
+
+Selects two reviewed isolated CPython profiles for conditional `os.getenv` lookup. Each entry binds the installed definition, concrete receiver and target, and references an independent control of the stock operation on synthetic inputs. Both entries retain an unknown whole-operation upper bound.

@@ -46,11 +46,13 @@ use operation_effect::{OperationEffectClassification, classify_operation};
 
 pub(crate) use native_filesystem::native_filesystem_catalog_source_ref;
 pub use native_filesystem::{
-    HypotheticalPythonFilesystemCall, HypotheticalPythonFilesystemProjection,
-    NativeFilesystemBatch, NativeFilesystemBinding, NativeFilesystemCall, NativeFilesystemCallee,
+    HypotheticalPythonEnvironmentProjection, HypotheticalPythonFilesystemCall,
+    HypotheticalPythonFilesystemProjection, HypotheticalPythonOperationCall, NativeFilesystemBatch,
+    NativeFilesystemBinding, NativeFilesystemCall, NativeFilesystemCallee,
     NativeFilesystemDisposition, NativeFilesystemError, NativeFilesystemLanguage,
     NativeFilesystemOperation, NativeFilesystemProjection, NativeFilesystemSite,
-    project_hypothetical_python_filesystem, project_native_filesystem_effects,
+    project_hypothetical_python_environment, project_hypothetical_python_filesystem,
+    project_native_filesystem_effects, python_environment_catalog_source_ref,
 };
 
 pub use summary::{

@@ -28,6 +28,14 @@ use crate::state_effect_analysis::{
     project_hypothetical_python_filesystem,
 };
 
+#[path = "python_env_effect.rs"]
+mod environment_effect;
+
+pub use environment_effect::{
+    HypotheticalPythonEnvironmentObservation, PYTHON_ENVIRONMENT_ORIGIN,
+    observe_hypothetical_python_environment,
+};
+
 pub use crate::source_architecture::python_lexical::PYTHON_ORIGIN_WORKER;
 
 /// Independently selected exact runtime and the supervised execution context.
@@ -415,10 +423,7 @@ pub fn observe_python_environment_read(
     if request.source_ref() != subject.source_ref {
         return Err(PythonObservationError::SubjectIdentityMismatch);
     }
-    let ready = request.expected_ready()?;
-    let payload = request.worker_payload(&source.view, &evaluation_key)?;
-    let reply = compile(&payload, &ready)?;
-    let observation = request.admit(&source.view, &evaluation_key, &ready, &reply)?;
+    let observation = compile_environment(&source, &evaluation_key, &request, compile)?;
     source.revalidate()?;
     Ok(ActualPythonEnvironmentReadObservation {
         schema: "urn:fortress:derived:v1:python-environment-read-source",
@@ -428,4 +433,18 @@ pub fn observe_python_environment_read(
         evaluation_key,
         observation,
     })
+}
+
+fn compile_environment(
+    source: &NativeSource<'_>,
+    key: &EvaluationKey,
+    request: &PythonEnvironmentRequest,
+    compile: impl FnOnce(&[u8], &[u8]) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<PythonEnvironmentObservation, PythonObservationError> {
+    let ready = request.expected_ready()?;
+    let payload = request.worker_payload(&source.view, key)?;
+    let reply = compile(&payload, &ready)?;
+    request
+        .admit(&source.view, key, &ready, &reply)
+        .map_err(Into::into)
 }

@@ -331,6 +331,10 @@ key, exact worker exchange and separately pinned isolated interpreter
 definition. The result records when the source is unresolved or unavailable.
 It has no field for environment values or inferred effects.
 
+### [`python_env_effect_v1.json`](../_data/python_env_effect_v1.json)
+
+Registers the closed-reference environment lookup receipt. It binds the original source and import scope, the source-only observation, the separate origin response and the conditional Operation Summary. Its closed-reference disposition and original evidence do not establish actual execution, authority or a certificate.
+
 ### [`go_env_policy_v1.json`](../_data/go_env_policy_v1.json)
 
 Binds the environment-read observation to the original declared Module

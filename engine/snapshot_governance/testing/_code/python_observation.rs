@@ -3354,6 +3354,121 @@ fn python_environment_reports_only_correlated_source_and_isolated_definition() {
     }
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R29-021`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R29
+#[test]
+fn closed_python_environment_reads_require_independent_origin_and_complete_scope() {
+    use fortress_core::portable::canonical;
+    use fortress_core::python_observation::{
+        PythonFilesystemProfile, PythonSourceCallHost, observe_hypothetical_python_environment,
+    };
+    use serde_json::{Value, json};
+
+    let records: Vec<Value> = serde_json::from_slice(include_bytes!(
+        "../_data/python_environment_exchange_v1.json"
+    ))
+    .unwrap();
+    let case = &records[0];
+    assert_eq!(case["platform"], "windows");
+    assert_eq!(case["expected"]["status"], "CLOSED_LITERAL_SHAPE");
+    let fixture = Fixture::new("closed-environment-origin");
+    fs::create_dir(fixture.root.join("src")).unwrap();
+    let source = case["source"].as_str().unwrap().as_bytes();
+    fs::write(fixture.root.join("src/probe.py"), source).unwrap();
+    let subject = PythonScalarSubject {
+        source_path: "src/probe.py".into(),
+        source_ref: digest(source),
+        function: case["function"].as_str().unwrap().into(),
+        exact_bool_parameters: vec![],
+    };
+    let scope = canonical(&json!({
+        "$schema":"urn:fortress:host:v1:python-static-import-scope",
+        "schema_version":1,"inventory":"COMPLETE_SOURCE_ONLY","roots":["src"]
+    }))
+    .unwrap();
+    let scope = PythonImportScope::admit(&scope, &digest(&scope)).unwrap();
+    let ready = &case["ready"];
+    let producer = PythonScalarProducer::new(
+        ready["worker_ref"].as_str().unwrap(),
+        ready["bootstrap_ref"].as_str().unwrap(),
+        ready["runtime_ref"].as_str().unwrap(),
+    )
+    .unwrap();
+    let host = PythonSourceCallHost {
+        producer: &producer,
+        profile: PythonFilesystemProfile::WindowsX64,
+        supervisor_ref: CONTEXT,
+    };
+    let compile =
+        |request: &[u8], ready: &[u8]| Ok(replay_environment_frame(case, request, ready, false));
+    let exact = b"fortress:python:environment-origin:1 windows/amd64 3.13.5 frozen\n";
+    let inspect = || {
+        observe_hypothetical_python_environment(
+            &fixture.root,
+            &subject,
+            &scope,
+            host,
+            compile,
+            || Ok(exact.to_vec()),
+        )
+        .and_then(|report| {
+            serde_json::to_value(report).map_err(PythonObservationError::FilesystemJson)
+        })
+        .unwrap()
+    };
+    let result = inspect();
+    assert_eq!(result, inspect());
+    assert_eq!(result["status"], "CONDITIONAL");
+    assert_eq!(result["installed_origin_ref"], digest(exact));
+    assert_eq!(result["actual_project_binding"], "UNESTABLISHED");
+    assert_eq!(
+        result["effect"]["catalog_disposition"]["effects"],
+        json!(["environment.read"])
+    );
+    assert_eq!(result["effect"]["upper_bound"]["state"], "UNKNOWN");
+    assert_eq!(result["effect"]["environment_values_read"], false);
+    let forged = observe_hypothetical_python_environment(
+        &fixture.root,
+        &subject,
+        &scope,
+        host,
+        compile,
+        || Ok(b"unsigned origin claim".to_vec()),
+    );
+    assert!(matches!(
+        forged,
+        Err(PythonObservationError::HostUnavailable)
+    ));
+    let drifted = observe_hypothetical_python_environment(
+        &fixture.root,
+        &subject,
+        &scope,
+        host,
+        compile,
+        || {
+            fs::write(fixture.root.join("src/os.py"), b"# local alternative\n").unwrap();
+            Ok(exact.to_vec())
+        },
+    );
+    assert!(matches!(
+        drifted,
+        Err(PythonObservationError::SourceChanged)
+    ));
+    let local = observe_hypothetical_python_environment(
+        &fixture.root,
+        &subject,
+        &scope,
+        host,
+        |_, _| panic!("no source forwarded for a local alternative"),
+        || panic!("no process launched for a local alternative"),
+    )
+    .unwrap();
+    let local = serde_json::to_value(local).unwrap();
+    assert_eq!(local["status"], "LOCAL_IMPORT_OR_SCOPE_UNRESOLVED");
+    assert!(local["effect"].is_null());
+    assert!(local["installed_origin_ref"].is_null());
+}
+
 fn replay_environment_frame(
     case: &serde_json::Value,
     request: &[u8],
