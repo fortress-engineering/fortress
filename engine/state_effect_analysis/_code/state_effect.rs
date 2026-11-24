@@ -6,6 +6,9 @@ pub(crate) const PROGRAM_EFFECT_RULE_SOURCE: &str =
 
 #[path = "native_filesystem.rs"]
 mod native_filesystem;
+pub(crate) use native_filesystem::{
+    go_environment_catalog_source_ref, project_go_environment_reads,
+};
 #[path = "operation_effect.rs"]
 mod operation_effect;
 #[path = "state_contract.rs"]

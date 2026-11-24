@@ -664,6 +664,14 @@ The previously supported invocation continues to use its original edition.
 
 **Exact native source regions**
 
+Run `fortress psm --observe-go-environment-read PROJECT HOST_REGISTRATION
+DIRECTORY PACKAGE_PATH go1.22 TARGET_OS amd64` to inspect direct standard Go
+`os.LookupEnv` calls under the selected closed Go SDK. Use an independently
+prepared native collector and the Go environment-read registration schema.
+A positive site records a conditional `environment.read` effect. The command
+does not access variable values, assert variable presence, or run project code.
+The report preserves unavailable, local and indirect call cases.
+
 The Go command accepts `--source-regions SOURCE_PATH` for a canonical
 repository-relative Go file within the selected compiler observation.
 Use the same option with `--observe-go-module` for a file selected by

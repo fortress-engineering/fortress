@@ -3227,6 +3227,91 @@ mod filesystem {
         target_os: "windows",
         target_arch: "amd64",
     };
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-032`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
+    #[test]
+    fn exact_go_environment_reads_preserve_conditional_scope_and_reject_legacy_receipts() {
+        use fortress_core::go_observation::observe_go_environment_reads;
+
+        let fixture = Fixture::new("go-exact-environment-read");
+        let source = b"package effects\nimport \"os\"\nfunc selected() (string, bool) { return os.LookupEnv(\"FORTRESS_NATIVE_REFERENCE_KEY\") }\n";
+        let path = fixture.root.join("fixture.go");
+        fs::write(&path, source).unwrap();
+        let host = GoFilesystemHost {
+            collector: &WORKER,
+            library: LIBRARY,
+        };
+        let reference = fortress_core::portable::digest(
+            &serde_json::to_vec(&[
+                "os",
+                "LookupEnv",
+                LIBRARY.package_source_ref,
+                LIBRARY.export_set_ref,
+                WORKER.go_toolchain,
+                SELECTED.target_os,
+                SELECTED.target_arch,
+            ])
+            .unwrap(),
+        );
+        let receipt = |request: &[u8], producer: &str| {
+            let input: Value = serde_json::from_slice(request).unwrap();
+            let selected = &input["files"][0];
+            assert_eq!(selected["path"], "fixture.go");
+            assert_eq!(selected["sha256"], fortress_core::portable::digest(source));
+            assert_eq!(
+                STANDARD
+                    .decode(selected["source_base64"].as_str().unwrap())
+                    .unwrap(),
+                source
+            );
+            let text = std::str::from_utf8(source).unwrap();
+            let prefix = "os.LookupEnv(\"FORTRESS_NATIVE_REFERENCE_KEY\")";
+            let start = text.find(prefix).unwrap();
+            let line_start = text[..start].rfind('\n').unwrap() + 1;
+            let data = json!({
+                "schema_version":1,"producer":producer,
+                "request_ref":fortress_core::portable::digest(request),
+                "status":"OBSERVED","package_source_ref":LIBRARY.package_source_ref,
+                "export_set_ref":LIBRARY.export_set_ref,"declaration_ref":reference,
+                "source":{"path":"fixture.go","sha256":fortress_core::portable::digest(source)},
+                "calls":[{"span":{"path":"fixture.go","start_byte":start,"end_byte":start+prefix.len(),
+                            "start_line":3,"start_byte_column":start-line_start+1},
+                          "resolution":"RESOLVED_STANDARD_LIBRARY"}],
+            });
+            let mut encoded = serde_json::to_vec(&data).unwrap();
+            encoded.push(b'\n');
+            encoded
+        };
+        let result = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
+            Ok(receipt(request, "fortress.go-environment-read@0.1.0"))
+        })
+        .unwrap();
+        let data = serde_json::to_value(result).unwrap();
+        assert_eq!(
+            data["$schema"],
+            "urn:fortress:derived:v1:go-environment-read-effects"
+        );
+        assert_eq!(data["native"]["declaration_ref"], reference);
+        assert_eq!(data["runtime_execution"], "NOT_RUN");
+        assert_eq!(data["canonical_finding_or_certificate"], "NOT_ISSUED");
+        assert_eq!(data["effects"]["upper_bound"], json!({"state":"UNKNOWN"}));
+        let operation = &data["effects"]["sites"][0]["disposition"];
+        assert_eq!(operation["status"], "modeled_operation");
+        assert_eq!(operation["effects"], json!(["environment.read"]));
+        assert_eq!(operation["operation"], "go_os_lookup_env");
+        assert_eq!(fs::read(&path).unwrap(), source);
+        let forged = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
+            Ok(receipt(request, "fortress.go-filesystem@0.1.0"))
+        });
+        assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
+        let stale = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
+            let record = receipt(request, "fortress.go-environment-read@0.1.0");
+            fs::write(&path, b"package effects\n").unwrap();
+            Ok(record)
+        });
+        assert!(matches!(stale, Err(GoObservationError::SourceChanged)));
+    }
+
     const DIRECT_INPUT: &[u8] = include_bytes!("../_data/go_direct_request_v1.json");
     const DIRECT_REPLY: &[u8] = include_bytes!("../_data/go_fs_direct_v1.json");
 

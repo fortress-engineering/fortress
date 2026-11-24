@@ -1,0 +1,72 @@
+{
+  "$schema": "urn:fortress:schema:v1:operation-summary-catalog",
+  "schema_version": 1,
+  "id": "fortress-scoped-go-environment-operation-summaries",
+  "producer_version": "native-environment-v1.0",
+  "summaries": [
+    {
+      "id": "operation:go_stdlib::os::LookupEnv:linux-amd64",
+      "operation_selector": "go_stdlib::os::LookupEnv",
+      "toolchain_or_package_source_digest": "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f",
+      "supported_versions": [
+        "go1.22.2"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "linux/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "environment.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:734b2a918da488bb66156821f5956ca719da4cae44686c0f1fb9700cf7e95ba7",
+        "source-inventory:sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::os::LookupEnv:windows-amd64",
+      "operation_selector": "go_stdlib::os::LookupEnv",
+      "toolchain_or_package_source_digest": "sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226",
+      "supported_versions": [
+        "go1.22.12"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "windows/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "environment.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:dc70600486cc0420ca3c01637680496d97559885156deae1326e2c6983931ee4",
+        "source-inventory:sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226"
+      ]
+    }
+  ]
+}

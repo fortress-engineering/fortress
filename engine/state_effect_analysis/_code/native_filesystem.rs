@@ -16,6 +16,7 @@ use crate::program_semantics::ContextKnowledge;
 use crate::semantic_analysis::FunctionEffect;
 
 const CATALOG: &str = include_str!("../_data/native_filesystem_catalog_v1.json");
+const ENVIRONMENT_CATALOG: &str = include_str!("../_data/go_environment_catalog_v1.json");
 const MAX_SOURCE: usize = 64 << 10;
 const MAX_SITES: usize = 64;
 const MAX_METADATA: usize = 240;
@@ -23,6 +24,13 @@ const MAX_METADATA: usize = 240;
 /// Identity of the installed bytes that can affect native operation selection.
 pub(crate) fn native_filesystem_catalog_source_ref() -> String {
     format!("sha256:{:x}", Sha256::digest(CATALOG.as_bytes()))
+}
+
+pub(crate) fn go_environment_catalog_source_ref() -> String {
+    format!(
+        "sha256:{:x}",
+        Sha256::digest(ENVIRONMENT_CATALOG.as_bytes())
+    )
 }
 
 /// Native language associated with already verified call evidence.
@@ -50,6 +58,8 @@ impl NativeFilesystemLanguage {
 pub enum NativeFilesystemOperation {
     /// Native compiler resolved the actual standard Go os.WriteFile function.
     GoOsWriteFile,
+    /// The selected Go compiler resolved the standard os.LookupEnv declaration.
+    GoOsLookupEnv,
     /// Exact Python pathlib declaration and concrete standard receiver are bound.
     PythonPathWriteBytes,
 }
@@ -57,7 +67,7 @@ pub enum NativeFilesystemOperation {
 impl NativeFilesystemOperation {
     fn language(self) -> NativeFilesystemLanguage {
         match self {
-            Self::GoOsWriteFile => NativeFilesystemLanguage::Go,
+            Self::GoOsWriteFile | Self::GoOsLookupEnv => NativeFilesystemLanguage::Go,
             Self::PythonPathWriteBytes => NativeFilesystemLanguage::Python,
         }
     }
@@ -65,7 +75,17 @@ impl NativeFilesystemOperation {
     fn selector(self) -> &'static str {
         match self {
             Self::GoOsWriteFile => "go_stdlib::os::WriteFile",
+            Self::GoOsLookupEnv => "go_stdlib::os::LookupEnv",
             Self::PythonPathWriteBytes => "python_stdlib::pathlib::Path::write_bytes",
+        }
+    }
+}
+
+impl NativeFilesystemOperation {
+    const fn expected_effect(self) -> FunctionEffect {
+        match self {
+            Self::GoOsWriteFile | Self::PythonPathWriteBytes => FunctionEffect::FilesystemWrite,
+            Self::GoOsLookupEnv => FunctionEffect::EnvironmentRead,
         }
     }
 }
@@ -444,7 +464,7 @@ fn classify_standard<'a>(
         || chosen.completeness != SummaryCompleteness::Partial
         || chosen.effect_upper_bound != SummaryEffectBound::Unknown
         || decision.upper_bound != SummaryEffectBound::Unknown
-        || chosen.observed_effects != [FunctionEffect::FilesystemWrite]
+        || chosen.observed_effects != [operation.expected_effect()]
         || chosen.qualification_refs.is_empty()
     {
         return Err(NativeFilesystemError::CatalogScope);
@@ -540,9 +560,42 @@ pub fn project_native_filesystem_effects<'a>(
     source: &[u8],
     admitted: &NativeFilesystemBatch<'a>,
 ) -> Result<NativeFilesystemProjection<'a>, NativeFilesystemError> {
+    project_native_effects(
+        expected,
+        source,
+        admitted,
+        CATALOG,
+        "scoped_positive_operation_only_execution_and_absence_unestablished",
+    )
+}
+
+pub(crate) fn project_go_environment_reads<'a>(
+    expected: NativeFilesystemBinding<'_>,
+    source: &[u8],
+    admitted: &NativeFilesystemBatch<'a>,
+) -> Result<NativeFilesystemProjection<'a>, NativeFilesystemError> {
+    if admitted.language != NativeFilesystemLanguage::Go {
+        return Err(NativeFilesystemError::InvalidObservation);
+    }
+    project_native_effects(
+        expected,
+        source,
+        admitted,
+        ENVIRONMENT_CATALOG,
+        "conditional_environment_read_execution_presence_and_values_unestablished",
+    )
+}
+
+fn project_native_effects<'a>(
+    expected: NativeFilesystemBinding<'_>,
+    source: &[u8],
+    admitted: &NativeFilesystemBatch<'a>,
+    catalog_bytes: &str,
+    scope: &'static str,
+) -> Result<NativeFilesystemProjection<'a>, NativeFilesystemError> {
     let text = validate_source(expected, admitted, source)?;
-    let catalog =
-        OperationSummaryCatalog::from_json_str(CATALOG).map_err(NativeFilesystemError::Catalog)?;
+    let catalog = OperationSummaryCatalog::from_json_str(catalog_bytes)
+        .map_err(NativeFilesystemError::Catalog)?;
     let mut sites = Vec::with_capacity(admitted.calls.len());
     let mut seen = BTreeSet::new();
     for call in admitted.calls {
@@ -568,7 +621,7 @@ pub fn project_native_filesystem_effects<'a>(
         observation_sha256: admitted.observation_sha256,
         catalog_sha256: catalog.digest().into(),
         upper_bound: SummaryEffectBound::Unknown,
-        scope: "scoped_positive_operation_only_execution_and_absence_unestablished",
+        scope,
         sites,
     })
 }

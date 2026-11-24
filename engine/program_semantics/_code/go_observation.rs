@@ -14,10 +14,12 @@ mod body_observation;
 mod build_selection;
 #[path = "go_filesystem_observation.rs"]
 mod filesystem_observation;
-pub(crate) use filesystem_observation::admit_go_filesystem;
 pub use filesystem_observation::{
     GoFilesystemCallResolution, GoFilesystemDisposition, GoFilesystemLibraryPin,
     GoNativeFilesystemObservation,
+};
+pub(crate) use filesystem_observation::{
+    GoStandardOperation, admit_go_filesystem, admit_go_standard_call,
 };
 #[path = "go_test_observation.rs"]
 mod test_observation;

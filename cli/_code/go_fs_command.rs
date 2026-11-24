@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use fortress_core::go_observation::{
     GoCollectorPin, GoFilesystemHost, GoFilesystemLibraryPin, GoPackageSelection,
-    observe_go_filesystem_effects, observe_go_filesystem_policy,
+    observe_go_environment_reads, observe_go_filesystem_effects, observe_go_filesystem_policy,
 };
 use fortress_core::portable::{canonical, digest};
 use fortress_core::wire::{
@@ -20,9 +20,51 @@ use super::verifier_process::require_external_asset;
 
 const SCHEMA: &str = "urn:fortress:host:v1:go-filesystem-registration";
 const RECIPE: &str = "INSTALLED_STDLIB_GC_NO_CGO_V1";
-const MODE: &str = "--observe-go-filesystem";
+const FILESYSTEM_MODE: &str = "--observe-go-filesystem";
+const ENVIRONMENT_MODE: &str = "--observe-go-environment-read";
 const REGISTRATION_LIMIT: usize = 16 * 1024;
 const USAGE: &str = "fortress psm --observe-go-filesystem project host-registration directory package-path go-version target-os target-arch [--policy source-path]";
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Mode {
+    Filesystem,
+    EnvironmentRead,
+}
+
+impl Mode {
+    pub(super) fn from_flag(flag: &str) -> Option<Self> {
+        match flag {
+            FILESYSTEM_MODE => Some(Self::Filesystem),
+            ENVIRONMENT_MODE => Some(Self::EnvironmentRead),
+            _ => None,
+        }
+    }
+
+    const fn selected(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Filesystem => (
+                FILESYSTEM_MODE,
+                SCHEMA,
+                "pinned-go-filesystem-collector-host-v1",
+            ),
+            Self::EnvironmentRead => (
+                ENVIRONMENT_MODE,
+                "urn:fortress:host:v1:go-environment-read-registration",
+                "pinned-go-environment-read-collector-host-v1",
+            ),
+        }
+    }
+
+    const fn message(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Filesystem => ("Go filesystem observation failed", USAGE),
+            Self::EnvironmentRead => (
+                "Go environment read observation failed",
+                "fortress psm --observe-go-environment-read project host-registration directory package-path go-version target-os target-arch",
+            ),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,19 +81,21 @@ struct Registration {
 }
 
 pub(super) fn run<O: Write, E: Write>(
+    mode: Mode,
     arguments: &[String],
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    match collect(arguments) {
+    match collect(mode, arguments) {
         Ok(bytes) => {
             super::write_projection(None, output, &bytes)?;
             Ok(super::EXIT_SUCCESS)
         }
         Err(failure) => {
+            let (summary, usage) = mode.message();
             writeln!(
                 error,
-                "Go filesystem observation failed: {}\nusage: {USAGE}",
+                "{summary}: {}\nusage: {usage}",
                 readable_text(&failure)
             )?;
             Ok(super::EXIT_USAGE)
@@ -59,7 +103,7 @@ pub(super) fn run<O: Write, E: Write>(
     }
 }
 
-fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
+fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     let [
         root,
         registration,
@@ -77,30 +121,15 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     };
     let policy_source = match extras {
         [] => None,
-        [mode, path] if mode == "--policy" => Some(path.as_str()),
+        [flag, path] if mode == Mode::Filesystem && flag == "--policy" => Some(path.as_str()),
         _ => return Err("Expected an optional exact authored policy source selection.".into()),
     };
     let root = Path::new(root)
         .canonicalize()
         .map_err(|failure| failure.to_string())?;
     let registration = Path::new(registration);
-    require_external_asset(registration, &root)?;
-    let original = read_bounded(registration, REGISTRATION_LIMIT)?;
-    admit_json(
-        &original,
-        JsonAdmissionLimits {
-            bytes: REGISTRATION_LIMIT,
-            depth: 4,
-            nodes: 48,
-            token_bytes: 4096,
-        },
-    )
-    .map_err(|failure| failure.to_string())?;
-    let declared: Registration =
-        parse_strict_json_bytes(&original).map_err(|failure| failure.to_string())?;
-    if declared.schema != SCHEMA || declared.schema_version != 1 || declared.preparation != RECIPE {
-        return Err("UNSUPPORTED_FILESYSTEM_REGISTRATION_CONTEXT".into());
-    }
+    let (worker_mode, schema, host_format) = mode.selected();
+    let (declared, original) = load_registration(&root, registration, schema)?;
     require_external_asset(&declared.executable, &root)?;
     let host_directory = registration
         .parent()
@@ -109,13 +138,13 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         &declared.executable,
         &declared.executable_sha256,
         host_directory,
-        MODE,
+        worker_mode,
     );
     let context = canonical(&json!({
-        "format":"pinned-go-filesystem-collector-host-v1",
+        "format":host_format,
         "registration_ref":digest(&original),
         "transport":"bounded_one_shot_stdio",
-        "selected_mode": MODE,
+        "selected_mode": worker_mode,
         "timeout_ms":TIMEOUT.as_millis(),
         "environment":ENVIRONMENT,
         "host_os":std::env::consts::OS,
@@ -143,7 +172,12 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         },
     };
     let dispatch = |request: &[u8]| launch.run(request);
-    let value = if let Some(source_path) = policy_source {
+    let value = if mode == Mode::EnvironmentRead {
+        serde_json::to_value(
+            observe_go_environment_reads(&root, selection, host, dispatch)
+                .map_err(|failure| failure.to_string())?,
+        )
+    } else if let Some(source_path) = policy_source {
         serde_json::to_value(
             observe_go_filesystem_policy(&root, source_path, selection, host, dispatch)
                 .map_err(|failure| failure.to_string())?,
@@ -160,4 +194,33 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         return Err("SOURCE_DRIFT: Native collector registration changed.".into());
     }
     canonical(&value).map_err(|failure| failure.to_string())
+}
+
+fn load_registration(
+    root: &Path,
+    registration: &Path,
+    schema: &str,
+) -> Result<(Registration, Vec<u8>), String> {
+    require_external_asset(registration, root)?;
+    let original = read_bounded(registration, REGISTRATION_LIMIT)?;
+    admit_json(
+        &original,
+        JsonAdmissionLimits {
+            bytes: REGISTRATION_LIMIT,
+            depth: 4,
+            nodes: 48,
+            token_bytes: 4096,
+        },
+    )
+    .map_err(|failure| failure.to_string())?;
+    let declared: Registration =
+        parse_strict_json_bytes(&original).map_err(|failure| failure.to_string())?;
+    if declared.schema != schema || declared.schema_version != 1 || declared.preparation != RECIPE {
+        return Err(if schema == SCHEMA {
+            "UNSUPPORTED_FILESYSTEM_REGISTRATION_CONTEXT".into()
+        } else {
+            "UNSUPPORTED_NATIVE_EFFECT_REGISTRATION_CONTEXT".into()
+        });
+    }
+    Ok((declared, original))
 }

@@ -235,6 +235,10 @@ Retains the existing exact maintenance proposal shape when the postimage has fin
 
 Binds the native effect sidecar to the exact original Module, authored contract and policy decision. Runtime reachability stays unknown and canonical conformance remains unevaluated.
 
+### [`go_environment_read_schema_v1.json`](../_data/go_environment_read_schema_v1.json)
+
+Binds verified Go environment call sites to their original source and exact SDK. A scoped result carries no environment value, actual execution, or certification conclusion.
+
 ### [`go_fs_schema_v1.json`](../_data/go_fs_schema_v1.json)
 
 Defines source-bound Go native call facts and a conditional filesystem operation sidecar

@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	goFilesystemFlag     = "--observe-go-filesystem"
-	maxGoFilesystemCalls = 64
-	maxGoExportFiles     = 160
-	maxGoExportBytes     = 16 << 20
-	maxGoExportTotal     = 128 << 20
+	goFilesystemFlag      = "--observe-go-filesystem"
+	goEnvironmentReadFlag = "--observe-go-environment-read"
+	maxGoFilesystemCalls  = 64
+	maxGoExportFiles      = 160
+	maxGoExportBytes      = 16 << 20
+	maxGoExportTotal      = 128 << 20
 )
 
 // Only build-time selected assets can populate this boundary. The source
@@ -127,7 +128,7 @@ func (assets *goFilesystemLibrary) importer(positions *token.FileSet) types.Impo
 	})
 }
 
-func goFilesystemCallResolution(call *ast.CallExpr, checker types.Info, writeFile *types.Func, bodies map[*types.Func]bool) string {
+func goFilesystemCallResolution(call *ast.CallExpr, checker types.Info, standard *types.Func, bodies map[*types.Func]bool) string {
 	// Object identity comes from the compiler's selected package and source
 	// environment. Names, source spelling and the nominal path do not suffice.
 	var bound types.Object
@@ -144,7 +145,7 @@ func goFilesystemCallResolution(call *ast.CallExpr, checker types.Info, writeFil
 			bound = checker.Uses[callee.Sel]
 		}
 	}
-	if bound == writeFile {
+	if bound == standard {
 		return "RESOLVED_STANDARD_LIBRARY"
 	}
 	if function, ok := bound.(*types.Func); ok {
@@ -161,7 +162,7 @@ func goFilesystemCallResolution(call *ast.CallExpr, checker types.Info, writeFil
 	return "UNRESOLVED"
 }
 
-func goFilesystemCallSites(file *ast.File, positions *token.FileSet, checker types.Info, writeFile *types.Func) ([]goFilesystemSite, bool) {
+func goFilesystemCallSites(file *ast.File, positions *token.FileSet, checker types.Info, standard *types.Func) ([]goFilesystemSite, bool) {
 	bodies := make(map[*types.Func]bool)
 	for _, declaration := range file.Decls {
 		if function, ok := declaration.(*ast.FuncDecl); ok && function.Body != nil {
@@ -183,7 +184,7 @@ func goFilesystemCallSites(file *ast.File, positions *token.FileSet, checker typ
 		}
 		rows = append(rows, goFilesystemSite{
 			Span:       span(positions, call.Pos(), call.End()),
-			Resolution: goFilesystemCallResolution(call, checker, writeFile, bodies),
+			Resolution: goFilesystemCallResolution(call, checker, standard, bodies),
 		})
 		return true
 	})
@@ -209,9 +210,14 @@ func boundedGoFilesystemFile(file *ast.File) bool {
 	return within
 }
 
-func observeGoFilesystem(raw []byte, assets *goFilesystemLibrary) goFilesystemResponse {
+type goStandardOperation struct {
+	symbol   string
+	producer string
+}
+
+func observeGoStandardCall(raw []byte, assets *goFilesystemLibrary, operation goStandardOperation) goFilesystemResponse {
 	out := goFilesystemResponse{
-		Version: 1, Producer: "fortress.go-filesystem@0.1.0", Calls: []goFilesystemSite{},
+		Version: 1, Producer: operation.producer, Calls: []goFilesystemSite{},
 	}
 	if len(raw) > maxWireBytes {
 		return out.unavailable("REQUEST_BYTE_LIMIT")
@@ -250,8 +256,8 @@ func observeGoFilesystem(raw []byte, assets *goFilesystemLibrary) goFilesystemRe
 	if err != nil || installed == nil || installed.Path() != "os" || !installed.Complete() {
 		return out.unavailable("STANDARD_EXPORT_UNAVAILABLE")
 	}
-	writeFile, ok := installed.Scope().Lookup("WriteFile").(*types.Func)
-	if !ok || writeFile.Pkg() != installed {
+	standard, ok := installed.Scope().Lookup(operation.symbol).(*types.Func)
+	if !ok || standard.Pkg() != installed {
 		return out.unavailable("STANDARD_DECLARATION_UNAVAILABLE")
 	}
 	info := types.Info{
@@ -266,11 +272,11 @@ func observeGoFilesystem(raw []byte, assets *goFilesystemLibrary) goFilesystemRe
 	if _, err := native.Check(req.PackagePath, positions, []*ast.File{file}, &info); err != nil {
 		return out.unavailable("GO_TYPE_CONTEXT_UNAVAILABLE")
 	}
-	rows, complete := goFilesystemCallSites(file, positions, info, writeFile)
+	rows, complete := goFilesystemCallSites(file, positions, info, standard)
 	if !complete {
 		return out.unavailable("CALL_INVENTORY_LIMIT")
 	}
-	declaration, err := json.Marshal([]string{"os", "WriteFile", assets.sourceRef, exports, assets.toolchain, assets.targetOS, assets.targetArch})
+	declaration, err := json.Marshal([]string{"os", operation.symbol, assets.sourceRef, exports, assets.toolchain, assets.targetOS, assets.targetArch})
 	if err != nil {
 		return out.unavailable("DECLARATION_IDENTITY_UNAVAILABLE")
 	}
@@ -283,14 +289,23 @@ func observeGoFilesystem(raw []byte, assets *goFilesystemLibrary) goFilesystemRe
 }
 
 func init() {
-	if len(os.Args) != 2 || os.Args[1] != goFilesystemFlag {
+	if len(os.Args) != 2 {
+		return
+	}
+	var operation goStandardOperation
+	switch os.Args[1] {
+	case goFilesystemFlag:
+		operation = goStandardOperation{"WriteFile", "fortress.go-filesystem@0.1.0"}
+	case goEnvironmentReadFlag:
+		operation = goStandardOperation{"LookupEnv", "fortress.go-environment-read@0.1.0"}
+	default:
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
 	if err != nil {
 		os.Exit(2)
 	}
-	out := observeGoFilesystem(raw, goFilesystemAssets)
+	out := observeGoStandardCall(raw, goFilesystemAssets, operation)
 	wire, err := json.Marshal(out)
 	if err != nil || len(wire)+1 > maxWireBytes {
 		os.Exit(2)

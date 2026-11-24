@@ -11,6 +11,28 @@ use super::{
 use crate::wire::parse_strict_json_bytes;
 
 const PRODUCER: &str = "fortress.go-filesystem@0.1.0";
+
+#[derive(Clone, Copy)]
+pub(crate) enum GoStandardOperation {
+    WriteFile,
+    LookupEnv,
+}
+
+impl GoStandardOperation {
+    const fn symbol(self) -> &'static str {
+        match self {
+            Self::WriteFile => "WriteFile",
+            Self::LookupEnv => "LookupEnv",
+        }
+    }
+
+    const fn producer(self) -> &'static str {
+        match self {
+            Self::WriteFile => PRODUCER,
+            Self::LookupEnv => "fortress.go-environment-read@0.1.0",
+        }
+    }
+}
 const MAX_CALLS: usize = 64;
 const MAX_RESPONSE_BYTES: usize = 32 << 10;
 
@@ -204,6 +226,7 @@ fn present_source<'de, D: Deserializer<'de>>(
 pub(crate) struct GoFilesystemRequest<'a> {
     base: GoRequest<'a>,
     library: GoFilesystemLibraryPin<'a>,
+    operation: GoStandardOperation,
     binding_ref: String,
     declaration_ref: String,
 }
@@ -212,6 +235,15 @@ pub(crate) fn admit_go_filesystem<'a>(
     selection: ExactClosedPackage<'a>,
     process: &'a GoCollectorPin<'a>,
     library: GoFilesystemLibraryPin<'a>,
+) -> Result<GoFilesystemRequest<'a>, GoObservationError> {
+    admit_go_standard_call(selection, process, library, GoStandardOperation::WriteFile)
+}
+
+pub(crate) fn admit_go_standard_call<'a>(
+    selection: ExactClosedPackage<'a>,
+    process: &'a GoCollectorPin<'a>,
+    library: GoFilesystemLibraryPin<'a>,
+    operation: GoStandardOperation,
 ) -> Result<GoFilesystemRequest<'a>, GoObservationError> {
     if !digest(library.package_source_ref) || !digest(library.export_set_ref) {
         return Err(GoObservationError::InvalidTrustedBinding);
@@ -225,7 +257,7 @@ pub(crate) fn admit_go_filesystem<'a>(
     }
     let declaration = [
         "os",
-        "WriteFile",
+        operation.symbol(),
         library.package_source_ref,
         library.export_set_ref,
         process.go_toolchain,
@@ -236,7 +268,7 @@ pub(crate) fn admit_go_filesystem<'a>(
     let declaration_bytes =
         serde_json::to_vec(&declaration).map_err(|_| GoObservationError::WireEncoding)?;
     let binding_bytes = serde_json_canonicalizer::to_vec(&(
-        PRODUCER,
+        operation.producer(),
         &base.binding_sha256,
         library.package_source_ref,
         library.export_set_ref,
@@ -245,6 +277,7 @@ pub(crate) fn admit_go_filesystem<'a>(
     Ok(GoFilesystemRequest {
         base,
         library,
+        operation,
         binding_ref: sha256(&binding_bytes),
         declaration_ref: sha256(&declaration_bytes),
     })
@@ -338,7 +371,10 @@ impl GoFilesystemRequest<'_> {
         producer: &str,
         request_ref: &str,
     ) -> Result<(), GoObservationError> {
-        if schema_version != 1 || producer != PRODUCER || request_ref != self.base.request_sha256 {
+        if schema_version != 1
+            || producer != self.operation.producer()
+            || request_ref != self.base.request_sha256
+        {
             return Err(GoObservationError::InvalidResponse);
         }
         Ok(())

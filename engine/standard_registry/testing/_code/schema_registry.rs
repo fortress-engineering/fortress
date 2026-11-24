@@ -22,6 +22,8 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "engine/snapshot_governance/_data/python_fs_schema_v1.json",
     "cli/_data/go_fs_registration_v1.json",
     "engine/snapshot_governance/_data/go_fs_schema_v1.json",
+    "cli/_data/go_environment_read_registration_v1.json",
+    "engine/snapshot_governance/_data/go_environment_read_schema_v1.json",
     "cli/_data/native_return_schema_v1.json",
     "cli/_data/native_return_schema_v2.json",
     "engine/semantic_analysis/_data/native_return_schema_v1.json",

@@ -1,0 +1,506 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:go-environment-read-effects",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "runtime_execution",
+    "canonical_finding_or_certificate",
+    "evaluation_key",
+    "native",
+    "effects"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:go-environment-read-effects"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_finding_or_certificate": {
+      "const": "NOT_ISSUED"
+    },
+    "evaluation_key": {
+      "$ref": "urn:fortress:derived:v1:go-filesystem-effects#/properties/evaluation_key"
+    },
+    "native": {
+      "$ref": "urn:fortress:derived:v1:go-filesystem-effects#/properties/native"
+    },
+    "effects": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/effects"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "native": {
+        "properties": {
+          "disposition": {
+            "properties": {
+              "status": {
+                "const": "UNAVAILABLE"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "native": {
+        "properties": {
+          "calls": {
+            "const": []
+          },
+          "declaration_ref": {
+            "type": "null"
+          }
+        }
+      },
+      "effects": {
+        "type": "null"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "native": {
+        "properties": {
+          "declaration_ref": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      },
+      "effects": {
+        "$ref": "#/$defs/effects"
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "effects": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter_version",
+        "binding",
+        "language",
+        "observation_sha256",
+        "catalog_sha256",
+        "upper_bound",
+        "scope",
+        "sites"
+      ],
+      "properties": {
+        "adapter_version": {
+          "const": 1
+        },
+        "binding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "snapshot_fingerprint",
+            "source_view_sha256",
+            "authority_sha256",
+            "evaluation_sha256",
+            "source_sha256",
+            "source_path"
+          ],
+          "properties": {
+            "snapshot_fingerprint": {
+              "$ref": "#/$defs/sha256"
+            },
+            "source_view_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "authority_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "evaluation_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "source_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "source_path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        },
+        "language": {
+          "const": "go"
+        },
+        "observation_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "catalog_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "upper_bound": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "const": "UNKNOWN"
+            }
+          }
+        },
+        "scope": {
+          "const": "conditional_environment_read_execution_presence_and_values_unestablished"
+        },
+        "sites": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start_byte",
+              "end_byte",
+              "disposition"
+            ],
+            "properties": {
+              "start_byte": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65536
+              },
+              "end_byte": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65536
+              },
+              "disposition": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "status",
+                      "operation",
+                      "declaration_sha256",
+                      "context",
+                      "summary_id",
+                      "effects",
+                      "qualification_refs"
+                    ],
+                    "properties": {
+                      "status": {
+                        "const": "modeled_operation"
+                      },
+                      "operation": {
+                        "const": "go_os_lookup_env"
+                      },
+                      "declaration_sha256": {
+                        "$ref": "#/$defs/sha256"
+                      },
+                      "context": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "source_digest",
+                          "version",
+                          "target",
+                          "features",
+                          "type_bindings"
+                        ],
+                        "properties": {
+                          "source_digest": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "$ref": "#/$defs/sha256"
+                              }
+                            }
+                          },
+                          "version": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "enum": [
+                                  "go1.22.2",
+                                  "go1.22.12"
+                                ]
+                              }
+                            }
+                          },
+                          "target": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "enum": [
+                                  "linux/amd64",
+                                  "windows/amd64"
+                                ]
+                              }
+                            }
+                          },
+                          "features": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "const": [
+                                  "cgo-disabled",
+                                  "local-stdlib"
+                                ]
+                              }
+                            }
+                          },
+                          "type_bindings": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "const": []
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "summary_id": {
+                        "enum": [
+                          "operation:go_stdlib::os::WriteFile:linux-amd64",
+                          "operation:go_stdlib::os::WriteFile:windows-amd64"
+                        ]
+                      },
+                      "effects": {
+                        "const": [
+                          "environment.read"
+                        ]
+                      },
+                      "qualification_refs": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "status",
+                      "operation",
+                      "declaration_sha256",
+                      "context",
+                      "reasons"
+                    ],
+                    "properties": {
+                      "status": {
+                        "const": "context_unavailable"
+                      },
+                      "operation": {
+                        "const": "go_os_lookup_env"
+                      },
+                      "declaration_sha256": {
+                        "$ref": "#/$defs/sha256"
+                      },
+                      "context": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "source_digest",
+                          "version",
+                          "target",
+                          "features",
+                          "type_bindings"
+                        ],
+                        "properties": {
+                          "source_digest": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "$ref": "#/$defs/sha256"
+                              }
+                            }
+                          },
+                          "version": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "enum": [
+                                  "go1.22.2",
+                                  "go1.22.12"
+                                ]
+                              }
+                            }
+                          },
+                          "target": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "enum": [
+                                  "linux/amd64",
+                                  "windows/amd64"
+                                ]
+                              }
+                            }
+                          },
+                          "features": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "const": [
+                                  "cgo-disabled",
+                                  "local-stdlib"
+                                ]
+                              }
+                            }
+                          },
+                          "type_bindings": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "state",
+                              "value"
+                            ],
+                            "properties": {
+                              "state": {
+                                "const": "KNOWN"
+                              },
+                              "value": {
+                                "const": []
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "reasons": {
+                        "type": "array",
+                        "maxItems": 32,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "status"
+                    ],
+                    "properties": {
+                      "status": {
+                        "const": "local_or_shadowed"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "status"
+                    ],
+                    "properties": {
+                      "status": {
+                        "const": "unresolved"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

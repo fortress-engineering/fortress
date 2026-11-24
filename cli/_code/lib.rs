@@ -1808,9 +1808,9 @@ fn run_psm<O: Write, E: Write>(
         return go_body_command::run(rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-filesystem"
+        && let Some(effect_mode) = go_fs_command::Mode::from_flag(first)
     {
-        return go_fs_command::run(rest, output, error);
+        return go_fs_command::run(effect_mode, rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-tests"

@@ -16,7 +16,8 @@ use crate::portable::{canonical, digest};
 use crate::program_semantics::ContextKnowledge;
 use crate::program_semantics::go_observation::{
     ExactClosedPackage, GoFilesystemCallResolution, GoFilesystemDisposition,
-    GoFilesystemLibraryPin, GoNativeFilesystemObservation, admit_go_filesystem,
+    GoFilesystemLibraryPin, GoNativeFilesystemObservation, GoStandardOperation,
+    admit_go_filesystem, admit_go_standard_call,
 };
 use crate::project::EvaluationKey;
 use crate::semantic_conformance::{
@@ -25,7 +26,8 @@ use crate::semantic_conformance::{
 use crate::state_effect_analysis::{
     NativeFilesystemBatch, NativeFilesystemBinding, NativeFilesystemCall, NativeFilesystemCallee,
     NativeFilesystemLanguage, NativeFilesystemOperation, NativeFilesystemProjection,
-    SummaryContext, native_filesystem_catalog_source_ref, project_native_filesystem_effects,
+    SummaryContext, go_environment_catalog_source_ref, native_filesystem_catalog_source_ref,
+    project_go_environment_reads, project_native_filesystem_effects,
 };
 
 /// Independently selected process and packaged standard-library tool context.
@@ -42,9 +44,13 @@ pub struct GoFilesystemHost<'a> {
     pub library: GoFilesystemLibraryPin<'a>,
 }
 
-/// A source-bound native observation and separate scoped lower effect facts.
+/// A source-bound filesystem observation and separate scoped lower effect facts.
 #[derive(Serialize)]
-pub struct ActualGoFilesystemEffectObservation {
+#[serde(transparent)]
+pub struct ActualGoFilesystemEffectObservation(ActualGoStandardEffectObservation);
+
+#[derive(Serialize)]
+struct ActualGoStandardEffectObservation {
     #[serde(rename = "$schema")]
     schema: &'static str,
     schema_version: u16,
@@ -76,8 +82,52 @@ pub fn observe_go_filesystem_effects(
         return Err(GoObservationError::UnsupportedContext);
     }
     observe_bound_exact(project_root, selection, |source, manifest| {
-        let result = collect_effects(source, manifest, selection, host, None, launch, |_| ())?;
-        Ok(result.receipt)
+        let result = collect_effects(
+            source,
+            manifest,
+            selection,
+            host,
+            GoEffectScope::Filesystem(None),
+            launch,
+            |_| (),
+        )?;
+        Ok(ActualGoFilesystemEffectObservation(result.receipt))
+    })
+}
+
+/// Explicitly selected Go environment-read evidence over an exact original state.
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct ActualGoEnvironmentReadObservation(ActualGoStandardEffectObservation);
+
+/// Observes direct calls to the independently resolved standard Go os.LookupEnv.
+///
+/// The result uses the existing partial Operation Summary. It establishes a
+/// conditional positive effect at each verified site, with unknown upper bound.
+/// It reads no environment values and supplies no runtime or certification claim.
+///
+/// # Errors
+/// Refuses inexact source, authority, target and SDK inputs and mismatched replies.
+pub fn observe_go_environment_reads(
+    project_root: &Path,
+    selection: GoPackageSelection<'_>,
+    host: GoFilesystemHost<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ActualGoEnvironmentReadObservation, GoObservationError> {
+    if !qualified_sdk(selection, host) {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    observe_bound_exact(project_root, selection, |source, manifest| {
+        let result = collect_effects(
+            source,
+            manifest,
+            selection,
+            host,
+            GoEffectScope::EnvironmentRead,
+            launch,
+            |_| (),
+        )?;
+        Ok(ActualGoEnvironmentReadObservation(result.receipt))
     })
 }
 
@@ -130,7 +180,7 @@ pub fn observe_go_filesystem_policy(
         &source.binding.source_manifest_digest,
         selection,
         host,
-        Some(source_path),
+        GoEffectScope::Filesystem(Some(source_path)),
         launch,
         |effect| {
             owner.map(|binding| project_native_filesystem_policy(effect, binding.policy.as_ref()))
@@ -148,12 +198,35 @@ pub fn observe_go_filesystem_policy(
         original_contract_path: owner.map(|binding| binding.contract_path.clone()),
         original_contract_digest: owner.map(|binding| binding.contract_digest.clone()),
         authored_policy: result.projection.flatten(),
-        native_receipt: result.receipt,
+        native_receipt: ActualGoFilesystemEffectObservation(result.receipt),
     })
 }
 
+#[derive(Clone, Copy)]
+enum GoEffectScope<'a> {
+    Filesystem(Option<&'a str>),
+    EnvironmentRead,
+}
+
+impl GoEffectScope<'_> {
+    const fn model(self) -> (&'static str, &'static str, NativeFilesystemOperation) {
+        match self {
+            Self::Filesystem(_) => (
+                "urn:fortress:derived:v1:go-filesystem-effects",
+                "fortress-go-filesystem-effect-v1",
+                NativeFilesystemOperation::GoOsWriteFile,
+            ),
+            Self::EnvironmentRead => (
+                "urn:fortress:derived:v1:go-environment-read-effects",
+                "fortress-go-environment-read-effect-v1",
+                NativeFilesystemOperation::GoOsLookupEnv,
+            ),
+        }
+    }
+}
+
 struct GoEffectCapture<T> {
-    receipt: ActualGoFilesystemEffectObservation,
+    receipt: ActualGoStandardEffectObservation,
     projection: Option<T>,
 }
 
@@ -162,20 +235,31 @@ fn collect_effects<T>(
     manifest: &str,
     selection: GoPackageSelection<'_>,
     host: GoFilesystemHost<'_>,
-    expected_source_path: Option<&str>,
+    scope: GoEffectScope<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     inspect: impl FnOnce(&NativeFilesystemProjection<'_>) -> T,
 ) -> Result<GoEffectCapture<T>, GoObservationError> {
-    let plan = admit_go_filesystem(source, host.collector, host.library)?;
-    if expected_source_path.is_some_and(|path| path != plan.source_path()) {
+    let plan = match scope {
+        GoEffectScope::Filesystem(_) => admit_go_filesystem(source, host.collector, host.library)?,
+        GoEffectScope::EnvironmentRead => admit_go_standard_call(
+            source,
+            host.collector,
+            host.library,
+            GoStandardOperation::LookupEnv,
+        )?,
+    };
+    if matches!(scope, GoEffectScope::Filesystem(Some(path)) if path != plan.source_path()) {
         return Err(GoObservationError::UnsupportedContext);
     }
     let native = plan.verify(host.collector, &launch(plan.request_bytes())?)?;
-    let effect_context = canonical(&json!([
-        "fortress-go-filesystem-effect-v1",
-        native.binding_ref(),
-        native_filesystem_catalog_source_ref(),
-    ]))
+    let (schema, context_edition, operation) = scope.model();
+    let catalog_ref = match scope {
+        GoEffectScope::Filesystem(_) => native_filesystem_catalog_source_ref(),
+        GoEffectScope::EnvironmentRead => go_environment_catalog_source_ref(),
+    };
+    let effect_context = canonical(&json!(
+        [context_edition, native.binding_ref(), catalog_ref,]
+    ))
     .map_err(|_| GoObservationError::WireEncoding)?;
     let evaluation_key =
         EvaluationKey::new(manifest, digest(&effect_context), source.authority_digest);
@@ -194,14 +278,14 @@ fn collect_effects<T>(
             source_sha256: native.source_ref(),
         };
         let (effects, projected) =
-            project_sites(&native, bytes, binding, selection, host, inspect)?;
+            project_sites(&native, bytes, binding, selection, host, operation, inspect)?;
         (Some(effects), Some(projected))
     } else {
         (None, None)
     };
     Ok(GoEffectCapture {
-        receipt: ActualGoFilesystemEffectObservation {
-            schema: "urn:fortress:derived:v1:go-filesystem-effects",
+        receipt: ActualGoStandardEffectObservation {
+            schema,
             schema_version: 1,
             runtime_execution: "NOT_RUN",
             canonical_finding_or_certificate: "NOT_ISSUED",
@@ -241,6 +325,7 @@ fn project_sites<T>(
     binding: NativeFilesystemBinding<'_>,
     selection: GoPackageSelection<'_>,
     host: GoFilesystemHost<'_>,
+    operation: NativeFilesystemOperation,
     inspect: impl FnOnce(&NativeFilesystemProjection<'_>) -> T,
 ) -> Result<(Value, T), GoObservationError> {
     let declaration_sha256 = native
@@ -263,7 +348,7 @@ fn project_sites<T>(
             let callee = match site.resolution() {
                 GoFilesystemCallResolution::ResolvedStandardLibrary => {
                     NativeFilesystemCallee::ResolvedStandardLibrary {
-                        operation: NativeFilesystemOperation::GoOsWriteFile,
+                        operation,
                         declaration_sha256,
                         summary_context: &context,
                     }
@@ -286,8 +371,12 @@ fn project_sites<T>(
         observation_sha256: native.response_ref(),
         calls: &calls,
     };
-    let projection = project_native_filesystem_effects(binding, bytes, &batch)
-        .map_err(|failure| GoObservationError::Execution(failure.to_string()))?;
+    let projection = if operation == NativeFilesystemOperation::GoOsLookupEnv {
+        project_go_environment_reads(binding, bytes, &batch)
+    } else {
+        project_native_filesystem_effects(binding, bytes, &batch)
+    }
+    .map_err(|failure| GoObservationError::Execution(failure.to_string()))?;
     let inspected = inspect(&projection);
     let serialized =
         serde_json::to_value(projection).map_err(|_| GoObservationError::WireEncoding)?;
