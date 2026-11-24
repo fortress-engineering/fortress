@@ -1104,20 +1104,16 @@ pub fn compile_repository_source_artifact_model_with_native(
     let directory = DirectoryIdentity::capture(root)
         .map_err(|error| NativeRegionError::SourceUnavailable(error.to_string()))?;
     let view = observe_native_source(root)?;
-    let prepared = prepare_analysis_from_view(view.clone()).map_err(native_region_audit_error)?;
-    validate_native_observation_authority(&prepared, "native source model")
-        .map_err(native_region_audit_error)?;
-    let authority = prepared_authority_binding(&prepared)
-        .map_err(native_region_audit_error)?
-        .digest();
+    let prepared = prepare_analysis_from_view(view.clone())?;
+    validate_native_observation_authority(&prepared, "native source model")?;
+    let authority = prepared_authority_binding(&prepared)?.digest();
     let binding = NativeRegionContext {
         view: &view,
         manifest_ref: prepared.source_manifest.entries_digest(),
         authority_ref: &authority,
     };
     let observations = selected_native_source_observations(&binding, selected)?;
-    let result = compile_analysis_source_architecture(&prepared, None, &observations)
-        .map_err(native_region_audit_error)?;
+    let result = compile_analysis_source_architecture(&prepared, None, &observations)?;
     if selected.iter().any(|entry| {
         !result
             .model()
@@ -1152,8 +1148,10 @@ fn selected_native_source_observations(
     Ok(observations)
 }
 
-fn native_region_audit_error(error: AuditError) -> NativeRegionError {
-    NativeRegionError::SourceUnavailable(error.to_string())
+impl From<AuditError> for NativeRegionError {
+    fn from(error: AuditError) -> Self {
+        Self::SourceUnavailable(error.to_string())
+    }
 }
 
 /// Deterministic inspection of authored Modules and resolved implementation ownership.
