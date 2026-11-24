@@ -1978,7 +1978,7 @@ fn assert_python_regions_compose_into_source_model() {
     let fixture = dependency_fixture("governed-import-model");
     fs::write(fixture.root.join(PATH), IMPORT_SOURCE).unwrap();
     let observe = |roots: &[&str]| {
-        let (bytes, scope_ref) = import_scope(roots, "COMPLETE");
+        let (bytes, scope_ref) = import_scope(roots, "COMPLETE_SOURCE_ONLY");
         let scope = PythonImportScope::admit(&bytes, &scope_ref).unwrap();
         observe_python_static_imports(&fixture.root, PATH, &pin(), &scope, import_reply).unwrap()
     };
