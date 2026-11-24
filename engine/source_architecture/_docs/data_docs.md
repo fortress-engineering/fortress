@@ -49,3 +49,10 @@ Defines the language-independent Source Profile registry and profile-owned arche
 ### [`source_profiles.json`](../_data/source_profiles.json)
 
 Registers `FORTRESS-SOURCE-RUST@1.0.0`, its mechanical source-role archetypes, native visibility mapping, universal region mapping, and truthful coverage limitations.
+
+### [`native_region_schema_v2.json`](../_data/native_region_schema_v2.json)
+
+Defines exact Python source regions from a trusted lexical selection and its
+independently scoped static import report. Region evidence identifies each
+resolved or unresolved lookup within the existing source-only report. The
+selected root scope establishes no runtime import behavior or authored ownership.

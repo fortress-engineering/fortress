@@ -93,6 +93,12 @@ impl NativeSourceRegions {
         }
     }
 
+    pub(crate) const fn with_python_static_imports(mut self) -> Self {
+        self.schema = "urn:fortress:derived:v2:native-source-regions";
+        self.schema_version = 2;
+        self
+    }
+
     /// Returns only the compiler's admitted observation availability.
     #[must_use]
     pub const fn availability(&self) -> NativeRegionAvailability {
@@ -110,4 +116,10 @@ impl NativeSourceRegions {
 #[must_use]
 pub const fn native_source_region_schema() -> &'static str {
     include_str!("../_data/native_region_schema_v1.json")
+}
+
+/// Returns the schema for the exact Python static import region projection.
+#[must_use]
+pub const fn python_static_import_region_schema() -> &'static str {
+    include_str!("../_data/native_region_schema_v2.json")
 }
