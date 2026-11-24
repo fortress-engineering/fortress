@@ -109,6 +109,14 @@ The isolated installed definition and original source shape are reported
 separately. Actual project import binding, execution and effects remain
 unestablished. No environment values are read.
 
+For the conditional lookup model, add independently authored ROOT_SCOPE and
+ROOT_SCOPE_SHA256 arguments. The scope must describe the complete selected
+source roots. Keep the installed python_env_origin.py beside the two source
+workers. Fortress checks the frozen module origin in a separate isolated
+process, then reports a conditional environment.read when the selected
+source supports it. An unresolved or competing local import prevents that
+result. The model carries no actual execution or certification conclusion.
+
 ## Optional Go native inspection
 
 A package may contain prebuilt Go workers in its bin directory. Check

@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use fortress_cli::command::CommandRegistry;
 use fortress_core::contract_coherency::{
-    CcgObservedTestFact, ContractStandardIndex, compile_contract_coherency_graph,
+    CcgObservedTestFact, ContractCoherencyGraph, ContractStandardIndex,
+    compile_contract_coherency_graph,
 };
 use fortress_core::control_layout::ControlLayout;
 use fortress_core::observation::{ObservationPolicy, observe_repository};
@@ -187,13 +188,7 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
     }
     let admission = &resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R26"];
     assert_eq!(admission.tests().len(), 8);
-    for &(requirement, count) in REQUIRED_SELF_MODEL_TEST_COUNTS {
-        assert_eq!(
-            resolved.requirements()[requirement].tests().len(),
-            count,
-            "{requirement}"
-        );
-    }
+    assert_required_test_coverage(resolved);
     assert_eq!(resolved.guarantees().len(), 17);
     assert_eq!(resolved.checkpoints().len(), 10);
     assert_eq!(resolved.direct_requirements().len(), 223);
@@ -276,6 +271,33 @@ fn real_reference_scope_has_authored_purity_and_nonvacuous_semantic_support() {
     }
 }
 
+fn assert_required_test_coverage(graph: &ContractCoherencyGraph) {
+    for &(requirement, count) in REQUIRED_SELF_MODEL_TEST_COUNTS {
+        assert_eq!(
+            graph.requirements()[requirement].tests().len(),
+            count,
+            "{requirement}"
+        );
+    }
+    for (requirement, expected) in [
+        (
+            "AF-SNAPSHOT-GOVERNANCE-0001-R29",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-021",
+        ),
+        (
+            "AF-STATE-EFFECT-ANALYSIS-0001-R08",
+            "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-007",
+        ),
+    ] {
+        assert!(
+            graph.requirements()[requirement]
+                .tests()
+                .iter()
+                .any(|test| test == expected)
+        );
+    }
+}
+
 const REQUIRED_SELF_MODEL_TEST_COUNTS: &[(&str, usize)] = &[
     ("TF-AGENT-INTEGRATION-0001-R01", 6),
     ("TF-AGENT-INTEGRATION-0001-R02", 7),
@@ -292,7 +314,7 @@ const REQUIRED_SELF_MODEL_TEST_COUNTS: &[(&str, usize)] = &[
     ("AF-SEMANTIC-ANALYSIS-0001-R07", 2),
     ("AF-SEMANTIC-ANALYSIS-0001-R08", 3),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R28", 33),
-    ("AF-SNAPSHOT-GOVERNANCE-0001-R29", 20),
+    ("AF-SNAPSHOT-GOVERNANCE-0001-R29", 21),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R30", 9),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R31", 3),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R32", 3),
@@ -309,7 +331,7 @@ const REQUIRED_SELF_MODEL_TEST_COUNTS: &[(&str, usize)] = &[
     ("AF-SOURCE-ARCHITECTURE-0001-R05", 6),
     ("AF-SOURCE-ARCHITECTURE-0001-R06", 3),
     ("AF-STANDARD-REGISTRY-0001-R03", 16),
-    ("AF-STATE-EFFECT-ANALYSIS-0001-R08", 4),
+    ("AF-STATE-EFFECT-ANALYSIS-0001-R08", 5),
     ("TF-CLI-0001-R31", 6),
     ("AF-REPOSITORY-OBSERVATION-0001-R01", 4),
     ("AF-REPOSITORY-OBSERVATION-0001-R02", 5),
