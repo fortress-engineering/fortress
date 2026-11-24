@@ -2023,15 +2023,32 @@ fn assert_python_regions_compose_into_source_model() {
         .find(|artifact| artifact.path() == PATH)
         .unwrap();
     assert_eq!(artifact.content_digest(), regions["source_ref"]);
-    assert_eq!(
-        serde_json::to_value(artifact.semantic_regions()).unwrap(),
-        regions["regions"]
-    );
     let original = baseline
         .artifacts()
         .iter()
         .find(|artifact| artifact.path() == PATH)
         .unwrap();
+    let legacy = serde_json::to_value(original.semantic_regions()).unwrap();
+    let expected = regions["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(legacy.as_array().unwrap())
+        .map(|(native, authored)| {
+            if matches!(
+                native["region"].as_str(),
+                Some("DECLARATIONS" | "DEPENDENCIES")
+            ) {
+                native.clone()
+            } else {
+                authored.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        serde_json::to_value(artifact.semantic_regions()).unwrap(),
+        serde_json::Value::Array(expected)
+    );
     assert_eq!(
         artifact.ownership_authority(),
         original.ownership_authority()

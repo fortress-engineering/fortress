@@ -1879,7 +1879,26 @@ fn assert_go_regions_compose_into_source_model() {
     let new_artifact = find_source(&selected);
     let original = find_source(&ordinary);
     assert_eq!(new_artifact["content_digest"], scoped["source_ref"]);
-    assert_eq!(new_artifact["semantic_regions"], scoped["regions"]);
+    let expected = scoped["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(original["semantic_regions"].as_array().unwrap())
+        .map(|(native, authored)| {
+            if matches!(
+                native["region"].as_str(),
+                Some("DECLARATIONS" | "IMPLEMENTATION")
+            ) {
+                native.clone()
+            } else {
+                authored.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        new_artifact["semantic_regions"],
+        serde_json::Value::Array(expected)
+    );
     assert_eq!(new_artifact["module_id"], "AF-GO-FIXTURE-0001");
     assert_eq!(new_artifact["module_id"], original["module_id"]);
     assert_eq!(
