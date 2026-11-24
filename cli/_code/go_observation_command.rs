@@ -12,12 +12,14 @@ use fortress_core::go_observation::{
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
 };
-use fortress_core::native_regions::{NativeRegionInput, project_native_source_regions};
+use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::observation::is_canonical_relative_path;
 use fortress_core::portable::{canonical, digest};
 use fortress_core::wire::{JsonAdmissionLimits, admit_json, parse_public_json, readable_text};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+use super::NativeSourceProjection;
 
 const SCHEMA: &str = "urn:fortress:host:v1:go-collector-registration";
 const MODULE_SCHEMA: &str = "urn:fortress:host:v3:go-module-collector-registration";
@@ -66,7 +68,7 @@ impl Mode {
     fn cli_usage(self) -> &'static str {
         match self {
             Self::Legacy => {
-                "--observe-go project host-registration directory package-path go-version target-os target-arch [--source-regions source-path]"
+                "--observe-go project host-registration directory package-path go-version target-os target-arch [--source-regions source-path | --source-model source-path]"
             }
             Self::Build => {
                 "--observe-go-build project host-registration directory package-path go-version target-os target-arch"
@@ -75,7 +77,7 @@ impl Mode {
                 "--observe-go-tests project host-registration directory package-path go-version target-os target-arch"
             }
             Self::Module => {
-                "--observe-go-module project host-registration module-directory module-path entry-path target-os target-arch [--source-regions source-path | --dependencies | --dependency-intent | --authored-return function body-registration | --authored-call-return function body-registration | left-package left-type right-package right-type]"
+                "--observe-go-module project host-registration module-directory module-path entry-path target-os target-arch [--source-regions source-path | --source-model source-path | --dependencies | --dependency-intent | --authored-return function body-registration | --authored-call-return function body-registration | left-package left-type right-package right-type]"
             }
         }
     }
@@ -214,15 +216,8 @@ fn collect(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String> {
                 (Mode::Legacy, None) => {
                     let result = observe_go_native(&root, selection, &pin, launch)
                         .map_err(|error| error.to_string())?;
-                    if let ObservationOperation::SourceRegions(path) = operation {
-                        let regions = project_native_source_regions(
-                            &root,
-                            path,
-                            NativeRegionInput::Go(&result),
-                            &[],
-                        )
-                        .map_err(|error| error.to_string())?;
-                        encode_observation(regions)
+                    if let ObservationOperation::Source(path, projection) = operation {
+                        projection.encode(&root, path, NativeRegionInput::Go(&result))
                     } else {
                         encode_observation(result)
                     }
@@ -247,7 +242,7 @@ fn encode_observation(observation: impl Serialize) -> Result<Vec<u8>, String> {
 
 enum ObservationOperation<'a> {
     Observe(Option<GoTypeComparison>),
-    SourceRegions(&'a str),
+    Source(&'a str, NativeSourceProjection),
     Dependencies,
     DependencyIntent,
     AuthoredReturn {
@@ -260,12 +255,14 @@ enum ObservationOperation<'a> {
 fn parse_operation(mode: Mode, options: &[String]) -> Result<ObservationOperation<'_>, String> {
     match (mode, options) {
         (_, []) => Ok(ObservationOperation::Observe(None)),
-        (Mode::Legacy | Mode::Module, [flag, path]) if flag == "--source-regions" => {
+        (Mode::Legacy | Mode::Module, [flag, path])
+            if let Some(projection) = NativeSourceProjection::from_flag(flag) =>
+        {
             let extension = Path::new(path).extension().and_then(std::ffi::OsStr::to_str);
             if !is_canonical_relative_path(path) || !matches!(extension, Some("go")) {
                 return Err("Source regions require a canonical repository-relative Go file.".into());
             }
-            Ok(ObservationOperation::SourceRegions(path))
+            Ok(ObservationOperation::Source(path, projection))
         }
         (Mode::Module, [flag]) if flag == "--dependencies" => Ok(ObservationOperation::Dependencies),
         (Mode::Module, [flag]) if flag == "--dependency-intent" => Ok(ObservationOperation::DependencyIntent),
@@ -310,17 +307,10 @@ fn collect_module(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<Vec<u8>, String> {
     match operation {
-        ObservationOperation::SourceRegions(path) => {
+        ObservationOperation::Source(path, projection) => {
             let result = observe_go_native_module(root, selection, context, pin, launch)
                 .map_err(|error| error.to_string())?;
-            let regions = project_native_source_regions(
-                root,
-                path,
-                NativeRegionInput::GoModule(&result),
-                &[],
-            )
-            .map_err(|error| error.to_string())?;
-            encode_observation(regions)
+            projection.encode(root, path, NativeRegionInput::GoModule(&result))
         }
         ObservationOperation::Observe(comparison) => {
             let selection = GoModuleSelection {

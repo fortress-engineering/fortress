@@ -32,6 +32,14 @@ Resident candidate opening first selects supported residency from existing prepa
 
 Lifecycle comparison consumes the already completed Reference Resolution index from the same canonical stack after checking the complete immutable source and CCG identity. Missing or mismatched owner products use the existing independent resolver. No persistent reference cache or second resolver is introduced. Independent current-state capture remains available and regression fixtures compare complete transition assets for resolved, missing and unresolved-anchor documentation references.
 
+The explicit native source model composes the existing Source Architecture
+input with native region facts from process-local admitted receipts. It
+requires one distinct canonical path per receipt, exact physical byte and
+authority matches, and a current source recheck before returning the result.
+The ordinary static, retained, and certification paths use their existing
+input selections. The native model keeps its scoped evidence references and
+the original ownership, profile and authored responsibility rules.
+
 ## State
 
 Ordinary execution owns process-local analysis. An explicit resident coordinator additionally owns a leased runtime workspace, a dedicated parser/cache worker and immutable generation handles. Reader pins retain their resource permits independently; operational registry/journal state remains external to watched source and canonical semantic identities.

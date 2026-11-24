@@ -6,7 +6,7 @@ use crate::affected_analysis::sha256;
 use crate::filing::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
 use crate::go_observation::{GoNativeModuleObservation, GoNativeObservation};
 use crate::native_observation::{NativeSource, NativeSourceError};
-use crate::observation::is_canonical_relative_path;
+use crate::observation::{SourceView, is_canonical_relative_path};
 use crate::program_semantics::go_observation::Status as GoStatus;
 use crate::project::EvaluationKey;
 use crate::python_observation::{
@@ -56,6 +56,8 @@ pub enum NativeRegionError {
     MissingSource,
     /// The selected file is outside the admitted receipt's subject or language.
     SubjectMismatch,
+    /// More than one receipt selected the same exact source artifact.
+    DuplicateSubject,
     /// The retained receipt refers to a different original source or authority.
     StaleReceipt,
     /// Physical source or original authority could not be captured.
@@ -84,6 +86,9 @@ impl std::fmt::Display for NativeRegionError {
             Self::MissingSource => output.write_str("selected source bytes are missing"),
             Self::SubjectMismatch => {
                 output.write_str("selected source is outside the admitted native receipt")
+            }
+            Self::DuplicateSubject => {
+                output.write_str("each source artifact requires one selected native receipt")
             }
             Self::StaleReceipt => {
                 output.write_str("native receipt or captured source is no longer current")
@@ -118,23 +123,13 @@ pub fn project_native_source_regions(
         return Err(NativeRegionError::InvalidPath);
     }
     let source = NativeSource::capture(project_root, input.language())?;
-    let bytes = source
-        .view
-        .bytes(source_path)
-        .ok_or(NativeRegionError::MissingSource)?;
-    let source_ref = sha256(bytes);
-    let (availability, receipt, observations) = match input {
-        NativeRegionInput::Go(admitted) => go_regions(&source, source_path, &source_ref, admitted)?,
-        NativeRegionInput::GoModule(admitted) => {
-            go_module_regions(&source, source_path, &source_ref, admitted)?
-        }
-        NativeRegionInput::Python(admitted) => {
-            python_regions(&source, source_path, &source_ref, admitted)?
-        }
-        NativeRegionInput::PythonImports(admitted) => {
-            python_import_regions(&source, source_path, &source_ref, admitted)?
-        }
+    let context = NativeRegionContext {
+        view: &source.view,
+        manifest_ref: &source.binding.source_manifest_digest,
+        authority_ref: &source.binding.authority_digest,
     };
+    let source_ref = context.source_ref(source_path)?;
+    let (availability, receipt, observations) = context.observe(source_path, &source_ref, input)?;
     let layout = resolve_layout(&source, source_path, layouts)?;
     let projection = NativeSourceRegions::project(
         NativeRegionBinding {
@@ -159,8 +154,55 @@ pub fn project_native_source_regions(
 
 type Regions = (NativeRegionAvailability, String, Vec<SourceObservation>);
 
+/// Independently selected current physical source and original authority.
+pub(crate) struct NativeRegionContext<'a> {
+    pub(crate) view: &'a SourceView,
+    pub(crate) manifest_ref: &'a str,
+    pub(crate) authority_ref: &'a str,
+}
+
+impl NativeRegionContext<'_> {
+    fn source_ref(&self, path: &str) -> Result<String, NativeRegionError> {
+        if !is_canonical_relative_path(path) {
+            return Err(NativeRegionError::InvalidPath);
+        }
+        self.view
+            .bytes(path)
+            .map(sha256)
+            .ok_or(NativeRegionError::MissingSource)
+    }
+
+    pub(crate) fn observations(
+        &self,
+        path: &str,
+        input: NativeRegionInput<'_>,
+    ) -> Result<Vec<SourceObservation>, NativeRegionError> {
+        let source_ref = self.source_ref(path)?;
+        self.observe(path, &source_ref, input)
+            .map(|(_, _, observations)| observations)
+    }
+
+    fn observe(
+        &self,
+        path: &str,
+        source_ref: &str,
+        input: NativeRegionInput<'_>,
+    ) -> Result<Regions, NativeRegionError> {
+        match input {
+            NativeRegionInput::Go(admitted) => go_regions(self, path, source_ref, admitted),
+            NativeRegionInput::GoModule(admitted) => {
+                go_module_regions(self, path, source_ref, admitted)
+            }
+            NativeRegionInput::Python(admitted) => python_regions(self, path, source_ref, admitted),
+            NativeRegionInput::PythonImports(admitted) => {
+                python_import_regions(self, path, source_ref, admitted)
+            }
+        }
+    }
+}
+
 fn go_regions(
-    source: &NativeSource<'_>,
+    source: &NativeRegionContext<'_>,
     path: &str,
     source_ref: &str,
     admitted: &GoNativeObservation,
@@ -169,7 +211,7 @@ fn go_regions(
         .source_digest(path)
         .ok_or(NativeRegionError::SubjectMismatch)?;
     if selected != source_ref
-        || !admitted.matches_actual_source(source.view.digest(), &source.binding.authority_digest)
+        || !admitted.matches_actual_source(source.view.digest(), source.authority_ref)
     {
         return Err(NativeRegionError::StaleReceipt);
     }
@@ -191,7 +233,7 @@ fn go_regions(
 }
 
 fn go_module_regions(
-    source: &NativeSource<'_>,
+    source: &NativeRegionContext<'_>,
     path: &str,
     source_ref: &str,
     admitted: &GoNativeModuleObservation,
@@ -200,7 +242,7 @@ fn go_module_regions(
         .region_source(path)
         .ok_or(NativeRegionError::SubjectMismatch)?;
     if received != source_ref
-        || !admitted.matches_actual_source(source.view.digest(), &source.binding.authority_digest)
+        || !admitted.matches_actual_source(source.view.digest(), source.authority_ref)
     {
         return Err(NativeRegionError::StaleReceipt);
     }
@@ -285,7 +327,7 @@ fn go_declarations(
 }
 
 fn python_regions(
-    source: &NativeSource<'_>,
+    source: &NativeRegionContext<'_>,
     path: &str,
     source_ref: &str,
     admitted: &ActualPythonLexicalObservation,
@@ -307,7 +349,7 @@ fn python_regions(
 }
 
 fn python_availability(
-    source: &NativeSource<'_>,
+    source: &NativeRegionContext<'_>,
     path: &str,
     source_ref: &str,
     observation: &PythonLexicalObservation,
@@ -317,8 +359,8 @@ fn python_availability(
         return Err(NativeRegionError::SubjectMismatch);
     }
     if !observation.matches_source(source.view.digest(), source_ref)
-        || evaluation.source_manifest_digest() != source.binding.source_manifest_digest
-        || evaluation.authority_binding_digest() != source.binding.authority_digest
+        || evaluation.source_manifest_digest() != source.manifest_ref
+        || evaluation.authority_binding_digest() != source.authority_ref
     {
         return Err(NativeRegionError::StaleReceipt);
     }
@@ -373,7 +415,7 @@ struct PythonImportRegionEvidence<'a> {
 }
 
 fn python_import_regions(
-    source: &NativeSource<'_>,
+    source: &NativeRegionContext<'_>,
     path: &str,
     source_ref: &str,
     admitted: &ActualPythonStaticImportObservation,

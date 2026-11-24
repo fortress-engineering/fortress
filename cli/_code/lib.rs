@@ -61,6 +61,7 @@ mod layout_command;
 pub mod mediator;
 mod migration_command;
 mod native_return_command;
+
 mod onboarding_command;
 mod portable_command;
 mod presentation;
@@ -710,6 +711,50 @@ fn path_is_within(root: &std::path::Path, candidate: &std::path::Path) -> bool {
     };
     let parent = absolute.parent().unwrap_or(&absolute);
     fs::canonicalize(parent).is_ok_and(|parent| parent.starts_with(root))
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum NativeSourceProjection {
+    Regions,
+    ArtifactModel,
+}
+
+impl NativeSourceProjection {
+    fn from_flag(flag: &str) -> Option<Self> {
+        match flag {
+            "--source-regions" => Some(Self::Regions),
+            "--source-model" => Some(Self::ArtifactModel),
+            _ => None,
+        }
+    }
+
+    fn encode(
+        self,
+        root: &std::path::Path,
+        path: &str,
+        receipt: fortress_core::native_regions::NativeRegionInput<'_>,
+    ) -> Result<Vec<u8>, String> {
+        let value = match self {
+            Self::Regions => serde_json::to_value(
+                fortress_core::native_regions::project_native_source_regions(
+                    root,
+                    path,
+                    receipt,
+                    &[],
+                )
+                .map_err(|error| error.to_string())?,
+            ),
+            Self::ArtifactModel => serde_json::to_value(
+                fortress_core::audit::compile_repository_source_artifact_model_with_native(
+                    root,
+                    &[fortress_core::audit::NativeSourceArtifactInput { path, receipt }],
+                )
+                .map_err(|error| error.to_string())?,
+            ),
+        }
+        .map_err(|error| error.to_string())?;
+        fortress_core::portable::canonical(&value).map_err(|error| error.to_string())
+    }
 }
 
 fn run_source_artifacts<O: Write, E: Write>(

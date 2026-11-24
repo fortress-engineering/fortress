@@ -67,6 +67,7 @@ use crate::finding_governance::{
     FINDING_GOVERNANCE_PATH, FindingGovernanceDocument, FindingGovernanceError,
     FindingGovernanceEvaluation, evaluate_finding_governance,
 };
+use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
     ImplementationObservationError, ImplementationObservationInput, ModuleTerritory,
     ObservedImplementation, SnapshotBoundFile, SourceOwnership, SourceOwnershipAuthority,
@@ -80,6 +81,8 @@ use crate::information_flow::{
     InformationFlowPolicySource, analyze_information_flow_with_selection,
     load_information_flow_policy,
 };
+use crate::native_observation::{observe_native_source, revalidate_native_source};
+use crate::native_regions::{NativeRegionContext, NativeRegionError, NativeRegionInput};
 use crate::observation::{
     ObservationError, ObservationLimits, ObservationPolicy, ObservedFile, RepositoryObservation,
     SourceManifest, SourceView,
@@ -117,8 +120,9 @@ use crate::snapshot::{
 use crate::source_architecture::{
     CodeFileResponsibility, LanguageAssignment, SourceArchitectureEvaluation,
     SourceArchitectureInput, SourceArtifactInput, SourceArtifactModel,
-    SourceArtifactOwnershipAuthority, SourceProfileRegistry, SourceVerificationRelationship,
-    evaluate_source_architecture, observations_from_psm, observe_rust_source_profile,
+    SourceArtifactOwnershipAuthority, SourceObservation, SourceProfileRegistry,
+    SourceVerificationRelationship, evaluate_source_architecture, observations_from_psm,
+    observe_rust_source_profile,
 };
 use crate::standard::{StandardBundle, StandardLoadError, installed_standard_manifest};
 use crate::state_effect_analysis::{
@@ -172,7 +176,7 @@ impl RepositoryProjectionCache {
     ///
     /// Returns [`AuditError`] when source-profile observation or projection fails.
     pub fn compile_source_artifacts(&self) -> Result<SourceArtifactModel, AuditError> {
-        compile_analysis_source_architecture(&self.prepared, None)
+        compile_analysis_source_architecture(&self.prepared, None, &[])
             .map(|value| value.model().clone())
     }
 
@@ -1064,7 +1068,91 @@ pub fn compile_repository_source_artifact_model(
     root: impl AsRef<Path>,
 ) -> Result<SourceArtifactModel, AuditError> {
     let prepared = prepare_analysis(root.as_ref())?;
-    compile_analysis_source_architecture(&prepared, None).map(|value| value.model().clone())
+    compile_analysis_source_architecture(&prepared, None, &[]).map(|value| value.model().clone())
+}
+
+/// One explicit actual-state native receipt and the exact artifact it may enrich.
+#[derive(Clone, Copy)]
+pub struct NativeSourceArtifactInput<'a> {
+    /// Canonical repository-relative source path selected by the trusted caller.
+    pub path: &'a str,
+    /// Typed observation previously admitted from an independently selected producer.
+    pub receipt: NativeRegionInput<'a>,
+}
+
+/// Composes selected actual-state native facts through the ordinary Source Artifact producer.
+///
+/// The caller chooses exact process-local receipts. Their source view, admitted
+/// file bytes and original authority must match one independently captured
+/// snapshot. Ownership, profile selection, responsibilities and verification
+/// stay with their existing producers. The result is an observation without
+/// execution, source mutation, cached certification, or manufactured coverage.
+///
+/// # Errors
+/// Refuses invalid authority, stale source, missing or duplicate subjects,
+/// incompatible receipts, unsupported paths and excessive observation input.
+pub fn compile_repository_source_artifact_model_with_native(
+    root: &Path,
+    selected: &[NativeSourceArtifactInput<'_>],
+) -> Result<SourceArtifactModel, NativeRegionError> {
+    if selected.len() > 64 {
+        return Err(NativeRegionError::SourceUnavailable(
+            "native source model exceeds the selected artifact limit".into(),
+        ));
+    }
+    let directory = DirectoryIdentity::capture(root)
+        .map_err(|error| NativeRegionError::SourceUnavailable(error.to_string()))?;
+    let view = observe_native_source(root)?;
+    let prepared = prepare_analysis_from_view(view.clone()).map_err(native_region_audit_error)?;
+    validate_native_observation_authority(&prepared, "native source model")
+        .map_err(native_region_audit_error)?;
+    let authority = prepared_authority_binding(&prepared)
+        .map_err(native_region_audit_error)?
+        .digest();
+    let binding = NativeRegionContext {
+        view: &view,
+        manifest_ref: prepared.source_manifest.entries_digest(),
+        authority_ref: &authority,
+    };
+    let observations = selected_native_source_observations(&binding, selected)?;
+    let result = compile_analysis_source_architecture(&prepared, None, &observations)
+        .map_err(native_region_audit_error)?;
+    if selected.iter().any(|entry| {
+        !result
+            .model()
+            .artifacts()
+            .iter()
+            .any(|artifact| artifact.path() == entry.path)
+    }) {
+        return Err(NativeRegionError::SubjectMismatch);
+    }
+    revalidate_native_source(root, &directory, &view)?;
+    Ok(result.model().clone())
+}
+
+fn selected_native_source_observations(
+    binding: &NativeRegionContext<'_>,
+    selected: &[NativeSourceArtifactInput<'_>],
+) -> Result<Vec<SourceObservation>, NativeRegionError> {
+    let mut unique = BTreeSet::new();
+    let mut observations = Vec::new();
+    for entry in selected {
+        if !unique.insert(entry.path) {
+            return Err(NativeRegionError::DuplicateSubject);
+        }
+        let facts = binding.observations(entry.path, entry.receipt)?;
+        if observations.len().saturating_add(facts.len()) > 32_768 {
+            return Err(NativeRegionError::SourceUnavailable(
+                "native source model exceeds the observation limit".into(),
+            ));
+        }
+        observations.extend(facts);
+    }
+    Ok(observations)
+}
+
+fn native_region_audit_error(error: AuditError) -> NativeRegionError {
+    NativeRegionError::SourceUnavailable(error.to_string())
 }
 
 /// Deterministic inspection of authored Modules and resolved implementation ownership.
@@ -1336,6 +1424,7 @@ fn compile_source_architecture_from(
             ownerships: &prepared.ownerships,
             native_source_ownerships: &prepared.native_source_ownerships,
             standard: &prepared.standard,
+            native_observations: &[],
         },
         &observation_input,
         &responsibilities,
@@ -1351,6 +1440,7 @@ struct SnapshotSourceArchitecture<'a> {
     ownerships: &'a [SourceOwnership],
     native_source_ownerships: &'a [SourceOwnership],
     standard: &'a LoadedStandard,
+    native_observations: &'a [SourceObservation],
 }
 
 fn compile_source_architecture(
@@ -1391,6 +1481,7 @@ fn compile_source_architecture(
         );
         observations.extend(observations_from_psm(psm));
     }
+    observations.extend_from_slice(snapshot.native_observations);
     observations.sort();
     observations.dedup();
     let available_adapters = [
@@ -1563,7 +1654,7 @@ fn operation_summary_catalog(
 
 #[allow(clippy::too_many_lines)]
 fn observation_only_audit(prepared: &PreparedAnalysis) -> Result<AuditResult, AuditError> {
-    let source = compile_analysis_source_architecture(prepared, None)?;
+    let source = compile_analysis_source_architecture(prepared, None, &[])?;
     let observation_input = analysis_implementation_input(prepared);
     let (psm, psm_failure) = match observe_rust_implementation(&observation_input) {
         Ok(observed) => match compile_analysis_psm(prepared, observation_input, &observed) {
@@ -1695,6 +1786,7 @@ fn observation_only_audit(prepared: &PreparedAnalysis) -> Result<AuditResult, Au
 fn compile_analysis_source_architecture(
     prepared: &PreparedAnalysis,
     psm: Option<&ProgramSemanticModel>,
+    native_observations: &[SourceObservation],
 ) -> Result<SourceArchitectureEvaluation, AuditError> {
     let governed = prepared.project_id().is_some();
     let responsibilities = prepared
@@ -1731,6 +1823,7 @@ fn compile_analysis_source_architecture(
             ownerships: &prepared.ownerships,
             native_source_ownerships: &prepared.native_source_ownerships,
             standard: &prepared.standard,
+            native_observations,
         },
         &observation_input,
         &responsibilities,
@@ -4914,18 +5007,7 @@ pub(crate) fn bind_native_observation_source(
     scope: NativeAuthorityScope<'_>,
 ) -> Result<NativeObservationBinding, AuditError> {
     let prepared = prepare_analysis_from_view(source.clone())?;
-    if prepared.project_state == ProjectGovernanceState::Invalid
-        || (prepared.project_state == ProjectGovernanceState::Declared
-            && (prepared.ccg().is_none() || !prepared.ownership_diagnostics.is_empty()))
-        || prepared
-            .project_configuration
-            .as_ref()
-            .is_some_and(|project| !project.observation_exclusions().is_empty())
-    {
-        return Err(AuditError::InputMismatch(
-            format!("{language} observation requires explicit complete original authority with no authored exclusions").into(),
-        ));
-    }
+    validate_native_observation_authority(&prepared, language)?;
     let authority_digest = prepared_authority_binding(&prepared)?.digest();
     let dependency_ownership = match scope {
         NativeAuthorityScope::Observation => None,
@@ -4982,6 +5064,25 @@ pub(crate) fn bind_native_observation_source(
         native_return_contracts,
         native_effect_policy,
     })
+}
+
+fn validate_native_observation_authority(
+    prepared: &PreparedAnalysis,
+    language: &str,
+) -> Result<(), AuditError> {
+    if prepared.project_state == ProjectGovernanceState::Invalid
+        || (prepared.project_state == ProjectGovernanceState::Declared
+            && (prepared.ccg().is_none() || !prepared.ownership_diagnostics.is_empty()))
+        || prepared
+            .project_configuration
+            .as_ref()
+            .is_some_and(|project| !project.observation_exclusions().is_empty())
+    {
+        return Err(AuditError::InputMismatch(
+            format!("{language} observation requires explicit complete original authority with no authored exclusions").into(),
+        ));
+    }
+    Ok(())
 }
 
 fn native_effect_policy(

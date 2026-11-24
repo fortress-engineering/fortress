@@ -680,6 +680,14 @@ outside the observed scope remain unsupported.
 
 Use `fortress source-artifacts --observe-python PROJECT HOST_REGISTRATION SOURCE_PATH lexical` from a trusted host. The selected path is a repository-relative `.py` file. Use `syntax` for the narrower parser-only result. The mode returns a separate machine-readable observation.
 
+Use `--source-model SOURCE_PATH` on the explicit Go package and module commands,
+or `--source-model` after Python lexical, syntax, or static import selection.
+This returns the ordinary Source Artifact Model with the selected file's
+revalidated native observations. Ownership, responsibility, verification and
+profile selection still come from their existing inputs. A missing native fact
+leaves its coverage unsupported, and the model carries no certification
+conclusion. Run `--source-regions` to inspect the producer's availability.
+
 Append `--source-regions` to lexical or syntax mode to inspect the corresponding
 Source Architecture region report. Lexical mode can expose observed
 declarations and limitations on unresolved imports. Syntax mode records

@@ -1922,6 +1922,7 @@ fn assert_static_import_region_scope(
     };
     let ordered_regions = project(ordered).unwrap();
     let switched_regions = project(switched).unwrap();
+    assert_python_regions_compose_into_source_model(fixture, ordered, switched, &ordered_regions);
     let schema =
         fortress_core::source_architecture::native_regions::python_static_import_region_schema();
     let schema = serde_json::from_str(schema).unwrap();
@@ -1957,6 +1958,63 @@ fn assert_static_import_region_scope(
         project(ordered),
         Err(NativeRegionError::StaleReceipt)
     ));
+}
+
+fn assert_python_regions_compose_into_source_model(
+    fixture: &Fixture,
+    ordered: &fortress_core::python_observation::ActualPythonStaticImportObservation,
+    switched: &fortress_core::python_observation::ActualPythonStaticImportObservation,
+    regions: &serde_json::Value,
+) {
+    use fortress_core::audit::{
+        NativeSourceArtifactInput, compile_repository_source_artifact_model,
+        compile_repository_source_artifact_model_with_native,
+    };
+    let baseline = compile_repository_source_artifact_model(&fixture.root).unwrap();
+    let compose = |receipt| {
+        compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[NativeSourceArtifactInput {
+                path: PATH,
+                receipt: NativeRegionInput::PythonImports(receipt),
+            }],
+        )
+        .unwrap()
+    };
+    let first = compose(ordered);
+    let second = compose(switched);
+    assert_eq!(first.source_identity(), baseline.source_identity());
+    assert_eq!(second.source_identity(), baseline.source_identity());
+    assert_ne!(
+        first.to_canonical_json().unwrap(),
+        second.to_canonical_json().unwrap()
+    );
+    assert_eq!(
+        first.to_canonical_json().unwrap(),
+        compose(ordered).to_canonical_json().unwrap()
+    );
+    let artifact = first
+        .artifacts()
+        .iter()
+        .find(|artifact| artifact.path() == PATH)
+        .unwrap();
+    assert_eq!(artifact.content_digest(), regions["source_ref"]);
+    assert_eq!(
+        serde_json::to_value(artifact.semantic_regions()).unwrap(),
+        regions["regions"]
+    );
+    let original = baseline
+        .artifacts()
+        .iter()
+        .find(|artifact| artifact.path() == PATH)
+        .unwrap();
+    assert_eq!(
+        artifact.ownership_authority(),
+        original.ownership_authority()
+    );
+    assert_eq!(artifact.module_id(), original.module_id());
+    assert_eq!(artifact.profile(), original.profile());
+    assert_eq!(artifact.conclusions(), original.conclusions());
 }
 
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R29-007`

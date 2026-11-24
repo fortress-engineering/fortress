@@ -1784,6 +1784,7 @@ fn go_native_regions_reuse_exact_declarations_without_ownership_or_absence() {
     );
     assert!(document["layout"].is_null());
     assert!(document.get("ownership").is_none());
+    assert_go_regions_compose_into_source_model(&fixture, &receipt, &document);
     let repeated = project_native_source_regions(
         &fixture.root,
         "src/api.go",
@@ -1795,6 +1796,56 @@ fn go_native_regions_reuse_exact_declarations_without_ownership_or_absence() {
         serde_json_canonicalizer::to_vec(&report).unwrap(),
         serde_json_canonicalizer::to_vec(&repeated).unwrap()
     );
+}
+
+fn assert_go_regions_compose_into_source_model(
+    fixture: &Fixture,
+    receipt: &fortress_core::go_observation::GoNativeObservation,
+    scoped: &serde_json::Value,
+) {
+    use fortress_core::audit::{
+        NativeSourceArtifactInput, compile_repository_source_artifact_model,
+        compile_repository_source_artifact_model_with_native,
+    };
+
+    let input = NativeSourceArtifactInput {
+        path: "src/api.go",
+        receipt: NativeRegionInput::Go(receipt),
+    };
+    let ordinary = compile_repository_source_artifact_model(&fixture.root).unwrap();
+    let selected =
+        compile_repository_source_artifact_model_with_native(&fixture.root, &[input]).unwrap();
+    assert_eq!(selected.source_identity(), ordinary.source_identity());
+    let selected = serde_json::to_value(selected).unwrap();
+    let ordinary = serde_json::to_value(ordinary).unwrap();
+    let find_source = |doc: &serde_json::Value| {
+        doc["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|artifact| artifact["path"] == "src/api.go")
+            .unwrap()
+            .clone()
+    };
+    let new_artifact = find_source(&selected);
+    let original = find_source(&ordinary);
+    assert_eq!(new_artifact["content_digest"], scoped["source_ref"]);
+    assert_eq!(new_artifact["semantic_regions"], scoped["regions"]);
+    assert_eq!(new_artifact["module_id"], original["module_id"]);
+    assert_eq!(
+        new_artifact["ownership_authority"],
+        original["ownership_authority"]
+    );
+    assert_eq!(new_artifact["profile"], original["profile"]);
+    assert_eq!(new_artifact["conclusions"], original["conclusions"]);
+    assert_ne!(
+        new_artifact["semantic_regions"],
+        original["semantic_regions"]
+    );
+    assert!(matches!(
+        compile_repository_source_artifact_model_with_native(&fixture.root, &[input, input]),
+        Err(NativeRegionError::DuplicateSubject)
+    ));
 }
 
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-013`
@@ -1825,6 +1876,17 @@ fn go_native_regions_refuse_stale_ancillary_source_and_missing_subject() {
     .unwrap();
     assert!(matches!(
         project("src/api.go"),
+        Err(NativeRegionError::StaleReceipt)
+    ));
+    let selected = fortress_core::audit::NativeSourceArtifactInput {
+        path: "src/api.go",
+        receipt: NativeRegionInput::Go(&receipt),
+    };
+    assert!(matches!(
+        fortress_core::audit::compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[selected],
+        ),
         Err(NativeRegionError::StaleReceipt)
     ));
     fs::remove_file(fixture.root.join("src/api.go")).unwrap();

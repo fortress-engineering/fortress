@@ -63,7 +63,7 @@ impl<'a> NativeSource<'a> {
         scope: NativeAuthorityScope<'_>,
     ) -> Result<Self, NativeSourceError> {
         let directory = DirectoryIdentity::capture(root).map_err(unavailable)?;
-        let view = observe_source(root)?;
+        let view = observe_native_source(root)?;
         let binding =
             bind_native_observation_source(&view, language, scope).map_err(unavailable)?;
         if !directory.matches(root).map_err(unavailable)? {
@@ -114,12 +114,7 @@ impl<'a> NativeSource<'a> {
     }
 
     pub(crate) fn revalidate(&self) -> Result<(), NativeSourceError> {
-        if observe_source(self.root)? != self.view
-            || !self.directory.matches(self.root).map_err(unavailable)?
-        {
-            return Err(NativeSourceError::Changed);
-        }
-        Ok(())
+        revalidate_native_source(self.root, &self.directory, &self.view)
     }
 }
 
@@ -187,7 +182,18 @@ fn compare_dependency_intent(
     })
 }
 
-fn observe_source(root: &Path) -> Result<SourceView, NativeSourceError> {
+pub(crate) fn revalidate_native_source(
+    root: &Path,
+    directory: &DirectoryIdentity,
+    view: &SourceView,
+) -> Result<(), NativeSourceError> {
+    if &observe_native_source(root)? != view || !directory.matches(root).map_err(unavailable)? {
+        return Err(NativeSourceError::Changed);
+    }
+    Ok(())
+}
+
+pub(crate) fn observe_native_source(root: &Path) -> Result<SourceView, NativeSourceError> {
     assert_no_incomplete_migration(root).map_err(unavailable)?;
     let view = observe_candidate_source(root).map_err(unavailable)?;
     assert_no_incomplete_migration(root).map_err(unavailable)?;

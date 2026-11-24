@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use fortress_core::native_regions::{NativeRegionInput, project_native_source_regions};
+use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::portable::{canonical, digest};
 use fortress_core::python_observation::{
     PYTHON_LEXICAL_WORKER, PythonGrammar, PythonImportScope, PythonLexicalMode,
@@ -18,10 +18,12 @@ use fortress_core::wire::{JsonAdmissionLimits, admit_json, parse_public_json, re
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::NativeSourceProjection;
+
 const USAGE: &str = concat!(
-    "fortress source-artifacts --observe-python project host-registration source-path lexical|syntax [--source-regions]",
+    "fortress source-artifacts --observe-python project host-registration source-path lexical|syntax [--source-regions | --source-model]",
     "\n       fortress source-artifacts --observe-python project host-registration source-path imports|dependencies|dependency-intent root-scope root-scope-sha256",
-    "\n       fortress source-artifacts --observe-python project host-registration source-path imports root-scope root-scope-sha256 --source-regions",
+    "\n       fortress source-artifacts --observe-python project host-registration source-path imports root-scope root-scope-sha256 --source-regions|--source-model",
 );
 const REGISTRATION_SCHEMA: &str = "urn:fortress:host:v1:python-lexical-registration";
 const OBSERVATION_SCHEMA: &str = "urn:fortress:derived:v1:python-lexical-observation";
@@ -335,7 +337,7 @@ fn collect_tests(arguments: &[String]) -> Result<Vec<u8>, String> {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ImportInspection {
     Imports,
-    SourceRegions,
+    Source(NativeSourceProjection),
     Dependencies,
     DependencyIntent,
 }
@@ -353,7 +355,11 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     {
         let inspection = match (mode.as_str(), options) {
             ("imports", []) => ImportInspection::Imports,
-            ("imports", [flag]) if flag == "--source-regions" => ImportInspection::SourceRegions,
+            ("imports", [flag])
+                if let Some(projection) = NativeSourceProjection::from_flag(flag) =>
+            {
+                ImportInspection::Source(projection)
+            }
             ("dependencies", []) => ImportInspection::Dependencies,
             ("dependency-intent", []) => ImportInspection::DependencyIntent,
             _ => return Err(format!("usage: {USAGE}")),
@@ -363,9 +369,11 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     let [root, registration_path, source_path, mode, options @ ..] = arguments else {
         return Err(format!("usage: {USAGE}"));
     };
-    let source_regions = match options {
-        [] => false,
-        [flag] if flag == "--source-regions" => true,
+    let source_projection = match options {
+        [] => None,
+        [flag] if let Some(projection) = NativeSourceProjection::from_flag(flag) => {
+            Some(projection)
+        }
         _ => return Err(format!("usage: {USAGE}")),
     };
     let (mode, wire_mode) = match mode.as_str() {
@@ -402,17 +410,9 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         )
     })
     .map_err(|error| error.to_string())?;
-    let regions = source_regions
-        .then(|| {
-            project_native_source_regions(
-                &root,
-                source_path,
-                NativeRegionInput::Python(&result),
-                &[],
-            )
-        })
-        .transpose()
-        .map_err(|error| error.to_string())?;
+    let projected = source_projection
+        .map(|projection| projection.encode(&root, source_path, NativeRegionInput::Python(&result)))
+        .transpose()?;
     registration.revalidate_worker(&root)?;
     super::verifier_process::require_external_asset(registration_path, &root)?;
     if super::provider_command::read_bounded(registration_path, REGISTRATION_LIMIT)?
@@ -420,9 +420,8 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     {
         return Err("PYTHON_WORKER_REGISTRATION_CHANGED".into());
     }
-    if let Some(regions) = regions {
-        let projection = serde_json::to_value(regions).map_err(|error| error.to_string())?;
-        return encode(&projection);
+    if let Some(projected) = projected {
+        return Ok(projected);
     }
     let observation =
         serde_json::to_value(result.observation()).map_err(|error| error.to_string())?;
@@ -500,20 +499,18 @@ fn collect_imports(
     };
     if matches!(
         mode,
-        ImportInspection::Imports | ImportInspection::SourceRegions
+        ImportInspection::Imports | ImportInspection::Source(_)
     ) {
         let report = observe_python_static_imports(&root, source_path, &producer, &scope, receive)
             .map_err(|error| error.to_string())?;
-        if mode == ImportInspection::SourceRegions {
-            let regions = project_native_source_regions(
+        if let ImportInspection::Source(projection) = mode {
+            let result = projection.encode(
                 &root,
                 source_path,
                 NativeRegionInput::PythonImports(&report),
-                &[],
-            )
-            .map_err(|error| error.to_string())?;
+            )?;
             revalidate()?;
-            return encode(&serde_json::to_value(regions).map_err(|error| error.to_string())?);
+            return Ok(result);
         }
         return encode(&static_import_report(
             &report,
