@@ -263,7 +263,7 @@
               "const": "binding"
             },
             "name": {
-              "$ref": "#/$defs/name"
+              "$ref": "#/$defs/identifier"
             }
           }
         },
