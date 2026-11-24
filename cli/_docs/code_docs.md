@@ -59,7 +59,9 @@ and canonical conformance remain unevaluated.
 #### Inspect original policy for a Go environment read
 
 Append `--policy SOURCE_PATH` to `psm --observe-go-environment-read`
-and supply the exact path of the selected source file. The result includes
+and supply the exact path of the selected source file. Select an ordinary
+one-file Go package directory that contains only the admitted Go source.
+The result includes
 the original declared Module and contract identity where available, the
 authored disposition of each modeled environment read, and the original
 effect observation. Local or unresolved calls receive no invented policy

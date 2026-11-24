@@ -3251,6 +3251,7 @@ mod filesystem {
         let result = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
             Ok(environment_reply(
                 request,
+                "fixture.go",
                 "fortress.go-environment-read@0.1.0",
             ))
         })
@@ -3270,11 +3271,16 @@ mod filesystem {
         assert_eq!(operation["operation"], "go_os_lookup_env");
         assert_eq!(fs::read(&path).unwrap(), source);
         let forged = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
-            Ok(environment_reply(request, "fortress.go-filesystem@0.1.0"))
+            Ok(environment_reply(
+                request,
+                "fixture.go",
+                "fortress.go-filesystem@0.1.0",
+            ))
         });
         assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
         let stale = observe_go_environment_reads(&fixture.root, SELECTED, host, |request| {
-            let record = environment_reply(request, "fortress.go-environment-read@0.1.0");
+            let record =
+                environment_reply(request, "fixture.go", "fortress.go-environment-read@0.1.0");
             fs::write(&path, b"package effects\n").unwrap();
             Ok(record)
         });
@@ -3298,11 +3304,11 @@ mod filesystem {
         )
     }
 
-    fn environment_reply(request: &[u8], producer: &str) -> Vec<u8> {
+    fn environment_reply(request: &[u8], path: &str, producer: &str) -> Vec<u8> {
         let reference = environment_ref();
         let input: Value = serde_json::from_slice(request).unwrap();
         let selected = &input["files"][0];
-        assert_eq!(selected["path"], "fixture.go");
+        assert_eq!(selected["path"], path);
         assert_eq!(
             selected["sha256"],
             fortress_core::portable::digest(ENVIRONMENT_SOURCE)
@@ -3322,8 +3328,8 @@ mod filesystem {
             "request_ref":fortress_core::portable::digest(request),
             "status":"OBSERVED","package_source_ref":LIBRARY.package_source_ref,
             "export_set_ref":LIBRARY.export_set_ref,"declaration_ref":reference,
-            "source":{"path":"fixture.go","sha256":fortress_core::portable::digest(ENVIRONMENT_SOURCE)},
-            "calls":[{"span":{"path":"fixture.go","start_byte":start,"end_byte":start+prefix.len(),
+            "source":{"path":path,"sha256":fortress_core::portable::digest(ENVIRONMENT_SOURCE)},
+            "calls":[{"span":{"path":path,"start_byte":start,"end_byte":start+prefix.len(),
                         "start_line":3,"start_byte_column":start-line_start+1},
                       "resolution":"RESOLVED_STANDARD_LIBRARY"}],
         });
@@ -3339,18 +3345,26 @@ mod filesystem {
         use fortress_core::go_observation::observe_go_environment_policy;
 
         let fixture = Fixture::new("go-exact-environment-policy");
-        let path = fixture.root.join("fixture.go");
+        let source = "src/fixture.go";
+        for existing in ["src/api.go", "src/target.go"] {
+            fs::remove_file(fixture.root.join(existing)).unwrap();
+        }
+        let path = fixture.root.join(source);
         fs::write(&path, ENVIRONMENT_SOURCE).unwrap();
         let host = GoFilesystemHost {
             collector: &WORKER,
             library: LIBRARY,
         };
-        let source = "fixture.go";
+        let selection = GoPackageSelection {
+            directory: "src",
+            ..SELECTED
+        };
         let inspect = || {
             let result =
-                observe_go_environment_policy(&fixture.root, source, SELECTED, host, |request| {
+                observe_go_environment_policy(&fixture.root, source, selection, host, |request| {
                     Ok(environment_reply(
                         request,
+                        source,
                         "fortress.go-environment-read@0.1.0",
                     ))
                 })
@@ -3404,7 +3418,7 @@ mod filesystem {
             assert_eq!(fs::read(&path).unwrap(), ENVIRONMENT_SOURCE);
         }
         let mismatch =
-            observe_go_environment_policy(&fixture.root, "other.go", SELECTED, host, |_| {
+            observe_go_environment_policy(&fixture.root, "src/other.go", selection, host, |_| {
                 panic!("a different policy source may not reach the selected worker")
             });
         assert!(matches!(
@@ -3412,10 +3426,11 @@ mod filesystem {
             Err(GoObservationError::UnsupportedContext)
         ));
         let drift =
-            observe_go_environment_policy(&fixture.root, source, SELECTED, host, |request| {
+            observe_go_environment_policy(&fixture.root, source, selection, host, |request| {
                 set_policy(false);
                 Ok(environment_reply(
                     request,
+                    source,
                     "fortress.go-environment-read@0.1.0",
                 ))
             });
