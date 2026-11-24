@@ -2,6 +2,9 @@
 
 mod native_sensitivity;
 
+#[path = "native_integer_operations.rs"]
+mod native_integer_operations_tests;
+
 use std::path::{Path, PathBuf};
 
 use fortress_core::audit::{compile_repository_psm, compile_repository_semantic_analysis};

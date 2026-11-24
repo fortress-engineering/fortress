@@ -1,10 +1,12 @@
 //! Independent exact-value controls for the supported native integer editions.
 
-use crate::program_semantics::native_body::{
+use fortress_core::program_semantics::native_body::{
     NativeBodyError, NativeBodyInput, NativeBodyLanguage, NativeBodyOutcome,
 };
-use crate::project::EvaluationKey;
-use crate::semantic_analysis::{IntegerInterval, SemanticDomain, infer_native_scalar_output};
+use fortress_core::project::EvaluationKey;
+use fortress_core::semantic_analysis::{
+    IntegerInterval, SemanticDomain, infer_native_scalar_output,
+};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
