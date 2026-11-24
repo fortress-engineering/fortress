@@ -173,7 +173,11 @@ fn native_python_integer_interpretation_requires_representable_intermediates() {
             NativeBodyLanguage::Python,
             None,
             &format!("({high} + 1) - 1"),
-            &binary("-", &binary("+", &literal(high), &literal("1")), &literal("1")),
+            &binary(
+                "-",
+                &binary("+", &literal(high), &literal("1")),
+                &literal("1")
+            ),
             false,
         ),
         None,
