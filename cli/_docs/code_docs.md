@@ -680,10 +680,13 @@ outside the observed scope remain unsupported.
 
 Use `fortress source-artifacts --observe-python PROJECT HOST_REGISTRATION SOURCE_PATH lexical` from a trusted host. The selected path is a repository-relative `.py` file. Use `syntax` for the narrower parser-only result. The mode returns a separate machine-readable observation.
 
-Append `--source-regions` to either mode to inspect the corresponding
+Append `--source-regions` to lexical or syntax mode to inspect the corresponding
 Source Architecture region report. Lexical mode can expose observed
 declarations and limitations on unresolved imports. Syntax mode records
-the narrower syntax-only availability. Each report revalidates the exact
+the narrower syntax-only availability. The same flag follows the root-scope
+and digest arguments in imports mode. Dependency evidence then points to the
+verified static lookup for each source import. An unresolved lookup retains an
+explicit coverage limit. Each report revalidates the exact
 source state and retains the native receipt reference.
 
 Keep the host registration, interpreter and exact reviewed worker outside the project. The supplied registration pins the interpreter executable, selected CPython runtime descriptor and grammar. The worker must match the bytes shipped with Fortress. Review the available runtime context and platform limits before launching. See [Python worker setup](code_docs.md#python_observe_commandrs).

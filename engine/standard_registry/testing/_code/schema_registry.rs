@@ -52,6 +52,7 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "engine/snapshot_governance/_data/python_call_return_v1.json",
     "engine/snapshot_governance/_data/python_test_schema_v1.json",
     "engine/source_architecture/_data/native_region_schema_v1.json",
+    "engine/source_architecture/_data/native_region_schema_v2.json",
     "cli/_data/go_body_registration_v1.json",
     "engine/program_semantics/_data/go_body_schema_v1.json",
     "engine/program_semantics/_data/go_body_schema_v2.json",

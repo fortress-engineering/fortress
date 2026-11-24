@@ -8,8 +8,13 @@ use crate::go_observation::{GoNativeModuleObservation, GoNativeObservation};
 use crate::native_observation::{NativeSource, NativeSourceError};
 use crate::observation::is_canonical_relative_path;
 use crate::program_semantics::go_observation::Status as GoStatus;
-use crate::python_observation::{ActualPythonLexicalObservation, PythonLexicalOutcome};
+use crate::project::EvaluationKey;
+use crate::python_observation::{
+    ActualPythonLexicalObservation, ActualPythonStaticImportObservation, PythonLexicalObservation,
+    PythonLexicalOutcome, PythonStaticImportOutcome,
+};
 use crate::source_architecture::native_regions::{NativeRegionBinding, NativeRegionLayout};
+use crate::source_architecture::python_lexical::python_static_imports::PythonStaticImportTarget;
 use crate::source_architecture::{RegionCoverage, SemanticRegion, SourceObservation};
 
 pub use crate::source_architecture::native_regions::{
@@ -18,6 +23,7 @@ pub use crate::source_architecture::native_regions::{
 
 const GO_ANALYZER: &str = "fortress-core/go-declaration-regions-v1";
 const PYTHON_ANALYZER: &str = "fortress-core/python-lexical-regions-v1";
+const PYTHON_IMPORT_ANALYZER: &str = "fortress-core/python-static-import-regions-v1";
 
 /// Independently admitted actual-state receipt selected for a source region projection.
 #[derive(Clone, Copy)]
@@ -28,13 +34,15 @@ pub enum NativeRegionInput<'a> {
     GoModule(&'a GoNativeModuleObservation),
     /// The admitted Python compile-only observation.
     Python(&'a ActualPythonLexicalObservation),
+    /// The admitted lexical observation and independently scoped static import lookups.
+    PythonImports(&'a ActualPythonStaticImportObservation),
 }
 
 impl NativeRegionInput<'_> {
     const fn language(self) -> &'static str {
         match self {
             Self::Go(_) | Self::GoModule(_) => "go",
-            Self::Python(_) => "python",
+            Self::Python(_) | Self::PythonImports(_) => "python",
         }
     }
 }
@@ -123,6 +131,9 @@ pub fn project_native_source_regions(
         NativeRegionInput::Python(admitted) => {
             python_regions(&source, source_path, &source_ref, admitted)?
         }
+        NativeRegionInput::PythonImports(admitted) => {
+            python_import_regions(&source, source_path, &source_ref, admitted)?
+        }
     };
     let layout = resolve_layout(&source, source_path, layouts)?;
     let projection = NativeSourceRegions::project(
@@ -140,6 +151,9 @@ pub fn project_native_source_regions(
         layout,
     );
     source.revalidate()?;
+    if matches!(input, NativeRegionInput::PythonImports(_)) {
+        return Ok(projection.with_python_static_imports());
+    }
     Ok(projection)
 }
 
@@ -277,28 +291,54 @@ fn python_regions(
     admitted: &ActualPythonLexicalObservation,
 ) -> Result<Regions, NativeRegionError> {
     let observation = admitted.observation();
+    let availability = python_availability(
+        source,
+        path,
+        source_ref,
+        observation,
+        admitted.evaluation_key(),
+    )?;
+    let receipt = observation
+        .to_canonical_json()
+        .map_err(NativeRegionError::Encoding)?;
+    let receipt = sha256(&receipt);
+    let observations = python_lexical_regions(path, observation, &receipt, "", true);
+    Ok((availability, receipt, observations))
+}
+
+fn python_availability(
+    source: &NativeSource<'_>,
+    path: &str,
+    source_ref: &str,
+    observation: &PythonLexicalObservation,
+    evaluation: &EvaluationKey,
+) -> Result<NativeRegionAvailability, NativeRegionError> {
     if observation.selected_source_path() != path {
         return Err(NativeRegionError::SubjectMismatch);
     }
-    let evaluation = admitted.evaluation_key();
     if !observation.matches_source(source.view.digest(), source_ref)
         || evaluation.source_manifest_digest() != source.binding.source_manifest_digest
         || evaluation.authority_binding_digest() != source.binding.authority_digest
     {
         return Err(NativeRegionError::StaleReceipt);
     }
-    let availability = match observation.outcome() {
+    Ok(match observation.outcome() {
         PythonLexicalOutcome::Lexical => NativeRegionAvailability::Observed,
         PythonLexicalOutcome::Partial => NativeRegionAvailability::Partial,
         PythonLexicalOutcome::SyntaxOnly => NativeRegionAvailability::SyntaxOnly,
         PythonLexicalOutcome::InvalidSource => NativeRegionAvailability::InvalidSource,
         PythonLexicalOutcome::Unsupported => NativeRegionAvailability::Unsupported,
         PythonLexicalOutcome::Unavailable => NativeRegionAvailability::Unavailable,
-    };
-    let receipt = observation
-        .to_canonical_json()
-        .map_err(NativeRegionError::Encoding)?;
-    let receipt = sha256(&receipt);
+    })
+}
+
+fn python_lexical_regions(
+    path: &str,
+    observation: &PythonLexicalObservation,
+    receipt: &str,
+    prefix: &str,
+    include_unresolved_imports: bool,
+) -> Vec<SourceObservation> {
     let mut observations = Vec::new();
     for (index, line) in observation.function_regions() {
         observations.push(SourceObservation::new(
@@ -306,19 +346,76 @@ fn python_regions(
             SemanticRegion::Declarations,
             RegionCoverage::Observed,
             PYTHON_ANALYZER,
-            format!("{receipt}#/report/observations/scopes/{index}"),
+            format!("{receipt}#{prefix}/report/observations/scopes/{index}"),
             u32::try_from(line).ok(),
         ));
     }
-    for (index, line) in observation.unresolved_import_regions() {
+    for (index, line) in observation
+        .unresolved_import_regions()
+        .filter(|_| include_unresolved_imports)
+    {
         observations.push(SourceObservation::new(
             path,
             SemanticRegion::Dependencies,
             RegionCoverage::Unsupported,
             PYTHON_ANALYZER,
-            format!("{receipt}#/report/observations/imports/{index}"),
+            format!("{receipt}#{prefix}/report/observations/imports/{index}"),
             u32::try_from(line).ok(),
         ));
+    }
+    observations
+}
+
+#[derive(serde::Serialize)]
+struct PythonImportRegionEvidence<'a> {
+    lexical: &'a PythonLexicalObservation,
+    imports: &'a PythonStaticImportOutcome,
+}
+
+fn python_import_regions(
+    source: &NativeSource<'_>,
+    path: &str,
+    source_ref: &str,
+    admitted: &ActualPythonStaticImportObservation,
+) -> Result<Regions, NativeRegionError> {
+    let lexical = admitted.lexical();
+    let evaluation = admitted.evaluation_key();
+    let mut availability = python_availability(source, path, source_ref, lexical, evaluation)?;
+    let receipt = hash_receipt(&PythonImportRegionEvidence {
+        lexical,
+        imports: admitted.outcome(),
+    })?;
+    let PythonStaticImportOutcome::Observed { observation } = admitted.outcome() else {
+        if availability == NativeRegionAvailability::Observed {
+            availability = NativeRegionAvailability::Partial;
+        }
+        let observations = python_lexical_regions(path, lexical, &receipt, "/lexical", true);
+        return Ok((availability, receipt, observations));
+    };
+    if observation.source_path() != path
+        || observation.source_ref() != source_ref
+        || observation.source_view_ref() != source.view.digest()
+        || observation.evaluation_ref() != evaluation.digest()
+    {
+        return Err(NativeRegionError::StaleReceipt);
+    }
+    let mut observations = python_lexical_regions(path, lexical, &receipt, "/lexical", false);
+    for (index, import) in observation.imports().iter().enumerate() {
+        for (target, lookup) in import.static_targets().iter().enumerate() {
+            let coverage = match lookup {
+                PythonStaticImportTarget::FileStatic { .. }
+                | PythonStaticImportTarget::NamespaceStatic { .. } => RegionCoverage::Observed,
+                _ => RegionCoverage::Unsupported,
+            };
+            observations.push(SourceObservation::new(
+                path,
+                SemanticRegion::Dependencies,
+                coverage,
+                PYTHON_IMPORT_ANALYZER,
+                format!("{receipt}#/imports/observation/imports/{index}/static_targets/{target}"),
+                u32::try_from(import.source_span()[0]).ok(),
+            ));
+        }
     }
     Ok((availability, receipt, observations))
 }

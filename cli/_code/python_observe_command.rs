@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 const USAGE: &str = concat!(
     "fortress source-artifacts --observe-python project host-registration source-path lexical|syntax [--source-regions]",
     "\n       fortress source-artifacts --observe-python project host-registration source-path imports|dependencies|dependency-intent root-scope root-scope-sha256",
+    "\n       fortress source-artifacts --observe-python project host-registration source-path imports root-scope root-scope-sha256 --source-regions",
 );
 const REGISTRATION_SCHEMA: &str = "urn:fortress:host:v1:python-lexical-registration";
 const OBSERVATION_SCHEMA: &str = "urn:fortress:derived:v1:python-lexical-observation";
@@ -331,14 +332,33 @@ fn collect_tests(arguments: &[String]) -> Result<Vec<u8>, String> {
     encode(&projection)
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ImportInspection {
+    Imports,
+    SourceRegions,
+    Dependencies,
+    DependencyIntent,
+}
+
 fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
-    if let [root, registration, source, mode, scope, scope_ref] = arguments
-        && matches!(
-            mode.as_str(),
-            "imports" | "dependencies" | "dependency-intent"
-        )
+    if let [
+        root,
+        registration,
+        source,
+        mode,
+        scope,
+        scope_ref,
+        options @ ..,
+    ] = arguments
     {
-        return collect_imports(root, registration, source, scope, scope_ref, mode);
+        let inspection = match (mode.as_str(), options) {
+            ("imports", []) => ImportInspection::Imports,
+            ("imports", [flag]) if flag == "--source-regions" => ImportInspection::SourceRegions,
+            ("dependencies", []) => ImportInspection::Dependencies,
+            ("dependency-intent", []) => ImportInspection::DependencyIntent,
+            _ => return Err(format!("usage: {USAGE}")),
+        };
+        return collect_imports(root, registration, source, scope, scope_ref, inspection);
     }
     let [root, registration_path, source_path, mode, options @ ..] = arguments else {
         return Err(format!("usage: {USAGE}"));
@@ -424,7 +444,7 @@ fn collect_imports(
     source_path: &str,
     scope_path: &str,
     scope_ref: &str,
-    mode: &str,
+    mode: ImportInspection,
 ) -> Result<Vec<u8>, String> {
     let root = Path::new(root)
         .canonicalize()
@@ -467,9 +487,34 @@ fn collect_imports(
         verify_import_scope(&root, scope_path, &scope_bytes)?;
         Ok(output)
     };
-    if mode == "imports" {
+    let revalidate = || {
+        registration.revalidate_worker(&root)?;
+        verify_external_input(
+            &root,
+            registration_path,
+            REGISTRATION_LIMIT,
+            &registration_bytes,
+        )
+        .and_then(|()| verify_import_scope(&root, scope_path, &scope_bytes))
+        .map_err(|error| error.to_string())
+    };
+    if matches!(
+        mode,
+        ImportInspection::Imports | ImportInspection::SourceRegions
+    ) {
         let report = observe_python_static_imports(&root, source_path, &producer, &scope, receive)
             .map_err(|error| error.to_string())?;
+        if mode == ImportInspection::SourceRegions {
+            let regions = project_native_source_regions(
+                &root,
+                source_path,
+                NativeRegionInput::PythonImports(&report),
+                &[],
+            )
+            .map_err(|error| error.to_string())?;
+            revalidate()?;
+            return encode(&serde_json::to_value(regions).map_err(|error| error.to_string())?);
+        }
         return encode(&static_import_report(
             &report,
             &registration,
@@ -478,7 +523,7 @@ fn collect_imports(
             profile,
         ));
     }
-    let dependency_report = if mode == "dependency-intent" {
+    let dependency_report = if mode == ImportInspection::DependencyIntent {
         observe_python_static_dependency_intent(&root, source_path, &producer, &scope, receive)
     } else {
         observe_python_static_dependencies(&root, source_path, &producer, &scope, receive)
@@ -486,19 +531,27 @@ fn collect_imports(
     .map_err(|error| error.to_string())?;
     // The static dependency projection can take longer than the existing
     // import-only lookup. Recheck distinct host inputs before publishing it.
-    registration.revalidate_worker(&root)?;
-    verify_external_input(
-        &root,
-        registration_path,
-        REGISTRATION_LIMIT,
+    revalidate()?;
+    encode_static_dependency_report(
+        &dependency_report,
+        &registration,
         &registration_bytes,
+        &scope,
+        profile,
     )
-    .map_err(|error| error.to_string())?;
-    verify_import_scope(&root, scope_path, &scope_bytes).map_err(|error| error.to_string())?;
+}
+
+fn encode_static_dependency_report(
+    dependency_report: &fortress_core::python_observation::ActualPythonStaticDependencyObservation,
+    registration: &Registration,
+    registration_bytes: &[u8],
+    scope: &PythonImportScope,
+    profile: &str,
+) -> Result<Vec<u8>, String> {
     let evidence = json!({
         "$schema": "urn:fortress:derived:v1:python-static-dependency-observation",
         "schema_version": 1,
-        "static_imports": static_import_report(dependency_report.imports(), &registration, &registration_bytes, &scope, profile),
+        "static_imports": static_import_report(dependency_report.imports(), registration, registration_bytes, scope, profile),
         "dependencies": dependency_report.dependencies(),
     });
     if let Some(comparison) = dependency_report.intent() {

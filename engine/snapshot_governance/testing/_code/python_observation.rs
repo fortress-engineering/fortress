@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fortress_core::control_layout::{ControlLayout, EVIDENCE_ROOT};
+use fortress_core::native_regions::{
+    NativeRegionError, NativeRegionInput, project_native_source_regions,
+};
 use fortress_core::observation::{
     ObservationPolicy, SourceManifest, SourceView, observe_repository,
 };
@@ -1860,7 +1863,60 @@ fn explicit_python_root_order_binds_actual_source_and_typed_origins() {
             }]
         );
     }
+    assert_static_import_region_scope(&fixture, &ordered, &switched);
+}
+
+fn assert_static_import_region_scope(
+    fixture: &Fixture,
+    ordered: &fortress_core::python_observation::ActualPythonStaticImportObservation,
+    switched: &fortress_core::python_observation::ActualPythonStaticImportObservation,
+) {
+    let project = |observed| {
+        project_native_source_regions(
+            &fixture.root,
+            PATH,
+            NativeRegionInput::PythonImports(observed),
+            &[],
+        )
+        .map(|regions| serde_json::to_value(regions).unwrap())
+    };
+    let ordered_regions = project(ordered).unwrap();
+    let switched_regions = project(switched).unwrap();
+    let schema =
+        fortress_core::source_architecture::native_regions::python_static_import_region_schema();
+    let schema = serde_json::from_str(schema).unwrap();
+    jsonschema::draft202012::validate(&schema, &ordered_regions).unwrap();
+    let mut false_edition = ordered_regions.clone();
+    false_edition["schema_version"] = json!(1);
+    assert!(jsonschema::draft202012::validate(&schema, &false_edition).is_err());
+    let dependencies = &ordered_regions["regions"][1];
+    assert_eq!(dependencies["region"], "DEPENDENCIES");
+    assert_eq!(dependencies["coverage"], "OBSERVED");
+    assert_eq!(dependencies["evidence"][0]["start_line"], 1);
+    let receipt = serde_json_canonicalizer::to_vec(&json!({
+        "lexical": ordered.lexical(), "imports": ordered.outcome(),
+    }))
+    .unwrap();
+    let receipt = digest(&receipt);
+    assert_eq!(ordered_regions["native_receipt_ref"], receipt);
+    assert_eq!(
+        dependencies["evidence"][0]["source_reference"],
+        format!("{receipt}#/imports/observation/imports/0/static_targets/0")
+    );
+    assert_ne!(
+        ordered_regions["native_receipt_ref"],
+        switched_regions["native_receipt_ref"]
+    );
+    assert_eq!(
+        ordered_regions["source_manifest_ref"],
+        switched_regions["source_manifest_ref"]
+    );
     assert_eq!(fs::read(fixture.root.join(PATH)).unwrap(), IMPORT_SOURCE);
+    fs::write(fixture.root.join("vendor/chosen.py"), b"VALUE = 10\n").unwrap();
+    assert!(matches!(
+        project(ordered),
+        Err(NativeRegionError::StaleReceipt)
+    ));
 }
 
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R29-007`
@@ -1902,6 +1958,23 @@ fn stale_static_imports_refuse_and_incomplete_scopes_keep_truthful_limits() {
             reason: PythonStaticImportLimitation::UnsupportedRootContent
         }
     ));
+    let limited = project_native_source_regions(
+        &fixture.root,
+        PATH,
+        NativeRegionInput::PythonImports(&blocked),
+        &[],
+    )
+    .unwrap();
+    let limited = serde_json::to_value(limited).unwrap();
+    assert_eq!(limited["availability"], "PARTIAL");
+    let dependencies = &limited["regions"][1];
+    assert_eq!(dependencies["coverage"], "UNSUPPORTED");
+    assert!(
+        dependencies["evidence"][0]["source_reference"]
+            .as_str()
+            .unwrap()
+            .ends_with("#/lexical/report/observations/imports/0")
+    );
     let changed =
         observe_python_static_imports(&fixture.root, PATH, &pin(), &scope, |request, source| {
             let report = import_reply(request, source)?;
