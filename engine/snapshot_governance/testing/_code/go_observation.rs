@@ -1808,11 +1808,7 @@ fn go_native_regions_reuse_exact_declarations_without_ownership_or_absence() {
     );
 }
 
-fn assert_go_regions_compose_into_source_model() {
-    use fortress_core::audit::{
-        NativeSourceArtifactInput, compile_repository_source_artifact_model,
-        compile_repository_source_artifact_model_with_native,
-    };
+fn go_owned_source_model_fixture() -> Fixture {
     use fortress_core::contract_coherency::ModuleContract;
     use serde_json::json;
 
@@ -1849,6 +1845,16 @@ fn assert_go_regions_compose_into_source_model() {
         .unwrap(),
     )
     .unwrap();
+    fixture
+}
+
+fn assert_go_regions_compose_into_source_model() {
+    use fortress_core::audit::{
+        NativeSourceArtifactInput, compile_repository_source_artifact_model,
+        compile_repository_source_artifact_model_with_native,
+    };
+
+    let fixture = go_owned_source_model_fixture();
     let receipt = observe_go_native(&fixture.root, Fixture::select(), &PIN, |request| {
         Ok(run_frozen(request))
     })
