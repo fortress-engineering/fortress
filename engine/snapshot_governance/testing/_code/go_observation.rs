@@ -3382,7 +3382,7 @@ mod filesystem {
                 "environment.read",
                 "environment",
                 allow,
-            )
+            );
         };
         let mut prior_authority = None;
         for (allow, expected) in [(false, "DENY"), (true, "ALLOW")] {
