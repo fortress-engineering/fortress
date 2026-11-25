@@ -3242,17 +3242,41 @@ mod filesystem {
         assert_eq!(decision["governing_target_kind"], "EFFECT");
         assert_eq!(decision["governing_target"], "environment.read");
         assert_eq!(decision["disposition"], expected);
-        validate_environment_policy_receipt(report);
+        let validator = environment_policy_validator();
+        validator.validate(report).unwrap();
+        let mut missing_registry = report.clone();
+        missing_registry["authored_policy"]["effect_registry_sha256"] = Value::Null;
+        assert!(!validator.is_valid(&missing_registry));
+        let mut absent = report.clone();
+        absent["authored_policy"]["authored_policy"] = json!("ABSENT");
+        absent["authored_policy"]["effect_registry_sha256"] = Value::Null;
+        assert!(!validator.is_valid(&absent));
+        let mut wrong_target = report.clone();
+        let decision =
+            &mut wrong_target["authored_policy"]["site"]["effects"][0]["disposition"]["decision"];
+        decision["governing_target"] = json!("environment");
+        assert!(!validator.is_valid(&wrong_target));
+        wrong_target["authored_policy"]["site"]["effects"][0]["disposition"]["decision"]["governing_target_kind"] =
+            json!("CAPABILITY");
+        assert!(validator.is_valid(&wrong_target));
     }
 
     fn validate_environment_policy_receipt(report: &Value) {
+        let validator = environment_policy_validator();
+        validator.validate(report).unwrap();
+        let mut forged = report.clone();
+        forged["authorization"] = json!("VALIDATED_GRANT");
+        assert!(!validator.is_valid(&forged));
+    }
+
+    fn environment_policy_validator() -> jsonschema::Validator {
         const WRITER: &str = include_str!("../../_data/python_env_policy_v1.json");
         const LOOKUP: &str = include_str!("../../_data/python_env_effect_v1.json");
         const SOURCE: &str = include_str!("../../_data/python_env_source_v1.json");
         let schema = serde_json::from_str(WRITER).unwrap();
         let lookup = serde_json::from_str(LOOKUP).unwrap();
         let source = serde_json::from_str(SOURCE).unwrap();
-        let validator = jsonschema::draft202012::options()
+        jsonschema::draft202012::options()
             .with_resource(
                 "urn:fortress:derived:v1:python-hypothetical-environment-read",
                 jsonschema::Resource::from_contents(lookup).unwrap(),
@@ -3262,11 +3286,7 @@ mod filesystem {
                 jsonschema::Resource::from_contents(source).unwrap(),
             )
             .build(&schema)
-            .unwrap();
-        validator.validate(report).unwrap();
-        let mut forged = report.clone();
-        forged["authorization"] = json!("VALIDATED_GRANT");
-        assert!(!validator.is_valid(&forged));
+            .unwrap()
     }
 
     fn policy_receipt(

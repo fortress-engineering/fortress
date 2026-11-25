@@ -337,7 +337,7 @@ Registers the closed-reference environment lookup receipt. It binds the original
 
 ### [`python_env_policy_v1.json`](../_data/python_env_policy_v1.json)
 
-Registers the optional authored policy projection over the closed lookup. It retains the exact original owner and contract identity when available. The nested lookup receipt keeps actual execution unresolved, and the policy rows have no application authority.
+Registers the optional authored policy projection over the closed lookup. It retains the exact original owner and contract identity when available. A present policy binds the effect registry and pairs each decision's target identity with its target kind. An absent policy carries no decision or registry binding. The nested lookup receipt keeps actual execution unresolved, and the policy rows have no application authority.
 
 ### [`go_env_policy_v1.json`](../_data/go_env_policy_v1.json)
 
