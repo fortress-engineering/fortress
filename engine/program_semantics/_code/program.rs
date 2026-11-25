@@ -794,6 +794,11 @@ impl ProgramBody {
     pub fn statements(&self) -> &[ProgramStatement] {
         &self.statements
     }
+
+    /// Returns the immutable source location and analyzer for this body.
+    pub(crate) const fn provenance(&self) -> &ProgramProvenance {
+        &self.provenance
+    }
 }
 
 /// Exact source provenance for a PSM source fact.
