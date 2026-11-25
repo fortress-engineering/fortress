@@ -2599,10 +2599,36 @@ mod callable_links {
             } else {
                 assert!(declared.is_none());
             }
+            let select = fortress_core::audit::select_repository_native_program;
+            let admitted = select(&fixture.root, &[&subject]).unwrap();
+            assert_eq!(admitted.callables().len(), 1);
+            assert_eq!(
+                admitted.original_source_view_ref(),
+                subject.original_source_view_ref().unwrap()
+            );
+            assert_eq!(
+                admitted.source_manifest_digest(),
+                subject.evaluation().source_manifest_digest()
+            );
+            assert_eq!(
+                admitted.authority_binding_digest(),
+                subject.evaluation().authority_binding_digest()
+            );
+            assert!(std::ptr::eq(
+                admitted.body(subject.slot_ref()).unwrap(),
+                subject.body().body()
+            ));
+            assert!(admitted.body("other-slot").is_none());
+            assert!(select(&fixture.root, &[]).is_err());
+            assert!(select(&fixture.root, &[&subject, &subject]).is_err());
             assert_ne!(subject.link_ref(), subject.body().binding());
             subjects.push(subject);
             fs::remove_file(fixture.root.join(path)).unwrap();
         }
+        assert!(
+            fortress_core::audit::select_repository_native_program(&fixture.root, &[&subjects[0]])
+                .is_err()
+        );
         assert_eq!(subjects[0].slot_ref(), subjects[1].slot_ref());
         assert!(
             subjects

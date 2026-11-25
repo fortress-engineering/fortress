@@ -81,13 +81,16 @@ use crate::information_flow::{
     InformationFlowPolicySource, analyze_information_flow_with_selection,
     load_information_flow_policy,
 };
-use crate::native_observation::{observe_native_source, revalidate_native_source};
+use crate::native_observation::{
+    NativeSource, NativeSourceError, observe_native_source, revalidate_native_source,
+};
 use crate::native_regions::{NativeRegionContext, NativeRegionError, NativeRegionInput};
 use crate::observation::{
     ObservationError, ObservationLimits, ObservationPolicy, ObservedFile, RepositoryObservation,
     SourceManifest, SourceView,
 };
 use crate::profile::{ProfileResolutionError, ResolvedProfiles, resolve_profiles};
+use crate::program_semantics::native_callable::{LinkedNativeCallable, SelectedNativeProgram};
 use crate::program_semantics::{
     ProgramDependencyRead, ProgramInputRole, ProgramPreparationFallback, ProgramSemanticError,
     ProgramSemanticInput, ProgramSemanticModel, ProgramSemanticPreparation, ProgramSemanticWork,
@@ -1069,6 +1072,58 @@ pub fn compile_repository_source_artifact_model(
 ) -> Result<SourceArtifactModel, AuditError> {
     let prepared = prepare_analysis(root.as_ref())?;
     compile_analysis_source_architecture(&prepared, None, &[]).map(|value| value.model().clone())
+}
+
+/// Selects previously admitted actual-state callables for one captured program input.
+///
+/// The selection retains each language-specific producer context, admitted body,
+/// and original authority. Its coverage extends only to the selected declarations
+/// and their retained static observations. Runtime reachability remains unknown.
+///
+/// # Errors
+/// Refuses missing, excessive or duplicate selection, incomplete original inputs,
+/// and links issued against different source or authority.
+pub fn select_repository_native_program<'a>(
+    root: &Path,
+    selected: &[&'a LinkedNativeCallable],
+) -> Result<SelectedNativeProgram<'a>, AuditError> {
+    if selected.is_empty() || selected.len() > SelectedNativeProgram::MAX_CALLABLES {
+        return Err(AuditError::InputMismatch(
+            "native program selection must contain 1 to 64 callables".into(),
+        ));
+    }
+    let source = NativeSource::capture(root, "Selected native program")
+        .map_err(native_program_capture_error)?;
+    if selected
+        .iter()
+        .any(|subject| !source.matches_callable(subject))
+    {
+        return Err(AuditError::InputMismatch(
+            "native callable does not match the exact original program source and authority".into(),
+        ));
+    }
+    let selection = SelectedNativeProgram::from_observations(
+        source.view.digest().into(),
+        source.binding.source_manifest_digest.clone(),
+        source.binding.authority_digest.clone(),
+        selected,
+    )
+    .ok_or_else(|| {
+        AuditError::InputMismatch(
+            "native program selection contains a duplicate declaration slot".into(),
+        )
+    })?;
+    source.revalidate().map_err(native_program_capture_error)?;
+    Ok(selection)
+}
+
+fn native_program_capture_error(error: NativeSourceError) -> AuditError {
+    AuditError::InputMismatch(match error {
+        NativeSourceError::Unavailable(detail) => detail.into(),
+        NativeSourceError::Changed => {
+            "original native program source changed during selection".into()
+        }
+    })
 }
 
 /// One explicit actual-state native receipt and the exact artifact it may enrich.

@@ -2926,10 +2926,36 @@ mod callable_links {
             assert_eq!(linked.body().parameters().len(), 1);
             assert!(linked.declared_source_owner().is_none());
             assert!(linked.slot_ref().starts_with("go_callable_slot:v1:sha256:"));
+            let select = fortress_core::audit::select_repository_native_program;
+            let admitted = select(&fixture.root, &[&linked]).unwrap();
+            assert_eq!(admitted.callables().len(), 1);
+            assert_eq!(
+                admitted.original_source_view_ref(),
+                linked.original_source_view_ref().unwrap()
+            );
+            assert_eq!(
+                admitted.source_manifest_digest(),
+                linked.evaluation().source_manifest_digest()
+            );
+            assert_eq!(
+                admitted.authority_binding_digest(),
+                linked.evaluation().authority_binding_digest()
+            );
+            assert!(std::ptr::eq(
+                admitted.body(linked.slot_ref()).unwrap(),
+                linked.body().body()
+            ));
+            assert!(admitted.body("other-slot").is_none());
+            assert!(select(&fixture.root, &[]).is_err());
+            assert!(select(&fixture.root, &[&linked, &linked]).is_err());
             assert_ne!(linked.link_ref(), linked.body().binding());
             links.push(linked);
             fs::remove_file(fixture.root.join(row["path"].as_str().unwrap())).unwrap();
         }
+        assert!(
+            fortress_core::audit::select_repository_native_program(&fixture.root, &[&links[0]])
+                .is_err()
+        );
         assert_eq!(links[0].slot_ref(), links[1].slot_ref());
         assert!(
             links

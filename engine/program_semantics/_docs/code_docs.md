@@ -217,7 +217,9 @@ scalar types. The Python slot is restricted to a zero-argument lexical
 function in a separately verified regular module. Both retain exact origin,
 exchange, source, and body occurrence identities. The host retains the
 exact original physical view and any independently resolved logical owner
-separately from the slot.
+separately from the slot. A selection can index the admitted bodies for one
+original source view in canonical slot order. Each link retains its own
+producer context. Unselected callables and execution remain unobserved.
 
 ### [`go_callable.rs`](../_code/go_callable.rs)
 

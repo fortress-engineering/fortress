@@ -1,7 +1,9 @@
 //! Linked callable declaration evidence outside canonical Program Semantics assembly.
 
-use super::canonical_fact_id;
+use std::collections::BTreeMap;
+
 use super::native_body::{NativeBodyLanguage, NativeScalar, NativeScalarBody, digest};
+use super::{ProgramBody, canonical_fact_id};
 use crate::implementation_observation::SourceOwnership;
 use crate::project::EvaluationKey;
 
@@ -156,6 +158,69 @@ impl LinkedNativeCallable {
     #[must_use]
     pub const fn body(&self) -> &NativeScalarBody {
         &self.body
+    }
+}
+
+/// The explicitly selected native callable portion of one Program Semantics input.
+///
+/// Each callable retains its own producer context and exact lowered body. This
+/// selection does not establish coverage for unselected declarations or calls.
+#[derive(Debug)]
+pub struct SelectedNativeProgram<'a> {
+    original_source_view_ref: String,
+    source_manifest_digest: String,
+    authority_binding_digest: String,
+    callables: BTreeMap<&'a str, &'a LinkedNativeCallable>,
+}
+
+impl<'a> SelectedNativeProgram<'a> {
+    pub(crate) const MAX_CALLABLES: usize = 64;
+
+    pub(crate) fn from_observations(
+        original_source_view_ref: String,
+        source_manifest_digest: String,
+        authority_binding_digest: String,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Option<Self> {
+        let callables: BTreeMap<_, _> = selected
+            .iter()
+            .map(|&link| (link.slot_ref(), link))
+            .collect();
+        (callables.len() == selected.len()).then_some(Self {
+            original_source_view_ref,
+            source_manifest_digest,
+            authority_binding_digest,
+            callables,
+        })
+    }
+
+    /// Returns the one complete physical source view shared by the selected links.
+    #[must_use]
+    pub fn original_source_view_ref(&self) -> &str {
+        &self.original_source_view_ref
+    }
+
+    /// Returns the exact original source manifest identity.
+    #[must_use]
+    pub fn source_manifest_digest(&self) -> &str {
+        &self.source_manifest_digest
+    }
+
+    /// Returns the independently selected original governing authority.
+    #[must_use]
+    pub fn authority_binding_digest(&self) -> &str {
+        &self.authority_binding_digest
+    }
+
+    /// Iterates the admitted links in canonical slot order.
+    pub fn callables(&self) -> impl ExactSizeIterator<Item = &'a LinkedNativeCallable> + '_ {
+        self.callables.values().copied()
+    }
+
+    /// Looks up the existing Program Semantics body at an explicitly selected slot.
+    #[must_use]
+    pub fn body(&self, slot: &str) -> Option<&'a ProgramBody> {
+        self.callables.get(slot).map(|link| link.body().body())
     }
 }
 

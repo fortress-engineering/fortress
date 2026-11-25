@@ -585,7 +585,7 @@ retains its own reason without a domain.
 
 ### [`native_observation.rs`](../_code/native_observation.rs)
 
-Shares exact physical capture and publication checks for explicit Go and Python observations. The capture retains the native directory identity, the complete bounded source view under the existing physical observation policy, the original selected authority, and the canonical source manifest and fingerprint. It checks for incomplete migrations before and after capture. Revalidation compares the whole current view and native directory identity before publishing any result. Registered evidence and operational records remain outside source under the existing physical policy.
+Shares exact physical capture and publication checks for explicit Go and Python observations. The capture retains the native directory identity, the complete bounded source view under the existing physical observation policy, the original selected authority, and the canonical source manifest and fingerprint. It checks for incomplete migrations before and after capture. Revalidation compares the whole current view and native directory identity before publishing any result. Registered evidence and operational records remain outside source under the existing physical policy. A selected native program joins typed callable links against one independently recaptured original view, source manifest and authority before handing the retained bodies to Program Semantics consumers.
 
 ### [`native_regions.rs`](../_code/native_regions.rs)
 
