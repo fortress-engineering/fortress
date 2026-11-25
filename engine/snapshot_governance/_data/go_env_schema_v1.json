@@ -318,8 +318,8 @@
                       },
                       "summary_id": {
                         "enum": [
-                          "operation:go_stdlib::os::WriteFile:linux-amd64",
-                          "operation:go_stdlib::os::WriteFile:windows-amd64"
+                          "operation:go_stdlib::os::LookupEnv:linux-amd64",
+                          "operation:go_stdlib::os::LookupEnv:windows-amd64"
                         ]
                       },
                       "effects": {
