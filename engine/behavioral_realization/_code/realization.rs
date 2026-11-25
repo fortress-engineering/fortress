@@ -228,6 +228,21 @@ impl ImplementationEventModel {
     }
 }
 
+/// Bounded structural control evidence for an exact selected native occurrence.
+#[derive(Serialize)]
+pub struct NativeControlEventObservation {
+    occurrence_ref: String,
+    slot_ref: String,
+    outcome: NativeControlEventOutcome,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
+enum NativeControlEventOutcome {
+    Observed { graph: ImplementationEventModel },
+    Unavailable { reason: &'static str },
+}
+
 /// One checkpoint projected onto its alternative implementation events.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct RealizedCheckpoint {
@@ -635,6 +650,100 @@ impl EventBuilder {
         *cursor = index + 1;
         Some(sites[index].clone())
     }
+}
+
+/// Reuses strict event lowering for one admitted and originally owned native body.
+#[must_use]
+pub(crate) fn observe_native_control_events(
+    callable: &crate::program_semantics::native_callable::LinkedNativeCallable,
+) -> NativeControlEventObservation {
+    let occurrence = callable.body().binding();
+    let outcome = callable.declared_source_owner().map_or(
+        NativeControlEventOutcome::Unavailable {
+            reason: "ORIGINAL_DECLARED_OWNER_UNAVAILABLE",
+        },
+        |owner| native_control_graph(callable.body().body(), occurrence, owner.owner()),
+    );
+    NativeControlEventObservation {
+        occurrence_ref: occurrence.into(),
+        slot_ref: callable.slot_ref().into(),
+        outcome,
+    }
+}
+
+fn native_control_graph(
+    body: &crate::program_semantics::ProgramBody,
+    occurrence: &str,
+    module: &str,
+) -> NativeControlEventOutcome {
+    let mut builder = EventBuilder {
+        strict: true,
+        ..EventBuilder::default()
+    };
+    let source = body.provenance();
+    let anchor = format!(
+        "{}:{}:{}",
+        source.path(),
+        source.location().line(),
+        source.location().column()
+    );
+    let entry = builder.add_event(
+        "symbol_entry",
+        occurrence,
+        Some(occurrence),
+        module,
+        EventAuthority::ProgramSemanticModel,
+        vec![anchor.clone()],
+        RealizationCoverage::Proven,
+    );
+    builder.add_event(
+        "symbol_return",
+        occurrence,
+        Some(occurrence),
+        module,
+        EventAuthority::ProgramSemanticModel,
+        vec![anchor],
+        RealizationCoverage::Proven,
+    );
+    let symbols = BTreeMap::new();
+    let exits = lower_block(
+        &mut builder,
+        occurrence,
+        module,
+        body.statements(),
+        vec![entry],
+        &symbols,
+    );
+    if !exits.is_empty() {
+        strict_gap(
+            &mut builder,
+            occurrence,
+            module,
+            exits,
+            "native_fallthrough_unestablished",
+        );
+    }
+    if builder.resource_limited {
+        return NativeControlEventOutcome::Unavailable {
+            reason: "RESOURCE_LIMIT",
+        };
+    }
+    let graph = ImplementationEventModel {
+        semantic_version: BEHAVIORAL_REALIZATION_VERSION.into(),
+        events: builder.events.into_values().collect(),
+        edges: builder.edges.into_iter().collect(),
+        unsupported_semantics: vec![
+            "native_authored_checkpoint_realization".into(),
+            "native_interprocedural_and_cross_language_control".into(),
+            "native_runtime_effect_and_execution_paths".into(),
+        ],
+    };
+    if !serde_json_canonicalizer::to_vec(&graph).is_ok_and(|encoded| encoded.len() <= 128 * 1024) {
+        return NativeControlEventOutcome::Unavailable {
+            reason: "RESOURCE_LIMIT",
+        };
+    }
+    NativeControlEventOutcome::Observed { graph }
 }
 
 /// Derives one canonical implementation-event graph from existing semantic models.

@@ -2717,6 +2717,110 @@ mod callable_links {
         ));
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R47-001`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R47
+    #[test]
+    fn selected_native_explicit_return_preserves_rust_realization_and_source_ownership() {
+        use fortress_core::audit::{NativeProgramCapture, compile_repository_realized_bfg};
+
+        let fixture = dependency_fixture("python-control-direct");
+        fs::write(fixture.root.join(PATH), UNCHANGED).unwrap();
+        let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+        let result = capture
+            .observe_python(selection("source"), &scope(), &producer(), |request| {
+                reply(&request)
+            })
+            .unwrap();
+        let NativeCallableOutcome::Linked(link) = result else {
+            panic!("the exact literal body must link");
+        };
+        let composed = capture.compose_behavioral_events(&[&link]).unwrap();
+        let rust = compile_repository_realized_bfg(&fixture.root).unwrap();
+        assert_eq!(
+            rust.to_canonical_json().unwrap(),
+            composed.rust().to_canonical_json().unwrap()
+        );
+        let row = serde_json::to_value(&composed.events()[0]).unwrap();
+        assert_eq!(row["slot_ref"], link.slot_ref());
+        assert_eq!(row["occurrence_ref"], link.body().binding());
+        assert_eq!(row["outcome"]["status"], "OBSERVED");
+        let graph = &row["outcome"]["graph"];
+        let nodes = graph["events"].as_array().unwrap();
+        let edge = &graph["edges"][0];
+        assert_eq!(nodes.len(), 2);
+        let entry = nodes
+            .iter()
+            .find(|node| node["kind"] == "symbol_entry")
+            .unwrap();
+        let returned = nodes
+            .iter()
+            .find(|node| node["kind"] == "symbol_return")
+            .unwrap();
+        for node in [entry, returned] {
+            assert_eq!(node["module"], CONSUMER);
+            assert_eq!(node["responsible_symbol"], link.body().binding());
+        }
+        assert_eq!(graph["edges"].as_array().unwrap().len(), 1);
+        assert_eq!(edge["source"], entry["id"]);
+        assert_eq!(edge["target"], returned["id"]);
+        assert_eq!(edge["derivation"], "explicit_return");
+        assert_eq!(edge["coverage"], "PROVEN");
+        assert!(capture.compose_behavioral_events(&[&link, &link]).is_err());
+        let drift = fixture.root.join("unrelated.txt");
+        fs::write(&drift, b"outside original view").unwrap();
+        assert!(capture.compose_behavioral_events(&[&link]).is_err());
+        fs::remove_file(drift).unwrap();
+        let restored = capture.compose_behavioral_events(&[&link]).unwrap();
+        assert_eq!(serde_json::to_value(&restored.events()[0]).unwrap(), row);
+    }
+
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R47-002`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R47
+    #[test]
+    fn selected_native_unknown_expression_marks_the_exact_path_partial() {
+        use fortress_core::audit::NativeProgramCapture;
+
+        let fixture = dependency_fixture("python-control-gap");
+        fs::write(fixture.root.join(PATH), SCALAR_SOURCE).unwrap();
+        let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+        let result = capture
+            .observe_python_parameter_model(
+                selection("source"),
+                &scope(),
+                &producer(),
+                &["gate".into()],
+                |request| scalar_reply(&request),
+            )
+            .unwrap();
+        let NativeCallableOutcome::Linked(link) = result else {
+            panic!("the selected input model must link");
+        };
+        let composed = capture.compose_behavioral_events(&[&link]).unwrap();
+        let row = serde_json::to_value(&composed.events()[0]).unwrap();
+        assert_eq!(row["outcome"]["status"], "OBSERVED");
+        let graph = &row["outcome"]["graph"];
+        let nodes = graph["events"].as_array().unwrap();
+        let gap = nodes
+            .iter()
+            .find(|node| node["kind"] == "opaque_path")
+            .unwrap();
+        let entry = nodes
+            .iter()
+            .find(|node| node["kind"] == "symbol_entry")
+            .unwrap();
+        let edges = graph["edges"].as_array().unwrap();
+        assert_eq!(gap["coverage"], "PARTIAL");
+        assert!(edges.iter().any(|edge| edge["source"] == entry["id"]
+            && edge["target"] == gap["id"]
+            && edge["coverage"] == "PARTIAL"));
+        assert!(
+            edges
+                .iter()
+                .filter(|edge| edge["source"] == entry["id"])
+                .all(|edge| edge["coverage"] == "PARTIAL")
+        );
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R30-004`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R30
     #[test]

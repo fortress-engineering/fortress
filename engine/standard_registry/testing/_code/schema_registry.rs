@@ -38,6 +38,7 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "cli/_data/program_domain_composition_schema_v1.json",
     "cli/_data/program_call_composition_schema_v1.json",
     "cli/_data/program_flow_composition_schema_v1.json",
+    "cli/_data/program_event_composition_schema_v1.json",
     "cli/_data/environment_composition_host_v1.json",
     "cli/_data/environment_composition_schema_v1.json",
     "engine/semantic_analysis/_data/native_return_schema_v1.json",

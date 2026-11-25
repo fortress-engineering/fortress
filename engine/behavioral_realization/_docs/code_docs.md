@@ -22,6 +22,11 @@ Invalid or incomplete realization authority returns typed errors, proven semanti
 
 Owns implementation-event derivation, coverage-aware checkpoint reachability, next semantic transitions, intended/realized reconciliation, dominator bypasses, findings, verification obligations, serialization, and digest identity.
 
+Selected native control evidence uses the existing strict event lowering over the
+exact bound body and its original declared owner. Unsupported conditions or
+expressions retain partial paths. Native fallthrough remains unresolved, and no
+native event establishes an authored checkpoint or bypass result.
+
 ### [`realization_contract.rs`](../_code/realization_contract.rs)
 
 Owns canonical distributed Behavior Realization Contract v1 parsing, complete Feature opt-in, Module-local ownership, exact semantic anchor resolution, ordering, and distributed digest identity.

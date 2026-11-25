@@ -164,7 +164,7 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
     assert_eq!(resolved.modules().len(), 55);
     assert_eq!(resolved.capabilities().len(), 27);
     assert_eq!(resolved.features().len(), 28);
-    assert_eq!(resolved.requirements().len(), 204);
+    assert_eq!(resolved.requirements().len(), 205);
     let source_region_tests = resolved.requirements()["TF-CLI-0001-R32"].tests();
     assert_eq!(source_region_tests, ["T-TF-CLI-0001-R32-001"]);
     assert_native_requirement_bindings(resolved);
@@ -226,6 +226,13 @@ fn assert_native_requirement_bindings(resolved: &ContractCoherencyGraph) {
         [
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-002"
+        ]
+    );
+    assert_eq!(
+        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R47"].tests(),
+        [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R47-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R47-002"
         ]
     );
 }

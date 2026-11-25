@@ -1188,6 +1188,33 @@ impl<'a> ComposedInformationFlow<'a> {
     }
 }
 
+/// Unchanged Rust Realized BFG and selected original-source native control evidence.
+pub struct ComposedBehavioralEvents<'a> {
+    native: SelectedNativeProgram<'a>,
+    rust: RealizedBehavioralFlowGraph,
+    events: Vec<crate::behavioral_realization::NativeControlEventObservation>,
+}
+
+impl<'a> ComposedBehavioralEvents<'a> {
+    /// Returns the original source and callable identities for every native lane.
+    #[must_use]
+    pub const fn native(&self) -> &SelectedNativeProgram<'a> {
+        &self.native
+    }
+
+    /// Returns the ordinary Rust Realized BFG compiled under the original authority.
+    #[must_use]
+    pub const fn rust(&self) -> &RealizedBehavioralFlowGraph {
+        &self.rust
+    }
+
+    /// Returns native structural control observations in canonical slot order.
+    #[must_use]
+    pub fn events(&self) -> &[crate::behavioral_realization::NativeControlEventObservation] {
+        &self.events
+    }
+}
+
 /// One read-only capture shared by explicitly configured native producers.
 ///
 /// Each producer operates on the same retained original bytes with its own
@@ -1594,6 +1621,37 @@ impl<'root> NativeProgramCapture<'root> {
             program: ComposedProgramSemanticModel::from_snapshot(models.psm, native),
             rust: models.information_flow,
             flows,
+        })
+    }
+
+    /// Composes governed Rust realization and selected native structural control evidence.
+    ///
+    /// Native observations carry no checkpoint fulfillment, bypass or execution claim.
+    ///
+    /// # Errors
+    /// Refuses invalid source selection, unavailable original governance, and source drift.
+    pub fn compose_behavioral_events<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<ComposedBehavioralEvents<'a>, AuditError> {
+        check_native_program_population(selected)?;
+        let original = self.source.binding.composition.as_deref().ok_or_else(|| {
+            AuditError::InputMismatch("program composition was not selected by this capture".into())
+        })?;
+        let native = select_captured_native_program(&self.source, selected)?;
+        let prepared = prepare_audit_from_analysis(self.root(), original.clone())?;
+        let rust = compile_prepared_realized_bfg(&prepared)?;
+        let events = native
+            .callables()
+            .map(crate::behavioral_realization::observe_native_control_events)
+            .collect();
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(ComposedBehavioralEvents {
+            native,
+            rust,
+            events,
         })
     }
 
@@ -2708,6 +2766,12 @@ pub fn compile_repository_realized_bfg(
     root: impl AsRef<Path>,
 ) -> Result<RealizedBehavioralFlowGraph, AuditError> {
     let prepared = prepare_audit(root.as_ref())?;
+    compile_prepared_realized_bfg(&prepared)
+}
+
+fn compile_prepared_realized_bfg(
+    prepared: &PreparedAudit,
+) -> Result<RealizedBehavioralFlowGraph, AuditError> {
     let ccg = prepared
         .ccg_compilation
         .graph()
@@ -2715,7 +2779,7 @@ pub fn compile_repository_realized_bfg(
     let behavioral_semantics =
         evaluate_behavioral_semantics(ccg, prepared.standard.bundle.edition())
             .map_err(AuditError::BehavioralSemantics)?;
-    let models = compile_analysis_models(&prepared, ccg)?;
+    let models = compile_analysis_models(prepared, ccg)?;
     let sources = behavior_realization_contract_sources(ccg, &prepared.observed_files)?;
     let contracts = load_behavior_realization_contracts(
         ccg,

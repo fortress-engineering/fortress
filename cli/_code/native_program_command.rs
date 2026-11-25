@@ -3,7 +3,9 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use fortress_core::audit::{ComposedInformationFlow, NativeProgramCapture};
+use fortress_core::audit::{
+    ComposedBehavioralEvents, ComposedInformationFlow, NativeProgramCapture,
+};
 use fortress_core::go_observation::{GoCallableSelection, GoModuleSelection};
 use fortress_core::implementation_observation::SourceOwnership;
 use fortress_core::information_flow::INFORMATION_FLOW_ANALYSIS_SCHEMA;
@@ -34,6 +36,7 @@ const COMPOSITION_SCHEMA: &str = "urn:fortress:derived:v1:program-model-composit
 const DOMAIN_SCHEMA: &str = "urn:fortress:derived:v1:program-domain-composition";
 const CALL_SCHEMA: &str = "urn:fortress:derived:v1:program-call-composition";
 const FLOW_SCHEMA: &str = "urn:fortress:derived:v1:program-flow-composition";
+const EVENTS_SCHEMA: &str = "urn:fortress:derived:v1:program-event-composition";
 const HOST_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_SELECTIONS: usize = 8;
@@ -153,6 +156,7 @@ pub(super) enum Mode {
     Domains,
     Calls,
     Flows,
+    Events,
 }
 
 impl Mode {
@@ -177,6 +181,14 @@ impl Mode {
         (flag == "--compose-program-flows").then_some(Self::Flows)
     }
 
+    pub(super) fn event_from_flag(flag: &str) -> Option<Self> {
+        (flag == "--compose-program-events").then_some(Self::Events)
+    }
+
+    pub(super) const fn uses_python_parameter_model(self) -> bool {
+        matches!(self, Self::Flows | Self::Events)
+    }
+
     const fn usage(self) -> &'static str {
         match self {
             Self::Observe => {
@@ -196,6 +208,9 @@ impl Mode {
             }
             Self::Flows => {
                 "usage: fortress information-flow --compose-program-flows project registration sha256"
+            }
+            Self::Events => {
+                "usage: fortress realized-bfg --compose-program-events project registration sha256"
             }
         }
     }
@@ -276,7 +291,7 @@ fn selected_program_projection(
     let capture = match mode {
         Mode::Observe => NativeProgramCapture::capture(root),
         Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(root),
-        Mode::Compose | Mode::Domains | Mode::Calls | Mode::Flows => {
+        Mode::Compose | Mode::Domains | Mode::Calls | Mode::Flows | Mode::Events => {
             NativeProgramCapture::capture_for_composition(root)
         }
     }
@@ -323,6 +338,11 @@ fn selected_program_projection(
         Mode::Flows => flow_composition(
             &capture
                 .compose_information_flow(&selected)
+                .map_err(|cause| cause.to_string())?,
+        )?,
+        Mode::Events => event_composition(
+            &capture
+                .compose_behavioral_events(&selected)
                 .map_err(|cause| cause.to_string())?,
         )?,
         Mode::Calls => {
@@ -476,6 +496,23 @@ fn flow_composition(analysis: &ComposedInformationFlow<'_>) -> Result<Value, Str
         },
         "flows": analysis.flows(),
         "cross_language_flow": "UNESTABLISHED",
+        "runtime_execution": "NOT_RUN",
+        "canonical_conformance": "NOT_EVALUATED",
+    }))
+}
+
+fn event_composition(analysis: &ComposedBehavioralEvents<'_>) -> Result<Value, String> {
+    let rust = analysis.rust();
+    let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
+    Ok(json!({
+        "$schema": EVENTS_SCHEMA, "schema_version": 1,
+        "scope": "RUST_REALIZATION_WITH_SELECTED_NATIVE_CONTROL_EVENTS",
+        "rust": {"schema": rust.schema(), "digest": rust_digest},
+        "native": observe_with(analysis.native(), |_| None),
+        "events": analysis.events(),
+        "native_checkpoint_fulfillment": "NOT_EVALUATED",
+        "native_bypass_analysis": "NOT_EVALUATED",
+        "cross_language_control_flow": "UNESTABLISHED",
         "runtime_execution": "NOT_RUN",
         "canonical_conformance": "NOT_EVALUATED",
     }))

@@ -358,7 +358,7 @@ pub(super) fn collect_program_callable(
     };
     let host = RegisteredScalarHost::load_mode(root, registration, worker)?;
     let subject = &host.registration.subject;
-    if !matches!(mode, Mode::Flows) && !subject.exact_bool_parameters.is_empty() {
+    if !mode.uses_python_parameter_model() && !subject.exact_bool_parameters.is_empty() {
         return Err("PYTHON_LINKED_CALLABLE_REQUIRES_ZERO_ARGUMENT_SUBJECT".into());
     }
     let selected = PythonCallableSelection {
@@ -374,7 +374,7 @@ pub(super) fn collect_program_callable(
         capture
             .observe_python_calls(selected, &scope, &host.producer, exchange)
             .map(Collected::FiniteCall)
-    } else if matches!(mode, Mode::Flows) {
+    } else if mode.uses_python_parameter_model() {
         capture
             .observe_python_parameter_model(
                 selected,

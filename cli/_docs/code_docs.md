@@ -890,6 +890,13 @@ comparison with an empty record set provides no absence guarantee.
 
 ### [`native_program_command.rs`](../_code/native_program_command.rs)
 
+Use `fortress realized-bfg --compose-program-events PROJECT REGISTRATION SHA256`
+to inspect selected originally owned Go and Python control events alongside the
+ordinary Rust Realized BFG. It identifies exact native occurrences, static
+explicit returns and partial paths. Native checkpoint fulfillment, bypass
+evaluation and runtime execution are reported independently as unavailable.
+
+
 Use `fortress information-flow --compose-program-flows PROJECT REGISTRATION SHA256`
 to inspect selected Go and Python source-site transfers and finite returned-value
 sensitivity on the same original source as the standard Rust information-flow

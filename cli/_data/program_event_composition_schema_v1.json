@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:program-event-composition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "rust",
+    "native",
+    "events",
+    "native_checkpoint_fulfillment",
+    "native_bypass_analysis",
+    "cross_language_control_flow",
+    "runtime_execution",
+    "canonical_conformance"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:program-event-composition"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "RUST_REALIZATION_WITH_SELECTED_NATIVE_CONTROL_EVENTS"
+    },
+    "rust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "digest"
+      ],
+      "properties": {
+        "schema": {
+          "enum": [
+            "urn:fortress:schema:v1:realized-behavioral-flow-graph",
+            "urn:fortress:schema:v2:realized-behavioral-flow-graph"
+          ]
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "native": {
+      "$ref": "urn:fortress:derived:v1:native-program-selection"
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "occurrence_ref",
+          "slot_ref",
+          "outcome"
+        ],
+        "properties": {
+          "occurrence_ref": {
+            "$ref": "#/$defs/occurrence"
+          },
+          "slot_ref": {
+            "type": "string",
+            "pattern": "^(go_callable_slot|python_lexical_callable_slot|python_lexical_parameter_model_slot):v1:sha256:[0-9a-f]{64}$"
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "graph"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "OBSERVED"
+                  },
+                  "graph": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "semantic_version",
+                      "events",
+                      "edges",
+                      "unsupported_semantics"
+                    ],
+                    "properties": {
+                      "semantic_version": {
+                        "const": "1.0.0"
+                      },
+                      "events": {
+                        "type": "array",
+                        "maxItems": 4096,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "id",
+                            "kind",
+                            "responsible_symbol",
+                            "module",
+                            "authority",
+                            "provenance",
+                            "coverage"
+                          ],
+                          "properties": {
+                            "id": {
+                              "$ref": "#/$defs/event_id"
+                            },
+                            "kind": {
+                              "type": "string",
+                              "pattern": "^[a-z_]{1,64}$"
+                            },
+                            "responsible_symbol": {
+                              "$ref": "#/$defs/occurrence"
+                            },
+                            "module": {
+                              "type": "string",
+                              "pattern": "^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$"
+                            },
+                            "authority": {
+                              "const": "program_semantic_model"
+                            },
+                            "provenance": {
+                              "type": "array",
+                              "maxItems": 8,
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 4096
+                              }
+                            },
+                            "coverage": {
+                              "$ref": "#/$defs/coverage"
+                            }
+                          }
+                        }
+                      },
+                      "edges": {
+                        "type": "array",
+                        "maxItems": 4096,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "source",
+                            "target",
+                            "coverage",
+                            "derivation"
+                          ],
+                          "properties": {
+                            "source": {
+                              "$ref": "#/$defs/event_id"
+                            },
+                            "target": {
+                              "$ref": "#/$defs/event_id"
+                            },
+                            "coverage": {
+                              "$ref": "#/$defs/coverage"
+                            },
+                            "derivation": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 240
+                            }
+                          }
+                        }
+                      },
+                      "unsupported_semantics": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 240
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "reason"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "UNAVAILABLE"
+                  },
+                  "reason": {
+                    "enum": [
+                      "ORIGINAL_DECLARED_OWNER_UNAVAILABLE",
+                      "RESOURCE_LIMIT"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "native_checkpoint_fulfillment": {
+      "const": "NOT_EVALUATED"
+    },
+    "native_bypass_analysis": {
+      "const": "NOT_EVALUATED"
+    },
+    "cross_language_control_flow": {
+      "const": "UNESTABLISHED"
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_conformance": {
+      "const": "NOT_EVALUATED"
+    }
+  },
+  "$defs": {
+    "event_id": {
+      "type": "string",
+      "pattern": "^event:[a-z_]{1,64}:sha256:[0-9a-f]{64}$"
+    },
+    "coverage": {
+      "enum": [
+        "PROVEN",
+        "PARTIAL"
+      ]
+    },
+    "occurrence": {
+      "type": "string",
+      "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

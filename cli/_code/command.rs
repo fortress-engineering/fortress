@@ -231,7 +231,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "realized-bfg",
         aliases: &[],
         description: "Compile and render the deterministic Realized Behavioral Flow Graph.",
-        usage: "fortress realized-bfg [path] [--format json] [--output path]",
+        usage: "fortress realized-bfg [path] [--format json] [--output path]; fortress realized-bfg --compose-program-events project registration sha256",
     },
     CommandDescriptor {
         id: "CMD-PROGRAM-PSM",

@@ -736,6 +736,14 @@
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-002"
           ]
+        },
+        {
+          "id": "AF-SNAPSHOT-GOVERNANCE-0001-R47",
+          "statement": "Explicit native event composition retains ordinary Rust Realized BFG and static source-bound Go and Python control evidence. Native rows require exact declared ownership, preserve partial control paths, and cannot establish native checkpoint fulfillment, runtime realization or bypass verdicts. Duplicate or stale original inputs cannot publish.",
+          "tests": [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R47-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R47-002"
+          ]
         }
       ]
     }
