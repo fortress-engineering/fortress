@@ -244,16 +244,10 @@
                                 "const": "environment.read"
                               },
                               "governing_target_kind": {
-                                "enum": [
-                                  "CAPABILITY",
-                                  "EFFECT"
-                                ]
+                                "type": "string"
                               },
                               "governing_target": {
-                                "enum": [
-                                  "environment",
-                                  "environment.read"
-                                ]
+                                "type": "string"
                               },
                               "disposition": {
                                 "enum": [
@@ -261,7 +255,29 @@
                                   "DENY"
                                 ]
                               }
-                            }
+                            },
+                            "oneOf": [
+                              {
+                                "properties": {
+                                  "governing_target_kind": {
+                                    "const": "CAPABILITY"
+                                  },
+                                  "governing_target": {
+                                    "const": "environment"
+                                  }
+                                }
+                              },
+                              {
+                                "properties": {
+                                  "governing_target_kind": {
+                                    "const": "EFFECT"
+                                  },
+                                  "governing_target": {
+                                    "const": "environment.read"
+                                  }
+                                }
+                              }
+                            ]
                           }
                         }
                       },
@@ -282,6 +298,65 @@
                         }
                       }
                     ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "authored_policy": {
+            "const": "ABSENT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "effect_registry_sha256": {
+            "type": "null"
+          },
+          "site": {
+            "properties": {
+              "effects": {
+                "items": {
+                  "properties": {
+                    "disposition": {
+                      "properties": {
+                        "status": {
+                          "const": "NO_AUTHORED_POLICY"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "effect_registry_sha256": {
+            "$ref": "#/$defs/sha256"
+          },
+          "site": {
+            "properties": {
+              "effects": {
+                "items": {
+                  "properties": {
+                    "disposition": {
+                      "properties": {
+                        "status": {
+                          "enum": [
+                            "AUTHORED",
+                            "UNDECLARED",
+                            "UNREGISTERED_EFFECT"
+                          ]
+                        }
+                      }
+                    }
                   }
                 }
               }
