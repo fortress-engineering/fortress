@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:native-program-selection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "original_source_view_ref",
+    "source_manifest_digest",
+    "authority_binding_digest",
+    "coverage",
+    "runtime_execution",
+    "canonical_conformance",
+    "callables"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:native-program-selection"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "SELECTED_NATIVE_CALLABLES"
+    },
+    "original_source_view_ref": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "source_manifest_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "authority_binding_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "coverage": {
+      "const": "EXPLICIT_SELECTION_ONLY"
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_conformance": {
+      "const": "NOT_EVALUATED"
+    },
+    "callables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "language",
+          "source_binding",
+          "namespace",
+          "function",
+          "source_path",
+          "source_ref",
+          "slot_ref",
+          "link_ref",
+          "origin_ref",
+          "exchange_ref",
+          "body_occurrence",
+          "evaluation_key",
+          "original_declared_owner",
+          "body",
+          "constant_boolean_return"
+        ],
+        "properties": {
+          "language": {
+            "enum": [
+              "go",
+              "python"
+            ]
+          },
+          "source_binding": {
+            "enum": [
+              "CLOSED_GO_PACKAGE",
+              "LEXICAL_PYTHON_MODULE"
+            ]
+          },
+          "namespace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "function": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "source_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "source_ref": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "slot_ref": {
+            "type": "string",
+            "pattern": "^(go_callable_slot|python_lexical_callable_slot):v1:sha256:[0-9a-f]{64}$"
+          },
+          "link_ref": {
+            "type": "string",
+            "pattern": "^native_callable_owned_link:v1:sha256:[0-9a-f]{64}$"
+          },
+          "origin_ref": {
+            "type": "string",
+            "pattern": "^(go_callable_module_link:v1:)?sha256:[0-9a-f]{64}$"
+          },
+          "exchange_ref": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "body_occurrence": {
+            "type": "string",
+            "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+          },
+          "evaluation_key": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source_manifest_digest",
+              "program_context_digest",
+              "authority_binding_digest"
+            ],
+            "properties": {
+              "source_manifest_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "program_context_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "authority_binding_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "original_declared_owner": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "symbol",
+              "statements",
+              "provenance"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+              },
+              "statements": {
+                "type": "array",
+                "items": {
+                  "$ref": "urn:fortress:schema:v6:program-semantic-model#/$defs/statement"
+                }
+              },
+              "provenance": {
+                "$ref": "urn:fortress:schema:v6:program-semantic-model#/$defs/provenance"
+              }
+            }
+          },
+          "constant_boolean_return": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "if": {
+          "properties": {
+            "language": {
+              "const": "go"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "source_binding": {
+              "const": "CLOSED_GO_PACKAGE"
+            },
+            "slot_ref": {
+              "pattern": "^go_callable_slot:"
+            },
+            "origin_ref": {
+              "pattern": "^go_callable_module_link:"
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "source_binding": {
+              "const": "LEXICAL_PYTHON_MODULE"
+            },
+            "slot_ref": {
+              "pattern": "^python_lexical_callable_slot:"
+            },
+            "origin_ref": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

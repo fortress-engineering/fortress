@@ -18,9 +18,10 @@ use fortress_core::python_observation::{
     observe_python_authored_native_return, observe_python_candidate_call_module_boundaries,
     observe_python_candidate_call_return, observe_python_candidate_integer_domain,
     observe_python_candidate_sensitivity, observe_python_integer_scalar,
-    observe_python_native_call_module_boundaries, observe_python_native_call_return,
-    observe_python_native_call_sensitivity, observe_python_native_call_topology,
-    observe_python_scalar, observe_python_scalar_flow, observe_python_scalar_sensitivity,
+    observe_python_linked_callable, observe_python_native_call_module_boundaries,
+    observe_python_native_call_return, observe_python_native_call_sensitivity,
+    observe_python_native_call_topology, observe_python_scalar, observe_python_scalar_flow,
+    observe_python_scalar_sensitivity,
 };
 use fortress_core::semantic_analysis::NativeScalarOutputBound;
 use fortress_core::wire::{
@@ -335,6 +336,34 @@ impl<'a> RegisteredScalarHost<'a> {
         self.revalidate()?;
         Ok(bytes)
     }
+}
+
+pub(super) fn collect_linked_callable(
+    root: &Path,
+    registration: &Path,
+    module: &str,
+    scope_path: &Path,
+    scope_ref: &str,
+) -> Result<fortress_core::program_semantics::native_callable::NativeCallableOutcome, String> {
+    let (scope, scope_bytes) = load_import_scope(root, scope_path, scope_ref)?;
+    let host = RegisteredScalarHost::load_mode(root, registration, WorkerMode::Scalar)?;
+    let subject = &host.registration.subject;
+    if !subject.exact_bool_parameters.is_empty() {
+        return Err("PYTHON_LINKED_CALLABLE_REQUIRES_ZERO_ARGUMENT_SUBJECT".into());
+    }
+    let selected = PythonCallableSelection {
+        module,
+        function: &subject.function,
+    };
+    let result =
+        observe_python_linked_callable(root, selected, &scope, &host.producer, |request| {
+            check_contract_subject(subject, &request)?;
+            verify_import_scope(root, scope_path, &scope_bytes)?;
+            host.exchange(request)
+        });
+    host.revalidate().map_err(|error| error.to_string())?;
+    verify_import_scope(root, scope_path, &scope_bytes).map_err(|error| error.to_string())?;
+    result.map_err(|error| error.to_string())
 }
 
 fn candidate_host_error(failure: impl std::fmt::Display) -> MigrationError {

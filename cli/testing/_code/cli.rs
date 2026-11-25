@@ -1801,6 +1801,53 @@ fn psm_json_is_observed_schema_versioned_and_repeatable() {
     assert_eq!(value["analyzer_coherency"]["status"], "coherent");
 }
 
+/// `T-TF-CLI-0001-R07-003`
+/// Fortress requirement: TF-CLI-0001-R07
+#[test]
+fn native_program_rejects_untrusted_and_invalid_selections() {
+    let project = AuditFixture::new();
+    let host = AuditFixture::new();
+    let external = host.root.join("native-program-registration.json");
+    let inside = project.root.join("native-program-registration.json");
+    let empty = br#"{"$schema":"urn:fortress:host:v1:native-program-selection","schema_version":1,"callables":[]}"#;
+    let unsupported = br#"{"$schema":"urn:fortress:host:v1:native-program-selection","schema_version":2,"callables":[]}"#;
+    let duplicated = br#"{"$schema":"urn:fortress:host:v1:native-program-selection","schema_version":1,"schema_version":1,"callables":[]}"#;
+    let run_selection = |location: &Path, pin: String| {
+        let result = run_owned(&[
+            "psm".into(),
+            "--observe-native-program".into(),
+            project.argument(),
+            location.to_string_lossy().into_owned(),
+            pin,
+        ]);
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        String::from_utf8(result.stderr).unwrap()
+    };
+
+    for (contents, reason) in [
+        (empty.as_slice(), "NATIVE_PROGRAM_SELECTION_LIMIT"),
+        (
+            unsupported.as_slice(),
+            "UNSUPPORTED_NATIVE_PROGRAM_REGISTRATION",
+        ),
+        (duplicated.as_slice(), "duplicate"),
+    ] {
+        fs::write(&external, contents).unwrap();
+        let diagnostic = run_selection(&external, fortress_core::portable::digest(contents));
+        assert!(diagnostic.contains(reason), "{diagnostic}");
+    }
+    fs::write(&external, empty).unwrap();
+    assert!(
+        run_selection(&external, format!("sha256:{}", "0".repeat(64)))
+            .contains("NATIVE_PROGRAM_REGISTRATION_DIGEST_MISMATCH")
+    );
+    fs::write(&inside, empty).unwrap();
+    let diagnostic = run_selection(&inside, fortress_core::portable::digest(empty));
+    assert!(!diagnostic.contains("NATIVE_PROGRAM_SELECTION_LIMIT"));
+    assert_eq!(fs::read(&inside).unwrap(), empty);
+}
+
 /// `T-TF-CLI-0001-R07-002`
 /// Fortress requirement: TF-CLI-0001-R07
 #[test]

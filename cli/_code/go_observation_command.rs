@@ -8,13 +8,14 @@ use std::time::Duration;
 use fortress_core::go_observation::{
     GoBuildContext, GoCallableHost, GoCallableSelection, GoCollectorPin, GoModuleSelection,
     GoObservationError, GoPackageSelection, GoTypeComparison, GoTypeSelector,
-    observe_go_authored_call_return, observe_go_authored_native_return,
+    observe_go_authored_call_return, observe_go_authored_native_return, observe_go_linked_callable,
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
 };
 use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::observation::is_canonical_relative_path;
 use fortress_core::portable::{canonical, digest};
+use fortress_core::program_semantics::native_callable::NativeCallableOutcome;
 use fortress_core::wire::{JsonAdmissionLimits, admit_json, parse_public_json, readable_text};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -167,12 +168,106 @@ fn collect(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String> {
     let root = Path::new(root)
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    let registration = Path::new(registration);
-    super::verifier_process::require_external_asset(registration, &root)?;
+    with_registered_collector(
+        &root,
+        Path::new(registration),
+        mode,
+        |build_context, pin, command| {
+            let directory = if directory == "." { "" } else { directory };
+            let launch = |bytes: &[u8]| run_collector(command, bytes, pin.executable_sha256);
+            match (mode, build_context) {
+                (Mode::Module, Some(context)) => {
+                    let selection = GoModuleSelection {
+                        directory,
+                        module_path: scope,
+                        entry_path: version_or_entry,
+                        target_os,
+                        target_arch,
+                        comparison: None,
+                    };
+                    collect_module(&root, selection, context, operation, pin, launch)
+                }
+                (mode, context) => {
+                    let selection = GoPackageSelection {
+                        directory,
+                        package_path: scope,
+                        go_version: version_or_entry,
+                        target_os,
+                        target_arch,
+                    };
+                    match (mode, context) {
+                        (Mode::Build, Some(context)) => {
+                            let result =
+                                observe_go_native_build(&root, selection, context, pin, launch)
+                                    .map_err(|error| error.to_string())?;
+                            encode_observation(result)
+                        }
+                        (Mode::Tests, Some(context)) => {
+                            let result =
+                                observe_go_native_tests(&root, selection, context, pin, launch)
+                                    .map_err(|error| error.to_string())?;
+                            encode_observation(result)
+                        }
+                        (Mode::Legacy, None) => {
+                            let result = observe_go_native(&root, selection, pin, launch)
+                                .map_err(|error| error.to_string())?;
+                            if let ObservationOperation::Source(path, projection) = operation {
+                                projection.encode(&root, path, NativeRegionInput::Go(&result))
+                            } else {
+                                encode_observation(result)
+                            }
+                        }
+                        _ => return Err("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION".into()),
+                    }
+                }
+            }
+        },
+    )
+}
+
+pub(super) fn collect_linked_callable(
+    root: &Path,
+    registration: &Path,
+    selected: GoCallableSelection<'_>,
+    body_registration: &Path,
+) -> Result<NativeCallableOutcome, String> {
+    with_registered_collector(
+        root,
+        registration,
+        Mode::Module,
+        |context, module, command| {
+            let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
+            super::go_body_command::with_registered_body_mode(
+                root,
+                body_registration,
+                false,
+                |body, process| {
+                    observe_go_linked_callable(
+                        root,
+                        selected,
+                        context,
+                        GoCallableHost { module, body },
+                        |bytes| run_collector(command, bytes, module.executable_sha256),
+                        |bytes| process.run(bytes),
+                    )
+                    .map_err(|error| error.to_string())
+                },
+            )
+        },
+    )
+}
+
+fn with_registered_collector<T>(
+    root: &Path,
+    registration: &Path,
+    mode: Mode,
+    run: impl FnOnce(Option<GoBuildContext>, &GoCollectorPin<'_>, Command) -> Result<T, String>,
+) -> Result<T, String> {
+    super::verifier_process::require_external_asset(registration, root)?;
     let registration_bytes =
         super::provider_command::read_bounded(registration, REGISTRATION_LIMIT)?;
     let (declared, build_context) = parse_registration(&registration_bytes, mode)?;
-    super::verifier_process::require_external_asset(&declared.executable, &root)?;
+    super::verifier_process::require_external_asset(&declared.executable, root)?;
     let (command, host_context_sha256) =
         prepare_command(mode, &declared, registration, &registration_bytes)?;
     let pin = GoCollectorPin {
@@ -180,59 +275,14 @@ fn collect(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String> {
         supervisor_context_sha256: &host_context_sha256,
         go_toolchain: &declared.toolchain,
     };
-    let directory = if directory == "." { "" } else { directory };
-    let launch = |bytes: &[u8]| run_collector(command, bytes, pin.executable_sha256);
-    let projection = match (mode, build_context) {
-        (Mode::Module, Some(context)) => {
-            let selection = GoModuleSelection {
-                directory,
-                module_path: scope,
-                entry_path: version_or_entry,
-                target_os,
-                target_arch,
-                comparison: None,
-            };
-            collect_module(&root, selection, context, operation, &pin, launch)
-        }
-        (mode, context) => {
-            let selection = GoPackageSelection {
-                directory,
-                package_path: scope,
-                go_version: version_or_entry,
-                target_os,
-                target_arch,
-            };
-            match (mode, context) {
-                (Mode::Build, Some(context)) => {
-                    let result = observe_go_native_build(&root, selection, context, &pin, launch)
-                        .map_err(|error| error.to_string())?;
-                    encode_observation(result)
-                }
-                (Mode::Tests, Some(context)) => {
-                    let result = observe_go_native_tests(&root, selection, context, &pin, launch)
-                        .map_err(|error| error.to_string())?;
-                    encode_observation(result)
-                }
-                (Mode::Legacy, None) => {
-                    let result = observe_go_native(&root, selection, &pin, launch)
-                        .map_err(|error| error.to_string())?;
-                    if let ObservationOperation::Source(path, projection) = operation {
-                        projection.encode(&root, path, NativeRegionInput::Go(&result))
-                    } else {
-                        encode_observation(result)
-                    }
-                }
-                _ => return Err("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION".into()),
-            }
-        }
-    }?;
-    super::verifier_process::require_external_asset(registration, &root)?;
+    let output = run(build_context, &pin, command)?;
+    super::verifier_process::require_external_asset(registration, root)?;
     if super::provider_command::read_bounded(registration, REGISTRATION_LIMIT)?
         != registration_bytes
     {
         return Err("SOURCE_DRIFT: Native collector registration changed.".into());
     }
-    Ok(projection)
+    Ok(output)
 }
 
 fn encode_observation(observation: impl Serialize) -> Result<Vec<u8>, String> {

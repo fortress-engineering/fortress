@@ -60,6 +60,7 @@ mod layout_command;
 #[path = "../agent_integration/_code/mediator.rs"]
 pub mod mediator;
 mod migration_command;
+mod native_program_command;
 mod native_return_command;
 
 mod onboarding_command;
@@ -1808,6 +1809,11 @@ fn run_psm<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
+    if let Some((first, rest)) = arguments.split_first()
+        && first == "--observe-native-program"
+    {
+        return native_program_command::run(rest, output, error);
+    }
     if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-body"
     {

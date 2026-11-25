@@ -1,0 +1,212 @@
+//! Inspection of an explicitly selected native portion of the Program Semantic Model.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use fortress_core::audit::select_repository_native_program;
+use fortress_core::go_observation::{GoCallableSelection, GoModuleSelection};
+use fortress_core::implementation_observation::SourceOwnership;
+use fortress_core::portable::{canonical, digest};
+use fortress_core::program_semantics::native_body::NativeBodyLanguage;
+use fortress_core::program_semantics::native_callable::NativeCallableOutcome;
+use fortress_core::semantic_analysis::{NativeBooleanReturn, compare_native_boolean_return};
+use fortress_core::wire::{
+    JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
+};
+use serde::Deserialize;
+use serde_json::json;
+
+const HOST_SCHEMA: &str = "urn:fortress:host:v1:native-program-selection";
+const REPORT_SCHEMA: &str = "urn:fortress:derived:v1:native-program-selection";
+const HOST_LIMIT: usize = 16 * 1024;
+const REPORT_LIMIT: usize = 4 * 1024 * 1024;
+const MAX_SELECTIONS: usize = 8;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registration {
+    #[serde(rename = "$schema")]
+    schema: String,
+    schema_version: u16,
+    callables: Vec<NativeSelection>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "language", rename_all = "lowercase", deny_unknown_fields)]
+enum NativeSelection {
+    Go {
+        module_registration: PathBuf,
+        body_registration: PathBuf,
+        directory: String,
+        module_path: String,
+        entry_path: String,
+        target_os: String,
+        target_arch: String,
+        function: String,
+    },
+    Python {
+        scalar_registration: PathBuf,
+        root_scope: PathBuf,
+        root_scope_ref: String,
+        module: String,
+    },
+}
+
+impl NativeSelection {
+    fn collect(&self, root: &Path) -> Result<NativeCallableOutcome, String> {
+        match self {
+            Self::Go {
+                module_registration,
+                body_registration,
+                directory,
+                module_path,
+                entry_path,
+                target_os,
+                target_arch,
+                function,
+            } if matches!(target_os.as_str(), "windows" | "linux") && target_arch == "amd64" => {
+                super::go_observation_command::collect_linked_callable(
+                    root,
+                    module_registration,
+                    GoCallableSelection {
+                        module: GoModuleSelection {
+                            directory: if directory == "." { "" } else { directory },
+                            module_path,
+                            entry_path,
+                            target_os,
+                            target_arch,
+                            comparison: None,
+                        },
+                        function,
+                    },
+                    body_registration,
+                )
+            }
+            Self::Go { .. } => Err("UNSUPPORTED_NATIVE_PROGRAM_GO_TARGET".into()),
+            Self::Python {
+                scalar_registration,
+                root_scope,
+                root_scope_ref,
+                module,
+            } => super::python_scalar_command::collect_linked_callable(
+                root,
+                scalar_registration,
+                module,
+                root_scope,
+                root_scope_ref,
+            ),
+        }
+    }
+}
+
+pub(super) fn run<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    match collect(arguments) {
+        Ok(bytes) => {
+            super::write_projection(None, output, &bytes)?;
+            Ok(super::EXIT_SUCCESS)
+        }
+        Err(cause) => {
+            writeln!(
+                error,
+                "Native program selection failed: {}",
+                readable_text(&cause)
+            )?;
+            Ok(super::EXIT_USAGE)
+        }
+    }
+}
+
+fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
+    let [root, configuration, expected] = arguments else {
+        return Err(
+            "usage: fortress psm --observe-native-program project registration sha256".into(),
+        );
+    };
+    let root = Path::new(root)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let configuration = Path::new(configuration);
+    let read = || {
+        super::verifier_process::require_external_asset(configuration, &root)?;
+        super::provider_command::read_bounded(configuration, HOST_LIMIT)
+    };
+    let original = read()?;
+    if digest(&original) != *expected {
+        return Err("NATIVE_PROGRAM_REGISTRATION_DIGEST_MISMATCH".into());
+    }
+    admit_json(
+        &original,
+        JsonAdmissionLimits {
+            bytes: HOST_LIMIT,
+            depth: 5,
+            nodes: 192,
+            token_bytes: 4096,
+        },
+    )
+    .map_err(|cause| cause.to_string())?;
+    let registration: Registration =
+        parse_strict_json_bytes(&original).map_err(|cause| cause.to_string())?;
+    if registration.schema != HOST_SCHEMA || registration.schema_version != 1 {
+        return Err("UNSUPPORTED_NATIVE_PROGRAM_REGISTRATION".into());
+    }
+    if registration.callables.is_empty() || registration.callables.len() > MAX_SELECTIONS {
+        return Err("NATIVE_PROGRAM_SELECTION_LIMIT".into());
+    }
+    let retained = registration
+        .callables
+        .iter()
+        .map(|selection| match selection.collect(&root)? {
+            NativeCallableOutcome::Linked(link) => Ok(link),
+            NativeCallableOutcome::Unavailable(reason) => {
+                Err(format!("NATIVE_PROGRAM_SUBJECT_UNAVAILABLE: {reason:?}"))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let selected = retained.iter().map(Box::as_ref).collect::<Vec<_>>();
+    let program =
+        select_repository_native_program(&root, &selected).map_err(|cause| cause.to_string())?;
+    if read()? != original {
+        return Err("SOURCE_DRIFT: Native program registration changed.".into());
+    }
+    let callables = program
+        .callables()
+        .map(|link| {
+            let source_binding = match link.language() {
+                NativeBodyLanguage::Go => "CLOSED_GO_PACKAGE",
+                NativeBodyLanguage::Python => "LEXICAL_PYTHON_MODULE",
+            };
+            let constant_return = match compare_native_boolean_return(link.body(), true) {
+                NativeBooleanReturn::MatchesRequiredValue => Some(true),
+                NativeBooleanReturn::ExcludesRequiredValue => Some(false),
+                NativeBooleanReturn::Unresolved => None,
+            };
+            json!({
+                "language": link.language(), "source_binding": source_binding,
+                "namespace": link.namespace(), "function": link.function(),
+                "source_path": link.source_path(), "source_ref": link.source_ref(),
+                "slot_ref": link.slot_ref(), "link_ref": link.link_ref(),
+                "origin_ref": link.origin_ref(), "exchange_ref": link.exchange_ref(),
+                "evaluation_key": link.evaluation(), "body_occurrence": link.body().binding(),
+                "original_declared_owner": link.declared_source_owner().map(SourceOwnership::owner),
+                "body": link.body().body(), "constant_boolean_return": constant_return,
+            })
+        })
+        .collect::<Vec<_>>();
+    let bytes = canonical(&json!({
+        "$schema": REPORT_SCHEMA, "schema_version": 1, "scope": "SELECTED_NATIVE_CALLABLES",
+        "original_source_view_ref": program.original_source_view_ref(),
+        "source_manifest_digest": program.source_manifest_digest(),
+        "authority_binding_digest": program.authority_binding_digest(),
+        "coverage": "EXPLICIT_SELECTION_ONLY", "runtime_execution": "NOT_RUN",
+        "canonical_conformance": "NOT_EVALUATED", "callables": callables,
+    }))
+    .map_err(|cause| cause.to_string())?;
+    if bytes.len() > REPORT_LIMIT {
+        return Err("NATIVE_PROGRAM_REPORT_LIMIT".into());
+    }
+    Ok(bytes)
+}

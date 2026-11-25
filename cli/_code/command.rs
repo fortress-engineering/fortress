@@ -238,7 +238,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "psm",
         aliases: &[],
         description: "Compile and render the deterministic Program Semantic Model.",
-        usage: "fortress psm [path] [--format json] [--output path]",
+        usage: "fortress psm [path] [--format json] [--output path]; fortress psm --observe-native-program project registration sha256",
     },
     CommandDescriptor {
         id: "CMD-SEMANTIC-ANALYSIS",

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:host:v1:native-program-selection",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "callables"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:host:v1:native-program-selection"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "callables": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "language",
+              "module_registration",
+              "body_registration",
+              "directory",
+              "module_path",
+              "entry_path",
+              "target_os",
+              "target_arch",
+              "function"
+            ],
+            "properties": {
+              "language": {
+                "const": "go"
+              },
+              "module_registration": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "body_registration": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "directory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "module_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "entry_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "target_os": {
+                "enum": [
+                  "windows",
+                  "linux"
+                ]
+              },
+              "target_arch": {
+                "const": "amd64"
+              },
+              "function": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "language",
+              "scalar_registration",
+              "root_scope",
+              "root_scope_ref",
+              "module"
+            ],
+            "properties": {
+              "language": {
+                "const": "python"
+              },
+              "scalar_registration": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "root_scope": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "root_scope_ref": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "module": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

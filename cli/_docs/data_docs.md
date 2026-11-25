@@ -169,6 +169,14 @@ provenance. The same schema represents unavailable subjects and requirements
 without allocating a finding, grant, runtime result, or certificate.
 
 
+### [`native_program_host_v1.json`](../_data/native_program_host_v1.json)
+
+Binds explicitly selected Go and Python callables to the operator's external collector registrations and Python root scope. Pass the exact SHA-256 of this document to `fortress psm --observe-native-program`.
+
+### [`native_program_schema_v1.json`](../_data/native_program_schema_v1.json)
+
+Describes the selected native bodies in stable slot order, with one original view, source manifest and authority. Each body retains its own producer context and lexical or closed-package limits. A null Boolean return means that the selected static analysis could not establish a constant Boolean result.
+
 ### [`native_return_schema_v2.json`](../_data/native_return_schema_v2.json)
 
 Defines the original-source Boolean comparison when a bounded native call
