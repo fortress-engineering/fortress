@@ -81,6 +81,7 @@ impl NativeReturnContracts {
     }
 
     /// Iterates the complete authored slot and Boolean requirement inventory.
+    #[must_use]
     pub fn requirements(&self) -> impl ExactSizeIterator<Item = (&str, bool)> {
         self.functions
             .iter()
