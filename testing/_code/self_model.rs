@@ -164,7 +164,7 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
     assert_eq!(resolved.modules().len(), 55);
     assert_eq!(resolved.capabilities().len(), 27);
     assert_eq!(resolved.features().len(), 28);
-    assert_eq!(resolved.requirements().len(), 202);
+    assert_eq!(resolved.requirements().len(), 203);
     let source_region_tests = resolved.requirements()["TF-CLI-0001-R32"].tests();
     assert_eq!(source_region_tests, ["T-TF-CLI-0001-R32-001"]);
     assert_eq!(
@@ -186,6 +186,13 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
     for id in REQUIRED_SELF_MODEL_REQUIREMENTS {
         assert!(resolved.requirements().contains_key(*id));
     }
+    assert_eq!(
+        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R45"].tests(),
+        [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-002"
+        ]
+    );
     let admission = &resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R26"];
     assert_eq!(admission.tests().len(), 8);
     assert_required_test_coverage(resolved);
