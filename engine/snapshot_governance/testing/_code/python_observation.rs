@@ -3244,6 +3244,9 @@ mod filesystem {
         assert_eq!(decision["disposition"], expected);
         let validator = environment_policy_validator();
         validator.validate(report).unwrap();
+        let mut forged = report.clone();
+        forged["authorization"] = json!("VALIDATED_GRANT");
+        assert!(!validator.is_valid(&forged));
         let mut missing_registry = report.clone();
         missing_registry["authored_policy"]["effect_registry_sha256"] = Value::Null;
         assert!(!validator.is_valid(&missing_registry));
@@ -3259,14 +3262,6 @@ mod filesystem {
         wrong_target["authored_policy"]["site"]["effects"][0]["disposition"]["decision"]["governing_target_kind"] =
             json!("CAPABILITY");
         assert!(validator.is_valid(&wrong_target));
-    }
-
-    fn validate_environment_policy_receipt(report: &Value) {
-        let validator = environment_policy_validator();
-        validator.validate(report).unwrap();
-        let mut forged = report.clone();
-        forged["authorization"] = json!("VALIDATED_GRANT");
-        assert!(!validator.is_valid(&forged));
     }
 
     fn environment_policy_validator() -> jsonschema::Validator {
