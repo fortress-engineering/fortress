@@ -2902,6 +2902,53 @@ mod callable_links {
         }
     }
 
+    fn collect_native_control_rows(
+        service: &fortress_core::query::QueryService,
+        selector: &str,
+        occurrence: &str,
+    ) -> Vec<fortress_core::query::QueryRecord> {
+        use fortress_core::query::{QueryPayload, QueryRequest};
+        use std::sync::atomic::AtomicBool;
+
+        let mut cursor = None;
+        let mut rows = Vec::new();
+        loop {
+            let response = service.execute(
+                &QueryRequest {
+                    protocol_version: 5,
+                    request_id: "native-control-page".into(),
+                    method: "explain".into(),
+                    state_ref: Some(service.state_ref().into()),
+                    context_ref: None,
+                    parameters: json!({"selector":selector,"page":{"limit":1,"cursor":cursor}}),
+                },
+                &AtomicBool::new(false),
+            );
+            let Some(QueryPayload::Explanation(explanation)) = response.result else {
+                panic!(
+                    "expected paged source-bound native explanation, got {:?}",
+                    response.error
+                );
+            };
+            assert_eq!(explanation.description["occurrence_ref"], occurrence);
+            assert_eq!(explanation.description["runtime_execution"], "NOT_RUN");
+            assert_eq!(
+                explanation.description["canonical_conformance"],
+                "NOT_EVALUATED"
+            );
+            assert_eq!(explanation.evidence.offset, rows.len());
+            assert!(explanation.evidence.total <= 12);
+            rows.extend(explanation.evidence.records);
+            cursor = explanation.evidence.next_cursor;
+            if cursor.is_none() {
+                assert_eq!(rows.len(), explanation.evidence.total);
+                break;
+            }
+            assert!(rows.len() < 12);
+        }
+        rows
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R49-003`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R49
     #[test]
@@ -2965,42 +3012,7 @@ mod callable_links {
         );
         assert!(old_explanation.error.is_some());
 
-        let mut cursor = None;
-        let mut rows = Vec::new();
-        loop {
-            let response = service.execute(
-                &request(
-                    5,
-                    "explain",
-                    json!({"selector":link.slot_ref(),"page":{"limit":1,"cursor":cursor}}),
-                ),
-                &active,
-            );
-            let Some(QueryPayload::Explanation(explanation)) = response.result else {
-                panic!(
-                    "expected paged source-bound native explanation, got {:?}",
-                    response.error
-                );
-            };
-            assert_eq!(
-                explanation.description["occurrence_ref"],
-                link.body().binding()
-            );
-            assert_eq!(explanation.description["runtime_execution"], "NOT_RUN");
-            assert_eq!(
-                explanation.description["canonical_conformance"],
-                "NOT_EVALUATED"
-            );
-            assert_eq!(explanation.evidence.offset, rows.len());
-            assert!(explanation.evidence.total <= 12);
-            rows.extend(explanation.evidence.records);
-            cursor = explanation.evidence.next_cursor;
-            if cursor.is_none() {
-                assert_eq!(rows.len(), explanation.evidence.total);
-                break;
-            }
-            assert!(rows.len() < 12);
-        }
+        let rows = collect_native_control_rows(&service, link.slot_ref(), link.body().binding());
         assert_eq!(
             rows.iter()
                 .filter(|row| row.kind == "native_control_event")
