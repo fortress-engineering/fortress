@@ -2595,6 +2595,72 @@ mod callable_links {
         original
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R46
+    #[test]
+    fn selected_python_transfer_keeps_exact_body_and_canonical_rust_flow() {
+        use fortress_core::audit::{
+            NativeProgramCapture, compile_repository_information_flow_analysis,
+        };
+
+        let fixture = dependency_fixture("python-original-flow");
+        fs::write(fixture.root.join(PATH), UNCHANGED).unwrap();
+        let original = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+        let observed = observe_python_linked_callable(
+            &fixture.root,
+            selection("source"),
+            &scope(),
+            &producer(),
+            |frame| reply(&frame),
+        )
+        .unwrap();
+        let NativeCallableOutcome::Linked(subject) = observed else {
+            panic!("the selected closed body must link");
+        };
+        let analysis = original.compose_information_flow(&[&subject]).unwrap();
+        let existing = compile_repository_information_flow_analysis(&fixture.root).unwrap();
+        assert_eq!(analysis.rust().model(), existing.model());
+        assert_eq!(
+            analysis.rust().model().psm_digest(),
+            analysis.program().rust_program().digest().unwrap()
+        );
+        let [flow] = analysis.flows() else {
+            panic!("exactly one selected result");
+        };
+        let row = serde_json::to_value(flow).unwrap();
+        assert_eq!(row["slot_ref"], subject.slot_ref());
+        let sites = &row["source_site_flow"];
+        assert_eq!(sites["occurrence_ref"], subject.body().binding());
+        assert_eq!(sites["facts"]["status"], "OBSERVED");
+        assert_eq!(sites["facts"]["explicit_data_edges"], json!([]));
+        assert_eq!(sites["explicit_data_coverage"], "PARTIAL");
+        assert_eq!(sites["control_influence_coverage"], "UNSUPPORTED");
+        assert_eq!(sites["classification_authority"], "UNKNOWN");
+        assert_eq!(row["returned_value_sensitivity"]["status"], "UNAVAILABLE");
+        assert_eq!(
+            row["returned_value_sensitivity"]["reason"],
+            "PARAMETER_COUNT"
+        );
+        assert_eq!(
+            row["returned_value_sensitivity"]["occurrence_ref"],
+            subject.body().binding()
+        );
+        assert!(
+            original
+                .compose_information_flow(&[&subject, &subject])
+                .is_err()
+        );
+        fs::write(
+            fixture.root.join("bystander.txt"),
+            b"separate changed source",
+        )
+        .unwrap();
+        assert!(original.compose_information_flow(&[&subject]).is_err());
+        fs::remove_file(fixture.root.join("bystander.txt")).unwrap();
+        let restored = original.compose_information_flow(&[&subject]).unwrap();
+        assert_eq!(serde_json::to_value(&restored.flows()[0]).unwrap(), row);
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R30-004`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R30
     #[test]

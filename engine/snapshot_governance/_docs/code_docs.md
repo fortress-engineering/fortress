@@ -759,6 +759,13 @@ authority. One ordinary Rust model accompanies the selected native results.
 Unavailable dependencies remain explicit, and source freshness is checked
 after assembly.
 
+Information-flow composition uses the same admitted native callable selection
+and canonical Rust flow evaluator over one retained original capture. Direct native
+data edges, observed inputs to conditions and finite returned-value comparisons
+retain separate coverage and exact occurrence references. A source edit invalidates
+the composition. The native rows carry no classified sink proof or cross-language
+propagation conclusion.
+
 Composed environment inspection shares the original source and declared
 Module ownership lookup for explicit Go and Python environment receipts.
 The existing installed-governance and Operation Summary paths produce each

@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:program-flow-composition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "program",
+    "rust",
+    "flows",
+    "cross_language_flow",
+    "runtime_execution",
+    "canonical_conformance"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:program-flow-composition"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "RUST_INFORMATION_FLOW_WITH_SELECTED_NATIVE_SCALAR_TRANSFERS"
+    },
+    "program": {
+      "$ref": "urn:fortress:derived:v1:program-model-composition"
+    },
+    "rust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "digest",
+        "psm_digest"
+      ],
+      "properties": {
+        "schema": {
+          "const": "urn:fortress:schema:v2:information-flow-analysis"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "psm_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "flows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slot_ref",
+          "source_site_flow",
+          "returned_value_sensitivity"
+        ],
+        "properties": {
+          "slot_ref": {
+            "type": "string",
+            "pattern": "^(go_callable_slot|python_lexical_callable_slot):v1:sha256:[0-9a-f]{64}$"
+          },
+          "source_site_flow": {
+            "$ref": "urn:fortress:derived:v1:native-scalar-flow-inspection#/$defs/flow"
+          },
+          "returned_value_sensitivity": {
+            "$ref": "urn:fortress:derived:v1:native-boolean-sensitivity-inspection#/$defs/comparison"
+          }
+        }
+      }
+    },
+    "cross_language_flow": {
+      "const": "UNESTABLISHED"
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_conformance": {
+      "const": "NOT_EVALUATED"
+    }
+  },
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

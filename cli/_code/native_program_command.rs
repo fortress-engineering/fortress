@@ -3,9 +3,10 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use fortress_core::audit::NativeProgramCapture;
+use fortress_core::audit::{ComposedInformationFlow, NativeProgramCapture};
 use fortress_core::go_observation::{GoCallableSelection, GoModuleSelection};
 use fortress_core::implementation_observation::SourceOwnership;
+use fortress_core::information_flow::INFORMATION_FLOW_ANALYSIS_SCHEMA;
 use fortress_core::native_return_observation::{
     ComposedNativeCallAnalysis, NativeCallObservation, SelectedNativeReturnAssessment,
 };
@@ -32,6 +33,7 @@ const RETURN_SCHEMA: &str = "urn:fortress:derived:v1:native-program-returns";
 const COMPOSITION_SCHEMA: &str = "urn:fortress:derived:v1:program-model-composition";
 const DOMAIN_SCHEMA: &str = "urn:fortress:derived:v1:program-domain-composition";
 const CALL_SCHEMA: &str = "urn:fortress:derived:v1:program-call-composition";
+const FLOW_SCHEMA: &str = "urn:fortress:derived:v1:program-flow-composition";
 const HOST_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_SELECTIONS: usize = 8;
@@ -154,6 +156,7 @@ pub(super) enum Mode {
     Compose,
     Domains,
     Calls,
+    Flows,
 }
 
 impl Mode {
@@ -174,6 +177,10 @@ impl Mode {
         }
     }
 
+    pub(super) fn flow_from_flag(flag: &str) -> Option<Self> {
+        (flag == "--compose-program-flows").then_some(Self::Flows)
+    }
+
     const fn usage(self) -> &'static str {
         match self {
             Self::Observe => {
@@ -190,6 +197,9 @@ impl Mode {
             }
             Self::Calls => {
                 "usage: fortress semantic --compose-program-calls project registration sha256"
+            }
+            Self::Flows => {
+                "usage: fortress information-flow --compose-program-flows project registration sha256"
             }
         }
     }
@@ -251,11 +261,27 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     if registration.callables.is_empty() || registration.callables.len() > MAX_SELECTIONS {
         return Err("NATIVE_PROGRAM_SELECTION_LIMIT".into());
     }
+    let projection = selected_program_projection(mode, &root, &registration)?;
+    let bytes = canonical(&projection).map_err(|cause| cause.to_string())?;
+    if bytes.len() > REPORT_LIMIT {
+        return Err("NATIVE_PROGRAM_REPORT_LIMIT".into());
+    }
+    if read()? != original {
+        return Err("SOURCE_DRIFT: Native program registration changed.".into());
+    }
+    Ok(bytes)
+}
+
+fn selected_program_projection(
+    mode: Mode,
+    root: &Path,
+    registration: &Registration,
+) -> Result<Value, String> {
     let capture = match mode {
-        Mode::Observe => NativeProgramCapture::capture(&root),
-        Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(&root),
-        Mode::Compose | Mode::Domains | Mode::Calls => {
-            NativeProgramCapture::capture_for_composition(&root)
+        Mode::Observe => NativeProgramCapture::capture(root),
+        Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(root),
+        Mode::Compose | Mode::Domains | Mode::Calls | Mode::Flows => {
+            NativeProgramCapture::capture_for_composition(root)
         }
     }
     .map_err(|cause| cause.to_string())?;
@@ -276,10 +302,7 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
         .iter()
         .filter_map(Collected::callable)
         .collect::<Vec<_>>();
-    if read()? != original {
-        return Err("SOURCE_DRIFT: Native program registration changed.".into());
-    }
-    let projection = match mode {
+    Ok(match mode {
         Mode::Observe => observe(
             &capture
                 .select(&selected)
@@ -301,6 +324,11 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
                 .analyze_composed_domains(&selected)
                 .map_err(|cause| cause.to_string())?,
         )?,
+        Mode::Flows => flow_composition(
+            &capture
+                .compose_information_flow(&selected)
+                .map_err(|cause| cause.to_string())?,
+        )?,
         Mode::Calls => {
             let closures = retained
                 .iter()
@@ -312,12 +340,7 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
                     .map_err(|cause| cause.to_string())?,
             )?
         }
-    };
-    let bytes = canonical(&projection).map_err(|cause| cause.to_string())?;
-    if bytes.len() > REPORT_LIMIT {
-        return Err("NATIVE_PROGRAM_REPORT_LIMIT".into());
-    }
-    Ok(bytes)
+    })
 }
 
 fn observe(program: &SelectedNativeProgram<'_>) -> Value {
@@ -435,6 +458,25 @@ fn domain_composition(analysis: &ComposedProgramDomainAnalysis<'_>) -> Result<Va
             "summaries": rust.summaries().len(), "violations": rust.violations().len(),
         },
         "native": analysis.native(),
+        "runtime_execution": "NOT_RUN",
+        "canonical_conformance": "NOT_EVALUATED",
+    }))
+}
+
+fn flow_composition(analysis: &ComposedInformationFlow<'_>) -> Result<Value, String> {
+    let program = analysis.program();
+    let rust = analysis.rust().model();
+    let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
+    Ok(json!({
+        "$schema": FLOW_SCHEMA, "schema_version": 1,
+        "scope": "RUST_INFORMATION_FLOW_WITH_SELECTED_NATIVE_SCALAR_TRANSFERS",
+        "program": composition(program, &observe(program.native_program()))?,
+        "rust": {
+            "schema": INFORMATION_FLOW_ANALYSIS_SCHEMA, "digest": rust_digest,
+            "psm_digest": rust.psm_digest(),
+        },
+        "flows": analysis.flows(),
+        "cross_language_flow": "UNESTABLISHED",
         "runtime_execution": "NOT_RUN",
         "canonical_conformance": "NOT_EVALUATED",
     }))

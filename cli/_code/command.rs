@@ -266,7 +266,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "information-flow",
         aliases: &[],
         description: "Compile and render deterministic information-flow analysis.",
-        usage: "fortress information-flow [path] [--format human|json] [--output path]",
+        usage: "fortress information-flow [path] [--format human|json] [--output path]; fortress information-flow --compose-program-flows project registration sha256",
     },
     CommandDescriptor {
         id: "CMD-BEHAVIOR-AUTHOR",

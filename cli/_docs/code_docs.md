@@ -890,6 +890,14 @@ comparison with an empty record set provides no absence guarantee.
 
 ### [`native_program_command.rs`](../_code/native_program_command.rs)
 
+Use `fortress information-flow --compose-program-flows PROJECT REGISTRATION SHA256`
+to inspect selected Go and Python source-site transfers and finite returned-value
+sensitivity on the same original source as the standard Rust information-flow
+result. The command requires the same declared repository that ordinary
+`information-flow` requires. Empty data edges and an invariant Boolean result
+supply no native sink classification, proof of noninterference or assurance.
+
+
 Inspects up to eight selected Go and Python callables from one original source and authority. The command validates the exact external selection and shares one immutable source capture across the pinned collectors. It revalidates that capture before publishing the existing Program Semantics bodies. A constant Boolean result uses the existing bounded domain analysis. The response retains the original producer context and source evidence, with coverage limited to the selected declarations and runtime execution unobserved.
 
 ### [`native_return_command.rs`](../_code/native_return_command.rs)

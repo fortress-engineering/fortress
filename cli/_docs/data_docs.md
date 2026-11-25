@@ -236,6 +236,13 @@ Describes composed Rust and selected native domain analysis. Native integer
 bounds encode endpoints as decimal strings. The report preserves unresolved
 outcomes and binds the exact program model and body occurrences.
 
+### [`program_flow_composition_schema_v1.json`](../_data/program_flow_composition_schema_v1.json)
+
+Defines the canonical Rust information-flow reference and selected native source-site
+data transfers and finite Boolean return comparisons. Native rows retain their own
+body occurrences, producer contexts and coverage. The report exposes no independently
+established native classification, full control influence or cross-language propagation.
+
 ### [`program_call_composition_schema_v1.json`](../_data/program_call_composition_schema_v1.json)
 
 Defines selected composed finite native call evidence. Successful results

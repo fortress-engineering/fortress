@@ -1444,6 +1444,11 @@ fn run_information_flow<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
+    if let Some((flag, remaining)) = arguments.split_first()
+        && let Some(mode) = native_program_command::Mode::flow_from_flag(flag)
+    {
+        return native_program_command::run(mode, remaining, output, error);
+    }
     let (root, destination, human) = match parse_information_flow_arguments(arguments) {
         Ok(parsed) => parsed,
         Err(message) => {

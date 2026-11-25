@@ -728,6 +728,13 @@
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-001",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-002"
           ]
+        },
+        {
+          "id": "AF-SNAPSHOT-GOVERNANCE-0001-R46",
+          "statement": "Explicit information-flow composition binds ordinary Rust information flow and selected native direct data transfers and finite returned-value sensitivity to one stabilized source and original authority. Each native row keeps the exact admitted occurrence and separate coverage, and duplicate or stale source selections cannot publish.",
+          "tests": [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001"
+          ]
         }
       ]
     }

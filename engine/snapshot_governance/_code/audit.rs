@@ -1153,6 +1153,41 @@ impl ComposedEnvironmentAnalysis<'_> {
     }
 }
 
+/// Source-site flow and finite returned-value sensitivity for one admitted callable.
+#[derive(Serialize)]
+pub struct SelectedNativeFlow<'a> {
+    slot_ref: &'a str,
+    source_site_flow: crate::information_flow::NativeScalarFlowObservation,
+    returned_value_sensitivity: crate::semantic_analysis::NativeBooleanSensitivity,
+}
+
+/// Ordinary Rust information flow and selected native source-site flow over one original capture.
+pub struct ComposedInformationFlow<'a> {
+    program: ComposedProgramSemanticModel<'a>,
+    rust: InformationFlowEvaluation,
+    flows: Vec<SelectedNativeFlow<'a>>,
+}
+
+impl<'a> ComposedInformationFlow<'a> {
+    /// Returns the existing Rust and selected native program identities.
+    #[must_use]
+    pub const fn program(&self) -> &ComposedProgramSemanticModel<'a> {
+        &self.program
+    }
+
+    /// Returns the unchanged Rust information-flow evaluation.
+    #[must_use]
+    pub const fn rust(&self) -> &InformationFlowEvaluation {
+        &self.rust
+    }
+
+    /// Returns per-occurrence native flow rows in canonical slot order.
+    #[must_use]
+    pub fn flows(&self) -> &[SelectedNativeFlow<'a>] {
+        &self.flows
+    }
+}
+
 /// One read-only capture shared by explicitly configured native producers.
 ///
 /// Each producer operates on the same retained original bytes with its own
@@ -1493,6 +1528,45 @@ impl<'root> NativeProgramCapture<'root> {
             .revalidate()
             .map_err(native_program_capture_error)?;
         Ok(analysis)
+    }
+
+    /// Assembles original Rust information flow and selected native source-site observations.
+    ///
+    /// The native transfer and returned-value lanes preserve their separate coverage.
+    /// These results do not establish cross-language propagation or a native sink classification.
+    ///
+    /// # Errors
+    /// Refuses invalid native selections, absent or invalid Rust governance, and source drift.
+    pub fn compose_information_flow<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<ComposedInformationFlow<'a>, AuditError> {
+        check_native_program_population(selected)?;
+        let original = self.source.binding.composition.as_deref().ok_or_else(|| {
+            AuditError::InputMismatch("program composition was not selected by this capture".into())
+        })?;
+        let native = select_captured_native_program(&self.source, selected)?;
+        let prepared = prepare_audit_from_analysis(self.root(), original.clone())?;
+        let models = compile_prepared_information_flow(&prepared)?;
+        let flows = native
+            .callables()
+            .map(|link| SelectedNativeFlow {
+                slot_ref: link.slot_ref(),
+                source_site_flow: crate::information_flow::observe_lowered_native_scalar_flow(
+                    link.body(),
+                ),
+                returned_value_sensitivity:
+                    crate::semantic_analysis::inspect_native_boolean_sensitivity(link.body()),
+            })
+            .collect();
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(ComposedInformationFlow {
+            program: ComposedProgramSemanticModel::from_snapshot(models.psm, native),
+            rust: models.information_flow,
+            flows,
+        })
     }
 
     /// Composes the exact finite local call evidence with one original program.
@@ -2539,11 +2613,17 @@ pub fn compile_repository_information_flow_analysis(
     root: impl AsRef<Path>,
 ) -> Result<InformationFlowEvaluation, AuditError> {
     let prepared = prepare_audit(root.as_ref())?;
+    compile_prepared_information_flow(&prepared).map(|models| models.information_flow)
+}
+
+fn compile_prepared_information_flow(
+    prepared: &PreparedAudit,
+) -> Result<AnalysisModels, AuditError> {
     let ccg = prepared
         .ccg_compilation
         .graph()
         .ok_or_else(|| AuditError::ContractState("prepared audit did not contain a CCG".into()))?;
-    compile_analysis_models(&prepared, ccg).map(|models| models.information_flow)
+    compile_analysis_models(prepared, ccg)
 }
 
 /// Explicitly prepares immutable PSM and registered root policy for authoring.

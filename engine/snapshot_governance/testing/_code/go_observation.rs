@@ -2990,6 +2990,10 @@ mod callable_links {
             ));
             assert!(capture.compose(&[&linked]).is_err());
             let original = assert_composed_original_model(&fixture.root, &linked);
+            assert!(matches!(
+                original.compose_information_flow(&[&linked]),
+                Err(fortress_core::audit::AuditError::ProjectAuthority(_))
+            ));
             let bystander = fixture.root.join("unrelated-native-selection.txt");
             fs::write(&bystander, b"changed original source\n").unwrap();
             assert!(capture.select(&[&linked]).is_err());
