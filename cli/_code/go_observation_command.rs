@@ -217,7 +217,7 @@ fn collect(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String> {
                                 encode_observation(result)
                             }
                         }
-                        _ => return Err("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION".into()),
+                        _ => Err("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION".into()),
                     }
                 }
             }
