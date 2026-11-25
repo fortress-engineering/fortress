@@ -87,3 +87,9 @@ is a bounded static returned-value observation.
 Evaluates the selected finite Boolean call dependency closure through the
 existing domain interpreter. Retains exact occurrences and reports explicit
 unavailability when a dependency, valuation or resource premise fails.
+
+Composed analysis reuses the ordinary Rust domain evaluation and interprets
+each admitted native body under its exact scalar input premises. It retains a
+finite Boolean or decimal integer upper bound when established and preserves
+unresolved transfers or missing nonempty bounds. A Python literal witness
+retains its bounded literal type independently of a declared Go int64 result.

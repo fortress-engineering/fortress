@@ -98,7 +98,7 @@
         },
         {
           "id": "TF-CLI-0001-R07",
-          "statement": "The native fortress psm command compiles snapshot-bound Program Semantic Model v6, emits deterministic JSON, and refuses invalid or analyzer-incoherent state. The explicitly selected native inspection binds Go and Python bodies to original source, authority, and trusted host selections. The projections carry static evidence with no behavioral realization or certification conclusion.",
+          "statement": "The native fortress psm command compiles snapshot-bound Program Semantic Model v6, emits deterministic JSON, and refuses invalid or analyzer-incoherent state. The explicitly selected native inspection binds Go and Python bodies to original source, authority, and trusted host selections. The projections carry static evidence with no behavioral realization or certification conclusion. A composed inspection binds the unchanged Rust artifact and selected native bodies to the same original capture.",
           "tests": [
             "T-TF-CLI-0001-R07-001",
             "T-TF-CLI-0001-R07-002",
@@ -107,7 +107,7 @@
         },
         {
           "id": "TF-CLI-0001-R08",
-          "statement": "The native fortress semantic command compiles PSM-backed Function Contract and abstract-domain analysis, emits deterministic canonical JSON to standard output or an explicit file, fails on supported contradictions or invalid state, and preserves uncertainty without implying total program safety or certification.",
+          "statement": "The native fortress semantic command compiles PSM-backed Function Contract and abstract-domain analysis, emits deterministic canonical JSON to standard output or an explicit file, fails on supported contradictions or invalid state, and preserves uncertainty without implying total program safety or certification. Composed domain inspection retains the Rust analysis and exact native upper bounds or unresolved outcomes under one original source.",
           "tests": [
             "T-TF-CLI-0001-R08-001",
             "T-TF-CLI-0001-R08-002"

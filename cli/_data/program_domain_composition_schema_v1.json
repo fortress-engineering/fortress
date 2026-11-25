@@ -1,0 +1,349 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:program-domain-composition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "program",
+    "rust",
+    "native",
+    "runtime_execution",
+    "canonical_conformance"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:program-domain-composition"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "RUST_DOMAIN_ANALYSIS_WITH_SELECTED_NATIVE_SCALAR_BODIES"
+    },
+    "program": {
+      "$ref": "urn:fortress:derived:v1:program-model-composition"
+    },
+    "rust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "digest",
+        "psm_digest",
+        "summaries",
+        "violations"
+      ],
+      "properties": {
+        "schema": {
+          "const": "urn:fortress:schema:v2:semantic-analysis"
+        },
+        "digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "psm_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "summaries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "violations": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "native": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/domain"
+      }
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_conformance": {
+      "const": "NOT_EVALUATED"
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "decimal": {
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]{0,38})$"
+    },
+    "boolean": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "type_id",
+        "values"
+      ],
+      "properties": {
+        "kind": {
+          "const": "boolean"
+        },
+        "type_id": {
+          "const": "native_scalar:bool"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 2
+        }
+      }
+    },
+    "integer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "type_id",
+        "intervals",
+        "excluded"
+      ],
+      "properties": {
+        "kind": {
+          "const": "integer"
+        },
+        "type_id": {
+          "enum": [
+            "native_scalar:go:int64",
+            "native_scalar:python:bounded_integer_literal",
+            "native_scalar:python:bounded_integer"
+          ]
+        },
+        "intervals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "min",
+              "max"
+            ],
+            "properties": {
+              "min": {
+                "$ref": "#/$defs/decimal"
+              },
+              "max": {
+                "$ref": "#/$defs/decimal"
+              }
+            }
+          }
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/decimal"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot_ref",
+        "body_occurrence",
+        "result_scope",
+        "parameters",
+        "outcome"
+      ],
+      "properties": {
+        "slot_ref": {
+          "type": "string",
+          "pattern": "^(go_callable_slot|python_lexical_callable_slot):v1:sha256:[0-9a-f]{64}$"
+        },
+        "body_occurrence": {
+          "type": "string",
+          "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+        },
+        "result_scope": {
+          "enum": [
+            "BOOL",
+            "SIGNED_I64",
+            "INTEGER_LITERAL",
+            "PYTHON_BOUNDED_INTEGER"
+          ]
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              {
+                "enum": [
+                  "BOOL",
+                  "SIGNED_I64",
+                  "INTEGER_LITERAL",
+                  "PYTHON_BOUNDED_INTEGER"
+                ]
+              }
+            ]
+          }
+        },
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "UNRESOLVED"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "status",
+                "bound"
+              ],
+              "properties": {
+                "status": {
+                  "const": "STATIC_UPPER_BOUND"
+                },
+                "bound": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/integer"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "result_scope": {
+                "const": "BOOL"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "bound": {
+                    "properties": {
+                      "type_id": {
+                        "const": "native_scalar:bool"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result_scope": {
+                "const": "SIGNED_I64"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "bound": {
+                    "properties": {
+                      "type_id": {
+                        "const": "native_scalar:go:int64"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result_scope": {
+                "const": "INTEGER_LITERAL"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "bound": {
+                    "properties": {
+                      "type_id": {
+                        "const": "native_scalar:python:bounded_integer_literal"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "result_scope": {
+                "const": "PYTHON_BOUNDED_INTEGER"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "bound": {
+                    "properties": {
+                      "type_id": {
+                        "const": "native_scalar:python:bounded_integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

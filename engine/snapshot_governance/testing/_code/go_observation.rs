@@ -2889,6 +2889,35 @@ mod callable_links {
             .to_vec()
     }
 
+    fn assert_composed_original_model<'a>(
+        root: &'a std::path::Path,
+        linked: &fortress_core::program_semantics::native_callable::LinkedNativeCallable,
+    ) -> fortress_core::audit::NativeProgramCapture<'a> {
+        let original =
+            fortress_core::audit::NativeProgramCapture::capture_for_composition(root).unwrap();
+        let result = original.compose(&[linked]).unwrap();
+        let standalone_rust = fortress_core::audit::compile_repository_psm(root).unwrap();
+        assert_eq!(
+            result.rust_program().to_canonical_json().unwrap(),
+            standalone_rust.to_canonical_json().unwrap()
+        );
+        assert!(std::ptr::eq(
+            result.native_program().body(linked.slot_ref()).unwrap(),
+            linked.body().body()
+        ));
+        let analyzed = original.analyze_composed_domains(&[linked]).unwrap();
+        assert_eq!(
+            analyzed.rust().model().psm_digest(),
+            analyzed.program().rust_program().digest().unwrap()
+        );
+        assert_eq!(analyzed.native().len(), 1);
+        let native = serde_json::to_value(&analyzed.native()[0]).unwrap();
+        assert_eq!(native["body_occurrence"], linked.body().binding());
+        assert_eq!(native["outcome"]["status"], "STATIC_UPPER_BOUND");
+        assert_eq!(native["outcome"]["bound"]["values"], json!([false, true]));
+        original
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-022`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
     #[test]
@@ -2960,24 +2989,12 @@ mod callable_links {
                 linked.body().body()
             ));
             assert!(capture.compose(&[&linked]).is_err());
-            let original =
-                fortress_core::audit::NativeProgramCapture::capture_for_composition(&fixture.root)
-                    .unwrap();
-            let result = original.compose(&[&linked]).unwrap();
-            let standalone_rust =
-                fortress_core::audit::compile_repository_psm(&fixture.root).unwrap();
-            assert_eq!(
-                result.rust_program().to_canonical_json().unwrap(),
-                standalone_rust.to_canonical_json().unwrap()
-            );
-            assert!(std::ptr::eq(
-                result.native_program().body(linked.slot_ref()).unwrap(),
-                linked.body().body()
-            ));
+            let original = assert_composed_original_model(&fixture.root, &linked);
             let bystander = fixture.root.join("unrelated-native-selection.txt");
             fs::write(&bystander, b"changed original source\n").unwrap();
             assert!(capture.select(&[&linked]).is_err());
             assert!(original.compose(&[&linked]).is_err());
+            assert!(original.analyze_composed_domains(&[&linked]).is_err());
             fs::remove_file(&bystander).unwrap();
             assert!(capture.select(&[&linked]).is_ok());
             assert_ne!(linked.link_ref(), linked.body().binding());

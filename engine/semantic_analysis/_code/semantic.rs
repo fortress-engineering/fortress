@@ -48,6 +48,9 @@ use crate::finding::{
     FindingOccurrence, RuleFindingDefinition, SourceSpan,
 };
 use crate::program_semantics::native_body::{NativeScalar, NativeScalarBody};
+use crate::program_semantics::native_callable::{
+    ComposedProgramSemanticModel, LinkedNativeCallable,
+};
 use crate::program_semantics::{
     CallResolutionState, ExecutableSymbol, ProgramBody, ProgramCall, ProgramExpression,
     ProgramPattern, ProgramProvenance, ProgramSemanticModel, ProgramStatement, ProgramType,
@@ -762,7 +765,7 @@ pub fn infer_native_scalar_output(body: &NativeScalarBody) -> Option<SemanticDom
 ///
 /// The representation is safe for canonical JSON even when an integer
 /// endpoint is larger than the interoperable JSON number range.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NativeScalarOutputBound {
     /// Finite Boolean upper bound under the admitted premises.
@@ -784,7 +787,7 @@ pub enum NativeScalarOutputBound {
 }
 
 /// One inclusive decimal interval in a native result bound.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct NativeDecimalInterval {
     min: String,
     max: String,
@@ -794,6 +797,13 @@ impl NativeScalarOutputBound {
     /// Projects a typed inferred domain without altering the underlying semantic bound.
     #[must_use]
     pub fn from_inference(scalar: NativeScalar, domain: &SemanticDomain) -> Option<Self> {
+        if scalar == NativeScalar::IntegerLiteral {
+            return None;
+        }
+        Self::from_static_bound(scalar, domain)
+    }
+
+    fn from_static_bound(scalar: NativeScalar, domain: &SemanticDomain) -> Option<Self> {
         if domain.type_id() != native_type_id(scalar) {
             return None;
         }
@@ -805,7 +815,9 @@ impl NativeScalarOutputBound {
                 })
             }
             (
-                NativeScalar::SignedI64 | NativeScalar::PythonBoundedInteger,
+                NativeScalar::SignedI64
+                | NativeScalar::IntegerLiteral
+                | NativeScalar::PythonBoundedInteger,
                 SemanticDomain::Integer {
                     type_id,
                     intervals,
@@ -839,6 +851,113 @@ impl NativeScalarOutputBound {
                 })
             }
             _ => None,
+        }
+    }
+}
+
+/// Original-source semantic analysis for the ordinary Rust and selected native bodies.
+#[derive(Debug)]
+pub struct ComposedProgramDomainAnalysis<'a> {
+    program: ComposedProgramSemanticModel<'a>,
+    rust: SemanticAnalysisEvaluation,
+    native: Vec<NativeCallableDomain<'a>>,
+}
+
+impl<'a> ComposedProgramDomainAnalysis<'a> {
+    pub(crate) fn new(
+        program: ComposedProgramSemanticModel<'a>,
+        rust: SemanticAnalysisEvaluation,
+    ) -> Self {
+        let native = program
+            .native_program()
+            .callables()
+            .map(NativeCallableDomain::analyze)
+            .collect();
+        Self {
+            program,
+            rust,
+            native,
+        }
+    }
+
+    /// Returns the exact program that supplied both domain analyses.
+    #[must_use]
+    pub const fn program(&self) -> &ComposedProgramSemanticModel<'a> {
+        &self.program
+    }
+
+    /// Returns the existing Rust domain analysis for the ordinary model.
+    #[must_use]
+    pub const fn rust(&self) -> &SemanticAnalysisEvaluation {
+        &self.rust
+    }
+
+    /// Returns one result for each originally selected native slot in canonical order.
+    #[must_use]
+    pub fn native(&self) -> &[NativeCallableDomain<'a>] {
+        &self.native
+    }
+}
+
+/// An observed static return bound for one admitted callable under its input scope.
+#[derive(Debug, Serialize)]
+pub struct NativeCallableDomain<'a> {
+    slot_ref: &'a str,
+    body_occurrence: &'a str,
+    parameters: &'a [(String, NativeScalar)],
+    result_scope: NativeScalar,
+    outcome: NativeReturnBound,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
+enum NativeReturnBound {
+    StaticUpperBound { bound: NativeScalarOutputBound },
+    Unresolved,
+}
+
+impl<'a> NativeCallableDomain<'a> {
+    fn analyze(link: &'a LinkedNativeCallable) -> Self {
+        let body = link.body();
+        let outcome = infer_native_scalar_output(body)
+            .filter(|domain| !domain.is_bottom())
+            .and_then(|domain| NativeScalarOutputBound::from_static_bound(body.result(), &domain))
+            .map_or(NativeReturnBound::Unresolved, |bound| {
+                NativeReturnBound::StaticUpperBound { bound }
+            });
+        Self {
+            slot_ref: link.slot_ref(),
+            body_occurrence: body.binding(),
+            parameters: body.parameters(),
+            result_scope: body.result(),
+            outcome,
+        }
+    }
+
+    /// Returns this callable's exact occurrence in the composed model.
+    #[must_use]
+    pub const fn body_occurrence(&self) -> &'a str {
+        self.body_occurrence
+    }
+
+    /// Returns a singleton Boolean bound for a closed zero-parameter body.
+    #[must_use]
+    pub fn constant_boolean_return(&self) -> Option<bool> {
+        if let Some(NativeScalarOutputBound::Boolean { values, .. }) = self.result_bound()
+            && self.parameters.is_empty()
+            && let [value] = values.as_slice()
+        {
+            return Some(*value);
+        }
+        None
+    }
+
+    /// Returns the static upper bound if the admitted analysis established one.
+    #[must_use]
+    pub const fn result_bound(&self) -> Option<&NativeScalarOutputBound> {
+        match &self.outcome {
+            NativeReturnBound::StaticUpperBound { bound } => Some(bound),
+            NativeReturnBound::Unresolved => None,
         }
     }
 }

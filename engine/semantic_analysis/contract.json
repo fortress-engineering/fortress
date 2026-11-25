@@ -98,7 +98,7 @@
         },
         {
           "id": "AF-SEMANTIC-ANALYSIS-0001-R06",
-          "statement": "Semantic Analysis uses its existing control and value-domain interpreter for admitted native scalar bodies. Its observation bounds possible results under the admitted parameter premises, keeps Go int64 wrapping distinct from bounded Python integer arithmetic, refuses out-of-range Python calculations and residual unresolved paths, and grants no kind of certification or contract assessment.",
+          "statement": "Semantic Analysis uses its existing control and value-domain interpreter for admitted native scalar bodies. Its observation bounds possible results under the admitted parameter premises, keeps Go int64 wrapping distinct from bounded Python integer arithmetic, refuses out-of-range Python calculations and residual unresolved paths, and grants no kind of certification or contract assessment. Composed analysis retains the Rust model and exact native bound under independently admitted scalar and source premises.",
           "tests": [
             "T-AF-SEMANTIC-ANALYSIS-0001-R06-001",
             "T-AF-SEMANTIC-ANALYSIS-0001-R06-002",

@@ -111,10 +111,10 @@ use crate::rust_test_analyzer::{
     RustAnalyzerError, RustTestEligibility, RustTestObservation, observe_observed_rust_tests,
 };
 use crate::semantic_analysis::{
-    FunctionContractError, FunctionContractSource, ResolvedFunctionContracts,
-    SemanticAnalysisError, SemanticAnalysisEvaluation, SemanticAnalysisPreparation,
-    SemanticPreparationWork, analyze_program_domains, analyze_program_domains_prepared,
-    load_function_contracts,
+    ComposedProgramDomainAnalysis, FunctionContractError, FunctionContractSource,
+    ResolvedFunctionContracts, SemanticAnalysisError, SemanticAnalysisEvaluation,
+    SemanticAnalysisPreparation, SemanticPreparationWork, analyze_program_domains,
+    analyze_program_domains_prepared, load_function_contracts,
 };
 use crate::semantic_conformance::{
     SemanticConformanceError, SemanticConformanceEvaluation, evaluate_semantic_conformance,
@@ -1228,16 +1228,48 @@ impl<'root> NativeProgramCapture<'root> {
         &self,
         selected: &[&'a LinkedNativeCallable],
     ) -> Result<ComposedProgramSemanticModel<'a>, AuditError> {
+        let (_, program) = self.assemble(selected)?;
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(program)
+    }
+
+    /// Analyzes ordinary Rust and selected native bodies under the same original capture.
+    ///
+    /// The native result carries static upper bounds or unresolved outcomes. The
+    /// original Rust evaluator and selected function contracts remain unchanged.
+    ///
+    /// # Errors
+    /// Refuses invalid composition inputs, Rust semantic analysis, contract errors,
+    /// or changes to the original source and authority before publication.
+    pub fn analyze_composed_domains<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<ComposedProgramDomainAnalysis<'a>, AuditError> {
+        let (original, program) = self.assemble(selected)?;
+        let (_, rust) = analyze_prepared_rust_domains(original, program.rust_program())?;
+        let analysis = ComposedProgramDomainAnalysis::new(program, rust);
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(analysis)
+    }
+
+    fn assemble<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<(&PreparedAnalysis, ComposedProgramSemanticModel<'a>), AuditError> {
         check_native_program_population(selected)?;
         let original = self.source.binding.composition.as_deref().ok_or_else(|| {
             AuditError::InputMismatch("program composition was not selected by this capture".into())
         })?;
         let native = select_captured_native_program(&self.source, selected)?;
         let rust = compile_prepared_rust_program(original)?;
-        self.source
-            .revalidate()
-            .map_err(native_program_capture_error)?;
-        Ok(ComposedProgramSemanticModel::from_snapshot(rust, native))
+        Ok((
+            original,
+            ComposedProgramSemanticModel::from_snapshot(rust, native),
+        ))
     }
 
     /// Compares selected admitted bodies with the original authored return requirements.
@@ -1845,15 +1877,7 @@ fn analyze_observation_state_effect(
     prepared: &PreparedAnalysis,
     psm: &ProgramSemanticModel,
 ) -> Result<StateEffectAnalysisEvaluation, AuditError> {
-    let function_sources = prepared
-        .ccg()
-        .map(|ccg| function_contract_sources(ccg, &prepared.observed_files))
-        .transpose()?
-        .unwrap_or_default();
-    let contracts =
-        load_function_contracts(psm, function_sources).map_err(AuditError::FunctionContracts)?;
-    let semantic = analyze_program_domains(psm, &contracts, prepared.standard.bundle.edition())
-        .map_err(AuditError::SemanticAnalysis)?;
+    let (contracts, semantic) = analyze_prepared_rust_domains(prepared, psm)?;
     let state_sources = prepared
         .ccg()
         .map(|ccg| state_contract_sources(ccg, &prepared.observed_files))
@@ -1872,6 +1896,22 @@ fn analyze_observation_state_effect(
         &BTreeMap::new(),
     )
     .map_err(AuditError::StateEffectAnalysis)
+}
+
+fn analyze_prepared_rust_domains(
+    prepared: &PreparedAnalysis,
+    psm: &ProgramSemanticModel,
+) -> Result<(ResolvedFunctionContracts, SemanticAnalysisEvaluation), AuditError> {
+    let function_sources = prepared
+        .ccg()
+        .map(|ccg| function_contract_sources(ccg, &prepared.observed_files))
+        .transpose()?
+        .unwrap_or_default();
+    let contracts =
+        load_function_contracts(psm, function_sources).map_err(AuditError::FunctionContracts)?;
+    let semantic = analyze_program_domains(psm, &contracts, prepared.standard.bundle.edition())
+        .map_err(AuditError::SemanticAnalysis)?;
+    Ok((contracts, semantic))
 }
 
 fn operation_summary_catalog(

@@ -11,9 +11,13 @@ use fortress_core::portable::{canonical, digest};
 use fortress_core::program_semantics::PROGRAM_SEMANTIC_MODEL_SCHEMA;
 use fortress_core::program_semantics::native_body::NativeBodyLanguage;
 use fortress_core::program_semantics::native_callable::{
-    ComposedProgramSemanticModel, NativeCallableOutcome, SelectedNativeProgram,
+    ComposedProgramSemanticModel, LinkedNativeCallable, NativeCallableOutcome,
+    SelectedNativeProgram,
 };
-use fortress_core::semantic_analysis::{NativeBooleanReturn, compare_native_boolean_return};
+use fortress_core::semantic_analysis::{
+    ComposedProgramDomainAnalysis, NativeBooleanReturn, SEMANTIC_ANALYSIS_SCHEMA,
+    compare_native_boolean_return,
+};
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
 };
@@ -24,6 +28,7 @@ const HOST_SCHEMA: &str = "urn:fortress:host:v1:native-program-selection";
 const REPORT_SCHEMA: &str = "urn:fortress:derived:v1:native-program-selection";
 const RETURN_SCHEMA: &str = "urn:fortress:derived:v1:native-program-returns";
 const COMPOSITION_SCHEMA: &str = "urn:fortress:derived:v1:program-model-composition";
+const DOMAIN_SCHEMA: &str = "urn:fortress:derived:v1:program-domain-composition";
 const HOST_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_SELECTIONS: usize = 8;
@@ -110,6 +115,7 @@ pub(super) enum Mode {
     Observe,
     AuthoredReturns,
     Compose,
+    Domains,
 }
 
 impl Mode {
@@ -132,6 +138,9 @@ impl Mode {
             }
             Self::Compose => {
                 "usage: fortress psm --compose-program-model project registration sha256"
+            }
+            Self::Domains => {
+                "usage: fortress semantic --compose-program-domains project registration sha256"
             }
         }
     }
@@ -196,7 +205,7 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     let capture = match mode {
         Mode::Observe => NativeProgramCapture::capture(&root),
         Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(&root),
-        Mode::Compose => NativeProgramCapture::capture_for_composition(&root),
+        Mode::Compose | Mode::Domains => NativeProgramCapture::capture_for_composition(&root),
     }
     .map_err(|cause| cause.to_string())?;
     let retained = registration
@@ -224,9 +233,15 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
                 .assess_authored_returns(&selected)
                 .map_err(|cause| cause.to_string())?,
         ),
-        Mode::Compose => composition(
-            &capture
+        Mode::Compose => {
+            let model = capture
                 .compose(&selected)
+                .map_err(|cause| cause.to_string())?;
+            composition(&model, observe(model.native_program()))?
+        }
+        Mode::Domains => domain_composition(
+            &capture
+                .analyze_composed_domains(&selected)
                 .map_err(|cause| cause.to_string())?,
         )?,
     };
@@ -238,17 +253,25 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
 }
 
 fn observe(program: &SelectedNativeProgram<'_>) -> Value {
+    observe_with(program, |link| {
+        match compare_native_boolean_return(link.body(), true) {
+            NativeBooleanReturn::MatchesRequiredValue => Some(true),
+            NativeBooleanReturn::ExcludesRequiredValue => Some(false),
+            NativeBooleanReturn::Unresolved => None,
+        }
+    })
+}
+
+fn observe_with(
+    program: &SelectedNativeProgram<'_>,
+    constant_return: impl Fn(&LinkedNativeCallable) -> Option<bool>,
+) -> Value {
     let callables = program
         .callables()
         .map(|link| {
             let source_binding = match link.language() {
                 NativeBodyLanguage::Go => "CLOSED_GO_PACKAGE",
                 NativeBodyLanguage::Python => "LEXICAL_PYTHON_MODULE",
-            };
-            let constant_return = match compare_native_boolean_return(link.body(), true) {
-                NativeBooleanReturn::MatchesRequiredValue => Some(true),
-                NativeBooleanReturn::ExcludesRequiredValue => Some(false),
-                NativeBooleanReturn::Unresolved => None,
             };
             json!({
                 "language": link.language(), "source_binding": source_binding,
@@ -258,7 +281,7 @@ fn observe(program: &SelectedNativeProgram<'_>) -> Value {
                 "origin_ref": link.origin_ref(), "exchange_ref": link.exchange_ref(),
                 "evaluation_key": link.evaluation(), "body_occurrence": link.body().binding(),
                 "original_declared_owner": link.declared_source_owner().map(SourceOwnership::owner),
-                "body": link.body().body(), "constant_boolean_return": constant_return,
+                "body": link.body().body(), "constant_boolean_return": constant_return(link),
             })
         })
         .collect::<Vec<_>>();
@@ -299,7 +322,10 @@ fn authored_returns(assessment: &SelectedNativeReturnAssessment<'_>) -> Value {
     })
 }
 
-fn composition(composed: &ComposedProgramSemanticModel<'_>) -> Result<Value, String> {
+fn composition(
+    composed: &ComposedProgramSemanticModel<'_>,
+    native: Value,
+) -> Result<Value, String> {
     let rust = composed.rust_program();
     let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
     Ok(json!({
@@ -311,8 +337,37 @@ fn composition(composed: &ComposedProgramSemanticModel<'_>) -> Result<Value, Str
             "source_identity": rust.source_identity(),
             "symbols": rust.symbols().len(),
         },
-        "native": observe(composed.native_program()),
+        "native": native,
         "cross_language_calls": "NOT_EVALUATED",
+        "canonical_conformance": "NOT_EVALUATED",
+    }))
+}
+
+fn domain_composition(analysis: &ComposedProgramDomainAnalysis<'_>) -> Result<Value, String> {
+    let rust = analysis.rust().model();
+    let composed = analysis.program();
+    let native = observe_with(composed.native_program(), |link| {
+        analysis
+            .native()
+            .iter()
+            .find(|domain| domain.body_occurrence() == link.body().binding())
+            .and_then(
+                fortress_core::semantic_analysis::NativeCallableDomain::constant_boolean_return,
+            )
+    });
+    let program = composition(composed, native)?;
+    let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
+    Ok(json!({
+        "$schema": DOMAIN_SCHEMA, "schema_version": 1,
+        "scope": "RUST_DOMAIN_ANALYSIS_WITH_SELECTED_NATIVE_SCALAR_BODIES",
+        "program": program,
+        "rust": {
+            "schema": SEMANTIC_ANALYSIS_SCHEMA, "digest": rust_digest,
+            "psm_digest": rust.psm_digest(),
+            "summaries": rust.summaries().len(), "violations": rust.violations().len(),
+        },
+        "native": analysis.native(),
+        "runtime_execution": "NOT_RUN",
         "canonical_conformance": "NOT_EVALUATED",
     }))
 }

@@ -968,3 +968,8 @@ Rust v6 artifact by digest. Use ordinary `fortress psm` to inspect that
 artifact. The native component retains individual producer contexts and
 explicit selection coverage. Cross-language calls and full project
 conformance remain unevaluated.
+
+Use `fortress semantic --compose-program-domains PROJECT REGISTRATION SHA256`
+to inspect the existing Rust domain result and static scalar bounds for
+selected native bodies. The report retains the source, authority, producer
+context and input assumptions for each selected declaration.

@@ -229,3 +229,9 @@ ordered by declaration slot and retain independent producer contexts.
 Binds the canonical Rust model digest and source identity to a bounded native
 program selection over the same original repository capture. Each component
 retains its own representation, provenance, and coverage.
+
+### [`program_domain_composition_schema_v1.json`](../_data/program_domain_composition_schema_v1.json)
+
+Describes composed Rust and selected native domain analysis. Native integer
+bounds encode endpoints as decimal strings. The report preserves unresolved
+outcomes and binds the exact program model and body occurrences.
