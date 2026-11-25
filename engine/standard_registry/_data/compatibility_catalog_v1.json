@@ -70,7 +70,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:program-flow-composition",
-      "schema_path": "cli/_data/program_flow_composition_schema_v1.json",
+      "schema_path": "cli/_data/program_flow_composition_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
@@ -92,7 +92,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:program-event-composition",
-      "schema_path": "cli/_data/program_event_composition_schema_v1.json",
+      "schema_path": "cli/_data/program_event_composition_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
