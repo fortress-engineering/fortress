@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use fortress_core::audit::NativeProgramCapture;
 use fortress_core::go_observation::{
     GoBuildContext, GoCallableHost, GoCallableSelection, GoCollectorPin, GoModuleSelection,
     GoObservationError, GoPackageSelection, GoTypeComparison, GoTypeSelector,
-    observe_go_authored_call_return, observe_go_authored_native_return, observe_go_linked_callable,
+    observe_go_authored_call_return, observe_go_authored_native_return,
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
 };
@@ -226,11 +227,12 @@ fn collect(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String> {
 }
 
 pub(super) fn collect_linked_callable(
-    root: &Path,
+    capture: &NativeProgramCapture<'_>,
     registration: &Path,
     selected: GoCallableSelection<'_>,
     body_registration: &Path,
 ) -> Result<NativeCallableOutcome, String> {
+    let root = capture.root();
     with_registered_collector(
         root,
         registration,
@@ -242,15 +244,15 @@ pub(super) fn collect_linked_callable(
                 body_registration,
                 false,
                 |body, process| {
-                    observe_go_linked_callable(
-                        root,
-                        selected,
-                        context,
-                        GoCallableHost { module, body },
-                        |bytes| run_collector(command, bytes, module.executable_sha256),
-                        |bytes| process.run(bytes),
-                    )
-                    .map_err(|error| error.to_string())
+                    capture
+                        .observe_go(
+                            selected,
+                            context,
+                            GoCallableHost { module, body },
+                            |bytes| run_collector(command, bytes, module.executable_sha256),
+                            |bytes| process.run(bytes),
+                        )
+                        .map_err(|error| error.to_string())
                 },
             )
         },

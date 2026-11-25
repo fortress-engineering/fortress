@@ -2621,6 +2621,22 @@ mod callable_links {
             assert!(admitted.body("other-slot").is_none());
             assert!(select(&fixture.root, &[]).is_err());
             assert!(select(&fixture.root, &[&subject, &subject]).is_err());
+            let capture =
+                fortress_core::audit::NativeProgramCapture::capture(&fixture.root).unwrap();
+            let same = capture.select(&[&subject]).unwrap();
+            assert_eq!(
+                same.original_source_view_ref(),
+                admitted.original_source_view_ref()
+            );
+            assert!(std::ptr::eq(
+                same.body(subject.slot_ref()).unwrap(),
+                subject.body().body()
+            ));
+            let bystander = fixture.root.join("unrelated-native-selection.txt");
+            fs::write(&bystander, b"changed original source\n").unwrap();
+            assert!(capture.select(&[&subject]).is_err());
+            fs::remove_file(&bystander).unwrap();
+            assert!(capture.select(&[&subject]).is_ok());
             assert_ne!(subject.link_ref(), subject.body().binding());
             subjects.push(subject);
             fs::remove_file(fixture.root.join(path)).unwrap();

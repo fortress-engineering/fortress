@@ -48,8 +48,19 @@ pub fn observe_python_linked_callable(
     exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
 ) -> Result<NativeCallableOutcome, PythonObservationError> {
     let source = NativeSource::capture_for_dependencies(project_root, "Python")?;
-    let (linked, _) = link_with_owner(&source, selected, scope, producer, false, exchange)?;
+    let linked = linked_callable_from_capture(&source, selected, scope, producer, exchange)?;
     source.revalidate()?;
+    Ok(linked)
+}
+
+pub(crate) fn linked_callable_from_capture(
+    source: &NativeSource<'_>,
+    selected: PythonCallableSelection<'_>,
+    scope: &PythonImportScope,
+    producer: &PythonScalarProducer,
+    exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<NativeCallableOutcome, PythonObservationError> {
+    let (linked, _) = link_with_owner(source, selected, scope, producer, false, exchange)?;
     Ok(linked)
 }
 

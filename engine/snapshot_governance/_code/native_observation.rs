@@ -142,6 +142,10 @@ impl<'a> NativeSource<'a> {
             && evaluation.authority_binding_digest() == self.binding.authority_digest
     }
 
+    pub(crate) const fn root(&self) -> &'a Path {
+        self.root
+    }
+
     pub(crate) fn revalidate(&self) -> Result<(), NativeSourceError> {
         revalidate_native_source(self.root, &self.directory, &self.view)
     }

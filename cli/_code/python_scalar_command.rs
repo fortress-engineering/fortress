@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use fortress_core::audit::NativeProgramCapture;
 use fortress_core::candidate::{
     CandidateWorkspace, HypotheticalNativeBodyInspection, NativeCandidateSelection,
 };
@@ -18,10 +19,9 @@ use fortress_core::python_observation::{
     observe_python_authored_native_return, observe_python_candidate_call_module_boundaries,
     observe_python_candidate_call_return, observe_python_candidate_integer_domain,
     observe_python_candidate_sensitivity, observe_python_integer_scalar,
-    observe_python_linked_callable, observe_python_native_call_module_boundaries,
-    observe_python_native_call_return, observe_python_native_call_sensitivity,
-    observe_python_native_call_topology, observe_python_scalar, observe_python_scalar_flow,
-    observe_python_scalar_sensitivity,
+    observe_python_native_call_module_boundaries, observe_python_native_call_return,
+    observe_python_native_call_sensitivity, observe_python_native_call_topology,
+    observe_python_scalar, observe_python_scalar_flow, observe_python_scalar_sensitivity,
 };
 use fortress_core::semantic_analysis::NativeScalarOutputBound;
 use fortress_core::wire::{
@@ -339,12 +339,13 @@ impl<'a> RegisteredScalarHost<'a> {
 }
 
 pub(super) fn collect_linked_callable(
-    root: &Path,
+    capture: &NativeProgramCapture<'_>,
     registration: &Path,
     module: &str,
     scope_path: &Path,
     scope_ref: &str,
 ) -> Result<fortress_core::program_semantics::native_callable::NativeCallableOutcome, String> {
+    let root = capture.root();
     let (scope, scope_bytes) = load_import_scope(root, scope_path, scope_ref)?;
     let host = RegisteredScalarHost::load_mode(root, registration, WorkerMode::Scalar)?;
     let subject = &host.registration.subject;
@@ -355,12 +356,11 @@ pub(super) fn collect_linked_callable(
         module,
         function: &subject.function,
     };
-    let result =
-        observe_python_linked_callable(root, selected, &scope, &host.producer, |request| {
-            check_contract_subject(subject, &request)?;
-            verify_import_scope(root, scope_path, &scope_bytes)?;
-            host.exchange(request)
-        });
+    let result = capture.observe_python(selected, &scope, &host.producer, |request| {
+        check_contract_subject(subject, &request)?;
+        verify_import_scope(root, scope_path, &scope_bytes)?;
+        host.exchange(request)
+    });
     host.revalidate().map_err(|error| error.to_string())?;
     verify_import_scope(root, scope_path, &scope_bytes).map_err(|error| error.to_string())?;
     result.map_err(|error| error.to_string())

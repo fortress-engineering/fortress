@@ -90,7 +90,9 @@ use crate::observation::{
     SourceManifest, SourceView,
 };
 use crate::profile::{ProfileResolutionError, ResolvedProfiles, resolve_profiles};
-use crate::program_semantics::native_callable::{LinkedNativeCallable, SelectedNativeProgram};
+use crate::program_semantics::native_callable::{
+    LinkedNativeCallable, NativeCallableOutcome, SelectedNativeProgram,
+};
 use crate::program_semantics::{
     ProgramDependencyRead, ProgramInputRole, ProgramPreparationFallback, ProgramSemanticError,
     ProgramSemanticInput, ProgramSemanticModel, ProgramSemanticPreparation, ProgramSemanticWork,
@@ -1087,13 +1089,108 @@ pub fn select_repository_native_program<'a>(
     root: &Path,
     selected: &[&'a LinkedNativeCallable],
 ) -> Result<SelectedNativeProgram<'a>, AuditError> {
+    check_native_program_population(selected)?;
+    let source = NativeSource::capture(root, "Selected native program")
+        .map_err(native_program_capture_error)?;
+    select_captured_native_program(&source, selected)
+}
+
+/// One read-only capture shared by explicitly configured native producers.
+///
+/// Each producer operates on the same retained original bytes with its own
+/// context. Use `select` to revalidate the current repository before publication.
+pub struct NativeProgramCapture<'root> {
+    source: NativeSource<'root>,
+}
+
+impl<'root> NativeProgramCapture<'root> {
+    /// Captures complete original source and independently resolves ownership.
+    ///
+    /// # Errors
+    /// Refuses unavailable, unsafe, incomplete or changing original source and authority.
+    pub fn capture(root: &'root Path) -> Result<Self, AuditError> {
+        NativeSource::capture_for_dependencies(root, "Selected native program")
+            .map(|source| Self { source })
+            .map_err(native_program_capture_error)
+    }
+
+    /// Returns the repository selected by this capture.
+    #[must_use]
+    pub const fn root(&self) -> &'root Path {
+        self.source.root()
+    }
+
+    /// Produces one selected Go link over the immutable captured source.
+    ///
+    /// # Errors
+    /// Refuses an invalid worker response, context or selected subject.
+    pub fn observe_go(
+        &self,
+        selected: crate::go_observation::GoCallableSelection<'_>,
+        context: crate::go_observation::GoBuildContext,
+        host: crate::go_observation::GoCallableHost<'_>,
+        launch_module: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+        launch_body: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+    ) -> Result<NativeCallableOutcome, crate::go_observation::GoObservationError> {
+        crate::go_observation::linked_callable_from_capture(
+            &self.source,
+            selected,
+            context,
+            host,
+            launch_module,
+            launch_body,
+        )
+    }
+
+    /// Produces one selected Python lexical link over the immutable captured source.
+    ///
+    /// # Errors
+    /// Refuses an invalid worker response, context or selected subject.
+    pub fn observe_python(
+        &self,
+        selected: crate::python_observation::PythonCallableSelection<'_>,
+        scope: &crate::python_observation::PythonImportScope,
+        producer: &crate::python_observation::PythonScalarProducer,
+        exchange: impl FnOnce(
+            Vec<u8>,
+        )
+            -> Result<Vec<u8>, crate::python_observation::PythonObservationError>,
+    ) -> Result<NativeCallableOutcome, crate::python_observation::PythonObservationError> {
+        crate::python_observation::linked_callable_from_capture(
+            &self.source,
+            selected,
+            scope,
+            producer,
+            exchange,
+        )
+    }
+
+    /// Binds the retained links and revalidates the exact current repository.
+    ///
+    /// # Errors
+    /// Refuses missing, excessive, duplicate, stale, or incompatible observations.
+    pub fn select<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<SelectedNativeProgram<'a>, AuditError> {
+        check_native_program_population(selected)?;
+        select_captured_native_program(&self.source, selected)
+    }
+}
+
+fn check_native_program_population(selected: &[&LinkedNativeCallable]) -> Result<(), AuditError> {
     if selected.is_empty() || selected.len() > SelectedNativeProgram::MAX_CALLABLES {
         return Err(AuditError::InputMismatch(
             "native program selection must contain 1 to 64 callables".into(),
         ));
     }
-    let source = NativeSource::capture(root, "Selected native program")
-        .map_err(native_program_capture_error)?;
+    Ok(())
+}
+
+fn select_captured_native_program<'a>(
+    source: &NativeSource<'_>,
+    selected: &[&'a LinkedNativeCallable],
+) -> Result<SelectedNativeProgram<'a>, AuditError> {
     if selected
         .iter()
         .any(|subject| !source.matches_callable(subject))

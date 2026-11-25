@@ -54,8 +54,22 @@ pub fn observe_go_linked_callable(
 ) -> Result<NativeCallableOutcome, GoObservationError> {
     let source =
         NativeSource::capture_for_dependencies(project_root, "Go").map_err(source_failure)?;
+    let linked =
+        linked_callable_from_capture(&source, selected, context, host, launch_module, launch_body)?;
+    source.revalidate().map_err(source_failure)?;
+    Ok(linked)
+}
+
+pub(crate) fn linked_callable_from_capture(
+    source: &NativeSource<'_>,
+    selected: GoCallableSelection<'_>,
+    context: GoBuildContext,
+    host: GoCallableHost<'_>,
+    launch_module: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    launch_body: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<NativeCallableOutcome, GoObservationError> {
     let (linked, _) = link(
-        &source,
+        source,
         selected,
         context,
         host,
@@ -63,7 +77,6 @@ pub fn observe_go_linked_callable(
         launch_module,
         launch_body,
     )?;
-    source.revalidate().map_err(source_failure)?;
     Ok(linked)
 }
 

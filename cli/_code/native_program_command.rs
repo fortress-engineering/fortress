@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use fortress_core::audit::select_repository_native_program;
+use fortress_core::audit::NativeProgramCapture;
 use fortress_core::go_observation::{GoCallableSelection, GoModuleSelection};
 use fortress_core::implementation_observation::SourceOwnership;
 use fortress_core::portable::{canonical, digest};
@@ -53,7 +53,7 @@ enum NativeSelection {
 }
 
 impl NativeSelection {
-    fn collect(&self, root: &Path) -> Result<NativeCallableOutcome, String> {
+    fn collect(&self, capture: &NativeProgramCapture<'_>) -> Result<NativeCallableOutcome, String> {
         match self {
             Self::Go {
                 module_registration,
@@ -66,7 +66,7 @@ impl NativeSelection {
                 function,
             } if matches!(target_os.as_str(), "windows" | "linux") && target_arch == "amd64" => {
                 super::go_observation_command::collect_linked_callable(
-                    root,
+                    capture,
                     module_registration,
                     GoCallableSelection {
                         module: GoModuleSelection {
@@ -89,7 +89,7 @@ impl NativeSelection {
                 root_scope_ref,
                 module,
             } => super::python_scalar_command::collect_linked_callable(
-                root,
+                capture,
                 scalar_registration,
                 module,
                 root_scope,
@@ -156,10 +156,11 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     if registration.callables.is_empty() || registration.callables.len() > MAX_SELECTIONS {
         return Err("NATIVE_PROGRAM_SELECTION_LIMIT".into());
     }
+    let capture = NativeProgramCapture::capture(&root).map_err(|cause| cause.to_string())?;
     let retained = registration
         .callables
         .iter()
-        .map(|selection| match selection.collect(&root)? {
+        .map(|selection| match selection.collect(&capture)? {
             NativeCallableOutcome::Linked(link) => Ok(link),
             NativeCallableOutcome::Unavailable(reason) => {
                 Err(format!("NATIVE_PROGRAM_SUBJECT_UNAVAILABLE: {reason:?}"))
@@ -167,8 +168,9 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let selected = retained.iter().map(Box::as_ref).collect::<Vec<_>>();
-    let program =
-        select_repository_native_program(&root, &selected).map_err(|cause| cause.to_string())?;
+    let program = capture
+        .select(&selected)
+        .map_err(|cause| cause.to_string())?;
     if read()? != original {
         return Err("SOURCE_DRIFT: Native program registration changed.".into());
     }

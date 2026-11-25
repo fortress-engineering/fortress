@@ -890,7 +890,7 @@ comparison with an empty record set provides no absence guarantee.
 
 ### [`native_program_command.rs`](../_code/native_program_command.rs)
 
-Inspects up to eight selected Go and Python callables from one original source and authority. The command validates the exact external selection and reuses the pinned collectors and Program Semantics bodies. A constant Boolean result uses the existing bounded domain analysis. The response retains the original producer context and source evidence, with coverage limited to the selected declarations and runtime execution unobserved.
+Inspects up to eight selected Go and Python callables from one original source and authority. The command validates the exact external selection and shares one immutable source capture across the pinned collectors. It revalidates that capture before publishing the existing Program Semantics bodies. A constant Boolean result uses the existing bounded domain analysis. The response retains the original producer context and source evidence, with coverage limited to the selected declarations and runtime execution unobserved.
 
 ### [`native_return_command.rs`](../_code/native_return_command.rs)
 
