@@ -213,6 +213,7 @@ impl<'a> SelectedNativeProgram<'a> {
     }
 
     /// Iterates the admitted links in canonical slot order.
+    #[must_use]
     pub fn callables(&self) -> impl ExactSizeIterator<Item = &'a LinkedNativeCallable> + '_ {
         self.callables.values().copied()
     }
