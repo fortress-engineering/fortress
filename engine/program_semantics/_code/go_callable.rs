@@ -50,11 +50,14 @@ impl GoModuleRequest<'_> {
         {
             return Err(GoObservationError::InvalidResponse);
         }
-        if receipt.observation.status != Status::Observed {
-            return Ok((
+        let unsupported_scope = || {
+            Ok((
                 NativeCallableOutcome::Unavailable(Limit::UnsupportedScope),
                 None,
-            ));
+            ))
+        };
+        if receipt.observation.status != Status::Observed {
+            return unsupported_scope();
         }
         if body_pin.go_toolchain != self.base.pin.go_toolchain
             || !digest(body_pin.executable_sha256)
@@ -74,23 +77,16 @@ impl GoModuleRequest<'_> {
                 .map(String::as_str)
                 .ne(["amd64.v1"])
         {
-            return Ok((
-                NativeCallableOutcome::Unavailable(Limit::UnsupportedScope),
-                None,
-            ));
+            return unsupported_scope();
         }
-        let [package] = receipt.observation.observed_packages.as_slice() else {
-            return Ok((
-                NativeCallableOutcome::Unavailable(Limit::UnsupportedScope),
-                None,
-            ));
+        let package = match receipt.observation.observed_packages.as_slice() {
+            [package]
+                if package.import_path == original.package_path && package.imports.is_empty() =>
+            {
+                package
+            }
+            _ => return unsupported_scope(),
         };
-        if package.import_path != original.package_path || !package.imports.is_empty() {
-            return Ok((
-                NativeCallableOutcome::Unavailable(Limit::UnsupportedScope),
-                None,
-            ));
-        }
 
         let mut matches = package.declarations.iter().filter(|declaration| {
             declaration.name == function && declaration.kind == DeclarationKind::Function
