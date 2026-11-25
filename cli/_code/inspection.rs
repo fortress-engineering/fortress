@@ -46,44 +46,19 @@ pub(super) fn run<O: Write, E: Write>(
             return Ok(crate::EXIT_VIOLATION);
         }
     };
-    let service = if parsed.comparison_states.is_empty() {
-        service
-    } else {
-        let states = parsed
-            .comparison_states
-            .iter()
-            .map(|reference| {
-                fortress_core::transition_load::load_comparison_state(&parsed.root, reference)
-            })
-            .collect::<Result<Vec<_>, _>>();
-        match states.map_err(|e| e.to_string()).and_then(|states| {
-            service
-                .with_comparison_states(states)
-                .map_err(|e| e.to_string())
-        }) {
-            Ok(s) => s,
-            Err(e) => {
-                writeln!(error, "comparison preload failed: {e}")?;
-                return Ok(crate::EXIT_USAGE);
-            }
+    let service = match preload_comparison_states(service, &parsed) {
+        Ok(service) => service,
+        Err(cause) => {
+            writeln!(error, "comparison preload failed: {cause}")?;
+            return Ok(crate::EXIT_USAGE);
         }
     };
-    let service = if parsed.flow_authoring {
-        match fortress_core::audit::prepare_repository_flow_authoring(&parsed.root)
-            .map_err(|e| e.to_string())
-            .and_then(|(psm, policy, source_ref)| {
-                service
-                    .with_flow_context(&source_ref, psm, policy)
-                    .map_err(|e| e.to_string())
-            }) {
-            Ok(service) => service,
-            Err(e) => {
-                writeln!(error, "explicit flow authoring preparation failed: {e}")?;
-                return Ok(crate::EXIT_USAGE);
-            }
+    let service = match preload_flow_authoring(service, &parsed) {
+        Ok(service) => service,
+        Err(cause) => {
+            writeln!(error, "explicit flow authoring preparation failed: {cause}")?;
+            return Ok(crate::EXIT_USAGE);
         }
-    } else {
-        service
     };
     let service = match preload_native_control(service, &parsed) {
         Ok(service) => service,
@@ -131,6 +106,41 @@ pub(super) fn run<O: Write, E: Write>(
     } else {
         crate::EXIT_SUCCESS
     })
+}
+
+fn preload_comparison_states(
+    service: fortress_core::query::QueryService,
+    parsed: &Parsed,
+) -> Result<fortress_core::query::QueryService, String> {
+    if parsed.comparison_states.is_empty() {
+        return Ok(service);
+    }
+    let states = parsed
+        .comparison_states
+        .iter()
+        .map(|reference| {
+            fortress_core::transition_load::load_comparison_state(&parsed.root, reference)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|cause| cause.to_string())?;
+    service
+        .with_comparison_states(states)
+        .map_err(|cause| cause.to_string())
+}
+
+fn preload_flow_authoring(
+    service: fortress_core::query::QueryService,
+    parsed: &Parsed,
+) -> Result<fortress_core::query::QueryService, String> {
+    if !parsed.flow_authoring {
+        return Ok(service);
+    }
+    let (psm, policy, source_ref) =
+        fortress_core::audit::prepare_repository_flow_authoring(&parsed.root)
+            .map_err(|cause| cause.to_string())?;
+    service
+        .with_flow_context(&source_ref, psm, policy)
+        .map_err(|cause| cause.to_string())
 }
 
 fn preload_native_control(
@@ -340,15 +350,8 @@ fn parse(name: &str, arguments: &[String]) -> Result<Parsed, String> {
                         parameters["selector"] = json!(value);
                     }
                     "--disposition" if name == "author" => parameters["disposition"] = json!(value),
-                    "--limit" if matches!(name, "query" | "explain") => {
-                        page["limit"] = json!(
-                            value
-                                .parse::<usize>()
-                                .map_err(|_| "--limit requires an unsigned integer".to_owned())?
-                        );
-                    }
-                    "--cursor" if matches!(name, "query" | "explain") => {
-                        page["cursor"] = json!(value);
+                    "--limit" | "--cursor" if matches!(name, "query" | "explain") => {
+                        parse_page_parameter(&mut page, arg, value)?;
                     }
                     _ => return Err(format!("unsupported {arg} value or command combination")),
                 }
@@ -377,6 +380,18 @@ fn parse(name: &str, arguments: &[String]) -> Result<Parsed, String> {
         candidate_storage,
         native_control,
     })
+}
+
+fn parse_page_parameter(page: &mut Value, flag: &str, value: &str) -> Result<(), String> {
+    if flag == "--limit" {
+        let limit = value
+            .parse::<usize>()
+            .map_err(|_| "--limit requires an unsigned integer".to_owned())?;
+        page["limit"] = json!(limit);
+    } else {
+        page["cursor"] = json!(value);
+    }
+    Ok(())
 }
 
 fn parse_native_control(values: Option<&[String]>) -> Result<(PathBuf, String), String> {
