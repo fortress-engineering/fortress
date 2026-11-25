@@ -217,20 +217,20 @@ outside the observed project. The registration also selects the source path,
 physical source digest and top-level function. Select the Windows x64 or Linux
 x64 interpreter descriptor for the supported installed environment.
 
-### [`native_program_returns_schema_v1.json`](../_data/native_program_returns_schema_v1.json)
+### [`native_program_returns_v1.json`](../_data/native_program_returns_v1.json)
 
 Defines the selected original native Boolean return assessment. It reuses the
 existing linked-callable and authored comparison shapes and carries one
 physical source view, source manifest and original authority. Results are
 ordered by declaration slot and retain independent producer contexts.
 
-### [`program_model_composition_schema_v1.json`](../_data/program_model_composition_schema_v1.json)
+### [`program_model_composition_v1.json`](../_data/program_model_composition_v1.json)
 
 Binds the canonical Rust model digest and source identity to a bounded native
 program selection over the same original repository capture. Each component
 retains its own representation, provenance, and coverage.
 
-### [`program_domain_composition_schema_v1.json`](../_data/program_domain_composition_schema_v1.json)
+### [`program_domain_composition_v1.json`](../_data/program_domain_composition_v1.json)
 
 Describes composed Rust and selected native domain analysis. Native integer
 bounds encode endpoints as decimal strings. The report preserves unresolved
@@ -250,7 +250,7 @@ data transfers and finite Boolean return comparisons. Native rows retain their o
 body occurrences, producer contexts and coverage. The report exposes no independently
 established native classification, full control influence or cross-language propagation.
 
-### [`program_call_composition_schema_v1.json`](../_data/program_call_composition_schema_v1.json)
+### [`program_call_composition_v1.json`](../_data/program_call_composition_v1.json)
 
 Defines selected composed finite native call evidence. Successful results
 carry exactly one evaluated Boolean result per ordered valuation and a
