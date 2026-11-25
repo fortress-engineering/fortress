@@ -338,16 +338,24 @@ impl<'a> RegisteredScalarHost<'a> {
     }
 }
 
-pub(super) fn collect_linked_callable(
+pub(super) fn collect_program_callable(
     capture: &NativeProgramCapture<'_>,
     registration: &Path,
     module: &str,
     scope_path: &Path,
     scope_ref: &str,
-) -> Result<fortress_core::program_semantics::native_callable::NativeCallableOutcome, String> {
+    finite_calls: bool,
+) -> Result<super::native_program_command::Collected, String> {
+    use super::native_program_command::Collected;
+
     let root = capture.root();
     let (scope, scope_bytes) = load_import_scope(root, scope_path, scope_ref)?;
-    let host = RegisteredScalarHost::load_mode(root, registration, WorkerMode::Scalar)?;
+    let worker = if finite_calls {
+        WorkerMode::LexicalCalls
+    } else {
+        WorkerMode::Scalar
+    };
+    let host = RegisteredScalarHost::load_mode(root, registration, worker)?;
     let subject = &host.registration.subject;
     if !subject.exact_bool_parameters.is_empty() {
         return Err("PYTHON_LINKED_CALLABLE_REQUIRES_ZERO_ARGUMENT_SUBJECT".into());
@@ -356,11 +364,20 @@ pub(super) fn collect_linked_callable(
         module,
         function: &subject.function,
     };
-    let result = capture.observe_python(selected, &scope, &host.producer, |request| {
+    let exchange = |request: Vec<u8>| {
         check_contract_subject(subject, &request)?;
         verify_import_scope(root, scope_path, &scope_bytes)?;
         host.exchange(request)
-    });
+    };
+    let result = if finite_calls {
+        capture
+            .observe_python_calls(selected, &scope, &host.producer, exchange)
+            .map(Collected::FiniteCall)
+    } else {
+        capture
+            .observe_python(selected, &scope, &host.producer, exchange)
+            .map(Collected::Scalar)
+    };
     host.revalidate().map_err(|error| error.to_string())?;
     verify_import_scope(root, scope_path, &scope_bytes).map_err(|error| error.to_string())?;
     result.map_err(|error| error.to_string())

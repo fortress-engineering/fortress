@@ -10,7 +10,7 @@ use crate::affected_analysis::sha256;
 use crate::audit::NativeAuthorityScope;
 use crate::native_observation::NativeSource;
 use crate::native_return_observation::{
-    AuthoredNativeCallReturnObservation, AuthoredNativeReturnObservation,
+    AuthoredNativeCallReturnObservation, AuthoredNativeReturnObservation, NativeCallObservation,
     compare_captured_native_call_return, compare_captured_native_return,
 };
 use crate::program_semantics::native_body::{NativeBodyLanguage, NativeBodyOutcome};
@@ -62,6 +62,17 @@ pub(crate) fn linked_callable_from_capture(
 ) -> Result<NativeCallableOutcome, PythonObservationError> {
     let (linked, _) = link_with_owner(source, selected, scope, producer, false, exchange)?;
     Ok(linked)
+}
+
+pub(crate) fn calls_from_capture(
+    source: &NativeSource<'_>,
+    selected: PythonCallableSelection<'_>,
+    scope: &PythonImportScope,
+    producer: &PythonScalarProducer,
+    exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<NativeCallObservation, PythonObservationError> {
+    let (linked, evaluated) = link_with_owner(source, selected, scope, producer, true, exchange)?;
+    Ok(NativeCallObservation::new(linked, evaluated))
 }
 
 /// Observes an explicit original-authority Boolean requirement and exact Python body.

@@ -235,3 +235,9 @@ retains its own representation, provenance, and coverage.
 Describes composed Rust and selected native domain analysis. Native integer
 bounds encode endpoints as decimal strings. The report preserves unresolved
 outcomes and binds the exact program model and body occurrences.
+
+### [`program_call_composition_schema_v1.json`](../_data/program_call_composition_schema_v1.json)
+
+Defines selected composed finite native call evidence. Successful results
+carry exactly one evaluated Boolean result per ordered valuation and a
+bounded occurrence inventory. Unavailable results carry a typed reason.

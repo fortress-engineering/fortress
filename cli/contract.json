@@ -107,7 +107,7 @@
         },
         {
           "id": "TF-CLI-0001-R08",
-          "statement": "The native fortress semantic command compiles PSM-backed Function Contract and abstract-domain analysis, emits deterministic canonical JSON to standard output or an explicit file, fails on supported contradictions or invalid state, and preserves uncertainty without implying total program safety or certification. Composed domain inspection retains the Rust analysis and exact native upper bounds or unresolved outcomes under one original source.",
+          "statement": "The native fortress semantic command compiles PSM-backed Function Contract and abstract-domain analysis, emits deterministic canonical JSON to standard output or an explicit file, fails on supported contradictions or invalid state, and preserves uncertainty without implying total program safety or certification. Composed domain inspection retains the Rust analysis and exact native upper bounds or unresolved outcomes under one original source. Composed call inspection uses independently admitted finite local Go and Python closures, retaining exact occurrence and dependency evidence.",
           "tests": [
             "T-TF-CLI-0001-R08-001",
             "T-TF-CLI-0001-R08-002"

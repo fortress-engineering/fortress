@@ -2802,6 +2802,72 @@ mod callable_links {
         bytes
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R45-002`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R45
+    #[test]
+    fn selected_python_call_composition_preserves_exact_lexical_dependencies() {
+        let frozen: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../_data/authored_call_fixture_v1.json"))
+                .unwrap();
+        for (name, expected) in [("complete", Some(true)), ("rebound", None)] {
+            let fixture = contract_fixture(&format!("python-composed-calls-{name}"));
+            let row = &frozen["python"][name];
+            let source = row["source"].as_str().unwrap().as_bytes();
+            let reply = &row["reply"];
+            let producer = PythonScalarProducer::new(
+                reply["worker_ref"].as_str().unwrap(),
+                reply["bootstrap_ref"].as_str().unwrap(),
+                reply["runtime_ref"].as_str().unwrap(),
+            )
+            .unwrap();
+            fs::write(fixture.root.join(PATH), source).unwrap();
+            let capture =
+                fortress_core::audit::NativeProgramCapture::capture_for_composition(&fixture.root)
+                    .unwrap();
+            let observed = capture
+                .observe_python_calls(selection("source"), &scope(), &producer, |request| {
+                    let request: serde_json::Value = serde_json::from_slice(&request).unwrap();
+                    assert_eq!(request["source_ref"], digest(source));
+                    assert_eq!(request["schema"], "fortress:python:lexical-call-request:1");
+                    let mut reply = reply.clone();
+                    reply["id"] = request["id"].clone();
+                    Ok(serde_json::to_vec(&reply).unwrap())
+                })
+                .unwrap();
+            assert_eq!(observed.constant_return(), expected);
+            let Some(value) = expected else {
+                assert!(matches!(
+                    observed.subject(),
+                    NativeCallableOutcome::Unavailable(_)
+                ));
+                assert!(capture.compose_native_calls(&[&observed]).is_err());
+                continue;
+            };
+            let NativeCallableOutcome::Linked(link) = observed.subject() else {
+                panic!("the captured lexical root must bind")
+            };
+            let composed = capture.compose_native_calls(&[&observed]).unwrap();
+            let retained = composed.observation(link.slot_ref()).unwrap();
+            let evaluation = serde_json::to_value(retained.evaluation()).unwrap();
+            assert_eq!(evaluation["occurrence"], link.body().binding());
+            assert_eq!(evaluation["returns"], json!([value]));
+            assert_eq!(
+                evaluation["dependency_occurrences"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert!(
+                capture
+                    .compose_native_calls(&[&observed, &observed])
+                    .is_err()
+            );
+            fs::write(fixture.root.join("source-drift.txt"), b"new actual file").unwrap();
+            assert!(capture.compose_native_calls(&[&observed]).is_err());
+        }
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R37-002`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R37
     #[test]

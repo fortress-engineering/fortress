@@ -57,11 +57,11 @@ pub use python_dependencies::{
 
 #[path = "python_callable.rs"]
 mod callable;
-pub(crate) use callable::linked_callable_from_capture;
 pub use callable::{
     PythonCallableSelection, observe_python_authored_call_return,
     observe_python_authored_native_return, observe_python_linked_callable,
 };
+pub(crate) use callable::{calls_from_capture, linked_callable_from_capture};
 
 #[path = "python_fs_observation.rs"]
 mod filesystem;

@@ -3228,6 +3228,71 @@ mod callable_links {
         assert_ne!(manifests[0], manifests[1]);
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R45-001`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R45
+    #[test]
+    fn selected_go_call_composition_preserves_exact_completed_and_recursive_evidence() {
+        let frozen: Value =
+            serde_json::from_slice(include_bytes!("../_data/authored_call_fixture_v1.json"))
+                .unwrap();
+        let record = &frozen["go"];
+        let module_pin = pin(record, "module");
+        let body_pin = pin(record, "body");
+        let host = GoCallableHost {
+            module: &module_pin,
+            body: &body_pin,
+        };
+        let mut selected = selection("Keep");
+        selected.module.target_os = "windows";
+        for (index, constant) in [(0, Some(true)), (1, None)] {
+            let fixture = Fixture::new(&format!("go-composed-calls-{index}"));
+            let row = &record["cases"][index];
+            stage(&fixture, record, row);
+            configure_authored_go_owner(&fixture, row["path"].as_str().unwrap());
+            let capture =
+                fortress_core::audit::NativeProgramCapture::capture_for_composition(&fixture.root)
+                    .unwrap();
+            let observed = capture
+                .observe_go_calls(
+                    selected,
+                    context(),
+                    host,
+                    |request| Ok(reply(row, request, "module")),
+                    |request| Ok(reply(row, request, "body")),
+                )
+                .unwrap();
+            let NativeCallableOutcome::Linked(link) = observed.subject() else {
+                panic!("the exact root should be admitted")
+            };
+            assert_eq!(observed.constant_return(), constant);
+            let composed = capture.compose_native_calls(&[&observed]).unwrap();
+            let exact = composed.observation(link.slot_ref()).unwrap();
+            assert!(std::ptr::eq(exact, &observed));
+            let evaluation = serde_json::to_value(exact.evaluation()).unwrap();
+            assert_eq!(evaluation["occurrence"], link.body().binding());
+            if let Some(value) = constant {
+                assert_eq!(evaluation["returns"], json!([value]));
+                assert_eq!(
+                    evaluation["dependency_occurrences"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    1
+                );
+            } else {
+                assert_eq!(evaluation["status"], "UNAVAILABLE");
+                assert_eq!(evaluation["reason"], "RECURSIVE_DEPENDENCY");
+            }
+            assert!(
+                capture
+                    .compose_native_calls(&[&observed, &observed])
+                    .is_err()
+            );
+            fs::write(fixture.root.join("bystander.txt"), b"changed original").unwrap();
+            assert!(capture.compose_native_calls(&[&observed]).is_err());
+        }
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R37-001`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R37
     #[test]

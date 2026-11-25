@@ -5,7 +5,8 @@ use crate::contract_coherency::DistributedContractOwnership;
 use crate::implementation_observation::SourceOwnership;
 use crate::native_observation::NativeSource;
 use crate::program_semantics::native_callable::{
-    LinkedNativeCallable, NativeCallableOutcome, SelectedNativeProgram,
+    ComposedProgramSemanticModel, LinkedNativeCallable, NativeCallableOutcome,
+    SelectedNativeProgram,
 };
 use crate::semantic_analysis::{
     NativeBooleanCallEvaluation, NativeBooleanReturn, NativeReturnContracts,
@@ -70,6 +71,80 @@ pub(crate) fn assess_selected_returns<'a>(
     SelectedNativeReturnAssessment {
         program,
         comparisons,
+    }
+}
+
+/// An exact source callable and its admitted finite call-closure result.
+#[derive(Debug)]
+pub struct NativeCallObservation {
+    subject: NativeCallableOutcome,
+    evaluated: Option<NativeBooleanCallEvaluation>,
+}
+
+impl NativeCallObservation {
+    pub(crate) const fn new(
+        subject: NativeCallableOutcome,
+        evaluated: Option<NativeBooleanCallEvaluation>,
+    ) -> Self {
+        Self { subject, evaluated }
+    }
+
+    /// Returns the original admitted callable or the explicit source limitation.
+    #[must_use]
+    pub const fn subject(&self) -> &NativeCallableOutcome {
+        &self.subject
+    }
+
+    /// Returns the retained finite call interpretation when available.
+    #[must_use]
+    pub fn evaluation(&self) -> Option<&impl serde::Serialize> {
+        self.evaluated.as_ref()
+    }
+
+    /// Returns a constant only for a complete zero-argument finite closure.
+    #[must_use]
+    pub fn constant_return(&self) -> Option<bool> {
+        self.evaluated
+            .as_ref()
+            .and_then(NativeBooleanCallEvaluation::constant_return)
+    }
+
+    pub(crate) fn established_root(&self) -> Option<&LinkedNativeCallable> {
+        let NativeCallableOutcome::Linked(link) = &self.subject else {
+            return None;
+        };
+        self.evaluated
+            .as_ref()
+            .filter(|evaluation| evaluation.occurrence() == link.body().binding())?;
+        Some(link)
+    }
+}
+
+/// A composed program and its finite closure results over one original source.
+#[derive(Debug)]
+pub struct ComposedNativeCallAnalysis<'a> {
+    program: ComposedProgramSemanticModel<'a>,
+    calls: std::collections::BTreeMap<&'a str, &'a NativeCallObservation>,
+}
+
+impl<'a> ComposedNativeCallAnalysis<'a> {
+    pub(crate) const fn new(
+        program: ComposedProgramSemanticModel<'a>,
+        calls: std::collections::BTreeMap<&'a str, &'a NativeCallObservation>,
+    ) -> Self {
+        Self { program, calls }
+    }
+
+    /// Returns the exact selected original program and unchanged Rust component.
+    #[must_use]
+    pub const fn program(&self) -> &ComposedProgramSemanticModel<'a> {
+        &self.program
+    }
+
+    /// Returns the closure record for an exact selected declaration slot.
+    #[must_use]
+    pub fn observation(&self, slot: &str) -> Option<&'a NativeCallObservation> {
+        self.calls.get(slot).copied()
     }
 }
 

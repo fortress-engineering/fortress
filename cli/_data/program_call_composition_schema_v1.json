@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:program-call-composition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "program",
+    "calls",
+    "runtime_execution",
+    "canonical_conformance"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:program-call-composition"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "SELECTED_FINITE_NATIVE_CALL_CLOSURES"
+    },
+    "program": {
+      "$ref": "urn:fortress:derived:v1:program-model-composition"
+    },
+    "calls": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slot_ref",
+          "call_evaluation"
+        ],
+        "properties": {
+          "slot_ref": {
+            "type": "string",
+            "pattern": "^(go_callable_slot|python_lexical_callable_slot):v1:sha256:[0-9a-f]{64}$"
+          },
+          "call_evaluation": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/complete"
+              },
+              {
+                "$ref": "#/$defs/unavailable"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_conformance": {
+      "const": "NOT_EVALUATED"
+    }
+  },
+  "$defs": {
+    "occurrence": {
+      "type": "string",
+      "pattern": "^native_body_occurrence:v1:sha256:[0-9a-f]{64}$"
+    },
+    "complete": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "occurrence",
+        "parameters",
+        "returns",
+        "dependency_occurrences"
+      ],
+      "properties": {
+        "status": {
+          "const": "COMPLETE"
+        },
+        "occurrence": {
+          "$ref": "#/$defs/occurrence"
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+          }
+        },
+        "returns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "boolean"
+          }
+        },
+        "dependency_occurrences": {
+          "type": "array",
+          "maxItems": 63,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/occurrence"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "parameters": {
+                "minItems": 0,
+                "maxItems": 0
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "returns": {
+                "minItems": 1,
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "parameters": {
+                "minItems": 1,
+                "maxItems": 1
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "returns": {
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "parameters": {
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "returns": {
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "parameters": {
+                "minItems": 3,
+                "maxItems": 3
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "returns": {
+                "minItems": 8,
+                "maxItems": 8
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "parameters": {
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "returns": {
+                "minItems": 16,
+                "maxItems": 16
+              }
+            }
+          }
+        }
+      ]
+    },
+    "unavailable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "occurrence",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "const": "UNAVAILABLE"
+        },
+        "occurrence": {
+          "$ref": "#/$defs/occurrence"
+        },
+        "reason": {
+          "enum": [
+            "MISSING_TARGET_BODY",
+            "RECURSIVE_DEPENDENCY",
+            "ANALYSIS_LIMIT",
+            "UNSUPPORTED_SCALAR_SCOPE",
+            "INCOMPLETE_VALUATION"
+          ]
+        }
+      }
+    }
+  }
+}

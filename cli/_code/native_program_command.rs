@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use fortress_core::audit::NativeProgramCapture;
 use fortress_core::go_observation::{GoCallableSelection, GoModuleSelection};
 use fortress_core::implementation_observation::SourceOwnership;
-use fortress_core::native_return_observation::SelectedNativeReturnAssessment;
+use fortress_core::native_return_observation::{
+    ComposedNativeCallAnalysis, NativeCallObservation, SelectedNativeReturnAssessment,
+};
 use fortress_core::portable::{canonical, digest};
 use fortress_core::program_semantics::PROGRAM_SEMANTIC_MODEL_SCHEMA;
 use fortress_core::program_semantics::native_body::NativeBodyLanguage;
@@ -29,6 +31,7 @@ const REPORT_SCHEMA: &str = "urn:fortress:derived:v1:native-program-selection";
 const RETURN_SCHEMA: &str = "urn:fortress:derived:v1:native-program-returns";
 const COMPOSITION_SCHEMA: &str = "urn:fortress:derived:v1:program-model-composition";
 const DOMAIN_SCHEMA: &str = "urn:fortress:derived:v1:program-domain-composition";
+const CALL_SCHEMA: &str = "urn:fortress:derived:v1:program-call-composition";
 const HOST_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_SELECTIONS: usize = 8;
@@ -63,8 +66,40 @@ enum NativeSelection {
     },
 }
 
+pub(super) enum Collected {
+    Scalar(NativeCallableOutcome),
+    FiniteCall(NativeCallObservation),
+}
+
+impl Collected {
+    fn subject(&self) -> &NativeCallableOutcome {
+        match self {
+            Self::Scalar(subject) => subject,
+            Self::FiniteCall(closure) => closure.subject(),
+        }
+    }
+
+    fn callable(&self) -> Option<&LinkedNativeCallable> {
+        match self.subject() {
+            NativeCallableOutcome::Linked(link) => Some(link),
+            NativeCallableOutcome::Unavailable(_) => None,
+        }
+    }
+
+    fn closure(&self) -> Option<&NativeCallObservation> {
+        match self {
+            Self::FiniteCall(closure) => Some(closure),
+            Self::Scalar(_) => None,
+        }
+    }
+}
+
 impl NativeSelection {
-    fn collect(&self, capture: &NativeProgramCapture<'_>) -> Result<NativeCallableOutcome, String> {
+    fn collect(
+        &self,
+        capture: &NativeProgramCapture<'_>,
+        finite_calls: bool,
+    ) -> Result<Collected, String> {
         match self {
             Self::Go {
                 module_registration,
@@ -76,7 +111,7 @@ impl NativeSelection {
                 target_arch,
                 function,
             } if matches!(target_os.as_str(), "windows" | "linux") && target_arch == "amd64" => {
-                super::go_observation_command::collect_linked_callable(
+                super::go_observation_command::collect_program_callable(
                     capture,
                     module_registration,
                     GoCallableSelection {
@@ -91,6 +126,7 @@ impl NativeSelection {
                         function,
                     },
                     body_registration,
+                    finite_calls,
                 )
             }
             Self::Go { .. } => Err("UNSUPPORTED_NATIVE_PROGRAM_GO_TARGET".into()),
@@ -99,12 +135,13 @@ impl NativeSelection {
                 root_scope,
                 root_scope_ref,
                 module,
-            } => super::python_scalar_command::collect_linked_callable(
+            } => super::python_scalar_command::collect_program_callable(
                 capture,
                 scalar_registration,
                 module,
                 root_scope,
                 root_scope_ref,
+                finite_calls,
             ),
         }
     }
@@ -116,6 +153,7 @@ pub(super) enum Mode {
     AuthoredReturns,
     Compose,
     Domains,
+    Calls,
 }
 
 impl Mode {
@@ -124,6 +162,14 @@ impl Mode {
             "--observe-native-program" => Some(Self::Observe),
             "--compare-native-program-returns" => Some(Self::AuthoredReturns),
             "--compose-program-model" => Some(Self::Compose),
+            _ => None,
+        }
+    }
+
+    pub(super) fn semantic_from_flag(flag: &str) -> Option<Self> {
+        match flag {
+            "--compose-program-domains" => Some(Self::Domains),
+            "--compose-program-calls" => Some(Self::Calls),
             _ => None,
         }
     }
@@ -141,6 +187,9 @@ impl Mode {
             }
             Self::Domains => {
                 "usage: fortress semantic --compose-program-domains project registration sha256"
+            }
+            Self::Calls => {
+                "usage: fortress semantic --compose-program-calls project registration sha256"
             }
         }
     }
@@ -205,20 +254,28 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     let capture = match mode {
         Mode::Observe => NativeProgramCapture::capture(&root),
         Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(&root),
-        Mode::Compose | Mode::Domains => NativeProgramCapture::capture_for_composition(&root),
+        Mode::Compose | Mode::Domains | Mode::Calls => {
+            NativeProgramCapture::capture_for_composition(&root)
+        }
     }
     .map_err(|cause| cause.to_string())?;
     let retained = registration
         .callables
         .iter()
-        .map(|selection| match selection.collect(&capture)? {
-            NativeCallableOutcome::Linked(link) => Ok(link),
-            NativeCallableOutcome::Unavailable(reason) => {
-                Err(format!("NATIVE_PROGRAM_SUBJECT_UNAVAILABLE: {reason:?}"))
+        .map(|selection| {
+            let collected = selection.collect(&capture, matches!(mode, Mode::Calls))?;
+            match collected.subject() {
+                NativeCallableOutcome::Linked(_) => Ok(collected),
+                NativeCallableOutcome::Unavailable(reason) => {
+                    Err(format!("NATIVE_PROGRAM_SUBJECT_UNAVAILABLE: {reason:?}"))
+                }
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let selected = retained.iter().map(Box::as_ref).collect::<Vec<_>>();
+    let selected = retained
+        .iter()
+        .filter_map(Collected::callable)
+        .collect::<Vec<_>>();
     if read()? != original {
         return Err("SOURCE_DRIFT: Native program registration changed.".into());
     }
@@ -237,13 +294,24 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
             let model = capture
                 .compose(&selected)
                 .map_err(|cause| cause.to_string())?;
-            composition(&model, observe(model.native_program()))?
+            composition(&model, &observe(model.native_program()))?
         }
         Mode::Domains => domain_composition(
             &capture
                 .analyze_composed_domains(&selected)
                 .map_err(|cause| cause.to_string())?,
         )?,
+        Mode::Calls => {
+            let closures = retained
+                .iter()
+                .filter_map(Collected::closure)
+                .collect::<Vec<_>>();
+            call_composition(
+                &capture
+                    .compose_native_calls(&closures)
+                    .map_err(|cause| cause.to_string())?,
+            )?
+        }
     };
     let bytes = canonical(&projection).map_err(|cause| cause.to_string())?;
     if bytes.len() > REPORT_LIMIT {
@@ -324,7 +392,7 @@ fn authored_returns(assessment: &SelectedNativeReturnAssessment<'_>) -> Value {
 
 fn composition(
     composed: &ComposedProgramSemanticModel<'_>,
-    native: Value,
+    native: &Value,
 ) -> Result<Value, String> {
     let rust = composed.rust_program();
     let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
@@ -355,7 +423,7 @@ fn domain_composition(analysis: &ComposedProgramDomainAnalysis<'_>) -> Result<Va
                 fortress_core::semantic_analysis::NativeCallableDomain::constant_boolean_return,
             )
     });
-    let program = composition(composed, native)?;
+    let program = composition(composed, &native)?;
     let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
     Ok(json!({
         "$schema": DOMAIN_SCHEMA, "schema_version": 1,
@@ -367,6 +435,28 @@ fn domain_composition(analysis: &ComposedProgramDomainAnalysis<'_>) -> Result<Va
             "summaries": rust.summaries().len(), "violations": rust.violations().len(),
         },
         "native": analysis.native(),
+        "runtime_execution": "NOT_RUN",
+        "canonical_conformance": "NOT_EVALUATED",
+    }))
+}
+
+fn call_composition(analysis: &ComposedNativeCallAnalysis<'_>) -> Result<Value, String> {
+    let program = analysis.program();
+    let native = program.native_program();
+    let evaluations = native.callables().map(|link| json!({
+        "slot_ref": link.slot_ref(),
+        "call_evaluation": analysis.observation(link.slot_ref()).and_then(NativeCallObservation::evaluation),
+    })).collect::<Vec<_>>();
+    let rendered = observe_with(native, |link| {
+        analysis
+            .observation(link.slot_ref())
+            .and_then(NativeCallObservation::constant_return)
+    });
+    Ok(json!({
+        "$schema": CALL_SCHEMA, "schema_version": 1,
+        "scope": "SELECTED_FINITE_NATIVE_CALL_CLOSURES",
+        "program": composition(program, &rendered)?,
+        "calls": evaluations,
         "runtime_execution": "NOT_RUN",
         "canonical_conformance": "NOT_EVALUATED",
     }))

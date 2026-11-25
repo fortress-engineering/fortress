@@ -1740,14 +1740,9 @@ fn run_semantic<O: Write, E: Write>(
     error: &mut E,
 ) -> io::Result<u8> {
     if let Some((first, remaining)) = arguments.split_first()
-        && first == "--compose-program-domains"
+        && let Some(mode) = native_program_command::Mode::semantic_from_flag(first)
     {
-        return native_program_command::run(
-            native_program_command::Mode::Domains,
-            remaining,
-            output,
-            error,
-        );
+        return native_program_command::run(mode, remaining, output, error);
     }
     let (root, destination) = match parse_semantic_arguments(arguments) {
         Ok(parsed) => parsed,

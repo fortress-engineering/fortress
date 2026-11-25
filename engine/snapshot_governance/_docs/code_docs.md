@@ -751,3 +751,10 @@ authority, passes the Rust preparation to the ordinary analyzer, and checks
 the source again after assembly. Consumers receive the original Rust model
 and the exact selected native bodies together. Both components retain their
 declared coverage and individually bound producer contexts.
+
+The composed local call inspection runs the existing pinned Go and Python
+closure collectors over the selected original capture. It retains each
+finite evaluation only with its exact admitted root and matching source and
+authority. One ordinary Rust model accompanies the selected native results.
+Unavailable dependencies remain explicit, and source freshness is checked
+after assembly.

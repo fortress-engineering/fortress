@@ -9,7 +9,7 @@ use super::{
 use crate::audit::NativeAuthorityScope;
 use crate::native_observation::NativeSource;
 use crate::native_return_observation::{
-    AuthoredNativeCallReturnObservation, AuthoredNativeReturnObservation,
+    AuthoredNativeCallReturnObservation, AuthoredNativeReturnObservation, NativeCallObservation,
     compare_captured_native_call_return, compare_captured_native_return,
 };
 use crate::program_semantics::native_callable::NativeCallableOutcome;
@@ -73,11 +73,37 @@ pub(crate) fn linked_callable_from_capture(
         selected,
         context,
         host,
-        false,
+        None,
         launch_module,
         launch_body,
     )?;
     Ok(linked)
+}
+
+pub(crate) fn calls_from_capture(
+    source: &NativeSource<'_>,
+    selected: GoCallableSelection<'_>,
+    context: GoBuildContext,
+    host: GoCallableHost<'_>,
+    launch_module: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    launch_body: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<NativeCallObservation, GoObservationError> {
+    let (linked, evaluated) = link(
+        source,
+        selected,
+        context,
+        host,
+        Some(CallScope::Finite),
+        launch_module,
+        launch_body,
+    )?;
+    Ok(NativeCallObservation::new(linked, evaluated))
+}
+
+#[derive(Clone, Copy)]
+enum CallScope {
+    AuthoredReturn,
+    Finite,
 }
 
 /// Observes an explicit original-authority Boolean requirement and exact Go body.
@@ -159,7 +185,7 @@ fn observe_authored<'a>(
         selected,
         context,
         host,
-        call_returns,
+        call_returns.then_some(CallScope::AuthoredReturn),
         launch_module,
         launch_body,
     )?;
@@ -171,7 +197,7 @@ fn link(
     selected: GoCallableSelection<'_>,
     context: GoBuildContext,
     host: GoCallableHost<'_>,
-    call_returns: bool,
+    call_returns: Option<CallScope>,
     launch_module: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     launch_body: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<(NativeCallableOutcome, Option<NativeBooleanCallEvaluation>), GoObservationError> {
@@ -185,9 +211,8 @@ fn link(
         selected.function,
         &source.binding.source_manifest_digest,
         launch_body,
-        (call_returns, |body, targets| {
-            body.parameters()
-                .is_empty()
+        (call_returns.is_some(), |body, targets| {
+            (matches!(call_returns, Some(CallScope::Finite)) || body.parameters().is_empty())
                 .then(|| analyze_native_boolean_calls(body, targets))
         }),
     )?;

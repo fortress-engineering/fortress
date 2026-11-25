@@ -720,6 +720,14 @@
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R44-001",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R44-002"
           ]
+        },
+        {
+          "id": "AF-SNAPSHOT-GOVERNANCE-0001-R45",
+          "statement": "Explicit composed local call analysis retains the ordinary Rust program and selected finite Go and lexical Python closure results over one stabilized original source and authority. The exact root occurrence and supported call dependencies determine each result. Incomplete or recursive dependencies retain explicit limitations and an external change prevents publishing a stale composition.",
+          "tests": [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-002"
+          ]
         }
       ]
     }

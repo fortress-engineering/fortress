@@ -56,6 +56,26 @@ pub(crate) enum NativeBooleanCallSensitivity {
 }
 
 impl NativeBooleanCallEvaluation {
+    pub(crate) fn occurrence(&self) -> &str {
+        match self {
+            Self::Complete { occurrence, .. } | Self::Unavailable { occurrence, .. } => occurrence,
+        }
+    }
+
+    pub(crate) fn constant_return(&self) -> Option<bool> {
+        match self {
+            Self::Complete {
+                parameters,
+                returns,
+                ..
+            } if parameters.is_empty() => match returns.as_slice() {
+                [value] => Some(*value),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(crate) fn into_sensitivity(self) -> NativeBooleanCallSensitivity {
         match self {
             Self::Complete {

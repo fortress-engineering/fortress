@@ -973,3 +973,10 @@ Use `fortress semantic --compose-program-domains PROJECT REGISTRATION SHA256`
 to inspect the existing Rust domain result and static scalar bounds for
 selected native bodies. The report retains the source, authority, producer
 context and input assumptions for each selected declaration.
+
+Use `fortress semantic --compose-program-calls PROJECT REGISTRATION SHA256`
+to inspect finite local call closures for selected Go and Python bodies.
+Each completed result retains the exact body occurrence, ordered Boolean
+valuations, and admitted dependency occurrences. Recursive or incomplete
+closures retain explicit limitations. Python remains a lexical inspection,
+and the report keeps runtime execution and project conformance separate.

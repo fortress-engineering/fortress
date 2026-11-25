@@ -85,7 +85,10 @@ use crate::native_observation::{
     NativeSource, NativeSourceError, observe_native_source, revalidate_native_source,
 };
 use crate::native_regions::{NativeRegionContext, NativeRegionError, NativeRegionInput};
-use crate::native_return_observation::{SelectedNativeReturnAssessment, assess_selected_returns};
+use crate::native_return_observation::{
+    ComposedNativeCallAnalysis, NativeCallObservation, SelectedNativeReturnAssessment,
+    assess_selected_returns,
+};
 use crate::observation::{
     ObservationError, ObservationLimits, ObservationPolicy, ObservedFile, RepositoryObservation,
     SourceManifest, SourceView,
@@ -1203,6 +1206,51 @@ impl<'root> NativeProgramCapture<'root> {
         )
     }
 
+    /// Observes a finite Go callable closure over this immutable source.
+    ///
+    /// # Errors
+    /// Refuses invalid or mismatched module, body or producer transport.
+    pub fn observe_go_calls(
+        &self,
+        selected: crate::go_observation::GoCallableSelection<'_>,
+        context: crate::go_observation::GoBuildContext,
+        host: crate::go_observation::GoCallableHost<'_>,
+        launch_module: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+        launch_body: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+    ) -> Result<NativeCallObservation, crate::go_observation::GoObservationError> {
+        crate::go_observation::calls_from_capture(
+            &self.source,
+            selected,
+            context,
+            host,
+            launch_module,
+            launch_body,
+        )
+    }
+
+    /// Observes a finite lexical Python callable closure over this immutable source.
+    ///
+    /// # Errors
+    /// Refuses invalid source scope or mismatched trusted producer transport.
+    pub fn observe_python_calls(
+        &self,
+        selected: crate::python_observation::PythonCallableSelection<'_>,
+        scope: &crate::python_observation::PythonImportScope,
+        producer: &crate::python_observation::PythonScalarProducer,
+        exchange: impl FnOnce(
+            Vec<u8>,
+        )
+            -> Result<Vec<u8>, crate::python_observation::PythonObservationError>,
+    ) -> Result<NativeCallObservation, crate::python_observation::PythonObservationError> {
+        crate::python_observation::calls_from_capture(
+            &self.source,
+            selected,
+            scope,
+            producer,
+            exchange,
+        )
+    }
+
     /// Binds the retained links and revalidates the exact current repository.
     ///
     /// # Errors
@@ -1254,6 +1302,38 @@ impl<'root> NativeProgramCapture<'root> {
             .revalidate()
             .map_err(native_program_capture_error)?;
         Ok(analysis)
+    }
+
+    /// Composes the exact finite local call evidence with one original program.
+    ///
+    /// # Errors
+    /// Refuses unavailable roots, duplicate slots, incompatible source or
+    /// authority and changes to the original physical input.
+    pub fn compose_native_calls<'a>(
+        &self,
+        observations: &[&'a NativeCallObservation],
+    ) -> Result<ComposedNativeCallAnalysis<'a>, AuditError> {
+        if observations.is_empty() || observations.len() > SelectedNativeProgram::MAX_CALLABLES {
+            return Err(AuditError::InputMismatch(
+                "native call selection must contain 1 to 64 callables".into(),
+            ));
+        }
+        let mut links = Vec::with_capacity(observations.len());
+        let mut calls = BTreeMap::new();
+        for &observation in observations {
+            let link = observation.established_root().ok_or_else(|| {
+                AuditError::InputMismatch(
+                    "native call closure lacks its exact admitted root".into(),
+                )
+            })?;
+            links.push(link);
+            calls.insert(link.slot_ref(), observation);
+        }
+        let (_, program) = self.assemble(&links)?;
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(ComposedNativeCallAnalysis::new(program, calls))
     }
 
     fn assemble<'a>(

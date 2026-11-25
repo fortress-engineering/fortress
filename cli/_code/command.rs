@@ -245,7 +245,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "semantic",
         aliases: &[],
         description: "Compile and render deterministic function-domain analysis.",
-        usage: "fortress semantic [path] [--format json] [--output path]; fortress semantic --compose-program-domains project registration sha256",
+        usage: "fortress semantic [path] [--format json] [--output path]; fortress semantic --compose-program-domains project registration sha256; fortress semantic --compose-program-calls project registration sha256",
     },
     CommandDescriptor {
         id: "CMD-STATE-EFFECT-ANALYSIS",
