@@ -3,6 +3,28 @@
   "schema_version": 1,
   "entries": [
     {
+      "schema_id": "urn:fortress:derived:v1:native-program-returns",
+      "schema_path": "cli/_data/native_program_returns_schema_v1.json",
+      "version": 1,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "cli/_code/native_program_command.rs"
+      },
+      "reader": {
+        "status": "UNSUPPORTED",
+        "source": null
+      },
+      "migration": "NOT_APPLICABLE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "cli/_code/native_program_command.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:host:v1:native-program-selection",
       "schema_path": "cli/_data/native_program_host_v1.json",
       "version": 1,

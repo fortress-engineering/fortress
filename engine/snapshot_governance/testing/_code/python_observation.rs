@@ -2904,6 +2904,32 @@ mod callable_links {
             assert_eq!(observed.contract_ref, digest(&document));
             assert_eq!(observed.required_return, required);
             assert_eq!(observed.observed_return, expected);
+            let capture = fortress_core::audit::NativeProgramCapture::capture_for_authored_returns(
+                &fixture.root,
+            )
+            .unwrap();
+            let assessment = capture.assess_authored_returns(&[&subject]).unwrap();
+            assert_eq!(
+                assessment.program().source_manifest_digest(),
+                subject.evaluation().source_manifest_digest()
+            );
+            assert_eq!(assessment.comparisons().len(), 1);
+            let (selected, comparison) = assessment.comparisons().next().unwrap();
+            assert!(std::ptr::eq(selected, subject.as_ref()));
+            let AuthoredNativeReturnComparison::Observed(checked) = comparison else {
+                panic!("the batch must use the exact original authored requirement");
+            };
+            assert_eq!(checked.observed_return, expected);
+            assert_eq!(checked.required_return, required);
+            assert_eq!(checked.contract_ref, observed.contract_ref);
+            let ordinary =
+                fortress_core::audit::NativeProgramCapture::capture(&fixture.root).unwrap();
+            assert!(ordinary.assess_authored_returns(&[&subject]).is_err());
+            let bystander = fixture.root.join("authored-native-bystander.txt");
+            fs::write(&bystander, b"source drift").unwrap();
+            assert!(capture.assess_authored_returns(&[&subject]).is_err());
+            fs::remove_file(bystander).unwrap();
+            assert!(capture.assess_authored_returns(&[&subject]).is_ok());
             assert_eq!(
                 fs::read(fixture.root.join(CONSUMER_RETURN)).unwrap(),
                 document

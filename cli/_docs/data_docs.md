@@ -216,3 +216,10 @@ Selects an exact interpreter, reviewed source worker and lexical bootstrap
 outside the observed project. The registration also selects the source path,
 physical source digest and top-level function. Select the Windows x64 or Linux
 x64 interpreter descriptor for the supported installed environment.
+
+### [`native_program_returns_schema_v1.json`](../_data/native_program_returns_schema_v1.json)
+
+Defines the selected original native Boolean return assessment. It reuses the
+existing linked-callable and authored comparison shapes and carries one
+physical source view, source manifest and original authority. Results are
+ordered by declaration slot and retain independent producer contexts.

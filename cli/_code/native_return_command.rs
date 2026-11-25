@@ -6,7 +6,9 @@ use fortress_core::native_return_observation::{
     AuthoredNativeReturnObservation, NativeReturnComparisonLimitation,
 };
 use fortress_core::portable::canonical;
-use fortress_core::program_semantics::native_callable::NativeCallableOutcome;
+use fortress_core::program_semantics::native_callable::{
+    LinkedNativeCallable, NativeCallableOutcome,
+};
 use fortress_core::semantic_analysis::{NativeBooleanReturn, NativeBooleanSensitivity};
 use serde_json::{Value, json};
 
@@ -30,21 +32,7 @@ pub(super) fn serialize_call_return(
 
 fn projection(report: &AuthoredNativeReturnObservation) -> Value {
     let subject = match &report.subject {
-        NativeCallableOutcome::Linked(link) => json!({
-            "status": "LINKED",
-            "language": link.language(),
-            "namespace": link.namespace(),
-            "function": link.function(),
-            "source_path": link.source_path(),
-            "source_ref": link.source_ref(),
-            "slot_ref": link.slot_ref(),
-            "link_ref": link.link_ref(),
-            "origin_ref": link.origin_ref(),
-            "exchange_ref": link.exchange_ref(),
-            "body_occurrence": link.body().binding(),
-            "original_declared_owner": link.declared_source_owner().map(SourceOwnership::owner),
-            "evaluation_key": link.evaluation(),
-        }),
+        NativeCallableOutcome::Linked(link) => linked_subject(link),
         NativeCallableOutcome::Unavailable(reason) => json!({
             "status": "UNAVAILABLE",
             "reason": reason,
@@ -93,7 +81,25 @@ pub(super) fn serialize_sensitivity(
     .map_err(|failure| failure.to_string())
 }
 
-fn comparison(result: &AuthoredNativeReturnComparison) -> Value {
+pub(super) fn linked_subject(link: &LinkedNativeCallable) -> Value {
+    json!({
+        "status": "LINKED",
+        "language": link.language(),
+        "namespace": link.namespace(),
+        "function": link.function(),
+        "source_path": link.source_path(),
+        "source_ref": link.source_ref(),
+        "slot_ref": link.slot_ref(),
+        "link_ref": link.link_ref(),
+        "origin_ref": link.origin_ref(),
+        "exchange_ref": link.exchange_ref(),
+        "body_occurrence": link.body().binding(),
+        "original_declared_owner": link.declared_source_owner().map(SourceOwnership::owner),
+        "evaluation_key": link.evaluation(),
+    })
+}
+
+pub(super) fn comparison(result: &AuthoredNativeReturnComparison) -> Value {
     match result {
         AuthoredNativeReturnComparison::Observed(observed) => json!({
             "status": "OBSERVED",

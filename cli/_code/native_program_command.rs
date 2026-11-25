@@ -6,18 +6,22 @@ use std::path::{Path, PathBuf};
 use fortress_core::audit::NativeProgramCapture;
 use fortress_core::go_observation::{GoCallableSelection, GoModuleSelection};
 use fortress_core::implementation_observation::SourceOwnership;
+use fortress_core::native_return_observation::SelectedNativeReturnAssessment;
 use fortress_core::portable::{canonical, digest};
 use fortress_core::program_semantics::native_body::NativeBodyLanguage;
-use fortress_core::program_semantics::native_callable::NativeCallableOutcome;
+use fortress_core::program_semantics::native_callable::{
+    NativeCallableOutcome, SelectedNativeProgram,
+};
 use fortress_core::semantic_analysis::{NativeBooleanReturn, compare_native_boolean_return};
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const HOST_SCHEMA: &str = "urn:fortress:host:v1:native-program-selection";
 const REPORT_SCHEMA: &str = "urn:fortress:derived:v1:native-program-selection";
+const RETURN_SCHEMA: &str = "urn:fortress:derived:v1:native-program-returns";
 const HOST_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_SELECTIONS: usize = 8;
@@ -99,12 +103,40 @@ impl NativeSelection {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Observe,
+    AuthoredReturns,
+}
+
+impl Mode {
+    pub(super) fn from_flag(flag: &str) -> Option<Self> {
+        match flag {
+            "--observe-native-program" => Some(Self::Observe),
+            "--compare-native-program-returns" => Some(Self::AuthoredReturns),
+            _ => None,
+        }
+    }
+
+    const fn usage(self) -> &'static str {
+        match self {
+            Self::Observe => {
+                "usage: fortress psm --observe-native-program project registration sha256"
+            }
+            Self::AuthoredReturns => {
+                "usage: fortress psm --compare-native-program-returns project registration sha256"
+            }
+        }
+    }
+}
+
 pub(super) fn run<O: Write, E: Write>(
+    mode: Mode,
     arguments: &[String],
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    match collect(arguments) {
+    match collect(mode, arguments) {
         Ok(bytes) => {
             super::write_projection(None, output, &bytes)?;
             Ok(super::EXIT_SUCCESS)
@@ -120,11 +152,9 @@ pub(super) fn run<O: Write, E: Write>(
     }
 }
 
-fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
+fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     let [root, configuration, expected] = arguments else {
-        return Err(
-            "usage: fortress psm --observe-native-program project registration sha256".into(),
-        );
+        return Err(mode.usage().into());
     };
     let root = Path::new(root)
         .canonicalize()
@@ -156,7 +186,11 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
     if registration.callables.is_empty() || registration.callables.len() > MAX_SELECTIONS {
         return Err("NATIVE_PROGRAM_SELECTION_LIMIT".into());
     }
-    let capture = NativeProgramCapture::capture(&root).map_err(|cause| cause.to_string())?;
+    let capture = match mode {
+        Mode::Observe => NativeProgramCapture::capture(&root),
+        Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(&root),
+    }
+    .map_err(|cause| cause.to_string())?;
     let retained = registration
         .callables
         .iter()
@@ -168,12 +202,29 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let selected = retained.iter().map(Box::as_ref).collect::<Vec<_>>();
-    let program = capture
-        .select(&selected)
-        .map_err(|cause| cause.to_string())?;
     if read()? != original {
         return Err("SOURCE_DRIFT: Native program registration changed.".into());
     }
+    let projection = match mode {
+        Mode::Observe => observe(
+            &capture
+                .select(&selected)
+                .map_err(|cause| cause.to_string())?,
+        ),
+        Mode::AuthoredReturns => authored_returns(
+            &capture
+                .assess_authored_returns(&selected)
+                .map_err(|cause| cause.to_string())?,
+        ),
+    };
+    let bytes = canonical(&projection).map_err(|cause| cause.to_string())?;
+    if bytes.len() > REPORT_LIMIT {
+        return Err("NATIVE_PROGRAM_REPORT_LIMIT".into());
+    }
+    Ok(bytes)
+}
+
+fn observe(program: &SelectedNativeProgram<'_>) -> Value {
     let callables = program
         .callables()
         .map(|link| {
@@ -198,17 +249,39 @@ fn collect(arguments: &[String]) -> Result<Vec<u8>, String> {
             })
         })
         .collect::<Vec<_>>();
-    let bytes = canonical(&json!({
+    json!({
         "$schema": REPORT_SCHEMA, "schema_version": 1, "scope": "SELECTED_NATIVE_CALLABLES",
         "original_source_view_ref": program.original_source_view_ref(),
         "source_manifest_digest": program.source_manifest_digest(),
         "authority_binding_digest": program.authority_binding_digest(),
         "coverage": "EXPLICIT_SELECTION_ONLY", "runtime_execution": "NOT_RUN",
         "canonical_conformance": "NOT_EVALUATED", "callables": callables,
-    }))
-    .map_err(|cause| cause.to_string())?;
-    if bytes.len() > REPORT_LIMIT {
-        return Err("NATIVE_PROGRAM_REPORT_LIMIT".into());
-    }
-    Ok(bytes)
+    })
+}
+
+fn authored_returns(assessment: &SelectedNativeReturnAssessment<'_>) -> Value {
+    use super::native_return_command::{comparison, linked_subject};
+
+    let program = assessment.program();
+    let comparisons = assessment
+        .comparisons()
+        .map(|(link, observed)| {
+            json!({
+                "subject": linked_subject(link),
+                "comparison": comparison(observed),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "$schema": RETURN_SCHEMA, "schema_version": 1,
+        "scope": "SELECTED_ORIGINAL_NATIVE_BOOLEAN_RETURNS",
+        "source_binding": {
+            "source_view_ref": program.original_source_view_ref(),
+            "source_manifest_digest": program.source_manifest_digest(),
+            "authority_binding_digest": program.authority_binding_digest(),
+        },
+        "runtime_execution": "NOT_RUN",
+        "canonical_finding_or_certificate": "NOT_ISSUED",
+        "comparisons": comparisons,
+    })
 }

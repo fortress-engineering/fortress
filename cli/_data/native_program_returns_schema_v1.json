@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:native-program-returns",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:native-program-returns"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "SELECTED_ORIGINAL_NATIVE_BOOLEAN_RETURNS"
+    },
+    "source_binding": {
+      "$ref": "urn:fortress:derived:v1:native-return-inspection#/$defs/source_binding"
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_finding_or_certificate": {
+      "const": "NOT_ISSUED"
+    },
+    "comparisons": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "comparison"
+        ],
+        "properties": {
+          "subject": {
+            "$ref": "urn:fortress:derived:v1:native-return-inspection#/$defs/linked"
+          },
+          "comparison": {
+            "$ref": "urn:fortress:derived:v1:native-return-inspection#/properties/comparison",
+            "properties": {
+              "reason": {
+                "not": {
+                  "const": "SUBJECT_UNAVAILABLE"
+                }
+              }
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "subject": {
+              "properties": {
+                "original_declared_owner": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "comparison": {
+              "required": [
+                "reason"
+              ],
+              "properties": {
+                "status": {
+                  "const": "UNAVAILABLE"
+                },
+                "reason": {
+                  "const": "OWNER_UNAVAILABLE"
+                }
+              }
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "comparison": {
+              "properties": {
+                "reason": {
+                  "not": {
+                    "const": "OWNER_UNAVAILABLE"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "source_binding",
+    "runtime_execution",
+    "canonical_finding_or_certificate",
+    "comparisons"
+  ]
+}

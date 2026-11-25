@@ -734,3 +734,13 @@ model. The selected original and proposed identities remain visible with
 the native reply digest. Existing candidate cancellation, cross-client
 isolation, input revalidation and release checks apply to both inspection
 editions.
+
+For an explicitly selected native program return assessment, the original
+Contract Coherency Graph supplies return-contract territories and the original
+source resolver supplies the same declared owner used by single-callable
+comparison. Both entry points use the same bounded canonical reader and
+comparison. The batch parses the captured documents once, preserves the
+observed, missing, ambiguous and invalid dispositions per slot, and
+revalidates source after analysis. A bound follows the selected static
+language premises. Canonical findings, runtime execution and certification
+remain outside this assessment.

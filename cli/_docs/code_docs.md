@@ -949,3 +949,14 @@ identifies the exact selected postimage and both governing authorities.
 It supplies the candidate's conservative result bounds or an explicit
 unavailable disposition. The report establishes no comparison, execution,
 applied change or actual certificate.
+
+Use `fortress psm --compare-native-program-returns PROJECT REGISTRATION SHA256`
+to compare the same selected callables against exact original authored
+Boolean return requirements. It uses the same external registration and
+native worker admission as selected body inspection. Each result identifies
+its declaration, original source and authority, exact evaluator context and
+the supporting authored document when available. Missing ownership or
+requirements, conflicting ownership, invalid documents and an unresolved
+static bound remain visible. The comparison analyzes only selected bodies.
+It leaves project execution, canonical enforcement and certification outside
+the assessment.

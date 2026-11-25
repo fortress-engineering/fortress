@@ -1810,9 +1810,9 @@ fn run_psm<O: Write, E: Write>(
     error: &mut E,
 ) -> io::Result<u8> {
     if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-native-program"
+        && let Some(mode) = native_program_command::Mode::from_flag(first)
     {
-        return native_program_command::run(rest, output, error);
+        return native_program_command::run(mode, rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-body"

@@ -85,6 +85,7 @@ use crate::native_observation::{
     NativeSource, NativeSourceError, observe_native_source, revalidate_native_source,
 };
 use crate::native_regions::{NativeRegionContext, NativeRegionError, NativeRegionInput};
+use crate::native_return_observation::{SelectedNativeReturnAssessment, assess_selected_returns};
 use crate::observation::{
     ObservationError, ObservationLimits, ObservationPolicy, ObservedFile, RepositoryObservation,
     SourceManifest, SourceView,
@@ -1092,7 +1093,9 @@ pub fn select_repository_native_program<'a>(
     check_native_program_population(selected)?;
     let source = NativeSource::capture(root, "Selected native program")
         .map_err(native_program_capture_error)?;
-    select_captured_native_program(&source, selected)
+    let program = select_captured_native_program(&source, selected)?;
+    source.revalidate().map_err(native_program_capture_error)?;
+    Ok(program)
 }
 
 /// One read-only capture shared by explicitly configured native producers.
@@ -1112,6 +1115,20 @@ impl<'root> NativeProgramCapture<'root> {
         NativeSource::capture_for_dependencies(root, "Selected native program")
             .map(|source| Self { source })
             .map_err(native_program_capture_error)
+    }
+
+    /// Captures the original source, ownership and authored return contracts.
+    ///
+    /// # Errors
+    /// Refuses unavailable, unsafe, incomplete or changing original authority.
+    pub fn capture_for_authored_returns(root: &'root Path) -> Result<Self, AuditError> {
+        NativeSource::capture_with(
+            root,
+            "Native program return assessment",
+            NativeAuthorityScope::AuthoredReturn,
+        )
+        .map(|source| Self { source })
+        .map_err(native_program_capture_error)
     }
 
     /// Returns the repository selected by this capture.
@@ -1174,7 +1191,39 @@ impl<'root> NativeProgramCapture<'root> {
         selected: &[&'a LinkedNativeCallable],
     ) -> Result<SelectedNativeProgram<'a>, AuditError> {
         check_native_program_population(selected)?;
-        select_captured_native_program(&self.source, selected)
+        let program = select_captured_native_program(&self.source, selected)?;
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(program)
+    }
+
+    /// Compares selected admitted bodies with the original authored return requirements.
+    ///
+    /// # Errors
+    /// Refuses captures that did not select authored returns, invalid selections,
+    /// and source or authority drift before publishing the assessment.
+    pub fn assess_authored_returns<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<SelectedNativeReturnAssessment<'a>, AuditError> {
+        check_native_program_population(selected)?;
+        let contracts = self
+            .source
+            .binding
+            .native_return_contracts
+            .as_deref()
+            .ok_or_else(|| {
+                AuditError::InputMismatch(
+                    "native return contracts were not selected by this capture".into(),
+                )
+            })?;
+        let program = select_captured_native_program(&self.source, selected)?;
+        let assessment = assess_selected_returns(&self.source, contracts, program);
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(assessment)
     }
 }
 
@@ -1199,7 +1248,7 @@ fn select_captured_native_program<'a>(
             "native callable does not match the exact original program source and authority".into(),
         ));
     }
-    let selection = SelectedNativeProgram::from_observations(
+    SelectedNativeProgram::from_observations(
         source.view.digest().into(),
         source.binding.source_manifest_digest.clone(),
         source.binding.authority_digest.clone(),
@@ -1209,9 +1258,7 @@ fn select_captured_native_program<'a>(
         AuditError::InputMismatch(
             "native program selection contains a duplicate declaration slot".into(),
         )
-    })?;
-    source.revalidate().map_err(native_program_capture_error)?;
-    Ok(selection)
+    })
 }
 
 fn native_program_capture_error(error: NativeSourceError) -> AuditError {
@@ -5140,7 +5187,7 @@ pub(crate) struct NativeObservationBinding {
     pub(crate) dependency_intent: Option<ContractCoherencyGraph>,
     pub(crate) logical_contracts: BTreeSet<String>,
     pub(crate) native_return_contracts:
-        Vec<crate::contract_coherency::DistributedContractOwnership>,
+        Option<Vec<crate::contract_coherency::DistributedContractOwnership>>,
     pub(crate) native_effect_policy: Option<NativeEffectPolicyBinding>,
 }
 
@@ -5178,15 +5225,21 @@ pub(crate) fn bind_native_observation_source(
     } else {
         None
     };
-    let native_return_contracts = match (scope, prepared.ccg()) {
-        (NativeAuthorityScope::AuthoredReturn, Some(ccg)) => ccg
-            .governance_territories()
-            .discover(
+    let native_return_contracts = if matches!(scope, NativeAuthorityScope::AuthoredReturn) {
+        let contracts = prepared.ccg().map(|ccg| {
+            ccg.governance_territories().discover(
                 prepared.observed_files.keys().map(String::as_str),
                 "native_function_contracts.json",
             )
-            .map_err(|error| AuditError::ContractState(error.to_string().into()))?,
-        _ => Vec::new(),
+        });
+        Some(
+            contracts
+                .transpose()
+                .map_err(|error| AuditError::ContractState(error.to_string().into()))?
+                .unwrap_or_default(),
+        )
+    } else {
+        None
     };
     let native_effect_policy = match (scope, dependency_ownership.as_ref()) {
         (NativeAuthorityScope::AuthoredEffect(path), Some(ownership)) => {

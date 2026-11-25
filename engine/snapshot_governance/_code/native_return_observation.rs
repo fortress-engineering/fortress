@@ -1,8 +1,12 @@
 //! Original-authority comparison of an admitted native return.
 
 use crate::affected_analysis::sha256;
+use crate::contract_coherency::DistributedContractOwnership;
+use crate::implementation_observation::SourceOwnership;
 use crate::native_observation::NativeSource;
-use crate::program_semantics::native_callable::{LinkedNativeCallable, NativeCallableOutcome};
+use crate::program_semantics::native_callable::{
+    LinkedNativeCallable, NativeCallableOutcome, SelectedNativeProgram,
+};
 use crate::semantic_analysis::{
     NativeBooleanCallEvaluation, NativeBooleanReturn, NativeReturnContracts,
     compare_native_boolean_return,
@@ -21,6 +25,52 @@ pub struct AuthoredNativeReturnObservation {
     pub subject: NativeCallableOutcome,
     /// The separately bound authored observation.
     pub comparison: AuthoredNativeReturnComparison,
+}
+
+/// Original authored return comparisons across one bounded native program selection.
+#[derive(Debug)]
+pub struct SelectedNativeReturnAssessment<'a> {
+    program: SelectedNativeProgram<'a>,
+    comparisons: Vec<(&'a LinkedNativeCallable, AuthoredNativeReturnComparison)>,
+}
+
+impl<'a> SelectedNativeReturnAssessment<'a> {
+    /// Returns the exact source, authority and admitted callable bodies.
+    #[must_use]
+    pub const fn program(&self) -> &SelectedNativeProgram<'a> {
+        &self.program
+    }
+
+    /// Iterates the comparisons paired with their admitted subjects in slot order.
+    #[must_use]
+    pub fn comparisons(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&'a LinkedNativeCallable, &AuthoredNativeReturnComparison)>
+    {
+        self.comparisons
+            .iter()
+            .map(|(link, comparison)| (*link, comparison))
+    }
+}
+
+pub(crate) fn assess_selected_returns<'a>(
+    source: &NativeSource<'_>,
+    owners: &[DistributedContractOwnership],
+    program: SelectedNativeProgram<'a>,
+) -> SelectedNativeReturnAssessment<'a> {
+    let contracts = CapturedReturnContracts::read(source, owners);
+    let comparisons = program
+        .callables()
+        .map(|link| {
+            let comparison = check_owner(source, link)
+                .and_then(|owner| contracts.compare(link, owner, ReturnEvidence::IsolatedBody));
+            (link, comparison_outcome(comparison))
+        })
+        .collect();
+    SelectedNativeReturnAssessment {
+        program,
+        comparisons,
+    }
 }
 
 /// Original authored comparison and the separately retained finite call evaluation.
@@ -117,10 +167,16 @@ fn compare_captured(
     evidence: ReturnEvidence<'_>,
 ) -> AuthoredNativeReturnObservation {
     let comparison = match &subject {
-        NativeCallableOutcome::Linked(link) => compare_link(source, link, evidence).map_or_else(
-            AuthoredNativeReturnComparison::Unavailable,
-            AuthoredNativeReturnComparison::Observed,
-        ),
+        NativeCallableOutcome::Linked(link) => {
+            comparison_outcome(check_owner(source, link).and_then(|owner| {
+                let contracts = source
+                    .binding
+                    .native_return_contracts
+                    .as_deref()
+                    .unwrap_or_default();
+                CapturedReturnContracts::read(source, contracts).compare(link, owner, evidence)
+            }))
+        }
         NativeCallableOutcome::Unavailable(_) => AuthoredNativeReturnComparison::Unavailable(
             NativeReturnComparisonLimitation::SubjectUnavailable,
         ),
@@ -134,26 +190,41 @@ fn compare_captured(
     }
 }
 
-fn compare_link(
+fn comparison_outcome(
+    result: Result<BoundNativeReturnComparison, NativeReturnComparisonLimitation>,
+) -> AuthoredNativeReturnComparison {
+    result.map_or_else(
+        AuthoredNativeReturnComparison::Unavailable,
+        AuthoredNativeReturnComparison::Observed,
+    )
+}
+
+fn check_owner<'a>(
     source: &NativeSource<'_>,
-    link: &LinkedNativeCallable,
-    evidence: ReturnEvidence<'_>,
-) -> Result<BoundNativeReturnComparison, NativeReturnComparisonLimitation> {
+    link: &'a LinkedNativeCallable,
+) -> Result<&'a SourceOwnership, NativeReturnComparisonLimitation> {
     use NativeReturnComparisonLimitation as Limit;
 
     if !source.matches_callable(link) {
         return Err(Limit::SubjectUnavailable);
     }
-    let owner = link
-        .declared_source_owner()
-        .ok_or(Limit::OwnerUnavailable)?;
-    let contracts = &source.binding.native_return_contracts;
-    if contracts.len() > 64 {
-        return Err(Limit::UnsupportedContractScope);
-    }
-    let mut selected = None;
-    for contract in contracts {
-        let path = contract.path();
+    link.declared_source_owner().ok_or(Limit::OwnerUnavailable)
+}
+
+struct CapturedReturnContract<'a> {
+    owner: &'a DistributedContractOwnership,
+    bytes: &'a [u8],
+    document: NativeReturnContracts,
+}
+
+impl<'a> CapturedReturnContract<'a> {
+    fn read(
+        source: &'a NativeSource<'_>,
+        owner: &'a DistributedContractOwnership,
+    ) -> Result<Self, NativeReturnComparisonLimitation> {
+        use NativeReturnComparisonLimitation as Limit;
+
+        let path = owner.path();
         if !path.ends_with("/data/native_function_contracts.json") {
             return Err(Limit::UnsupportedContractScope);
         }
@@ -163,14 +234,79 @@ fn compare_link(
             .ok_or(Limit::InvalidContractDocument)?;
         let document = NativeReturnContracts::from_canonical_bytes(bytes)
             .map_err(|_| Limit::InvalidContractDocument)?;
-        if let Some(expected) = document.required_return(link.slot_ref()) {
-            if selected.is_some() {
-                return Err(Limit::AmbiguousRequirement);
-            }
-            selected = Some((contract, bytes, expected));
-        }
+        Ok(Self {
+            owner,
+            bytes,
+            document,
+        })
     }
-    let (contract, bytes, required_return) = selected.ok_or(Limit::RequirementUnavailable)?;
+}
+
+struct CapturedReturnContracts<'a> {
+    documents: Vec<CapturedReturnContract<'a>>,
+    failure: Option<NativeReturnComparisonLimitation>,
+}
+
+impl<'a> CapturedReturnContracts<'a> {
+    fn read(source: &'a NativeSource<'_>, owners: &'a [DistributedContractOwnership]) -> Self {
+        let mut documents = Vec::new();
+        let failure = if owners.len() > 64 {
+            Some(NativeReturnComparisonLimitation::UnsupportedContractScope)
+        } else {
+            owners
+                .iter()
+                .find_map(|owner| match CapturedReturnContract::read(source, owner) {
+                    Ok(document) => {
+                        documents.push(document);
+                        None
+                    }
+                    Err(failure) => Some(failure),
+                })
+        };
+        Self { documents, failure }
+    }
+
+    fn compare(
+        &self,
+        link: &LinkedNativeCallable,
+        owner: &SourceOwnership,
+        evidence: ReturnEvidence<'_>,
+    ) -> Result<BoundNativeReturnComparison, NativeReturnComparisonLimitation> {
+        use NativeReturnComparisonLimitation as Limit;
+
+        let mut matches = self.documents.iter().filter_map(|document| {
+            document
+                .document
+                .required_return(link.slot_ref())
+                .map(|expected| (document, expected))
+        });
+        let selected = matches.next();
+        if matches.next().is_some() {
+            return Err(Limit::AmbiguousRequirement);
+        }
+        // A failure stops original discovery. An earlier duplicate still wins.
+        if let Some(failure) = self.failure {
+            return Err(failure);
+        }
+        let (document, required_return) = selected.ok_or(Limit::RequirementUnavailable)?;
+        compare_requirement(document, required_return, link, owner, evidence)
+    }
+}
+
+fn compare_requirement(
+    document: &CapturedReturnContract<'_>,
+    required_return: bool,
+    link: &LinkedNativeCallable,
+    owner: &SourceOwnership,
+    evidence: ReturnEvidence<'_>,
+) -> Result<BoundNativeReturnComparison, NativeReturnComparisonLimitation> {
+    use NativeReturnComparisonLimitation as Limit;
+
+    let CapturedReturnContract {
+        owner: contract,
+        bytes,
+        ..
+    } = document;
     if contract.module() != owner.owner() {
         return Err(Limit::ForeignContractOwner);
     }
