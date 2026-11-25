@@ -2721,7 +2721,7 @@ mod callable_links {
         capture: &fortress_core::audit::NativeProgramCapture<'_>,
         source: &str,
         guard: &str,
-        expression: serde_json::Value,
+        expression: &serde_json::Value,
     ) -> NativeCallableOutcome {
         capture
             .observe_python_abrupt_control(
@@ -2781,7 +2781,7 @@ mod callable_links {
             &capture,
             SOURCE,
             "if gate:\n        raise",
-            json!({"kind":"binding","name":"gate"}),
+            &json!({"kind":"binding","name":"gate"}),
         );
         let NativeCallableOutcome::Linked(link) = linked else {
             panic!("selected lexical body must link");
@@ -2862,7 +2862,7 @@ mod callable_links {
             let source = format!("def subject(gate):\n    {guard}\n    return True");
             fs::write(fixture.root.join(PATH), &source).unwrap();
             let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
-            let linked = observe_control_fixture(&capture, &source, &guard, expression);
+            let linked = observe_control_fixture(&capture, &source, &guard, &expression);
             let NativeCallableOutcome::Linked(link) = linked else {
                 panic!("exact selected body must link for {condition}");
             };
