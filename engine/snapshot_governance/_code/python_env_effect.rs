@@ -10,6 +10,7 @@ use super::{
     PythonFilesystemProfile, PythonImportScope, PythonObservationError, PythonScalarSubject,
     PythonSourceCallHost, capture, compile_environment, context_ref, digest,
 };
+use crate::audit::NativeEffectPolicyBinding;
 use crate::implementation_observation::SourceOwnership;
 use crate::program_semantics::ContextKnowledge;
 use crate::program_semantics::python_scalar::python_filesystem::environment::PythonEnvironmentOutcome;
@@ -65,7 +66,10 @@ pub fn observe_hypothetical_python_environment(
 ) -> Result<HypotheticalPythonEnvironmentObservation, PythonObservationError> {
     validate_subject(subject, scope)?;
     let source = capture(root, host, NativeAuthorityScope::Observation)?;
-    observe_captured_environment(&source, subject, scope, host, compile, origin, |_| {})
+    let report =
+        observe_captured_environment(&source, subject, scope, host, compile, origin, |_| {})?;
+    source.revalidate()?;
+    Ok(report)
 }
 
 /// Original declared policy considered alongside a closed environment lookup.
@@ -82,6 +86,12 @@ pub struct HypotheticalPythonEnvironmentPolicyObservation {
     original_contract_digest: Option<String>,
     authored_policy: Option<HypotheticalPythonOperationPolicyProjection>,
     hypothetical_receipt: HypotheticalPythonEnvironmentObservation,
+}
+
+impl HypotheticalPythonEnvironmentPolicyObservation {
+    pub(crate) const fn evaluation_key(&self) -> &EvaluationKey {
+        &self.hypothetical_receipt.evaluation_key
+    }
 }
 
 /// Inspects original declared policy for one conditional environment lookup.
@@ -107,9 +117,28 @@ pub fn observe_hypothetical_python_environment_policy(
         NativeAuthorityScope::AuthoredEffect(&subject.source_path),
     )?;
     let owner = source.binding.native_effect_policy.as_ref();
+    let report =
+        environment_policy_in_capture(&source, owner, subject, scope, host, compile, origin)?;
+    source.revalidate()?;
+    Ok(report)
+}
+
+pub(crate) fn environment_policy_in_capture(
+    source: &NativeSource<'_>,
+    owner: Option<&NativeEffectPolicyBinding>,
+    subject: &PythonScalarSubject,
+    scope: &PythonImportScope,
+    host: PythonSourceCallHost<'_>,
+    compile: impl FnOnce(&[u8], &[u8]) -> Result<Vec<u8>, PythonObservationError>,
+    origin: impl FnOnce() -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<HypotheticalPythonEnvironmentPolicyObservation, PythonObservationError> {
+    validate_subject(subject, scope)?;
+    if !super::trusted_digest(host.supervisor_ref) {
+        return Err(PythonObservationError::HostUnavailable);
+    }
     let mut authored_policy = None;
     let hypothetical_receipt =
-        observe_captured_environment(&source, subject, scope, host, compile, origin, |effect| {
+        observe_captured_environment(source, subject, scope, host, compile, origin, |effect| {
             authored_policy = owner.and_then(|binding| {
                 project_hypothetical_python_operation_policy(
                     effect.site(),
@@ -228,7 +257,6 @@ fn observe_captured_environment(
         };
         report.observation = Some(observation);
     }
-    source.revalidate()?;
     Ok(report)
 }
 

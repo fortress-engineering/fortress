@@ -3513,6 +3513,57 @@ mod filesystem {
         encoded
     }
 
+    fn check_environment_composition(
+        fixture: &Fixture,
+        source: &str,
+        selection: GoPackageSelection<'_>,
+        host: GoFilesystemHost<'_>,
+        original: &Value,
+    ) {
+        let capture = fortress_core::audit::NativeProgramCapture::capture_for_environment_effects(
+            &fixture.root,
+        )
+        .unwrap();
+        let observation = capture
+            .observe_go_environment(source, selection, host, |request| {
+                Ok(environment_reply(
+                    request,
+                    source,
+                    "fortress.go-environment-read@0.1.0",
+                ))
+            })
+            .unwrap();
+        let composed = capture
+            .compose_environment_effects(&[&observation])
+            .unwrap();
+        let actual = serde_json::to_value(&composed).unwrap();
+        assert_eq!(actual["observations"][0]["source_path"], source);
+        assert_eq!(actual["observations"][0]["observation"], *original);
+        assert_eq!(
+            actual["source_manifest_digest"],
+            original["native_receipt"]["evaluation_key"]["source_manifest_digest"]
+        );
+        let ordinary =
+            fortress_core::audit::compile_repository_state_effect_analysis(&fixture.root).unwrap();
+        assert_eq!(
+            ordinary.model().digest().unwrap(),
+            composed.rust().model().digest().unwrap()
+        );
+        assert!(
+            capture
+                .compose_environment_effects(&[&observation, &observation])
+                .is_err()
+        );
+        let bystander = fixture.root.join("environment-source-drift.txt");
+        fs::write(&bystander, b"changed original").unwrap();
+        assert!(
+            capture
+                .compose_environment_effects(&[&observation])
+                .is_err()
+        );
+        fs::remove_file(bystander).unwrap();
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-033`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
     #[test]
@@ -3564,6 +3615,7 @@ mod filesystem {
             set_policy(allow);
             let report = inspect();
             assert_eq!(report, inspect());
+            check_environment_composition(&fixture, source, selection, host, &report);
             assert_eq!(
                 report["$schema"],
                 "urn:fortress:derived:v1:go-environment-read-policy"

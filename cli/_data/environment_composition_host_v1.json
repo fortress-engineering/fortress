@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:host:v1:environment-composition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "observations"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:host:v1:environment-composition"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "observations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "language",
+              "registration",
+              "source_path",
+              "directory",
+              "package_path",
+              "go_version",
+              "target_os",
+              "target_arch"
+            ],
+            "properties": {
+              "language": {
+                "const": "go"
+              },
+              "registration": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "source_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "directory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "package_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 240
+              },
+              "go_version": {
+                "const": "go1.22"
+              },
+              "target_os": {
+                "enum": [
+                  "linux",
+                  "windows"
+                ]
+              },
+              "target_arch": {
+                "const": "amd64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "language",
+              "registration",
+              "root_scope",
+              "root_scope_ref"
+            ],
+            "properties": {
+              "language": {
+                "const": "python"
+              },
+              "registration": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "root_scope": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "root_scope_ref": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

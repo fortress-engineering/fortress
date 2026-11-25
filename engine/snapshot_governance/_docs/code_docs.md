@@ -758,3 +758,11 @@ finite evaluation only with its exact admitted root and matching source and
 authority. One ordinary Rust model accompanies the selected native results.
 Unavailable dependencies remain explicit, and source freshness is checked
 after assembly.
+
+Composed environment inspection shares the original source and declared
+Module ownership lookup for explicit Go and Python environment receipts.
+The existing installed-governance and Operation Summary paths produce each
+member. The ordinary Rust analysis uses the same immutable captured
+preparation. Original source and authority checks prevent reusing a
+member from another source state. Each receipt retains its supported
+scope and whole-native-operation effects remain unestablished.

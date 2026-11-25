@@ -35,6 +35,7 @@ mod body_domains;
 #[path = "go_fs_observation.rs"]
 mod filesystem;
 pub use body_domains::ActualGoNativeBodyObservation;
+pub(crate) use filesystem::environment_policy_in_capture as go_environment_policy_in_capture;
 pub use filesystem::{
     ActualGoEnvironmentPolicyObservation, ActualGoEnvironmentReadObservation,
     ActualGoFilesystemEffectObservation, ActualGoFilesystemPolicyObservation, GoFilesystemHost,

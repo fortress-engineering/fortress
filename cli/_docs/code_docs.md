@@ -980,3 +980,13 @@ Each completed result retains the exact body occurrence, ordered Boolean
 valuations, and admitted dependency occurrences. Recursive or incomplete
 closures retain explicit limitations. Python remains a lexical inspection,
 and the report keeps runtime execution and project conformance separate.
+
+### [`native_environment_command.rs`](../_code/native_environment_command.rs)
+
+Use `fortress state-effect --compose-environment-effects PROJECT REGISTRATION SHA256`
+with a trusted external environment-composition descriptor. Each selection
+uses the existing pinned Go or Python environment host and independently
+bound source scope. The report preserves canonical Rust state/effect
+identity and original native Module-policy comparisons. Go's resolved
+standard-call sites and Python's conditional installed-origin assumptions
+remain distinct. The native whole-operation upper bound stays unknown.

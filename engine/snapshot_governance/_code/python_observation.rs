@@ -68,6 +68,7 @@ mod filesystem;
 pub use crate::source_architecture::python_lexical::{
     PYTHON_ENVIRONMENT_WORKER, PYTHON_FILESYSTEM_WORKER,
 };
+pub(crate) use filesystem::python_environment_policy_in_capture;
 pub use filesystem::{
     ActualPythonEnvironmentReadObservation, HypotheticalPythonEnvironmentObservation,
     HypotheticalPythonEnvironmentPolicyObservation, HypotheticalPythonFilesystemObservation,

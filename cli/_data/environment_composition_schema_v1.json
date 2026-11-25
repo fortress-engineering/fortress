@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:environment-composition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "rust",
+    "observed",
+    "runtime_execution",
+    "canonical_conformance",
+    "native_whole_operation_upper_bound"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:environment-composition"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "RUST_EFFECT_ANALYSIS_WITH_SELECTED_NATIVE_ENVIRONMENT_SITES"
+    },
+    "rust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "digest"
+      ],
+      "properties": {
+        "schema": {
+          "const": "urn:fortress:schema:v5:state-effect-analysis"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "observed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_view_ref",
+        "source_manifest_digest",
+        "authority_binding_digest",
+        "observations"
+      ],
+      "properties": {
+        "source_view_ref": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "source_manifest_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "authority_binding_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "observations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "language",
+                  "source_path",
+                  "observation"
+                ],
+                "properties": {
+                  "language": {
+                    "const": "go"
+                  },
+                  "source_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "observation": {
+                    "$ref": "urn:fortress:derived:v1:go-environment-read-policy"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "language",
+                  "source_path",
+                  "observation"
+                ],
+                "properties": {
+                  "language": {
+                    "const": "python"
+                  },
+                  "source_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "observation": {
+                    "$ref": "urn:fortress:derived:v1:python-hypothetical-environment-policy"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "runtime_execution": {
+      "const": "NOT_RUN"
+    },
+    "canonical_conformance": {
+      "const": "NOT_EVALUATED"
+    },
+    "native_whole_operation_upper_bound": {
+      "const": "UNKNOWN"
+    }
+  }
+}

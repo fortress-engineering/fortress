@@ -9,7 +9,7 @@ use super::{
     GoCollectorPin, GoObservationError, GoPackageSelection, closed_package, observe_bound_exact,
     source_failure,
 };
-use crate::audit::NativeAuthorityScope;
+use crate::audit::{NativeAuthorityScope, NativeEffectPolicyBinding};
 use crate::implementation_observation::SourceOwnership;
 use crate::native_observation::NativeSource;
 use crate::portable::{canonical, digest};
@@ -141,6 +141,12 @@ pub struct ActualGoFilesystemPolicyObservation(ActualGoStandardPolicyObservation
 #[serde(transparent)]
 pub struct ActualGoEnvironmentPolicyObservation(ActualGoStandardPolicyObservation);
 
+impl ActualGoEnvironmentPolicyObservation {
+    pub(crate) const fn evaluation_key(&self) -> &EvaluationKey {
+        &self.0.native_receipt.evaluation_key
+    }
+}
+
 #[derive(Serialize)]
 struct ActualGoStandardPolicyObservation {
     #[serde(rename = "$schema")]
@@ -229,8 +235,46 @@ fn observe_go_effect_policy(
     )
     .map_err(source_failure)?;
     let owner = source.binding.native_effect_policy.as_ref();
+    let report =
+        effect_policy_in_capture(&source, owner, source_path, selection, host, scope, launch)?;
+    source.revalidate().map_err(source_failure)?;
+    Ok(report)
+}
+
+pub(crate) fn environment_policy_in_capture(
+    source: &NativeSource<'_>,
+    owner: Option<&NativeEffectPolicyBinding>,
+    source_path: &str,
+    selection: GoPackageSelection<'_>,
+    host: GoFilesystemHost<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ActualGoEnvironmentPolicyObservation, GoObservationError> {
+    if !qualified_sdk(selection, host) {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    effect_policy_in_capture(
+        source,
+        owner,
+        source_path,
+        selection,
+        host,
+        GoEffectScope::EnvironmentRead(Some(source_path)),
+        launch,
+    )
+    .map(ActualGoEnvironmentPolicyObservation)
+}
+
+fn effect_policy_in_capture(
+    source: &NativeSource<'_>,
+    owner: Option<&NativeEffectPolicyBinding>,
+    source_path: &str,
+    selection: GoPackageSelection<'_>,
+    host: GoFilesystemHost<'_>,
+    scope: GoEffectScope<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ActualGoStandardPolicyObservation, GoObservationError> {
     let result = collect_effects(
-        closed_package(&source, selection),
+        closed_package(source, selection),
         &source.binding.source_manifest_digest,
         selection,
         host,
@@ -240,7 +284,6 @@ fn observe_go_effect_policy(
             owner.map(|binding| project_native_filesystem_policy(effect, binding.policy.as_ref()))
         },
     )?;
-    source.revalidate().map_err(source_failure)?;
     Ok(ActualGoStandardPolicyObservation {
         schema: scope.policy_schema(),
         schema_version: 1,

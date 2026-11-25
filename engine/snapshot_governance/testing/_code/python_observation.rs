@@ -3307,6 +3307,66 @@ mod filesystem {
         digest(&fs::read(output).unwrap())
     }
 
+    fn check_environment_composition(
+        fixture: &Fixture,
+        subject: &PythonScalarSubject,
+        scope: &PythonImportScope,
+        host: fortress_core::python_observation::PythonSourceCallHost<'_>,
+        case: &Value,
+        original: &Value,
+    ) {
+        let capture = fortress_core::audit::NativeProgramCapture::capture_for_environment_effects(
+            &fixture.root,
+        )
+        .unwrap();
+        let observation = capture
+            .observe_python_environment(
+                subject,
+                scope,
+                host,
+                |request, ready| Ok(super::replay_environment_frame(case, request, ready, false)),
+                || {
+                    Ok(
+                        b"fortress:python:environment-origin:1 windows/amd64 3.13.5 frozen\n"
+                            .to_vec(),
+                    )
+                },
+            )
+            .unwrap();
+        let composed = capture
+            .compose_environment_effects(&[&observation])
+            .unwrap();
+        let actual = serde_json::to_value(&composed).unwrap();
+        assert_eq!(
+            actual["observations"][0]["source_path"],
+            subject.source_path
+        );
+        assert_eq!(actual["observations"][0]["observation"], *original);
+        assert_eq!(
+            actual["authority_binding_digest"],
+            original["hypothetical_receipt"]["evaluation_key"]["authority_binding_digest"]
+        );
+        let ordinary =
+            fortress_core::audit::compile_repository_state_effect_analysis(&fixture.root).unwrap();
+        assert_eq!(
+            ordinary.model().digest().unwrap(),
+            composed.rust().model().digest().unwrap()
+        );
+        assert!(
+            capture
+                .compose_environment_effects(&[&observation, &observation])
+                .is_err()
+        );
+        let bystander = fixture.root.join("environment-source-drift.txt");
+        fs::write(&bystander, b"changed original").unwrap();
+        assert!(
+            capture
+                .compose_environment_effects(&[&observation])
+                .is_err()
+        );
+        fs::remove_file(bystander).unwrap();
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R29-022`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R29
     #[test]
@@ -3377,6 +3437,7 @@ mod filesystem {
             let report = observe();
             assert_environment_policy_decision(&report, &contract, path, expected);
             assert_eq!(report, observe());
+            check_environment_composition(&fixture, &subject, &scope, host, case, &report);
         }
         let drifted = observe_hypothetical_python_environment_policy(
             &fixture.root,

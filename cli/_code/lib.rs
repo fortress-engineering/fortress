@@ -60,6 +60,7 @@ mod layout_command;
 #[path = "../agent_integration/_code/mediator.rs"]
 pub mod mediator;
 mod migration_command;
+mod native_environment_command;
 mod native_program_command;
 mod native_return_command;
 
@@ -1536,6 +1537,11 @@ fn run_state_effect<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
+    if let Some((first, rest)) = arguments.split_first()
+        && first == "--compose-environment-effects"
+    {
+        return native_environment_command::run(rest, output, error);
+    }
     let (root, destination) = match parse_state_effect_arguments(arguments) {
         Ok(parsed) => parsed,
         Err(message) => {

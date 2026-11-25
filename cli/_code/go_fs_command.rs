@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use fortress_core::audit::{CapturedNativeEnvironmentObservation, NativeProgramCapture};
 use fortress_core::go_observation::{
     GoCollectorPin, GoFilesystemHost, GoFilesystemLibraryPin, GoPackageSelection,
     observe_go_environment_policy, observe_go_environment_reads, observe_go_filesystem_effects,
@@ -15,7 +16,7 @@ use fortress_core::wire::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::go_body_command::{ENVIRONMENT, TIMEOUT, prepare_native_go_launch};
+use super::go_body_command::{BodyLaunch, ENVIRONMENT, TIMEOUT, prepare_native_go_launch};
 use super::provider_command::read_bounded;
 use super::verifier_process::require_external_asset;
 
@@ -129,9 +130,65 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
         .canonicalize()
         .map_err(|failure| failure.to_string())?;
     let registration = Path::new(registration);
+    let selection = GoPackageSelection {
+        directory: if directory == "." { "" } else { directory },
+        package_path,
+        go_version,
+        target_os,
+        target_arch,
+    };
+    with_effect_host(mode, &root, registration, |host, launch| {
+        let dispatch = |request: &[u8]| launch.run(request);
+        let value = match (mode, policy_source) {
+            (Mode::EnvironmentRead, Some(path)) => serde_json::to_value(
+                observe_go_environment_policy(&root, path, selection, host, dispatch)
+                    .map_err(|failure| failure.to_string())?,
+            ),
+            (Mode::EnvironmentRead, None) => serde_json::to_value(
+                observe_go_environment_reads(&root, selection, host, dispatch)
+                    .map_err(|failure| failure.to_string())?,
+            ),
+            (Mode::Filesystem, Some(path)) => serde_json::to_value(
+                observe_go_filesystem_policy(&root, path, selection, host, dispatch)
+                    .map_err(|failure| failure.to_string())?,
+            ),
+            (Mode::Filesystem, None) => serde_json::to_value(
+                observe_go_filesystem_effects(&root, selection, host, dispatch)
+                    .map_err(|failure| failure.to_string())?,
+            ),
+        }
+        .map_err(|failure| failure.to_string())?;
+        canonical(&value).map_err(|failure| failure.to_string())
+    })
+}
+
+pub(super) fn collect_composed_environment(
+    capture: &NativeProgramCapture<'_>,
+    registration: &Path,
+    selection: GoPackageSelection<'_>,
+    source_path: &str,
+) -> Result<CapturedNativeEnvironmentObservation, String> {
+    with_effect_host(
+        Mode::EnvironmentRead,
+        capture.root(),
+        registration,
+        |host, launch| {
+            capture
+                .observe_go_environment(source_path, selection, host, |bytes| launch.run(bytes))
+                .map_err(|error| error.to_string())
+        },
+    )
+}
+
+fn with_effect_host<T>(
+    mode: Mode,
+    root: &Path,
+    registration: &Path,
+    observe: impl FnOnce(GoFilesystemHost<'_>, BodyLaunch<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let (worker_mode, schema, host_format) = mode.selected();
-    let (declared, original) = load_registration(&root, registration, schema)?;
-    require_external_asset(&declared.executable, &root)?;
+    let (declared, original) = load_registration(root, registration, schema)?;
+    require_external_asset(&declared.executable, root)?;
     let host_directory = registration
         .parent()
         .ok_or("Missing registration directory")?;
@@ -158,13 +215,6 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
         supervisor_context_sha256: &digest(&context),
         go_toolchain: &declared.toolchain,
     };
-    let selection = GoPackageSelection {
-        directory: if directory == "." { "" } else { directory },
-        package_path,
-        go_version,
-        target_os,
-        target_arch,
-    };
     let host = GoFilesystemHost {
         collector: &pin,
         library: GoFilesystemLibraryPin {
@@ -172,31 +222,12 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
             export_set_ref: &declared.export_set_ref,
         },
     };
-    let dispatch = |request: &[u8]| launch.run(request);
-    let value = match (mode, policy_source) {
-        (Mode::EnvironmentRead, Some(path)) => serde_json::to_value(
-            observe_go_environment_policy(&root, path, selection, host, dispatch)
-                .map_err(|failure| failure.to_string())?,
-        ),
-        (Mode::EnvironmentRead, None) => serde_json::to_value(
-            observe_go_environment_reads(&root, selection, host, dispatch)
-                .map_err(|failure| failure.to_string())?,
-        ),
-        (Mode::Filesystem, Some(path)) => serde_json::to_value(
-            observe_go_filesystem_policy(&root, path, selection, host, dispatch)
-                .map_err(|failure| failure.to_string())?,
-        ),
-        (Mode::Filesystem, None) => serde_json::to_value(
-            observe_go_filesystem_effects(&root, selection, host, dispatch)
-                .map_err(|failure| failure.to_string())?,
-        ),
-    }
-    .map_err(|failure| failure.to_string())?;
-    require_external_asset(registration, &root)?;
+    let result = observe(host, launch)?;
+    require_external_asset(registration, root)?;
     if read_bounded(registration, REGISTRATION_LIMIT)? != original {
         return Err("SOURCE_DRIFT: Native collector registration changed.".into());
     }
-    canonical(&value).map_err(|failure| failure.to_string())
+    Ok(result)
 }
 
 fn load_registration(

@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use fortress_core::audit::{CapturedNativeEnvironmentObservation, NativeProgramCapture};
 use fortress_core::portable::{canonical, digest};
 use fortress_core::python_observation::{
     PYTHON_ENVIRONMENT_ORIGIN, PYTHON_ENVIRONMENT_WORKER, PYTHON_FILESYSTEM_WORKER,
     PYTHON_LEXICAL_WORKER, PYTHON_ORIGIN_WORKER, PythonFilesystemHost, PythonFilesystemProfile,
-    PythonObservationError, PythonScalarProducer, PythonScalarSubject, PythonSourceCallHost,
-    observe_hypothetical_python_environment, observe_hypothetical_python_environment_policy,
-    observe_hypothetical_python_filesystem, observe_hypothetical_python_filesystem_policy,
-    observe_python_environment_read,
+    PythonImportScope, PythonObservationError, PythonScalarProducer, PythonScalarSubject,
+    PythonSourceCallHost, observe_hypothetical_python_environment,
+    observe_hypothetical_python_environment_policy, observe_hypothetical_python_filesystem,
+    observe_hypothetical_python_filesystem_policy, observe_python_environment_read,
 };
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
@@ -308,10 +309,91 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
         .canonicalize()
         .map_err(|failure| failure.to_string())?;
     let path = Path::new(registration);
+    let value = with_environment_host(&root, path, |selected, host, cwd, compile| {
+        if let Some((scope, scope_ref)) = scope_args {
+            with_closed_environment(
+                &root,
+                selected,
+                host,
+                (Path::new(scope), scope_ref.as_str()),
+                cwd,
+                compile,
+                |scope, host, compile, origin| {
+                    if policy {
+                        let report = observe_hypothetical_python_environment_policy(
+                            &root,
+                            &selected.subject,
+                            scope,
+                            host,
+                            compile,
+                            origin,
+                        )
+                        .map_err(|failure| failure.to_string())?;
+                        serde_json::to_value(report).map_err(|failure| failure.to_string())
+                    } else {
+                        let report = observe_hypothetical_python_environment(
+                            &root,
+                            &selected.subject,
+                            scope,
+                            host,
+                            compile,
+                            origin,
+                        )
+                        .map_err(|failure| failure.to_string())?;
+                        serde_json::to_value(report).map_err(|failure| failure.to_string())
+                    }
+                },
+            )
+        } else {
+            let report = observe_python_environment_read(&root, &selected.subject, host, compile)
+                .map_err(|failure| failure.to_string())?;
+            serde_json::to_value(report).map_err(|failure| failure.to_string())
+        }
+    })?;
+    canonical(&value).map_err(|failure| failure.to_string())
+}
+
+pub(super) fn collect_composed_environment(
+    capture: &NativeProgramCapture<'_>,
+    registration: &Path,
+    scope_path: &Path,
+    scope_ref: &str,
+) -> Result<CapturedNativeEnvironmentObservation, String> {
+    let root = capture.root();
+    with_environment_host(root, registration, |selected, host, cwd, compile| {
+        with_closed_environment(
+            root,
+            selected,
+            host,
+            (scope_path, scope_ref),
+            cwd,
+            compile,
+            |scope, host, compile, origin| {
+                capture
+                    .observe_python_environment(&selected.subject, scope, host, compile, origin)
+                    .map_err(|failure| failure.to_string())
+            },
+        )
+    })
+}
+
+type EnvironmentCompile<'a> = dyn Fn(&[u8], &[u8]) -> Result<Vec<u8>, PythonObservationError> + 'a;
+type EnvironmentOrigin<'a> = dyn Fn() -> Result<Vec<u8>, PythonObservationError> + 'a;
+
+fn with_environment_host<T>(
+    root: &Path,
+    path: &Path,
+    select: impl FnOnce(
+        &EnvironmentRegistration,
+        PythonSourceCallHost<'_>,
+        &Path,
+        &EnvironmentCompile<'_>,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     let cwd = path
         .parent()
         .ok_or("Missing trusted registration directory")?;
-    let (selected, raw): (EnvironmentRegistration, _) = read_registration(path, &root)?;
+    let (selected, raw): (EnvironmentRegistration, _) = read_registration(path, root)?;
     let profile = supported_python_profile().ok_or("PYTHON_ENVIRONMENT_PLATFORM_UNAVAILABLE")?;
     if selected.schema != ENVIRONMENT_REGISTRATION_SCHEMA
         || selected.schema_version != 1
@@ -319,7 +401,7 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
     {
         return Err("UNSUPPORTED_PYTHON_ENVIRONMENT_CONTEXT".into());
     }
-    selected.verify_files(&root)?;
+    selected.verify_files(root)?;
     let worker_ref = digest(PYTHON_ENVIRONMENT_WORKER);
     let bootstrap_ref = digest(PYTHON_LEXICAL_WORKER);
     let producer = PythonScalarProducer::new(&worker_ref, &bootstrap_ref, &selected.runtime_ref)
@@ -332,11 +414,11 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
     }))
     .map_err(|failure| failure.to_string())?;
     let revalidate = || -> Result<(), String> {
-        require_external_asset(path, &root)?;
+        require_external_asset(path, root)?;
         if read_bounded(path, REGISTRATION_LIMIT)? != raw {
             return Err("PYTHON_ENVIRONMENT_REGISTRATION_CHANGED".into());
         }
-        selected.verify_files(&root)
+        selected.verify_files(root)
     };
     let compile = |payload: &[u8], ready: &[u8]| {
         revalidate().map_err(|_| PythonObservationError::HostUnavailable)?;
@@ -364,34 +446,25 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
         profile,
         supervisor_ref: &supervisor_ref,
     };
-    let value = if let Some((scope, scope_ref)) = scope_args {
-        collect_closed_environment(
-            &root,
-            &selected,
-            host,
-            (Path::new(scope), scope_ref.as_str()),
-            cwd,
-            policy,
-            compile,
-        )?
-    } else {
-        let result = observe_python_environment_read(&root, &selected.subject, host, compile)
-            .map_err(|failure| failure.to_string())?;
-        serde_json::to_value(result).map_err(|failure| failure.to_string())?
-    };
+    let result = select(&selected, host, cwd, &compile)?;
     revalidate()?;
-    canonical(&value).map_err(|failure| failure.to_string())
+    Ok(result)
 }
 
-fn collect_closed_environment(
+fn with_closed_environment<T>(
     root: &Path,
     selected: &EnvironmentRegistration,
     host: PythonSourceCallHost<'_>,
     (scope_path, scope_ref): (&Path, &str),
     cwd: &Path,
-    policy: bool,
-    compile: impl FnOnce(&[u8], &[u8]) -> Result<Vec<u8>, PythonObservationError>,
-) -> Result<serde_json::Value, String> {
+    compile: &EnvironmentCompile<'_>,
+    observe: impl FnOnce(
+        &PythonImportScope,
+        PythonSourceCallHost<'_>,
+        &EnvironmentCompile<'_>,
+        &EnvironmentOrigin<'_>,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     let (scope, scope_raw) = load_import_scope(root, scope_path, scope_ref)?;
     let origin_worker = selected.worker.with_file_name("python_env_origin.py");
     let revalidate_scope = || {
@@ -430,31 +503,9 @@ fn collect_closed_environment(
             &selected.interpreter_sha256,
         ))
     };
-    let value = if policy {
-        let result = observe_hypothetical_python_environment_policy(
-            root,
-            &selected.subject,
-            &scope,
-            host,
-            compile_checked,
-            origin,
-        )
-        .map_err(|failure| failure.to_string())?;
-        serde_json::to_value(result)
-    } else {
-        let result = observe_hypothetical_python_environment(
-            root,
-            &selected.subject,
-            &scope,
-            host,
-            compile_checked,
-            origin,
-        )
-        .map_err(|failure| failure.to_string())?;
-        serde_json::to_value(result)
-    };
+    let result = observe(&scope, host, &compile_checked, &origin)?;
     revalidate_scope().map_err(|failure| failure.to_string())?;
-    value.map_err(|failure| failure.to_string())
+    Ok(result)
 }
 
 fn read_registration<T: DeserializeOwned>(

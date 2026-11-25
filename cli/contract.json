@@ -115,7 +115,7 @@
         },
         {
           "id": "TF-CLI-0001-R09",
-          "statement": "The native fortress state-effect command compiles PSM- and Semantic-Analysis-backed typestate and effect analysis, emits deterministic canonical JSON to standard output or a file, fails on supported contradictions or invalid authority, and preserves uncertainty without implying total program safety or certification.",
+          "statement": "The native fortress state-effect command compiles PSM- and Semantic-Analysis-backed typestate and effect analysis, emits deterministic canonical JSON to standard output or a file, fails on supported contradictions or invalid authority, and preserves uncertainty without implying total program safety or certification. Scoped environment composition retains the ordinary Rust result and independently admitted native environment observations with their distinct original-policy and runtime limits.",
           "tests": [
             "T-TF-CLI-0001-R09-001",
             "T-TF-CLI-0001-R09-002"

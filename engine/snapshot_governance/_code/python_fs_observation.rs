@@ -31,6 +31,7 @@ use crate::state_effect_analysis::{
 #[path = "python_env_effect.rs"]
 mod environment_effect;
 
+pub(crate) use environment_effect::environment_policy_in_capture as python_environment_policy_in_capture;
 pub use environment_effect::{
     HypotheticalPythonEnvironmentObservation, HypotheticalPythonEnvironmentPolicyObservation,
     PYTHON_ENVIRONMENT_ORIGIN, observe_hypothetical_python_environment,

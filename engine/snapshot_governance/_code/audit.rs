@@ -1108,6 +1108,51 @@ pub fn select_repository_native_program<'a>(
     Ok(program)
 }
 
+/// One language-specific conditional effect observation under the original source.
+#[derive(Serialize)]
+pub struct CapturedNativeEnvironmentObservation {
+    source_path: String,
+    #[serde(skip)]
+    source_view_ref: String,
+    #[serde(flatten)]
+    projection: NativeEnvironmentProjection,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "language", content = "observation", rename_all = "lowercase")]
+enum NativeEnvironmentProjection {
+    Go(Box<crate::go_observation::ActualGoEnvironmentPolicyObservation>),
+    Python(Box<crate::python_observation::HypotheticalPythonEnvironmentPolicyObservation>),
+}
+
+impl CapturedNativeEnvironmentObservation {
+    fn evaluation_key(&self) -> &EvaluationKey {
+        match &self.projection {
+            NativeEnvironmentProjection::Go(receipt) => receipt.evaluation_key(),
+            NativeEnvironmentProjection::Python(receipt) => receipt.evaluation_key(),
+        }
+    }
+}
+
+/// Ordinary Rust State and Effect Analysis and selected native original-source evidence.
+#[derive(Serialize)]
+pub struct ComposedEnvironmentAnalysis<'a> {
+    source_view_ref: String,
+    source_manifest_digest: String,
+    authority_binding_digest: String,
+    #[serde(skip)]
+    rust: StateEffectAnalysisEvaluation,
+    observations: Vec<&'a CapturedNativeEnvironmentObservation>,
+}
+
+impl ComposedEnvironmentAnalysis<'_> {
+    /// Returns the existing canonical Rust State and Effect Analysis.
+    #[must_use]
+    pub const fn rust(&self) -> &StateEffectAnalysisEvaluation {
+        &self.rust
+    }
+}
+
 /// One read-only capture shared by explicitly configured native producers.
 ///
 /// Each producer operates on the same retained original bytes with its own
@@ -1136,6 +1181,20 @@ impl<'root> NativeProgramCapture<'root> {
             root,
             "Program Semantics composition",
             NativeAuthorityScope::ProgramComposition,
+        )
+        .map(|source| Self { source })
+        .map_err(native_program_capture_error)
+    }
+
+    /// Captures original source, Rust analysis inputs and exact declared effect policy.
+    ///
+    /// # Errors
+    /// Refuses unsafe, incomplete, ambiguous or changing original repository input.
+    pub fn capture_for_environment_effects(root: &'root Path) -> Result<Self, AuditError> {
+        NativeSource::capture_with(
+            root,
+            "Native environment composition",
+            NativeAuthorityScope::EnvironmentComposition,
         )
         .map(|source| Self { source })
         .map_err(native_program_capture_error)
@@ -1249,6 +1308,138 @@ impl<'root> NativeProgramCapture<'root> {
             producer,
             exchange,
         )
+    }
+
+    /// Observes direct standard Go environment-read sites and original Module policy.
+    ///
+    /// # Errors
+    /// Refuses incompatible capture selection, exact source or trusted Go context.
+    pub fn observe_go_environment(
+        &self,
+        source_path: &str,
+        selection: crate::go_observation::GoPackageSelection<'_>,
+        host: crate::go_observation::GoFilesystemHost<'_>,
+        launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+    ) -> Result<CapturedNativeEnvironmentObservation, crate::go_observation::GoObservationError>
+    {
+        let (original, ownership) = self
+            .environment_original()
+            .ok_or(crate::go_observation::GoObservationError::UnsupportedContext)?;
+        let owner = native_effect_policy(original, ownership, source_path);
+        let receipt = crate::go_observation::go_environment_policy_in_capture(
+            &self.source,
+            owner.as_ref(),
+            source_path,
+            selection,
+            host,
+            launch,
+        )?;
+        Ok(CapturedNativeEnvironmentObservation {
+            source_path: source_path.into(),
+            source_view_ref: self.source.view.digest().into(),
+            projection: NativeEnvironmentProjection::Go(Box::new(receipt)),
+        })
+    }
+
+    /// Observes the closed conditional Python environment lookup and original Module policy.
+    ///
+    /// # Errors
+    /// Refuses incompatible capture selection, source scope or trusted Python context.
+    pub fn observe_python_environment(
+        &self,
+        subject: &crate::python_observation::PythonScalarSubject,
+        scope: &crate::python_observation::PythonImportScope,
+        host: crate::python_observation::PythonSourceCallHost<'_>,
+        compile: impl FnOnce(
+            &[u8],
+            &[u8],
+        )
+            -> Result<Vec<u8>, crate::python_observation::PythonObservationError>,
+        origin: impl FnOnce() -> Result<Vec<u8>, crate::python_observation::PythonObservationError>,
+    ) -> Result<
+        CapturedNativeEnvironmentObservation,
+        crate::python_observation::PythonObservationError,
+    > {
+        let (original, ownership) = self
+            .environment_original()
+            .ok_or(crate::python_observation::PythonObservationError::HostUnavailable)?;
+        let owner = native_effect_policy(original, ownership, &subject.source_path);
+        let receipt = crate::python_observation::python_environment_policy_in_capture(
+            &self.source,
+            owner.as_ref(),
+            subject,
+            scope,
+            host,
+            compile,
+            origin,
+        )?;
+        Ok(CapturedNativeEnvironmentObservation {
+            source_path: subject.source_path.clone(),
+            source_view_ref: self.source.view.digest().into(),
+            projection: NativeEnvironmentProjection::Python(Box::new(receipt)),
+        })
+    }
+
+    /// Composes selected effect receipts under one capture and revalidates original source.
+    ///
+    /// # Errors
+    /// Refuses invalid size, duplicate paths, stale evidence, and incomplete original input.
+    pub fn compose_environment_effects<'a>(
+        &self,
+        observations: &[&'a CapturedNativeEnvironmentObservation],
+    ) -> Result<ComposedEnvironmentAnalysis<'a>, AuditError> {
+        if observations.is_empty() || observations.len() > SelectedNativeProgram::MAX_CALLABLES {
+            return Err(AuditError::InputMismatch(
+                "native environment composition must contain 1 to 64 observations".into(),
+            ));
+        }
+        let (original, _) = self.environment_original().ok_or_else(|| {
+            AuditError::InputMismatch(
+                "native environment effects were not selected by this capture".into(),
+            )
+        })?;
+        let mut ordered = BTreeMap::new();
+        for &member in observations {
+            let key = member.evaluation_key();
+            if member.source_view_ref != self.source.view.digest()
+                || key.source_manifest_digest() != self.source.binding.source_manifest_digest
+                || key.authority_binding_digest() != self.source.binding.authority_digest
+            {
+                return Err(AuditError::InputMismatch(
+                    "native environment effect evidence is outside the exact original input".into(),
+                ));
+            }
+            if ordered
+                .insert(member.source_path.as_str(), member)
+                .is_some()
+            {
+                return Err(AuditError::InputMismatch(
+                    "native environment composition contains a duplicate source path".into(),
+                ));
+            }
+        }
+        let rust = compile_observation_state_effect(original)?;
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(ComposedEnvironmentAnalysis {
+            source_view_ref: self.source.view.digest().into(),
+            source_manifest_digest: self.source.binding.source_manifest_digest.clone(),
+            authority_binding_digest: self.source.binding.authority_digest.clone(),
+            rust,
+            observations: ordered.into_values().collect(),
+        })
+    }
+
+    fn environment_original(&self) -> Option<(&PreparedAnalysis, &SourceOwnershipResolution)> {
+        if !self.source.binding.environment_composition {
+            return None;
+        }
+        self.source
+            .binding
+            .composition
+            .as_deref()
+            .zip(self.source.binding.dependency_ownership.as_ref())
     }
 
     /// Binds the retained links and revalidates the exact current repository.
@@ -5338,6 +5529,7 @@ pub(crate) enum NativeAuthorityScope<'a> {
     Dependencies,
     DependenciesWithIntent,
     ProgramComposition,
+    EnvironmentComposition,
     AuthoredReturn,
     AuthoredEffect(&'a str),
 }
@@ -5353,6 +5545,7 @@ pub(crate) struct NativeObservationBinding {
         Option<Vec<crate::contract_coherency::DistributedContractOwnership>>,
     pub(crate) native_effect_policy: Option<NativeEffectPolicyBinding>,
     composition: Option<Box<PreparedAnalysis>>,
+    environment_composition: bool,
 }
 
 pub(crate) struct NativeEffectPolicyBinding {
@@ -5379,7 +5572,9 @@ pub(crate) fn bind_native_observation_source(
             native_dependency_ownership(&prepared)
                 .with_physical_fallback(&prepared.native_source_ownerships),
         ),
-        NativeAuthorityScope::AuthoredReturn | NativeAuthorityScope::AuthoredEffect(_) => {
+        NativeAuthorityScope::AuthoredReturn
+        | NativeAuthorityScope::AuthoredEffect(_)
+        | NativeAuthorityScope::EnvironmentComposition => {
             Some(native_dependency_ownership(&prepared))
         }
     };
@@ -5425,12 +5620,14 @@ pub(crate) fn bind_native_observation_source(
         .map(str::to_owned)
         .collect();
     let source_manifest_digest = prepared.source_manifest.entries_digest().to_owned();
-    let (source_fingerprint, composition) =
-        if matches!(scope, NativeAuthorityScope::ProgramComposition) {
-            (prepared.source_identity.clone(), Some(Box::new(prepared)))
-        } else {
-            (prepared.source_identity, None)
-        };
+    let (source_fingerprint, composition) = if matches!(
+        scope,
+        NativeAuthorityScope::ProgramComposition | NativeAuthorityScope::EnvironmentComposition
+    ) {
+        (prepared.source_identity.clone(), Some(Box::new(prepared)))
+    } else {
+        (prepared.source_identity, None)
+    };
     Ok(NativeObservationBinding {
         source_fingerprint,
         source_manifest_digest,
@@ -5441,6 +5638,7 @@ pub(crate) fn bind_native_observation_source(
         native_return_contracts,
         native_effect_policy,
         composition,
+        environment_composition: matches!(scope, NativeAuthorityScope::EnvironmentComposition),
     })
 }
 

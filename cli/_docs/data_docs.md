@@ -241,3 +241,15 @@ outcomes and binds the exact program model and body occurrences.
 Defines selected composed finite native call evidence. Successful results
 carry exactly one evaluated Boolean result per ordered valuation and a
 bounded occurrence inventory. Unavailable results carry a typed reason.
+
+### [`environment_composition_host_v1.json`](../_data/environment_composition_host_v1.json)
+
+Selects at most eight exact external environment observations. The Go
+entry selects a source file and SDK target. The Python entry selects the
+existing registered subject and a content-addressed import scope.
+
+### [`environment_composition_schema_v1.json`](../_data/environment_composition_schema_v1.json)
+
+Binds the selected native reports and ordinary Rust effect projection to
+one original source and authority. The nested receipts retain their own
+platform identities, policy decisions and scope limitations.
