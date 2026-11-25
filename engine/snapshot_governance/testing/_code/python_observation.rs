@@ -2736,7 +2736,7 @@ mod callable_links {
                     &producer(),
                     &["gate".into()],
                     |bytes| {
-                        let frame: Value = serde_json::from_slice(&bytes).unwrap();
+                        let frame: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                         assert_eq!(frame["schema"], "fortress:python:abrupt-control-request:1");
                         assert_eq!(frame["source_ref"], digest(SOURCE.as_bytes()));
                         assert_eq!(frame["parameter_domains"], json!(["BOOL"]));
