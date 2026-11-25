@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v2:native-program-returns",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v2:native-program-returns"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "scope": {
+      "$ref": "urn:fortress:derived:v1:native-program-returns#/properties/scope"
+    },
+    "source_binding": {
+      "$ref": "urn:fortress:derived:v1:native-program-returns#/properties/source_binding"
+    },
+    "runtime_execution": {
+      "$ref": "urn:fortress:derived:v1:native-program-returns#/properties/runtime_execution"
+    },
+    "canonical_finding_or_certificate": {
+      "$ref": "urn:fortress:derived:v1:native-program-returns#/properties/canonical_finding_or_certificate"
+    },
+    "comparisons": {
+      "$ref": "urn:fortress:derived:v1:native-program-returns#/properties/comparisons"
+    },
+    "original_requirements": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/available"
+        },
+        {
+          "$ref": "#/$defs/unavailable"
+        }
+      ]
+    }
+  },
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "source_binding",
+    "runtime_execution",
+    "canonical_finding_or_certificate",
+    "comparisons",
+    "original_requirements"
+  ],
+  "$defs": {
+    "available": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "requirements"
+      ],
+      "properties": {
+        "status": {
+          "const": "AVAILABLE"
+        },
+        "requirements": {
+          "type": "array",
+          "maxItems": 4096,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/requirement"
+          }
+        }
+      }
+    },
+    "unavailable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "const": "UNAVAILABLE"
+        },
+        "reason": {
+          "enum": [
+            "UNSUPPORTED_CONTRACT_SCOPE",
+            "INVALID_CONTRACT_DOCUMENT"
+          ]
+        }
+      }
+    },
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "disposition",
+        "original_declarations"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "urn:fortress:schema:v1:native-function-contracts#/properties/functions/items/properties/subject"
+        },
+        "disposition": {
+          "enum": [
+            "AMBIGUOUS_REQUIREMENT",
+            "NOT_SELECTED",
+            "COMPARISON_RETAINED",
+            "COMPARISON_UNAVAILABLE"
+          ]
+        },
+        "original_declarations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/declaration"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "disposition": {
+            "const": "AMBIGUOUS_REQUIREMENT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "original_declarations": {
+            "minItems": 2
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "original_declarations": {
+            "maxItems": 1
+          }
+        }
+      }
+    },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "author",
+        "contract_path",
+        "contract_ref",
+        "required_return"
+      ],
+      "properties": {
+        "author": {
+          "$ref": "urn:fortress:derived:v1:native-return-inspection#/$defs/observed/properties/author"
+        },
+        "contract_path": {
+          "$ref": "urn:fortress:derived:v1:native-return-inspection#/$defs/observed/properties/contract_path"
+        },
+        "contract_ref": {
+          "$ref": "urn:fortress:derived:v1:native-return-inspection#/$defs/sha256"
+        },
+        "required_return": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

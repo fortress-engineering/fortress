@@ -681,7 +681,10 @@ The trusted host selects the native scope and verified workers. Keep a Go
 contract outside the selected closed module prefix. Application, canonical
 findings, execution, and certification are separate operations. Missing
 original authority, competing requirements, incompatible scope and opacity
-remain explicit. Publication revalidates the entire original input.
+remain explicit. An explicit coverage assessment also retains all original
+authored requirements in the supported territory, including omitted slots
+and conflicts. An unavailable original inventory carries a reason and no
+partial list. Publication revalidates the entire original input.
 
 ### [`go_fs_observation.rs`](../_code/go_fs_observation.rs)
 

@@ -80,6 +80,13 @@ impl NativeReturnContracts {
         Ok(document)
     }
 
+    /// Iterates the complete authored slot and Boolean requirement inventory.
+    pub fn requirements(&self) -> impl ExactSizeIterator<Item = (&str, bool)> {
+        self.functions
+            .iter()
+            .map(|item| (item.subject.as_str(), item.required_return))
+    }
+
     /// Returns an explicit requirement for the already resolved native slot.
     #[must_use]
     pub fn required_return(&self, subject: &str) -> Option<bool> {

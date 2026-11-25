@@ -3232,6 +3232,96 @@ mod callable_links {
         assert_ne!(manifests[0], manifests[1]);
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R48-001`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R48
+    #[test]
+    fn native_return_coverage_preserves_original_slots_omitted_from_host_selection() {
+        use fortress_core::audit::NativeProgramCapture;
+        use fortress_core::portable::digest;
+
+        const CONTRACT: &str = "authoring/app/data/native_function_contracts.json";
+        const GO_SLOT: &str = "go_callable_slot:v1:sha256:f13fd3e3d4a7a753633dd369bd15b7338bc48823fbba46c47718015230fc5540";
+        const PYTHON_SLOT: &str = "python_lexical_callable_slot:v1:sha256:14b23faa20cacf2547dee241035bf6957f7fa2eb449c3e0c9b6539999657210b";
+        let fixture = Fixture::new("go-native-return-coverage");
+        let record: Value =
+            serde_json::from_slice(include_bytes!("../_data/go_authored_return_v1.json")).unwrap();
+        let case = &record["cases"][0];
+        stage(&fixture, &record, case);
+        configure_authored_go_owner(&fixture, case["path"].as_str().unwrap());
+        let mut authored = serde_json_canonicalizer::to_vec(&json!({
+            "$schema":"urn:fortress:schema:v1:native-function-contracts",
+            "schema_version":1,"functions":[{"subject":GO_SLOT,"required_return":false},
+                                             {"subject":PYTHON_SLOT,"required_return":true}],
+        }))
+        .unwrap();
+        authored.push(b'\n');
+        let contract = fixture.root.join(CONTRACT);
+        fs::write(&contract, &authored).unwrap();
+
+        let capture = NativeProgramCapture::capture_for_authored_returns(&fixture.root).unwrap();
+        let module = pin(&record, "module");
+        let body = pin(&record, "body");
+        let subject = capture
+            .observe_go(
+                selection("Keep"),
+                context(),
+                GoCallableHost {
+                    module: &module,
+                    body: &body,
+                },
+                |request| Ok(reply(case, request, "module")),
+                |request| Ok(reply(case, request, "body")),
+            )
+            .unwrap();
+        let NativeCallableOutcome::Linked(subject) = subject else {
+            panic!("fixture independently pins Keep");
+        };
+        let old = capture.assess_authored_returns(&[&subject]).unwrap();
+        assert!(old.requirement_coverage().is_none());
+        let covered = capture
+            .assess_authored_returns_with_coverage(&[&subject])
+            .unwrap();
+        let expected = json!({"status":"AVAILABLE","requirements":[
+            {"subject":GO_SLOT,"disposition":"COMPARISON_RETAINED",
+             "original_declarations":[{"author":"AF-GO-CALLABLE-0001","contract_path":CONTRACT,
+                                       "contract_ref":digest(&authored),"required_return":false}]},
+            {"subject":PYTHON_SLOT,"disposition":"NOT_SELECTED",
+             "original_declarations":[{"author":"AF-GO-CALLABLE-0001","contract_path":CONTRACT,
+                                       "contract_ref":digest(&authored),"required_return":true}]}
+        ]});
+        assert_eq!(
+            serde_json::to_value(covered.requirement_coverage()).unwrap(),
+            expected
+        );
+        assert_eq!(covered.comparisons().len(), 1);
+        assert_eq!(
+            covered.program().source_manifest_digest(),
+            subject.evaluation().source_manifest_digest()
+        );
+        assert_eq!(
+            serde_json::to_value(
+                capture
+                    .assess_authored_returns_with_coverage(&[&subject])
+                    .unwrap()
+                    .requirement_coverage()
+            )
+            .unwrap(),
+            expected
+        );
+        fs::write(&contract, b"{}").unwrap();
+        assert!(
+            capture
+                .assess_authored_returns_with_coverage(&[&subject])
+                .is_err()
+        );
+        fs::write(&contract, &authored).unwrap();
+        assert!(
+            capture
+                .assess_authored_returns_with_coverage(&[&subject])
+                .is_ok()
+        );
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R45-001`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R45
     #[test]

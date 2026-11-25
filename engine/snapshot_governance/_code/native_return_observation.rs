@@ -1,5 +1,9 @@
 //! Original-authority comparison of an admitted native return.
 
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
 use crate::affected_analysis::sha256;
 use crate::contract_coherency::DistributedContractOwnership;
 use crate::implementation_observation::SourceOwnership;
@@ -28,11 +32,53 @@ pub struct AuthoredNativeReturnObservation {
     pub comparison: AuthoredNativeReturnComparison,
 }
 
+/// Discovery status for the original governed return documents.
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum NativeReturnRequirementCoverage {
+    /// Every discovered original requirement is retained, including unselected ones.
+    Available {
+        /// Exact original slots in canonical order.
+        requirements: Vec<NativeReturnRequirementCoverageRow>,
+    },
+    /// The original inventory could not be established.
+    Unavailable {
+        /// Bounded failure category.
+        reason: NativeReturnComparisonLimitation,
+    },
+}
+
+/// One original authored native slot and all discovered declarations for it.
+#[derive(Debug, Serialize)]
+pub struct NativeReturnRequirementCoverageRow {
+    subject: String,
+    disposition: ReturnRequirementDisposition,
+    original_declarations: Vec<OriginalReturnRequirement>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum ReturnRequirementDisposition {
+    AmbiguousRequirement,
+    NotSelected,
+    ComparisonRetained,
+    ComparisonUnavailable,
+}
+
+#[derive(Debug, Serialize)]
+struct OriginalReturnRequirement {
+    author: String,
+    contract_path: String,
+    contract_ref: String,
+    required_return: bool,
+}
+
 /// Original authored return comparisons across one bounded native program selection.
 #[derive(Debug)]
 pub struct SelectedNativeReturnAssessment<'a> {
     program: SelectedNativeProgram<'a>,
     comparisons: Vec<(&'a LinkedNativeCallable, AuthoredNativeReturnComparison)>,
+    requirement_coverage: Option<NativeReturnRequirementCoverage>,
 }
 
 impl<'a> SelectedNativeReturnAssessment<'a> {
@@ -40,6 +86,12 @@ impl<'a> SelectedNativeReturnAssessment<'a> {
     #[must_use]
     pub const fn program(&self) -> &SelectedNativeProgram<'a> {
         &self.program
+    }
+
+    /// Returns the full original requirement inventory when explicitly requested.
+    #[must_use]
+    pub const fn requirement_coverage(&self) -> Option<&NativeReturnRequirementCoverage> {
+        self.requirement_coverage.as_ref()
     }
 
     /// Iterates the comparisons paired with their admitted subjects in slot order.
@@ -58,6 +110,7 @@ pub(crate) fn assess_selected_returns<'a>(
     source: &NativeSource<'_>,
     owners: &[DistributedContractOwnership],
     program: SelectedNativeProgram<'a>,
+    include_requirement_coverage: bool,
 ) -> SelectedNativeReturnAssessment<'a> {
     let contracts = CapturedReturnContracts::read(source, owners);
     let comparisons = program
@@ -67,10 +120,20 @@ pub(crate) fn assess_selected_returns<'a>(
                 .and_then(|owner| contracts.compare(link, owner, ReturnEvidence::IsolatedBody));
             (link, comparison_outcome(comparison))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let requirement_coverage = include_requirement_coverage.then(|| {
+        if source.binding.native_return_authority_available {
+            contracts.requirement_coverage(&comparisons)
+        } else {
+            NativeReturnRequirementCoverage::Unavailable {
+                reason: NativeReturnComparisonLimitation::UnsupportedContractScope,
+            }
+        }
+    });
     SelectedNativeReturnAssessment {
         program,
         comparisons,
+        requirement_coverage,
     }
 }
 
@@ -189,7 +252,8 @@ pub struct BoundNativeReturnComparison {
 }
 
 /// Why the original inputs cannot establish a comparison.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum NativeReturnComparisonLimitation {
     /// The actual observations did not establish a unique callable body.
     SubjectUnavailable,
@@ -339,6 +403,62 @@ impl<'a> CapturedReturnContracts<'a> {
                 })
         };
         Self { documents, failure }
+    }
+
+    fn requirement_coverage(
+        &self,
+        comparisons: &[(&LinkedNativeCallable, AuthoredNativeReturnComparison)],
+    ) -> NativeReturnRequirementCoverage {
+        if let Some(reason) = self.failure {
+            return NativeReturnRequirementCoverage::Unavailable { reason };
+        }
+        let comparisons: BTreeMap<_, _> = comparisons
+            .iter()
+            .map(|(link, comparison)| (link.slot_ref(), comparison))
+            .collect();
+        let mut requirements = BTreeMap::<_, Vec<_>>::new();
+        for document in &self.documents {
+            let contract_ref = sha256(document.bytes);
+            for (subject, required_return) in document.document.requirements() {
+                requirements
+                    .entry(subject)
+                    .or_default()
+                    .push(OriginalReturnRequirement {
+                        author: document.owner.module().into(),
+                        contract_path: document.owner.path().into(),
+                        contract_ref: contract_ref.clone(),
+                        required_return,
+                    });
+            }
+        }
+        let requirements = requirements
+            .into_iter()
+            .map(|(subject, mut original_declarations)| {
+                use ReturnRequirementDisposition as Disposition;
+
+                original_declarations
+                    .sort_by(|left, right| left.contract_path.cmp(&right.contract_path));
+                let disposition = if original_declarations.len() > 1 {
+                    Disposition::AmbiguousRequirement
+                } else {
+                    match comparisons.get(subject) {
+                        Some(AuthoredNativeReturnComparison::Observed(_)) => {
+                            Disposition::ComparisonRetained
+                        }
+                        Some(AuthoredNativeReturnComparison::Unavailable(_)) => {
+                            Disposition::ComparisonUnavailable
+                        }
+                        None => Disposition::NotSelected,
+                    }
+                };
+                NativeReturnRequirementCoverageRow {
+                    subject: subject.into(),
+                    disposition,
+                    original_declarations,
+                }
+            })
+            .collect();
+        NativeReturnRequirementCoverage::Available { requirements }
     }
 
     fn compare(

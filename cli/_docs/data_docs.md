@@ -224,6 +224,12 @@ existing linked-callable and authored comparison shapes and carries one
 physical source view, source manifest and original authority. Results are
 ordered by declaration slot and retain independent producer contexts.
 
+### [`native_program_returns_v2.json`](../_data/native_program_returns_v2.json)
+
+Adds the bounded original requirement inventory to the selected comparison
+report. Declared slots retain their own provenance and show when they were
+unselected, ambiguous, compared, or unavailable for comparison.
+
 ### [`program_model_composition_v1.json`](../_data/program_model_composition_v1.json)
 
 Binds the canonical Rust model digest and source identity to a bounded native

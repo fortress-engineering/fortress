@@ -3264,6 +3264,85 @@ mod callable_links {
         assert_ne!(evaluations[0], evaluations[1]);
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R48-002`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R48
+    #[test]
+    fn native_return_coverage_separates_invalid_foreign_and_ambiguous_original_intent() {
+        use fortress_core::audit::NativeProgramCapture;
+
+        let fixture = contract_fixture("python-native-return-coverage");
+        let inspect = || {
+            let capture =
+                NativeProgramCapture::capture_for_authored_returns(&fixture.root).unwrap();
+            let observed = capture
+                .observe_python(selection("source"), &scope(), &producer(), |frame| {
+                    reply(&frame)
+                })
+                .unwrap();
+            let NativeCallableOutcome::Linked(subject) = observed else {
+                panic!("fixture independently pins a unique lexical subject");
+            };
+            let covered = capture
+                .assess_authored_returns_with_coverage(&[&subject])
+                .unwrap();
+            serde_json::to_value(covered.requirement_coverage()).unwrap()
+        };
+        assert_eq!(inspect(), json!({"status":"AVAILABLE","requirements":[]}));
+
+        let provider = write_return_contract(&fixture, PROVIDER_RETURN, true);
+        let foreign = inspect();
+        assert_eq!(foreign["requirements"][0]["subject"], PYTHON_SLOT);
+        assert_eq!(
+            foreign["requirements"][0]["disposition"],
+            "COMPARISON_UNAVAILABLE"
+        );
+        assert_eq!(
+            foreign["requirements"][0]["original_declarations"][0]["contract_ref"],
+            digest(&provider)
+        );
+
+        let consumer = write_return_contract(&fixture, CONSUMER_RETURN, false);
+        let ambiguous = inspect();
+        assert_eq!(ambiguous["requirements"].as_array().unwrap().len(), 1);
+        let row = &ambiguous["requirements"][0];
+        assert_eq!(row["disposition"], "AMBIGUOUS_REQUIREMENT");
+        assert_eq!(
+            row["original_declarations"],
+            json!([
+                {"author":CONSUMER,"contract_path":CONSUMER_RETURN,
+                 "contract_ref":digest(&consumer),"required_return":false},
+                {"author":PROVIDER,"contract_path":PROVIDER_RETURN,
+                 "contract_ref":digest(&provider),"required_return":true}
+            ])
+        );
+
+        fs::write(fixture.root.join(PROVIDER_RETURN), b"{").unwrap();
+        assert_eq!(
+            inspect(),
+            json!({"status":"UNAVAILABLE","reason":"INVALID_CONTRACT_DOCUMENT"})
+        );
+
+        let fixture = Fixture::new("native-return-coverage-ungoverned");
+        fs::create_dir_all(fixture.root.join(Path::new(PATH).parent().unwrap())).unwrap();
+        fs::write(fixture.root.join(PATH), UNCHANGED).unwrap();
+        let capture = NativeProgramCapture::capture_for_authored_returns(&fixture.root).unwrap();
+        let observed = capture
+            .observe_python(selection("source"), &scope(), &producer(), |frame| {
+                reply(&frame)
+            })
+            .unwrap();
+        let NativeCallableOutcome::Linked(subject) = observed else {
+            panic!("lexical source observation is independent of authored authority");
+        };
+        let covered = capture
+            .assess_authored_returns_with_coverage(&[&subject])
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(covered.requirement_coverage()).unwrap(),
+            json!({"status":"UNAVAILABLE","reason":"UNSUPPORTED_CONTRACT_SCOPE"})
+        );
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R30-007`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R30
     #[test]

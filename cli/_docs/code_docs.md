@@ -967,6 +967,16 @@ It supplies the candidate's conservative result bounds or an explicit
 unavailable disposition. The report establishes no comparison, execution,
 applied change or actual certificate.
 
+Use `fortress psm --inspect-native-return-coverage PROJECT REGISTRATION SHA256`
+to include every bounded original native return requirement alongside the selected
+comparisons. The version 2 report distinguishes a declared requirement whose
+subject was omitted from the selection, conflicting declarations for the same
+slot, and a selected subject without a supported comparison. Each declaration
+retains the owning Module, original file digest and required value. Missing
+governance, unsupported territory and invalid documents produce an unavailable
+inventory. Only original governed discovery can report an empty inventory.
+The report does not establish whole-program coverage, runtime behavior or certification.
+
 Use `fortress psm --compare-native-program-returns PROJECT REGISTRATION SHA256`
 to compare the same selected callables against exact original authored
 Boolean return requirements. It uses the same external registration and

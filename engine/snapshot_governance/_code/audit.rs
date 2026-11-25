@@ -1712,6 +1712,27 @@ impl<'root> NativeProgramCapture<'root> {
         &self,
         selected: &[&'a LinkedNativeCallable],
     ) -> Result<SelectedNativeReturnAssessment<'a>, AuditError> {
+        self.assess_original_native_returns(selected, false)
+    }
+
+    /// Compares selected returns and retains all bounded original authored requirements.
+    ///
+    /// An empty discovered inventory is valid only with original declared authority.
+    ///
+    /// # Errors
+    /// Refuses incompatible links, an incompatible capture, or original source drift.
+    pub fn assess_authored_returns_with_coverage<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<SelectedNativeReturnAssessment<'a>, AuditError> {
+        self.assess_original_native_returns(selected, true)
+    }
+
+    fn assess_original_native_returns<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+        include_requirement_coverage: bool,
+    ) -> Result<SelectedNativeReturnAssessment<'a>, AuditError> {
         check_native_program_population(selected)?;
         let contracts = self
             .source
@@ -1724,7 +1745,12 @@ impl<'root> NativeProgramCapture<'root> {
                 )
             })?;
         let program = select_captured_native_program(&self.source, selected)?;
-        let assessment = assess_selected_returns(&self.source, contracts, program);
+        let assessment = assess_selected_returns(
+            &self.source,
+            contracts,
+            program,
+            include_requirement_coverage,
+        );
         self.source
             .revalidate()
             .map_err(native_program_capture_error)?;
@@ -5715,6 +5741,7 @@ pub(crate) struct NativeObservationBinding {
     pub(crate) logical_contracts: BTreeSet<String>,
     pub(crate) native_return_contracts:
         Option<Vec<crate::contract_coherency::DistributedContractOwnership>>,
+    pub(crate) native_return_authority_available: bool,
     pub(crate) native_effect_policy: Option<NativeEffectPolicyBinding>,
     composition: Option<Box<PreparedAnalysis>>,
     environment_composition: bool,
@@ -5791,6 +5818,9 @@ pub(crate) fn bind_native_observation_source(
         })
         .map(str::to_owned)
         .collect();
+    let native_return_authority_available = matches!(scope, NativeAuthorityScope::AuthoredReturn)
+        && prepared.project_state == ProjectGovernanceState::Declared
+        && prepared.ccg_compilation.is_success();
     let source_manifest_digest = prepared.source_manifest.entries_digest().to_owned();
     let (source_fingerprint, composition) = if matches!(
         scope,
@@ -5808,6 +5838,7 @@ pub(crate) fn bind_native_observation_source(
         dependency_intent,
         logical_contracts,
         native_return_contracts,
+        native_return_authority_available,
         native_effect_policy,
         composition,
         environment_composition: matches!(scope, NativeAuthorityScope::EnvironmentComposition),

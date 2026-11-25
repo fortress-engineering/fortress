@@ -744,6 +744,14 @@
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R47-001",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R47-002"
           ]
+        },
+        {
+          "id": "AF-SNAPSHOT-GOVERNANCE-0001-R48",
+          "statement": "Explicit native Boolean return coverage enumerates the bounded requirements in original governed documents independently of the selected Go and Python callable population. Each exact authored declaration retains original owner, bytes and requested value. Unselected, ambiguous, unavailable and compared subjects remain distinguishable. An unavailable original inventory cannot imply empty coverage or certification.",
+          "tests": [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R48-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R48-002"
+          ]
         }
       ]
     }

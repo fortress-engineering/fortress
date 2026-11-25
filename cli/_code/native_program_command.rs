@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 const HOST_SCHEMA: &str = "urn:fortress:host:v1:native-program-selection";
 const REPORT_SCHEMA: &str = "urn:fortress:derived:v1:native-program-selection";
 const RETURN_SCHEMA: &str = "urn:fortress:derived:v1:native-program-returns";
+const RETURN_COVERAGE_SCHEMA: &str = "urn:fortress:derived:v2:native-program-returns";
 const COMPOSITION_SCHEMA: &str = "urn:fortress:derived:v1:program-model-composition";
 const DOMAIN_SCHEMA: &str = "urn:fortress:derived:v1:program-domain-composition";
 const CALL_SCHEMA: &str = "urn:fortress:derived:v1:program-call-composition";
@@ -152,6 +153,7 @@ impl NativeSelection {
 pub(super) enum Mode {
     Observe,
     AuthoredReturns,
+    AuthoredReturnCoverage,
     Compose,
     Domains,
     Calls,
@@ -164,6 +166,7 @@ impl Mode {
         match flag {
             "--observe-native-program" => Some(Self::Observe),
             "--compare-native-program-returns" => Some(Self::AuthoredReturns),
+            "--inspect-native-return-coverage" => Some(Self::AuthoredReturnCoverage),
             "--compose-program-model" => Some(Self::Compose),
             _ => None,
         }
@@ -196,6 +199,9 @@ impl Mode {
             }
             Self::AuthoredReturns => {
                 "usage: fortress psm --compare-native-program-returns project registration sha256"
+            }
+            Self::AuthoredReturnCoverage => {
+                "usage: fortress psm --inspect-native-return-coverage project registration sha256"
             }
             Self::Compose => {
                 "usage: fortress psm --compose-program-model project registration sha256"
@@ -290,7 +296,9 @@ fn selected_program_projection(
 ) -> Result<Value, String> {
     let capture = match mode {
         Mode::Observe => NativeProgramCapture::capture(root),
-        Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(root),
+        Mode::AuthoredReturns | Mode::AuthoredReturnCoverage => {
+            NativeProgramCapture::capture_for_authored_returns(root)
+        }
         Mode::Compose | Mode::Domains | Mode::Calls | Mode::Flows | Mode::Events => {
             NativeProgramCapture::capture_for_composition(root)
         }
@@ -322,6 +330,11 @@ fn selected_program_projection(
         Mode::AuthoredReturns => authored_returns(
             &capture
                 .assess_authored_returns(&selected)
+                .map_err(|cause| cause.to_string())?,
+        ),
+        Mode::AuthoredReturnCoverage => authored_returns(
+            &capture
+                .assess_authored_returns_with_coverage(&selected)
                 .map_err(|cause| cause.to_string())?,
         ),
         Mode::Compose => {
@@ -418,7 +431,7 @@ fn authored_returns(assessment: &SelectedNativeReturnAssessment<'_>) -> Value {
             })
         })
         .collect::<Vec<_>>();
-    json!({
+    let mut report = json!({
         "$schema": RETURN_SCHEMA, "schema_version": 1,
         "scope": "SELECTED_ORIGINAL_NATIVE_BOOLEAN_RETURNS",
         "source_binding": {
@@ -429,7 +442,13 @@ fn authored_returns(assessment: &SelectedNativeReturnAssessment<'_>) -> Value {
         "runtime_execution": "NOT_RUN",
         "canonical_finding_or_certificate": "NOT_ISSUED",
         "comparisons": comparisons,
-    })
+    });
+    if let Some(coverage) = assessment.requirement_coverage() {
+        report["$schema"] = json!(RETURN_COVERAGE_SCHEMA);
+        report["schema_version"] = json!(2);
+        report["original_requirements"] = json!(coverage);
+    }
+    report
 }
 
 fn composition(
