@@ -1040,6 +1040,35 @@ fn lower_block(
             ProgramStatement::Assign { value, .. } | ProgramStatement::Expression { value, .. } => {
                 lower_expression(builder, caller, module, value, inputs, symbols)
             }
+            ProgramStatement::AbruptExit {
+                mechanism,
+                provenance,
+            } => {
+                let source = format!(
+                    "{}:{}:{}",
+                    provenance.path(),
+                    provenance.location().line(),
+                    provenance.location().column()
+                );
+                let event = builder.add_event(
+                    mechanism.as_str(),
+                    &format!("{caller}:{source}"),
+                    Some(caller),
+                    module,
+                    EventAuthority::ProgramSemanticModel,
+                    vec![source],
+                    RealizationCoverage::Proven,
+                );
+                for input in inputs {
+                    builder.add_edge(
+                        input,
+                        event.clone(),
+                        RealizationCoverage::Proven,
+                        "explicit_abrupt_exit",
+                    );
+                }
+                Vec::new()
+            }
             ProgramStatement::Return { value, .. } => {
                 let exits = if let Some(value) = value {
                     lower_expression(builder, caller, module, value, inputs, symbols)
@@ -1236,6 +1265,7 @@ fn statement_provenance(
         | ProgramStatement::Assign { provenance, .. }
         | ProgramStatement::Expression { provenance, .. }
         | ProgramStatement::Return { provenance, .. }
+        | ProgramStatement::AbruptExit { provenance, .. }
         | ProgramStatement::If { provenance, .. }
         | ProgramStatement::Match { provenance, .. }
         | ProgramStatement::WhileLet { provenance, .. } => provenance,

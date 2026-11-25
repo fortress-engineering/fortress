@@ -896,6 +896,17 @@ ordinary Rust Realized BFG. It identifies exact native occurrences, static
 explicit returns and partial paths. Native checkpoint fulfillment, bypass
 evaluation and runtime execution are reported independently as unavailable.
 
+Use `fortress realized-bfg --compose-abrupt-program-events PROJECT REGISTRATION SHA256`
+with host-owned registrations for the explicitly selected Go and Python
+workers. The report retains the original source and binds static control
+exits to exact body occurrences. The Go edition requires a compiler-resolved
+predeclared panic with one string literal. The Python edition admits a bare
+raise in the existing closed ordinary function scope. The selected Python
+Boolean parameter model describes ordered analysis premises. Shadowed Go
+names, unsupported operands or handlers, and unestablished source ownership
+remain unavailable. The report records no named exception, recovery, retry,
+runtime effect reachability, checkpoint fulfillment or process exit.
+
 
 Use `fortress information-flow --compose-program-flows PROJECT REGISTRATION SHA256`
 to inspect selected Go and Python source-site transfers and finite returned-value

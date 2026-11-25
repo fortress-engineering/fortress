@@ -62,7 +62,8 @@ pub use callable::{
     observe_python_authored_native_return, observe_python_linked_callable,
 };
 pub(crate) use callable::{
-    calls_from_capture, linked_callable_from_capture, parameter_model_from_capture,
+    abrupt_control_from_capture, calls_from_capture, linked_callable_from_capture,
+    parameter_model_from_capture,
 };
 
 #[path = "python_fs_observation.rs"]

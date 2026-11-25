@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v2:program-event-composition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "rust",
+    "native",
+    "events",
+    "native_checkpoint_fulfillment",
+    "native_bypass_analysis",
+    "cross_language_control_flow",
+    "runtime_execution",
+    "canonical_conformance",
+    "native_exception_identity",
+    "native_recovery",
+    "native_effect_reachability"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v2:program-event-composition"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "scope": {
+      "const": "RUST_REALIZATION_WITH_SELECTED_NATIVE_ABRUPT_CONTROL"
+    },
+    "rust": {
+      "$ref": "urn:fortress:derived:v1:program-event-composition#/properties/rust"
+    },
+    "native": {
+      "$ref": "#/$defs/native"
+    },
+    "events": {
+      "$ref": "urn:fortress:derived:v1:program-event-composition#/properties/events"
+    },
+    "native_checkpoint_fulfillment": {
+      "$ref": "urn:fortress:derived:v1:program-event-composition#/properties/native_checkpoint_fulfillment"
+    },
+    "native_bypass_analysis": {
+      "$ref": "urn:fortress:derived:v1:program-event-composition#/properties/native_bypass_analysis"
+    },
+    "cross_language_control_flow": {
+      "$ref": "urn:fortress:derived:v1:program-event-composition#/properties/cross_language_control_flow"
+    },
+    "runtime_execution": {
+      "$ref": "urn:fortress:derived:v1:program-event-composition#/properties/runtime_execution"
+    },
+    "canonical_conformance": {
+      "$ref": "urn:fortress:derived:v1:program-event-composition#/properties/canonical_conformance"
+    },
+    "native_exception_identity": {
+      "const": "UNESTABLISHED"
+    },
+    "native_recovery": {
+      "const": "NOT_EVALUATED"
+    },
+    "native_effect_reachability": {
+      "const": "UNESTABLISHED"
+    }
+  },
+  "$defs": {
+    "native": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "original_source_view_ref",
+        "source_manifest_digest",
+        "authority_binding_digest",
+        "callables"
+      ],
+      "properties": {
+        "original_source_view_ref": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/original_source_view_ref"
+        },
+        "source_manifest_digest": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/source_manifest_digest"
+        },
+        "authority_binding_digest": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/authority_binding_digest"
+        },
+        "callables": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/callable"
+          }
+        }
+      }
+    },
+    "callable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "source_binding",
+        "namespace",
+        "function",
+        "source_path",
+        "source_ref",
+        "slot_ref",
+        "link_ref",
+        "origin_ref",
+        "exchange_ref",
+        "body_occurrence",
+        "evaluation_key",
+        "original_declared_owner"
+      ],
+      "properties": {
+        "language": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/language"
+        },
+        "source_binding": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/source_binding"
+        },
+        "namespace": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/namespace"
+        },
+        "function": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/function"
+        },
+        "source_path": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/source_path"
+        },
+        "source_ref": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/source_ref"
+        },
+        "slot_ref": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/slot_ref"
+        },
+        "link_ref": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/link_ref"
+        },
+        "origin_ref": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/origin_ref"
+        },
+        "exchange_ref": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/exchange_ref"
+        },
+        "body_occurrence": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/body_occurrence"
+        },
+        "evaluation_key": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/evaluation_key"
+        },
+        "original_declared_owner": {
+          "$ref": "urn:fortress:derived:v1:native-program-selection#/properties/callables/items/properties/original_declared_owner"
+        }
+      }
+    }
+  }
+}

@@ -1304,6 +1304,28 @@ impl<'root> NativeProgramCapture<'root> {
         )
     }
 
+    /// Produces one selected Go link under the explicitly admitted abrupt-control edition.
+    ///
+    /// # Errors
+    /// Refuses an incompatible exchange, context or original source selection.
+    pub fn observe_go_abrupt_control(
+        &self,
+        selected: crate::go_observation::GoCallableSelection<'_>,
+        context: crate::go_observation::GoBuildContext,
+        host: crate::go_observation::GoCallableHost<'_>,
+        launch_module: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+        launch_body: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+    ) -> Result<NativeCallableOutcome, crate::go_observation::GoObservationError> {
+        crate::go_observation::abrupt_control_from_capture(
+            &self.source,
+            selected,
+            context,
+            host,
+            launch_module,
+            launch_body,
+        )
+    }
+
     /// Produces one selected Python lexical link over the immutable captured source.
     ///
     /// # Errors
@@ -1346,6 +1368,31 @@ impl<'root> NativeProgramCapture<'root> {
             -> Result<Vec<u8>, crate::python_observation::PythonObservationError>,
     ) -> Result<NativeCallableOutcome, crate::python_observation::PythonObservationError> {
         crate::python_observation::parameter_model_from_capture(
+            &self.source,
+            selected,
+            scope,
+            producer,
+            parameters,
+            exchange,
+        )
+    }
+
+    /// Produces one selected Python link under the semantic abrupt-control edition.
+    ///
+    /// # Errors
+    /// Refuses an incompatible exchange, context or original source selection.
+    pub fn observe_python_abrupt_control(
+        &self,
+        selected: crate::python_observation::PythonCallableSelection<'_>,
+        scope: &crate::python_observation::PythonImportScope,
+        producer: &crate::python_observation::PythonScalarProducer,
+        parameters: &[String],
+        exchange: impl FnOnce(
+            Vec<u8>,
+        )
+            -> Result<Vec<u8>, crate::python_observation::PythonObservationError>,
+    ) -> Result<NativeCallableOutcome, crate::python_observation::PythonObservationError> {
+        crate::python_observation::abrupt_control_from_capture(
             &self.source,
             selected,
             scope,

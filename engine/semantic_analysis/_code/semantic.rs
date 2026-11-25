@@ -1018,6 +1018,7 @@ fn interpret_native_body(
     if remainder.reachable
         || state.native_call_unresolved
         || state.native_integer_unresolved
+        || state.native_abrupt_path
         || !state.checks.is_empty()
         || !state.exceptional.is_empty()
         || !matches!(
@@ -1733,6 +1734,10 @@ impl<'a> AnalysisContext<'a> {
                         state,
                         provenance,
                     );
+                }
+                ProgramStatement::AbruptExit { .. } => {
+                    state.native_abrupt_path = true;
+                    environment.reachable = false;
                 }
                 ProgramStatement::Return { value, provenance } => {
                     let domain = value.as_ref().map_or_else(
@@ -2706,6 +2711,7 @@ struct AnalysisState {
     exceptional: BTreeMap<String, Vec<String>>,
     native_call_unresolved: bool,
     native_integer_unresolved: bool,
+    native_abrupt_path: bool,
 }
 
 #[derive(Serialize)]

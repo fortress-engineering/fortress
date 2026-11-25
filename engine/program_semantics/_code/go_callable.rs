@@ -17,6 +17,13 @@ use crate::program_semantics::native_callable::{
     NativeCallableLimitation as Limit, NativeCallableOutcome, VerifiedCallableLink,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum GoLinkedBodyEdition {
+    Scalar,
+    BoundCalls,
+    AbruptControl,
+}
+
 impl GoModuleRequest<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn link_callable<T>(
@@ -28,7 +35,7 @@ impl GoModuleRequest<'_> {
         manifest: &str,
         launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
         call_analysis: (
-            bool,
+            GoLinkedBodyEdition,
             impl FnOnce(&NativeScalarBody, &NativeCallBindings<'_>) -> Option<T>,
         ),
     ) -> Result<(NativeCallableOutcome, Option<T>), GoObservationError> {
@@ -109,17 +116,25 @@ impl GoModuleRequest<'_> {
 
         let request = self.body_request(original, receipt, body_pin)?;
         let bytes = launch(request.request_bytes())?;
-        let (call_returns, analyze) = call_analysis;
-        let (bodies, observed) = if call_returns {
-            let bodies = request.verify_bound_bodies(body_pin, manifest, &bytes)?;
-            let observed = if let Some(body) = bodies.call_body_at(function, &declaration.span) {
-                analyze(body, &bodies.call_targets()?)
-            } else {
-                None
-            };
-            (bodies, observed)
-        } else {
-            (request.verify_bodies(body_pin, manifest, &bytes)?, None)
+        let (edition, analyze) = call_analysis;
+        let (bodies, observed) = match edition {
+            GoLinkedBodyEdition::BoundCalls => {
+                let bodies = request.verify_bound_bodies(body_pin, manifest, &bytes)?;
+                let observed = if let Some(body) = bodies.call_body_at(function, &declaration.span)
+                {
+                    analyze(body, &bodies.call_targets()?)
+                } else {
+                    None
+                };
+                (bodies, observed)
+            }
+            GoLinkedBodyEdition::Scalar => {
+                (request.verify_bodies(body_pin, manifest, &bytes)?, None)
+            }
+            GoLinkedBodyEdition::AbruptControl => (
+                request.verify_abrupt_bodies(body_pin, manifest, &bytes)?,
+                None,
+            ),
         };
         let linked = match bodies.into_callable(function, &declaration.span) {
             Ok(linked) => linked,

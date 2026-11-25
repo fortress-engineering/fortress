@@ -49,7 +49,9 @@ pub use callable::{
     GoCallableHost, GoCallableSelection, observe_go_authored_call_return,
     observe_go_authored_native_return, observe_go_linked_callable,
 };
-pub(crate) use callable::{calls_from_capture, linked_callable_from_capture};
+pub(crate) use callable::{
+    abrupt_control_from_capture, calls_from_capture, linked_callable_from_capture,
+};
 
 pub use crate::program_semantics::go_observation::GoFilesystemLibraryPin;
 pub use crate::program_semantics::go_observation::{

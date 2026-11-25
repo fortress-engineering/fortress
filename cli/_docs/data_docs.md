@@ -249,6 +249,12 @@ implementation-event records. Every native row identifies an exact selected
 body and retains structural source coverage. Unavailable original ownership
 and resource refusal cannot create events or a favorable conclusion.
 
+### [`program_event_composition_v2.json`](../_data/program_event_composition_v2.json)
+
+Defines the native abrupt-control report and its exact selected source
+identities. Separate limits cover exception identity, recovery, effect
+reachability, and runtime execution.
+
 ### [`program_flow_composition_v1.json`](../_data/program_flow_composition_v1.json)
 
 Defines the canonical Rust information-flow reference and selected native source-site

@@ -38,6 +38,7 @@ const DOMAIN_SCHEMA: &str = "urn:fortress:derived:v1:program-domain-composition"
 const CALL_SCHEMA: &str = "urn:fortress:derived:v1:program-call-composition";
 const FLOW_SCHEMA: &str = "urn:fortress:derived:v1:program-flow-composition";
 const EVENTS_SCHEMA: &str = "urn:fortress:derived:v1:program-event-composition";
+const ABRUPT_EVENTS_SCHEMA: &str = "urn:fortress:derived:v2:program-event-composition";
 const HOST_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_SELECTIONS: usize = 8;
@@ -128,7 +129,7 @@ impl NativeSelection {
                         function,
                     },
                     body_registration,
-                    matches!(mode, Mode::Calls),
+                    mode,
                 )
             }
             Self::Go { .. } => Err("UNSUPPORTED_NATIVE_PROGRAM_GO_TARGET".into()),
@@ -159,6 +160,7 @@ pub(super) enum Mode {
     Calls,
     Flows,
     Events,
+    AbruptEvents,
 }
 
 impl Mode {
@@ -185,11 +187,15 @@ impl Mode {
     }
 
     pub(super) fn event_from_flag(flag: &str) -> Option<Self> {
-        (flag == "--compose-program-events").then_some(Self::Events)
+        match flag {
+            "--compose-program-events" => Some(Self::Events),
+            "--compose-abrupt-program-events" => Some(Self::AbruptEvents),
+            _ => None,
+        }
     }
 
     pub(super) const fn uses_python_parameter_model(self) -> bool {
-        matches!(self, Self::Flows | Self::Events)
+        matches!(self, Self::Flows | Self::Events | Self::AbruptEvents)
     }
 
     const fn usage(self) -> &'static str {
@@ -217,6 +223,9 @@ impl Mode {
             }
             Self::Events => {
                 "usage: fortress realized-bfg --compose-program-events project registration sha256"
+            }
+            Self::AbruptEvents => {
+                "usage: fortress realized-bfg --compose-abrupt-program-events project registration sha256"
             }
         }
     }
@@ -299,9 +308,12 @@ fn selected_program_projection(
         Mode::AuthoredReturns | Mode::AuthoredReturnCoverage => {
             NativeProgramCapture::capture_for_authored_returns(root)
         }
-        Mode::Compose | Mode::Domains | Mode::Calls | Mode::Flows | Mode::Events => {
-            NativeProgramCapture::capture_for_composition(root)
-        }
+        Mode::Compose
+        | Mode::Domains
+        | Mode::Calls
+        | Mode::Flows
+        | Mode::Events
+        | Mode::AbruptEvents => NativeProgramCapture::capture_for_composition(root),
     }
     .map_err(|cause| cause.to_string())?;
     let retained = registration
@@ -353,10 +365,11 @@ fn selected_program_projection(
                 .compose_information_flow(&selected)
                 .map_err(|cause| cause.to_string())?,
         )?,
-        Mode::Events => event_composition(
+        Mode::Events | Mode::AbruptEvents => event_composition(
             &capture
                 .compose_behavioral_events(&selected)
                 .map_err(|cause| cause.to_string())?,
+            matches!(mode, Mode::AbruptEvents),
         )?,
         Mode::Calls => {
             let closures = retained
@@ -382,6 +395,25 @@ fn observe(program: &SelectedNativeProgram<'_>) -> Value {
     })
 }
 
+fn callable_identity(link: &LinkedNativeCallable) -> Value {
+    let source_binding = match link.language() {
+        NativeBodyLanguage::Go => "CLOSED_GO_PACKAGE",
+        NativeBodyLanguage::Python if link.body().parameters().is_empty() => {
+            "LEXICAL_PYTHON_MODULE"
+        }
+        NativeBodyLanguage::Python => "LEXICAL_PYTHON_BOOLEAN_PARAMETER_MODEL",
+    };
+    json!({
+        "language": link.language(), "source_binding": source_binding,
+        "namespace": link.namespace(), "function": link.function(),
+        "source_path": link.source_path(), "source_ref": link.source_ref(),
+        "slot_ref": link.slot_ref(), "link_ref": link.link_ref(),
+        "origin_ref": link.origin_ref(), "exchange_ref": link.exchange_ref(),
+        "evaluation_key": link.evaluation(), "body_occurrence": link.body().binding(),
+        "original_declared_owner": link.declared_source_owner().map(SourceOwnership::owner),
+    })
+}
+
 fn observe_with(
     program: &SelectedNativeProgram<'_>,
     constant_return: impl Fn(&LinkedNativeCallable) -> Option<bool>,
@@ -389,23 +421,10 @@ fn observe_with(
     let callables = program
         .callables()
         .map(|link| {
-            let source_binding = match link.language() {
-                NativeBodyLanguage::Go => "CLOSED_GO_PACKAGE",
-                NativeBodyLanguage::Python if link.body().parameters().is_empty() => {
-                    "LEXICAL_PYTHON_MODULE"
-                }
-                NativeBodyLanguage::Python => "LEXICAL_PYTHON_BOOLEAN_PARAMETER_MODEL",
-            };
-            json!({
-                "language": link.language(), "source_binding": source_binding,
-                "namespace": link.namespace(), "function": link.function(),
-                "source_path": link.source_path(), "source_ref": link.source_ref(),
-                "slot_ref": link.slot_ref(), "link_ref": link.link_ref(),
-                "origin_ref": link.origin_ref(), "exchange_ref": link.exchange_ref(),
-                "evaluation_key": link.evaluation(), "body_occurrence": link.body().binding(),
-                "original_declared_owner": link.declared_source_owner().map(SourceOwnership::owner),
-                "body": link.body().body(), "constant_boolean_return": constant_return(link),
-            })
+            let mut row = callable_identity(link);
+            row["body"] = json!(link.body().body());
+            row["constant_boolean_return"] = json!(constant_return(link));
+            row
         })
         .collect::<Vec<_>>();
     json!({
@@ -520,21 +539,44 @@ fn flow_composition(analysis: &ComposedInformationFlow<'_>) -> Result<Value, Str
     }))
 }
 
-fn event_composition(analysis: &ComposedBehavioralEvents<'_>) -> Result<Value, String> {
+fn event_composition(
+    analysis: &ComposedBehavioralEvents<'_>,
+    abrupt: bool,
+) -> Result<Value, String> {
     let rust = analysis.rust();
     let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
-    Ok(json!({
+    let program = analysis.native();
+    let native = if abrupt {
+        json!({
+            "original_source_view_ref": program.original_source_view_ref(),
+            "source_manifest_digest": program.source_manifest_digest(),
+            "authority_binding_digest": program.authority_binding_digest(),
+            "callables": program.callables().map(callable_identity).collect::<Vec<_>>(),
+        })
+    } else {
+        observe_with(program, |_| None)
+    };
+    let mut result = json!({
         "$schema": EVENTS_SCHEMA, "schema_version": 1,
         "scope": "RUST_REALIZATION_WITH_SELECTED_NATIVE_CONTROL_EVENTS",
         "rust": {"schema": rust.schema(), "digest": rust_digest},
-        "native": observe_with(analysis.native(), |_| None),
+        "native": native,
         "events": analysis.events(),
         "native_checkpoint_fulfillment": "NOT_EVALUATED",
         "native_bypass_analysis": "NOT_EVALUATED",
         "cross_language_control_flow": "UNESTABLISHED",
         "runtime_execution": "NOT_RUN",
         "canonical_conformance": "NOT_EVALUATED",
-    }))
+    });
+    if abrupt {
+        result["$schema"] = json!(ABRUPT_EVENTS_SCHEMA);
+        result["schema_version"] = json!(2);
+        result["scope"] = json!("RUST_REALIZATION_WITH_SELECTED_NATIVE_ABRUPT_CONTROL");
+        result["native_exception_identity"] = json!("UNESTABLISHED");
+        result["native_recovery"] = json!("NOT_EVALUATED");
+        result["native_effect_reachability"] = json!("UNESTABLISHED");
+    }
+    Ok(result)
 }
 
 fn call_composition(analysis: &ComposedNativeCallAnalysis<'_>) -> Result<Value, String> {

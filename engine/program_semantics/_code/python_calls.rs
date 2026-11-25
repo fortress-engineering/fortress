@@ -64,7 +64,7 @@ impl PythonScalarRequest {
         evaluation: &EvaluationKey,
         response: &[u8],
     ) -> Result<PythonLexicalCalls, PythonScalarError> {
-        if !self.lexical_calls {
+        if self.edition != super::ScalarEdition::LexicalCalls {
             return Err(PythonScalarError::InvalidResponse);
         }
         let source = self.source_bytes(view, evaluation)?;

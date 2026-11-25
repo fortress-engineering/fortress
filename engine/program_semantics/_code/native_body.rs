@@ -81,6 +81,7 @@ enum BodyMode {
     FirstOrder,
     BoundCalls,
     IntegerOperations,
+    AbruptControl,
 }
 
 /// Exact metadata supplied by the existing owner of a native exchange.
@@ -498,6 +499,10 @@ enum Statement {
         span: Span,
         value: Expression,
     },
+    AbruptExit {
+        span: Span,
+        mechanism: super::AbruptControlMechanism,
+    },
 }
 
 impl Statement {
@@ -506,7 +511,8 @@ impl Statement {
             Self::Let { span, .. }
             | Self::Assign { span, .. }
             | Self::If { span, .. }
-            | Self::Return { span, .. } => span,
+            | Self::Return { span, .. }
+            | Self::AbruptExit { span, .. } => span,
         }
     }
 }
@@ -797,10 +803,37 @@ impl Lowering<'_> {
                     value: Some(self.typed(value, self.result, &range)?),
                     provenance: span_provenance,
                 },
+                Statement::AbruptExit { mechanism, .. } => {
+                    if self.mode != BodyMode::AbruptControl
+                        || !valid_abrupt_site(self.language, mechanism, &self.source.text[range])
+                    {
+                        return Err(NativeBodyError::InvalidResponse);
+                    }
+                    ProgramStatement::AbruptExit {
+                        mechanism,
+                        provenance: span_provenance,
+                    }
+                }
             };
             lowered.push(normalized);
         }
         Ok((lowered, end))
+    }
+}
+
+fn valid_abrupt_site(
+    language: NativeBodyLanguage,
+    mechanism: super::AbruptControlMechanism,
+    source: &str,
+) -> bool {
+    use super::AbruptControlMechanism::{GoBuiltinPanic, PythonRaise};
+
+    match (language, mechanism) {
+        (NativeBodyLanguage::Go, GoBuiltinPanic) => source
+            .strip_prefix("panic")
+            .is_some_and(|suffix| call_delimiters(language, suffix)),
+        (NativeBodyLanguage::Python, PythonRaise) => source == "raise",
+        _ => false,
     }
 }
 
@@ -840,6 +873,20 @@ impl NativeBodyInput<'_> {
     /// records that disagree with the bounded source or scalar scope.
     pub fn admit(&self, response: &[u8]) -> Result<NativeBodyOutcome, NativeBodyError> {
         self.admit_body(response, BodyMode::FirstOrder)
+    }
+
+    /// Admits a bounded body with compiler-observed explicit abrupt control.
+    ///
+    /// This selection retains source control only. The trusted frontend must
+    /// establish the language-specific binding, payload and scope before admission.
+    ///
+    /// # Errors
+    /// Refuses identities, spans or statement shapes outside the selected model.
+    pub fn admit_abrupt_control(
+        &self,
+        response: &[u8],
+    ) -> Result<NativeBodyOutcome, NativeBodyError> {
+        self.admit_body(response, BodyMode::AbruptControl)
     }
 
     /// Lowers a bounded body containing producer-reported local call sites.
@@ -1006,20 +1053,25 @@ impl NativeBodyInput<'_> {
                 return Err(NativeBodyError::InvalidResponse);
             }
         }
-        let binding = canonical_fact_id(
-            "native_body_occurrence:v1",
-            &(
-                self.language,
-                self.evaluation,
-                self.exchange_ref,
-                self.producer_ref,
-                self.source_path,
-                self.source_ref,
-                declaration.start,
-                declaration.end,
-                &symbol.name,
-            ),
+        let occurrence = (
+            self.language,
+            self.evaluation,
+            self.exchange_ref,
+            self.producer_ref,
+            self.source_path,
+            self.source_ref,
+            declaration.start,
+            declaration.end,
+            &symbol.name,
         );
+        let binding = if mode == BodyMode::AbruptControl {
+            canonical_fact_id(
+                "native_body_occurrence:v1",
+                &("abrupt-control-v1", occurrence),
+            )
+        } else {
+            canonical_fact_id("native_body_occurrence:v1", &occurrence)
+        };
         let mut lowering = Lowering {
             language: self.language,
             source,

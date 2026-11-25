@@ -47,6 +47,7 @@ const INTEGER_OBSERVATION_SCHEMA: &str = "urn:fortress:derived:v2:python-scalar-
 const READY_SCHEMA: &str = "fortress-host/python-scalar-ready/1";
 const INTEGER_READY_SCHEMA: &str = "fortress-host/python-scalar-integer-ready/2";
 const CALL_READY_SCHEMA: &str = "fortress-host/python-lexical-call-ready/1";
+const ABRUPT_READY_SCHEMA: &str = "fortress-host/python-abrupt-control-ready/1";
 const BOOTSTRAP_NAME: &str = "python_lexical_worker.py";
 const WORKER_NAME: &str = "python_scalar_worker.py";
 // Retain existing exact local registrations through a compatible scalar wire edition.
@@ -58,7 +59,10 @@ const MODULE_DECLARATION_WORKER_REF: &str =
     "sha256:e45d99c4572862455562ab23a8124272a4e10793c52cdcb877cd1dec56e1f39c";
 const TRANSITIVE_LEXICAL_WORKER_REF: &str =
     "sha256:9fa9ae808af84429efa9238ec269256b70fb5aeea67a4d0f69b017281df75fe3";
+const INTEGER_SCALAR_WORKER_REF: &str =
+    "sha256:ed0b582b20ccb15df5a66e2e234bb1c081ab2f38413eb8b4f8c7885e2ffb2340";
 const PREVIOUS_WORKERS: &[(usize, &str)] = &[
+    (26_431, INTEGER_SCALAR_WORKER_REF),
     (
         16_457,
         "sha256:7df54ae0f4affba51191d62fbe4b12bc484ba0f7b15594222652a0a2ce2abc0f",
@@ -80,6 +84,7 @@ enum WorkerMode {
     Scalar,
     LexicalCalls,
     IntegerOperations,
+    AbruptControl,
 }
 
 impl WorkerMode {
@@ -88,6 +93,7 @@ impl WorkerMode {
             Self::Scalar => "--serve",
             Self::LexicalCalls => "--serve-calls",
             Self::IntegerOperations => "--serve-integers",
+            Self::AbruptControl => "--serve-abrupt-control",
         }
     }
 
@@ -96,6 +102,7 @@ impl WorkerMode {
             Self::Scalar => READY_SCHEMA,
             Self::LexicalCalls => CALL_READY_SCHEMA,
             Self::IntegerOperations => INTEGER_READY_SCHEMA,
+            Self::AbruptControl => ABRUPT_READY_SCHEMA,
         }
     }
 }
@@ -273,12 +280,18 @@ impl<'a> RegisteredScalarHost<'a> {
                     && worker_ref != LEXICAL_CALL_WORKER_REF
                     && worker_ref != ORDERED_BOOLEAN_WORKER_REF
                     && worker_ref != MODULE_DECLARATION_WORKER_REF
-                    && worker_ref != TRANSITIVE_LEXICAL_WORKER_REF =>
+                    && worker_ref != TRANSITIVE_LEXICAL_WORKER_REF
+                    && worker_ref != INTEGER_SCALAR_WORKER_REF =>
             {
                 return Err("PYTHON_LEXICAL_CALL_WORKER_UNAVAILABLE".into());
             }
-            WorkerMode::IntegerOperations if worker_ref != active_worker => {
+            WorkerMode::IntegerOperations
+                if worker_ref != active_worker && worker_ref != INTEGER_SCALAR_WORKER_REF =>
+            {
                 return Err("PYTHON_INTEGER_WORKER_UNAVAILABLE".into());
+            }
+            WorkerMode::AbruptControl if worker_ref != active_worker => {
+                return Err("PYTHON_ABRUPT_CONTROL_WORKER_UNAVAILABLE".into());
             }
             _ => {}
         }
@@ -351,10 +364,10 @@ pub(super) fn collect_program_callable(
     let finite_calls = matches!(mode, Mode::Calls);
     let root = capture.root();
     let (scope, scope_bytes) = load_import_scope(root, scope_path, scope_ref)?;
-    let worker = if finite_calls {
-        WorkerMode::LexicalCalls
-    } else {
-        WorkerMode::Scalar
+    let worker = match mode {
+        Mode::Calls => WorkerMode::LexicalCalls,
+        Mode::AbruptEvents => WorkerMode::AbruptControl,
+        _ => WorkerMode::Scalar,
     };
     let host = RegisteredScalarHost::load_mode(root, registration, worker)?;
     let subject = &host.registration.subject;
@@ -374,6 +387,16 @@ pub(super) fn collect_program_callable(
         capture
             .observe_python_calls(selected, &scope, &host.producer, exchange)
             .map(Collected::FiniteCall)
+    } else if matches!(mode, Mode::AbruptEvents) {
+        capture
+            .observe_python_abrupt_control(
+                selected,
+                &scope,
+                &host.producer,
+                &subject.exact_bool_parameters,
+                exchange,
+            )
+            .map(Collected::Scalar)
     } else if mode.uses_python_parameter_model() {
         capture
             .observe_python_parameter_model(

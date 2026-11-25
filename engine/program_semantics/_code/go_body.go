@@ -23,6 +23,7 @@ type statement struct {
 	Target     string          `json:"target,omitempty"`
 	Pattern    *bindingPattern `json:"pattern,omitempty"`
 	Value      *expression     `json:"value,omitempty"`
+	Mechanism  string          `json:"mechanism,omitempty"`
 }
 
 type bindingPattern struct {
@@ -92,12 +93,22 @@ type observedBody struct {
 	depth        int
 	nodes        int
 	calls        map[*types.Func]*ast.FuncDecl
-	integerOps   bool
+	edition      bodyEdition
 }
+
+type bodyEdition uint8
+
+const (
+	firstOrderBodies bodyEdition = iota
+	boundCallBodies
+	integerBodies
+	abruptControlBodies
+)
 
 const bodyProducer = "fortress.go-bodies@0.1.0"
 const bodyCallProducer = "fortress.go-call-bodies@0.1.0"
 const bodyIntegerProducer = "fortress.go-integer-bodies@0.1.0"
+const bodyAbruptProducer = "fortress.go-abrupt-bodies@0.1.0"
 const scalarBool = "BOOL"
 const scalarInt64 = "SIGNED_I64"
 const maxBodyBindings = 128
@@ -223,7 +234,7 @@ func (state *observedBody) expr(node ast.Expr, expected string) (*expression, *d
 		}
 	case *ast.BinaryExpr:
 		if expected == scalarInt64 {
-			if state.integerOps && (item.Op == token.ADD || item.Op == token.SUB || item.Op == token.MUL) {
+			if state.edition == integerBodies && (item.Op == token.ADD || item.Op == token.SUB || item.Op == token.MUL) {
 				left, refusal := state.expr(item.X, scalarInt64)
 				if refusal != nil {
 					return nil, refusal
@@ -443,6 +454,26 @@ func (state *observedBody) booleanReturn(node *ast.BinaryExpr, result statement)
 	return branch, nil
 }
 
+func (state *observedBody) abruptExit(node *ast.ExprStmt, result statement) (statement, *diagnostic) {
+	if state.edition != abruptControlBodies {
+		return result, state.error(node, "STATEMENT_SEMANTICS_UNAVAILABLE")
+	}
+	call, ok := node.X.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 || call.Ellipsis.IsValid() {
+		return result, state.error(node, "ABRUPT_OPERATION_UNAVAILABLE")
+	}
+	callee, ok := call.Fun.(*ast.Ident)
+	if !ok || state.info.Uses[callee] != types.Universe.Lookup("panic") {
+		return result, state.error(node, "PREDECLARED_PANIC_BINDING_UNAVAILABLE")
+	}
+	literal, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || literal.Kind != token.STRING || len(literal.Value) > 4096 {
+		return result, state.error(node, "PANIC_PAYLOAD_UNAVAILABLE")
+	}
+	result.Kind, result.Mechanism = "abrupt_exit", "go_builtin_panic"
+	return result, nil
+}
+
 func (state *observedBody) lower(node ast.Stmt) (statement, *diagnostic) {
 	result := statement{Span: span(state.positions, node.Pos(), node.End())}
 	if refusal := state.admitNode(node); refusal != nil {
@@ -454,6 +485,8 @@ func (state *observedBody) lower(node ast.Stmt) (statement, *diagnostic) {
 	switch item := node.(type) {
 	case *ast.AssignStmt:
 		return state.assignment(item, result)
+	case *ast.ExprStmt:
+		return state.abruptExit(item, result)
 	case *ast.ReturnStmt:
 		if len(item.Results) != 1 {
 			return result, state.error(node, "RETURN_ARITY_UNAVAILABLE")
@@ -495,9 +528,9 @@ func (state *observedBody) lower(node ast.Stmt) (statement, *diagnostic) {
 	}
 }
 
-func functionBody(decl *ast.FuncDecl, info *types.Info, places *token.FileSet, calls map[*types.Func]*ast.FuncDecl, integerOps bool) bodyObservation {
+func functionBody(decl *ast.FuncDecl, info *types.Info, places *token.FileSet, calls map[*types.Func]*ast.FuncDecl, edition bodyEdition) bodyObservation {
 	state := observedBody{info: info, positions: places, names: map[string]bool{},
-		objects: map[types.Object]scalarBinding{}, locals: []scalarBinding{}, calls: calls, integerOps: integerOps}
+		objects: map[types.Object]scalarBinding{}, locals: []scalarBinding{}, calls: calls, edition: edition}
 	result := bodyObservation{
 		Status: "UNAVAILABLE", Parameters: []scalarBinding{}, Locals: []scalarBinding{}, Body: []statement{},
 	}
@@ -551,15 +584,18 @@ func functionBody(decl *ast.FuncDecl, info *types.Info, places *token.FileSet, c
 	return result
 }
 
-func observeFirstOrder(raw []byte, withCalls, integerOps bool) firstOrderReceipt {
+func observeFirstOrder(raw []byte, edition bodyEdition) firstOrderReceipt {
 	result := firstOrderReceipt{Version: 1, Producer: bodyProducer,
 		Toolchain: runtime.Version(), RequestSHA: sha(raw), Status: "INVALID_REQUEST",
 		Inventory: []identity{}, Functions: []bodyObservation{},
 	}
-	if withCalls {
+	switch edition {
+	case boundCallBodies:
 		result.Version, result.Producer = 2, bodyCallProducer
-	} else if integerOps {
+	case integerBodies:
 		result.Version, result.Producer = 3, bodyIntegerProducer
+	case abruptControlBodies:
+		result.Version, result.Producer = 4, bodyAbruptProducer
 	}
 	req, code := decodeRequest(raw)
 	if code != "" {
@@ -583,7 +619,7 @@ func observeFirstOrder(raw []byte, withCalls, integerOps bool) firstOrderReceipt
 		return result
 	}
 	var admitted map[*types.Func]*ast.FuncDecl
-	if withCalls {
+	if edition == boundCallBodies {
 		admitted = make(map[*types.Func]*ast.FuncDecl)
 		for _, file := range files {
 			for _, item := range file.Decls {
@@ -606,7 +642,7 @@ func observeFirstOrder(raw []byte, withCalls, integerOps bool) firstOrderReceipt
 				if len(result.Functions) >= maxBodyRows {
 					return result.resourceLimit("GO_OBSERVATION_LIMIT")
 				}
-				result.Functions = append(result.Functions, functionBody(decl, &info, places, admitted, integerOps))
+				result.Functions = append(result.Functions, functionBody(decl, &info, places, admitted, edition))
 			}
 		}
 	}
@@ -627,16 +663,24 @@ func init() {
 	if len(os.Args) != 2 {
 		os.Exit(2)
 	}
-	withCalls := os.Args[1] == "--lower-go-bound-calls"
-	integerOps := os.Args[1] == "--lower-go-integer-operations"
-	if os.Args[1] != "--lower-first-order-go" && !withCalls && !integerOps {
+	var edition bodyEdition
+	switch os.Args[1] {
+	case "--lower-first-order-go":
+		edition = firstOrderBodies
+	case "--lower-go-bound-calls":
+		edition = boundCallBodies
+	case "--lower-go-integer-operations":
+		edition = integerBodies
+	case "--lower-go-abrupt-control":
+		edition = abruptControlBodies
+	default:
 		os.Exit(2)
 	}
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
 	if err != nil || len(raw) > maxWireBytes {
 		os.Exit(2)
 	}
-	result := observeFirstOrder(raw, withCalls, integerOps)
+	result := observeFirstOrder(raw, edition)
 	wire, err := json.Marshal(result)
 	if err == nil && len(wire)+1 > maxWireBytes {
 		wire, err = json.Marshal(result.resourceLimit("GO_OBSERVATION_LIMIT"))

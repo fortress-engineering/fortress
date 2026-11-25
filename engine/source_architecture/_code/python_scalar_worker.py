@@ -24,6 +24,9 @@ CALL_READY = "fortress-host/python-lexical-call-ready/1"
 INTEGER_REQUEST = "fortress:python:scalar-integer-request:2"
 INTEGER_RESPONSE = "fortress:python:scalar-integer-response:2"
 INTEGER_READY = "fortress-host/python-scalar-integer-ready/2"
+ABRUPT_REQUEST = "fortress:python:abrupt-control-request:1"
+ABRUPT_RESPONSE = "fortress:python:abrupt-control-response:1"
+ABRUPT_READY = "fortress-host/python-abrupt-control-ready/1"
 INTEGER_OPERATORS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}
 BOOTSTRAP_REF = "sha256:19ca652a6ed8908d128ac231da47b45d0b0a86a9baffaff9626fb2d1609c9836"
 MAX_BOOTSTRAP_BYTES = 64 * 1024
@@ -71,7 +74,7 @@ def publish(value):
 
 
 def chosen_pins(args):
-    if len(args) != 7 or args[0] not in ("--serve", "--serve-calls", "--serve-integers"):
+    if len(args) != 7 or args[0] not in ("--serve", "--serve-calls", "--serve-integers", "--serve-abrupt-control"):
         raise Refuse("UNSUPPORTED_INVOCATION")
     expected_flags = ["--worker-ref", "--bootstrap-ref", "--runtime-ref"]
     if args[1::2] != expected_flags or not all(REF.fullmatch(value) for value in args[2::2]):
@@ -188,10 +191,11 @@ class Source:
 
 
 class Lower:
-    def __init__(self, source, parameters, callees=None, integer_operations=False):
+    def __init__(self, source, parameters, callees=None, integer_operations=False, abrupt_control=False):
         self.source = source
         self.callees = callees
         self.integer_operations = integer_operations
+        self.abrupt_control = abrupt_control
         self.integer_scalar = "PYTHON_BOUNDED_INTEGER" if integer_operations else "INTEGER_LITERAL"
         self.integer_limit = 2 ** (127 if integer_operations else 31)
         self.parameters = dict.fromkeys(parameters, "BOOL")
@@ -354,6 +358,10 @@ class Lower:
                 row, init = self.returned(node, init, depth), None
             elif isinstance(node, ast.If):
                 row, init = self.branches(node, init, depth)
+            elif self.abrupt_control and isinstance(node, ast.Raise):
+                if node.exc is not None or node.cause is not None:
+                    raise Refuse("RAISE_OPERAND_UNAVAILABLE", node)
+                row, init = {"kind": "abrupt_exit", "mechanism": "python_raise"}, None
             elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
                 raise Refuse("CALL_UNSUPPORTED", node)
             else:
@@ -381,8 +389,10 @@ def function_signature(function, source, name, report, expected_count=None):
             for param in params]
 
 
-def lower_body(function, source, statements, parameters, report, callees=None, integer_operations=False):
-    analysis = Lower(source, [row["name"] for row in parameters], callees, integer_operations)
+def lower_body(function, source, statements, parameters, report, callees=None,
+               integer_operations=False, abrupt_control=False):
+    analysis = Lower(source, [row["name"] for row in parameters], callees,
+                     integer_operations, abrupt_control)
     body, after = analysis.block(statements, analysis.parameters.copy())
     if after is not None or analysis.result is None:
         raise Refuse("FALLTHROUGH_UNSUPPORTED", function)
@@ -390,10 +400,11 @@ def lower_body(function, source, statements, parameters, report, callees=None, i
                   parameters=parameters, locals=list(analysis.locals.values()), body=body)
 
 
-def describe_function(function, source, request, report, integer_operations):
+def describe_function(function, source, request, report, integer_operations, abrupt_control):
     parameters = function_signature(function, source, request["function"], report,
                                     len(request["parameter_domains"]))
-    lower_body(function, source, function.body, parameters, report, integer_operations=integer_operations)
+    lower_body(function, source, function.body, parameters, report,
+               integer_operations=integer_operations, abrupt_control=abrupt_control)
 
 
 def describe_lexical_calls(function, source, request, report, top_scope):
@@ -472,7 +483,7 @@ def selected_module_function(statements, source, name):
     return selected
 
 
-def observe(tool, request, raw, report, with_calls, integer_operations):
+def observe(tool, request, raw, report, with_calls, integer_operations, abrupt_control):
     source = Source(request["source_path"], raw, tool)
     try:
         text = tool["source_text"](raw)
@@ -490,7 +501,7 @@ def observe(tool, request, raw, report, with_calls, integer_operations):
                 scope = tool["symtable"].symtable(text, "<fortress-scalar-source>", "exec")
             describe_lexical_calls(function, source, request, report, scope)
         else:
-            describe_function(function, source, request, report, integer_operations)
+            describe_function(function, source, request, report, integer_operations, abrupt_control)
     except (SyntaxError, UnicodeError):
         report["diagnostic"] = {"code": "INVALID_SOURCE", "span": None}
     except Refuse as error:
@@ -504,7 +515,10 @@ def observe(tool, request, raw, report, with_calls, integer_operations):
 def main():
     with_calls = sys.argv[1:2] == ["--serve-calls"]
     integer_operations = sys.argv[1:2] == ["--serve-integers"]
-    if integer_operations:
+    abrupt_control = sys.argv[1:2] == ["--serve-abrupt-control"]
+    if abrupt_control:
+        request_schema, ready_schema, response_schema = ABRUPT_REQUEST, ABRUPT_READY, ABRUPT_RESPONSE
+    elif integer_operations:
         request_schema, ready_schema, response_schema = INTEGER_REQUEST, INTEGER_READY, INTEGER_RESPONSE
     elif with_calls:
         request_schema, ready_schema, response_schema = CALL_REQUEST, CALL_READY, CALL_RESPONSE
@@ -532,7 +546,7 @@ def main():
     }
     if with_calls:
         report["helpers"] = []
-    observe(tool, request, raw, report, with_calls, integer_operations)
+    observe(tool, request, raw, report, with_calls, integer_operations, abrupt_control)
     try:
         publish(report)
     except Refuse as error:

@@ -192,6 +192,11 @@ original version 6 model. Its digest names one exact occurrence. It grants
 no authority to infer stable symbol equivalence, project conformance, effect
 freedom, or execution evidence.
 
+The explicit abrupt-control edition binds a supported Go panic or Python
+raise to a distinct occurrence. It retains the language-specific statement
+and refuses incompatible language or physical source spans. Older body
+editions cannot admit this statement.
+
 ### [`python_scalar.rs`](../_code/python_scalar.rs)
 
 Binds the independently selected Python scalar function, ordered exact boolean

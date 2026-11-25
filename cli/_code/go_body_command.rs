@@ -226,6 +226,7 @@ pub(super) enum BodyWorkerEdition {
     FirstOrder,
     BoundCalls,
     IntegerOperations,
+    AbruptControl,
 }
 
 pub(super) fn with_registered_body_edition<T>(
@@ -242,6 +243,10 @@ pub(super) fn with_registered_body_edition<T>(
         BodyWorkerEdition::IntegerOperations => (
             "--lower-go-integer-operations",
             "pinned-go-integer-body-host-v1",
+        ),
+        BodyWorkerEdition::AbruptControl => (
+            "--lower-go-abrupt-control",
+            "pinned-go-abrupt-control-host-v1",
         ),
     };
     let (declared, original) = read_host_registration(registration, root)?;

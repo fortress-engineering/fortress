@@ -1039,7 +1039,8 @@ fn body_edges(body: &ProgramBody, statements: &[ProgramStatement], edges: &mut V
             ),
             ProgramStatement::Expression { .. }
             | ProgramStatement::Let { value: None, .. }
-            | ProgramStatement::Return { value: None, .. } => {}
+            | ProgramStatement::Return { value: None, .. }
+            | ProgramStatement::AbruptExit { .. } => {}
             ProgramStatement::If {
                 then_branch,
                 else_branch,

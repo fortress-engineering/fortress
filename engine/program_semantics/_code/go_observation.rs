@@ -30,7 +30,7 @@ mod module_observation;
 pub(crate) use body_observation::GoNativeBodyObservation;
 pub(crate) use build_selection::admit_go_build;
 pub use build_selection::{GoBuildContext, GoBuildTestMode, GoNativeBuildObservation};
-pub(crate) use module_observation::admit_go_module;
+pub(crate) use module_observation::{GoLinkedBodyEdition, admit_go_module};
 pub use module_observation::{
     GoModuleSelection, GoNativeModuleObservation, GoTypeComparison, GoTypeSelector,
 };

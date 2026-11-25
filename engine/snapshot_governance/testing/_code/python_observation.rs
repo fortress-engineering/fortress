@@ -2717,6 +2717,95 @@ mod callable_links {
         ));
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R49-001`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R49
+    #[test]
+    fn native_raise_is_an_exact_opaque_guarded_exit_beside_ordinary_return() {
+        use fortress_core::audit::{NativeProgramCapture, compile_repository_realized_bfg};
+        use fortress_core::semantic_analysis::infer_native_scalar_output;
+
+        const SOURCE: &str = "def subject(gate):\n    if gate:\n        raise\n    return True";
+        let fixture = dependency_fixture("python-abrupt-source");
+        fs::write(fixture.root.join(PATH), SOURCE).unwrap();
+        let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+        let linked =
+            capture
+                .observe_python_abrupt_control(
+                    selection("source"),
+                    &scope(),
+                    &producer(),
+                    &["gate".into()],
+                    |bytes| {
+                        let frame: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(frame["schema"], "fortress:python:abrupt-control-request:1");
+                        assert_eq!(frame["source_ref"], digest(SOURCE.as_bytes()));
+                        assert_eq!(frame["parameter_domains"], json!(["BOOL"]));
+                        let span = |text: &str, line: usize, column: usize| {
+                            let start = SOURCE.find(text).unwrap();
+                            json!({"path":PATH,"start_byte":start,"end_byte":start+text.len(),
+                           "start_line":line,"start_byte_column":column})
+                        };
+                        let mut response = frame.as_object().unwrap().clone();
+                        response.remove("source");
+                        response.extend(json!({
+                    "schema":"fortress:python:abrupt-control-response:1",
+                    "target_execution":"NOT_RUN","status":"LOWERABLE","diagnostic":null,
+                    "symbol":{"name":"subject","span":span("subject",1,5),
+                              "declaration_span":span(SOURCE,1,1)},
+                    "parameters":[{"name":"gate","scalar":"BOOL","span":span("gate",1,13)}],
+                    "locals":[],"result_scalar":"BOOL",
+                    "body":[{"kind":"if","span":span("if gate:\n        raise",2,5),
+                             "condition":{"kind":"binding","name":"gate"},"else_branch":[],
+                             "then_branch":[{"kind":"abrupt_exit","span":span("raise",3,9),
+                                             "mechanism":"python_raise"}]},
+                            {"kind":"return","span":span("return True",4,5),
+                             "value":{"kind":"boolean","value":true}}],
+                }).as_object().unwrap().clone());
+                        Ok(serde_json::to_vec(&response).unwrap())
+                    },
+                )
+                .unwrap();
+        let NativeCallableOutcome::Linked(link) = linked else {
+            panic!("selected lexical body must link");
+        };
+        assert!(infer_native_scalar_output(link.body()).is_none());
+        let result = capture.compose_behavioral_events(&[&link]).unwrap();
+        let rust = compile_repository_realized_bfg(&fixture.root).unwrap();
+        assert_eq!(
+            rust.to_canonical_json().unwrap(),
+            result.rust().to_canonical_json().unwrap()
+        );
+        let row = serde_json::to_value(&result.events()[0]).unwrap();
+        assert_eq!(row["occurrence_ref"], link.body().binding());
+        let graph = &row["outcome"]["graph"];
+        let nodes = graph["events"].as_array().unwrap();
+        let raised = nodes
+            .iter()
+            .find(|item| item["kind"] == "python_raise")
+            .unwrap();
+        let returned = nodes
+            .iter()
+            .find(|item| item["kind"] == "symbol_return")
+            .unwrap();
+        assert_eq!(raised["provenance"], json!([format!("{PATH}:3:9")]));
+        assert_eq!(raised["module"], CONSUMER);
+        let edges = graph["edges"].as_array().unwrap();
+        assert!(
+            edges.iter().any(|edge| edge["target"] == raised["id"]
+                && edge["derivation"] == "explicit_abrupt_exit")
+        );
+        assert!(edges.iter().any(
+            |edge| edge["target"] == returned["id"] && edge["derivation"] == "explicit_return"
+        ));
+        assert!(
+            edges
+                .iter()
+                .any(|edge| edge["derivation"] == "unknown_branch_predicate"
+                    && edge["coverage"] == "PARTIAL")
+        );
+        assert!(!edges.iter().any(|edge| edge["source"] == raised["id"]));
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R47-001`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R47
     #[test]

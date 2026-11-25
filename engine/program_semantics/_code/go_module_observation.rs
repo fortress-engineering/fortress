@@ -24,6 +24,7 @@ use crate::wire::parse_strict_json_bytes;
 
 #[path = "go_callable.rs"]
 mod callable;
+pub(crate) use callable::GoLinkedBodyEdition;
 
 const SCHEMA: &str = "urn:fortress:derived:v3:go-native-module-observation";
 const PRODUCER: &str = "fortress.go-module-observations@0.1.0";

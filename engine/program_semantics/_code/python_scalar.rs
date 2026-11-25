@@ -30,6 +30,8 @@ const CALL_REQUEST_SCHEMA: &str = "fortress:python:lexical-call-request:1";
 const CALL_RESPONSE_SCHEMA: &str = "fortress:python:lexical-call-response:1";
 const INTEGER_REQUEST_SCHEMA: &str = "fortress:python:scalar-integer-request:2";
 const INTEGER_RESPONSE_SCHEMA: &str = "fortress:python:scalar-integer-response:2";
+const ABRUPT_REQUEST_SCHEMA: &str = "fortress:python:abrupt-control-request:1";
+const ABRUPT_RESPONSE_SCHEMA: &str = "fortress:python:abrupt-control-response:1";
 const MAX_CALL_PARAMETERS: usize = 4;
 const MAX_SOURCE_BYTES: usize = 32 * 1024;
 const MAX_NAMES: usize = 8;
@@ -76,6 +78,25 @@ impl PythonScalarProducer {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ScalarEdition {
+    Scalar,
+    LexicalCalls,
+    IntegerOperations,
+    AbruptControl,
+}
+
+impl ScalarEdition {
+    const fn request_schema(self) -> &'static str {
+        match self {
+            Self::Scalar => REQUEST_SCHEMA,
+            Self::LexicalCalls => CALL_REQUEST_SCHEMA,
+            Self::IntegerOperations => INTEGER_REQUEST_SCHEMA,
+            Self::AbruptControl => ABRUPT_REQUEST_SCHEMA,
+        }
+    }
+}
+
 /// Source- and context-bound request for a transient Python scalar body.
 ///
 /// Exact boolean parameter names are independently selected assumptions in
@@ -91,9 +112,7 @@ pub struct PythonScalarRequest {
     parameters: Vec<String>,
     producer: PythonScalarProducer,
     #[serde(skip)]
-    lexical_calls: bool,
-    #[serde(skip)]
-    integer_operations: bool,
+    edition: ScalarEdition,
 }
 
 impl PythonScalarRequest {
@@ -150,35 +169,41 @@ impl PythonScalarRequest {
                 .map(|name| (*name).to_owned())
                 .collect(),
             producer: producer.clone(),
-            lexical_calls: false,
-            integer_operations: false,
+            edition: ScalarEdition::Scalar,
         })
     }
 
-    pub(crate) fn into_lexical_calls(mut self) -> Result<Self, PythonScalarError> {
+    pub(crate) fn into_lexical_calls(self) -> Result<Self, PythonScalarError> {
         if self.parameters.len() > MAX_CALL_PARAMETERS {
             return Err(PythonScalarError::Binding);
         }
-        let material = serde_json_canonicalizer::to_vec(&(CALL_REQUEST_SCHEMA, &self.exchange_ref))
-            .map_err(PythonScalarError::Json)?;
-        self.exchange_ref = digest(&material);
-        self.lexical_calls = true;
-        Ok(self)
+        self.select_edition(ScalarEdition::LexicalCalls)
     }
 
-    pub(crate) fn into_integer_operations(mut self) -> Result<Self, PythonScalarError> {
+    pub(crate) fn into_integer_operations(self) -> Result<Self, PythonScalarError> {
+        self.select_edition(ScalarEdition::IntegerOperations)
+    }
+
+    pub(crate) fn into_abrupt_control(self) -> Result<Self, PythonScalarError> {
+        self.select_edition(ScalarEdition::AbruptControl)
+    }
+
+    fn select_edition(mut self, edition: ScalarEdition) -> Result<Self, PythonScalarError> {
+        if self.edition != ScalarEdition::Scalar {
+            return Err(PythonScalarError::Binding);
+        }
         let material =
-            serde_json_canonicalizer::to_vec(&(INTEGER_REQUEST_SCHEMA, &self.exchange_ref))
+            serde_json_canonicalizer::to_vec(&(edition.request_schema(), &self.exchange_ref))
                 .map_err(PythonScalarError::Json)?;
         self.exchange_ref = digest(&material);
-        self.integer_operations = true;
+        self.edition = edition;
         Ok(self)
     }
 
     /// Indicates the explicitly selected integer-operation edition.
     #[must_use]
     pub const fn uses_integer_operations(&self) -> bool {
-        self.integer_operations
+        matches!(self.edition, ScalarEdition::IntegerOperations)
     }
 
     /// Returns the unique source, policy, producer and assumption binding.
@@ -219,13 +244,7 @@ impl PythonScalarRequest {
     ) -> Result<Vec<u8>, PythonScalarError> {
         let source = self.source_bytes(view, evaluation)?;
         serde_json_canonicalizer::to_vec(&json!({
-            "schema": if self.integer_operations {
-                INTEGER_REQUEST_SCHEMA
-            } else if self.lexical_calls {
-                CALL_REQUEST_SCHEMA
-            } else {
-                REQUEST_SCHEMA
-            },
+            "schema": self.edition.request_schema(),
             "id": self.wire_id(),
             "source": STANDARD.encode(source),
             "byte_count": source.len(),
@@ -253,18 +272,16 @@ impl PythonScalarRequest {
         evaluation: &EvaluationKey,
         response: &[u8],
     ) -> Result<NativeBodyOutcome, PythonScalarError> {
-        if self.lexical_calls {
-            return Err(PythonScalarError::InvalidResponse);
-        }
+        let schema = match self.edition {
+            ScalarEdition::Scalar => RESPONSE_SCHEMA,
+            ScalarEdition::IntegerOperations => INTEGER_RESPONSE_SCHEMA,
+            ScalarEdition::AbruptControl => ABRUPT_RESPONSE_SCHEMA,
+            ScalarEdition::LexicalCalls => return Err(PythonScalarError::InvalidResponse),
+        };
         let source = self.source_bytes(view, evaluation)?;
         admit_json(response, RESPONSE_LIMITS).map_err(|_| PythonScalarError::ResourceLimit)?;
         let raw: WorkerResponse =
             parse_strict_json_bytes(response).map_err(|_| PythonScalarError::InvalidResponse)?;
-        let schema = if self.integer_operations {
-            INTEGER_RESPONSE_SCHEMA
-        } else {
-            RESPONSE_SCHEMA
-        };
         self.validate_response(source, &raw, schema)?;
         let native = raw.into_native()?;
         let producer_ref =
@@ -283,10 +300,10 @@ impl PythonScalarRequest {
                 .map(String::as_str)
                 .collect::<Vec<_>>(),
         };
-        if self.integer_operations {
-            input.admit_integer_operations(&native)
-        } else {
-            input.admit(&native)
+        match schema {
+            INTEGER_RESPONSE_SCHEMA => input.admit_integer_operations(&native),
+            ABRUPT_RESPONSE_SCHEMA => input.admit_abrupt_control(&native),
+            _ => input.admit(&native),
         }
         .map_err(PythonScalarError::Native)
     }

@@ -230,10 +230,16 @@ pub(super) fn collect_program_callable(
     registration: &Path,
     selected: GoCallableSelection<'_>,
     body_registration: &Path,
-    finite_calls: bool,
+    mode: super::native_program_command::Mode,
 ) -> Result<super::native_program_command::Collected, String> {
-    use super::native_program_command::Collected;
+    use super::go_body_command::BodyWorkerEdition;
+    use super::native_program_command::{Collected, Mode as ProgramMode};
 
+    let edition = match mode {
+        ProgramMode::Calls => BodyWorkerEdition::BoundCalls,
+        ProgramMode::AbruptEvents => BodyWorkerEdition::AbruptControl,
+        _ => BodyWorkerEdition::FirstOrder,
+    };
     let root = capture.root();
     with_registered_collector(
         root,
@@ -241,16 +247,16 @@ pub(super) fn collect_program_callable(
         Mode::Module,
         |context, module, command| {
             let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
-            super::go_body_command::with_registered_body_mode(
+            super::go_body_command::with_registered_body_edition(
                 root,
                 body_registration,
-                finite_calls,
+                edition,
                 |body, process| {
                     let host = GoCallableHost { module, body };
                     let module_exchange =
                         |bytes: &[u8]| run_collector(command, bytes, module.executable_sha256);
                     let body_exchange = |bytes: &[u8]| process.run(bytes);
-                    if finite_calls {
+                    if matches!(mode, ProgramMode::Calls) {
                         capture
                             .observe_go_calls(
                                 selected,
@@ -260,6 +266,16 @@ pub(super) fn collect_program_callable(
                                 body_exchange,
                             )
                             .map(Collected::FiniteCall)
+                    } else if matches!(mode, ProgramMode::AbruptEvents) {
+                        capture
+                            .observe_go_abrupt_control(
+                                selected,
+                                context,
+                                host,
+                                module_exchange,
+                                body_exchange,
+                            )
+                            .map(Collected::Scalar)
                     } else {
                         capture
                             .observe_go(selected, context, host, module_exchange, body_exchange)

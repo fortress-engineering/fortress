@@ -324,6 +324,91 @@ fn lowered(
     }
 }
 
+/// `T-AF-PROGRAM-SEMANTICS-0001-R13-001`
+/// Fortress requirement: AF-PROGRAM-SEMANTICS-0001-R13
+#[test]
+fn selected_abrupt_control_keeps_language_identity_and_unresolved_return() {
+    use fortress_core::program_semantics::AbruptControlMechanism;
+    use fortress_core::semantic_analysis::infer_native_scalar_output;
+
+    for (fixture, control, exit, returned, keyword, mechanism, wrong) in [
+        (
+            Fixture::new(
+                NativeBodyLanguage::Go,
+                "src/subject.go",
+                "func Probe(gate bool) bool {\n    if gate { panic(\"test\") }\n    return true\n}",
+                &[],
+            ),
+            "if gate { panic(\"test\") }",
+            "panic(\"test\")",
+            "return true",
+            "go_builtin_panic",
+            AbruptControlMechanism::GoBuiltinPanic,
+            "python_raise",
+        ),
+        (
+            Fixture::new(
+                NativeBodyLanguage::Python,
+                "src/subject.py",
+                "def Probe(gate):\n    if gate:\n        raise\n    return True",
+                &["gate"],
+            ),
+            "if gate:\n        raise",
+            "raise",
+            "return True",
+            "python_raise",
+            AbruptControlMechanism::PythonRaise,
+            "go_builtin_panic",
+        ),
+    ] {
+        let payload = json!({
+            "status":"LOWERABLE",
+            "symbol":{"name":"Probe","span":fixture.span("Probe",0),
+                      "declaration_span":fixture.span(fixture.text,0)},
+            "parameters":[{"name":"gate","scalar":"BOOL","span":fixture.span("gate",0)}],
+            "result_scalar":"BOOL","locals":[],
+            "body":[{"kind":"if","span":fixture.span(control,0),
+                     "condition":{"kind":"binding","name":"gate"},
+                     "then_branch":[{"kind":"abrupt_exit","span":fixture.span(exit,0),"mechanism":keyword}],
+                     "else_branch":[]},
+                    {"kind":"return","span":fixture.span(returned,0),"value":{"kind":"boolean","value":true}}],
+        });
+        assert!(matches!(
+            fixture.admit(&payload),
+            Err(NativeBodyError::InvalidResponse)
+        ));
+        let admit = |value: &Value| {
+            fixture
+                .input()
+                .admit_abrupt_control(&serde_json::to_vec(value).unwrap())
+        };
+        let lowered = lowered(admit(&payload).unwrap());
+        let [
+            ProgramStatement::If { then_branch, .. },
+            ProgramStatement::Return { .. },
+        ] = lowered.body().statements()
+        else {
+            panic!("shared body must retain both control outcomes");
+        };
+        assert!(matches!(then_branch.as_slice(),
+             [ProgramStatement::AbruptExit { mechanism: found, .. }] if mechanism == *found));
+        assert!(infer_native_scalar_output(&lowered).is_none());
+
+        let mut replay = payload.clone();
+        replay["body"][0]["then_branch"][0]["mechanism"] = json!(wrong);
+        assert!(matches!(
+            admit(&replay),
+            Err(NativeBodyError::InvalidResponse)
+        ));
+        replay["body"][0]["then_branch"][0]["mechanism"] = json!(keyword);
+        replay["body"][0]["then_branch"][0]["span"] = fixture.span(returned, 0);
+        assert!(matches!(
+            admit(&replay),
+            Err(NativeBodyError::InvalidResponse)
+        ));
+    }
+}
+
 /// `T-AF-PROGRAM-SEMANTICS-0001-R11-001`
 /// Fortress requirement: AF-PROGRAM-SEMANTICS-0001-R11
 #[test]

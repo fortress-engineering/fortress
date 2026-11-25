@@ -3271,6 +3271,9 @@ fn collect_exceptional<'a>(
 ) {
     for statement in statements {
         match statement {
+            ProgramStatement::AbruptExit { .. } => {
+                // Control-transfer evidence supplies no runtime operation coverage.
+            }
             ProgramStatement::Let {
                 value, provenance, ..
             }

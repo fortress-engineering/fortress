@@ -34,13 +34,14 @@ pub struct PythonCallableSelection<'a> {
 #[derive(Clone, Copy)]
 enum Observation<'a> {
     Scalar(&'a [String]),
+    AbruptControl(&'a [String]),
     Calls,
 }
 
 impl Observation<'_> {
     fn parameters(self) -> Vec<String> {
         match self {
-            Self::Scalar(parameters) => parameters.to_vec(),
+            Self::Scalar(parameters) | Self::AbruptControl(parameters) => parameters.to_vec(),
             Self::Calls => Vec::new(),
         }
     }
@@ -104,6 +105,25 @@ pub(crate) fn parameter_model_from_capture(
         scope,
         producer,
         Observation::Scalar(parameters),
+        exchange,
+    )?;
+    Ok(linked)
+}
+
+pub(crate) fn abrupt_control_from_capture(
+    source: &NativeSource<'_>,
+    selected: PythonCallableSelection<'_>,
+    scope: &PythonImportScope,
+    producer: &PythonScalarProducer,
+    parameters: &[String],
+    exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<NativeCallableOutcome, PythonObservationError> {
+    let (linked, _) = link_with_owner(
+        source,
+        selected,
+        scope,
+        producer,
+        Observation::AbruptControl(parameters),
         exchange,
     )?;
     Ok(linked)
@@ -242,7 +262,11 @@ fn link(
         exact_bool_parameters: observation.parameters(),
     };
     let context = serde_json_canonicalizer::to_vec(&(
-        "fortress-python-lexical-callable-v1",
+        if matches!(observation, Observation::AbruptControl(_)) {
+            "fortress-python-lexical-abrupt-control-v1"
+        } else {
+            "fortress-python-lexical-callable-v1"
+        },
         scope.scope_ref(),
         source.view.digest(),
         selected.module,
@@ -257,10 +281,10 @@ fn link(
         &source.binding.authority_digest,
     );
     let request = bind_scalar_request(&source.view, &subject, producer, &evaluation)?;
-    let request = if observation.follows_calls() {
-        request.into_lexical_calls()?
-    } else {
-        request
+    let request = match observation {
+        Observation::Calls => request.into_lexical_calls()?,
+        Observation::AbruptControl(_) => request.into_abrupt_control()?,
+        Observation::Scalar(_) => request,
     };
     let reply = exchange(request.worker_payload(&source.view, &evaluation)?)?;
     let (outcome, observed) = if observation.follows_calls() {

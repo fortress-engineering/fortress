@@ -21,12 +21,14 @@ use crate::wire::parse_strict_json_bytes;
 const PRODUCER: &str = "fortress.go-bodies@0.1.0";
 const CALL_PRODUCER: &str = "fortress.go-call-bodies@0.1.0";
 const INTEGER_PRODUCER: &str = "fortress.go-integer-bodies@0.1.0";
+const ABRUPT_PRODUCER: &str = "fortress.go-abrupt-bodies@0.1.0";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     FirstOrder,
     BoundCalls,
     IntegerOperations,
+    AbruptControl,
 }
 
 impl Mode {
@@ -35,6 +37,7 @@ impl Mode {
             Self::FirstOrder => (1, PRODUCER),
             Self::BoundCalls => (2, CALL_PRODUCER),
             Self::IntegerOperations => (3, INTEGER_PRODUCER),
+            Self::AbruptControl => (4, ABRUPT_PRODUCER),
         }
     }
 }
@@ -242,6 +245,15 @@ impl GoRequest<'_> {
         self.verify_body_payload(launched, source_manifest, stdout, Mode::FirstOrder)
     }
 
+    pub(crate) fn verify_abrupt_bodies(
+        &self,
+        launched: &GoCollectorPin<'_>,
+        source_manifest: &str,
+        stdout: &[u8],
+    ) -> Result<GoNativeBodyObservation, GoObservationError> {
+        self.verify_body_payload(launched, source_manifest, stdout, Mode::AbruptControl)
+    }
+
     pub(crate) fn verify_integer_bodies(
         &self,
         launched: &GoCollectorPin<'_>,
@@ -410,6 +422,7 @@ impl GoRequest<'_> {
             Mode::FirstOrder => input.admit(&row_bytes),
             Mode::BoundCalls => input.admit_bound_calls(&row_bytes),
             Mode::IntegerOperations => input.admit_integer_operations(&row_bytes),
+            Mode::AbruptControl => input.admit_abrupt_control(&row_bytes),
         }
         .map_err(|failure| match failure {
             NativeBodyError::ResourceLimit => GoObservationError::ResourceLimit,
@@ -599,6 +612,13 @@ fn occurrence(row: &Value, mode: Mode) -> Result<Span, GoObservationError> {
             && matches!(
                 code,
                 "CALL_TARGET_UNESTABLISHED" | "CALL_SCALAR_CONTRACT_UNAVAILABLE"
+            ))
+        && !(mode == Mode::AbruptControl
+            && matches!(
+                code,
+                "ABRUPT_OPERATION_UNAVAILABLE"
+                    | "PREDECLARED_PANIC_BINDING_UNAVAILABLE"
+                    | "PANIC_PAYLOAD_UNAVAILABLE"
             ))
     {
         return Err(GoObservationError::InvalidResponse);

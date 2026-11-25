@@ -191,6 +191,13 @@
           "tests": [
             "T-AF-PROGRAM-SEMANTICS-0001-R12-001"
           ]
+        },
+        {
+          "id": "AF-PROGRAM-SEMANTICS-0001-R13",
+          "statement": "An explicitly selected native abrupt-control edition retains a compiler-observed Go panic or Python raise as a source-bound language-specific program statement. Older editions and conflicting language or span identities refuse that statement. A reachable abrupt path cannot establish a complete scalar return bound.",
+          "tests": [
+            "T-AF-PROGRAM-SEMANTICS-0001-R13-001"
+          ]
         }
       ]
     }

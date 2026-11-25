@@ -705,6 +705,27 @@ impl ProgramMatchArm {
     }
 }
 
+/// A supported explicit transfer out of the current native control path.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AbruptControlMechanism {
+    /// A compiler-resolved call of the predeclared Go panic object.
+    GoBuiltinPanic,
+    /// A Python raise statement with unresolved exception identity.
+    PythonRaise,
+}
+
+impl AbruptControlMechanism {
+    /// Returns the exact source mechanism retained in a control observation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GoBuiltinPanic => "go_builtin_panic",
+            Self::PythonRaise => "python_raise",
+        }
+    }
+}
+
 /// Language-neutral statement/control structure emitted by the PSM analyzer.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -738,6 +759,15 @@ pub enum ProgramStatement {
     Return {
         /// Returned expression; absent for unit return.
         value: Option<ProgramExpression>,
+        /// Exact source provenance.
+        provenance: ProgramProvenance,
+    },
+    /// Explicit abrupt exit from the current native body path.
+    ///
+    /// No caller recovery, process termination or named exception follows.
+    AbruptExit {
+        /// Independently admitted language-specific control mechanism.
+        mechanism: AbruptControlMechanism,
         /// Exact source provenance.
         provenance: ProgramProvenance,
     },
