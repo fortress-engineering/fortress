@@ -1265,6 +1265,13 @@ pub enum SymbolBodyState {
     Definition,
 }
 
+/// Cargo and Rust namespace evidence carried by the v6 symbol projection.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+struct RustSymbolNamespace {
+    crate_name: String,
+    rust_module: String,
+}
+
 /// One deterministic executable symbol fact.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct ExecutableSymbol {
@@ -1275,8 +1282,8 @@ pub struct ExecutableSymbol {
     qualified_name: String,
     language: String,
     package: String,
-    crate_name: String,
-    rust_module: String,
+    #[serde(flatten)]
+    rust_namespace: RustSymbolNamespace,
     fortress_module: String,
     classification: SymbolClassification,
     execution_provenance: ExecutionProvenance,

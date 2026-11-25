@@ -35,10 +35,11 @@ use super::{
     ProgramPattern, ProgramPlace, ProgramPreparationFallback, ProgramProducerFacts,
     ProgramProvenance, ProgramReceiver, ProgramSemanticError, ProgramSemanticInput,
     ProgramSemanticWork, ProgramSourceInput, ProgramSourceLocation, ProgramStatement,
-    ProgramTarget, ProgramType, RUST_PROGRAM_ANALYZER_ID, ResolutionAuthority, SemanticType,
-    StateRead, SymbolBodyState, SymbolClassification, SymbolQualifiers, SymbolVisibility,
-    SyntacticOperation, TransferResolutionState, TransformationKind, TypeResolution,
-    TypeTransformation, ValueEndpoint, ValueTransfer, ValueTransferKind, canonical_fact_id,
+    ProgramTarget, ProgramType, RUST_PROGRAM_ANALYZER_ID, ResolutionAuthority, RustSymbolNamespace,
+    SemanticType, StateRead, SymbolBodyState, SymbolClassification, SymbolQualifiers,
+    SymbolVisibility, SyntacticOperation, TransferResolutionState, TransformationKind,
+    TypeResolution, TypeTransformation, ValueEndpoint, ValueTransfer, ValueTransferKind,
+    canonical_fact_id,
 };
 
 const RUST_SIGNATURE_CATALOG_SOURCE: &str = include_str!("../_data/rust_signature_catalog_v1.json");
@@ -2873,8 +2874,10 @@ impl SymbolCollection<'_> {
             qualified_name,
             language: "rust".into(),
             package: self.package.name.clone(),
-            crate_name: self.context.crate_name.clone(),
-            rust_module: namespace.join("::"),
+            rust_namespace: RustSymbolNamespace {
+                crate_name: self.context.crate_name.clone(),
+                rust_module: namespace.join("::"),
+            },
             fortress_module: self.owner.into(),
             classification: self.classification,
             execution_provenance,
@@ -3457,7 +3460,7 @@ impl SymbolLookup {
         let mut exact_methods = BTreeMap::<_, Vec<String>>::new();
         let mut local_drop_types = BTreeSet::new();
         for symbol in symbols.iter().filter(|symbol| symbol.has_body()) {
-            let mut path = split_namespace(&symbol.rust_module);
+            let mut path = split_namespace(&symbol.rust_namespace.rust_module);
             if let Some(owner) = symbol
                 .owner_type
                 .as_deref()
@@ -3473,7 +3476,11 @@ impl SymbolLookup {
                 .to_owned();
             path.push(name.clone());
             path_to_symbols
-                .entry((symbol.package.clone(), symbol.crate_name.clone(), path))
+                .entry((
+                    symbol.package.clone(),
+                    symbol.rust_namespace.crate_name.clone(),
+                    path,
+                ))
                 .or_default()
                 .push(symbol.id.clone());
             if let Some(owner) = &symbol.owner_type {
@@ -5999,9 +6006,9 @@ fn resolve_call(call: &RawCall, lookup: &SymbolLookup) -> CallOutcome {
             .as_deref()
             .and_then(|callee| lookup.symbol(callee))
         && callee.package == call.package
-        && callee.crate_name != call.crate_name
+        && callee.rust_namespace.crate_name != call.crate_name
         && let Some(package) = lookup.package(&call.package)
-        && callee.crate_name == package.lib_name
+        && callee.rust_namespace.crate_name == package.lib_name
     {
         outcome
             .boundary_target_module
