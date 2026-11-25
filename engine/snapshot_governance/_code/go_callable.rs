@@ -178,11 +178,6 @@ fn link(
                 .then(|| analyze_native_boolean_calls(body, targets))
         }),
     )?;
-    if let NativeCallableOutcome::Linked(subject) = &mut linked {
-        let owner = source
-            .original_declared_owner(subject.source_path())
-            .map_err(source_failure)?;
-        subject.record_original_owner(owner);
-    }
+    source.bind_callable(&mut linked).map_err(source_failure)?;
     Ok((linked, observed))
 }

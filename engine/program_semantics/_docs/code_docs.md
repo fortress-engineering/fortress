@@ -215,8 +215,9 @@ Defines a linked native declaration and lowered body separate from canonical
 PSM assembly. The Go slot uses package, declaration name, and ordered compiler
 scalar types. The Python slot is restricted to a zero-argument lexical
 function in a separately verified regular module. Both retain exact origin,
-exchange, source, and body occurrence identities. The optional original
-logical owner is recorded independently from the slot.
+exchange, source, and body occurrence identities. The host retains the
+exact original physical view and any independently resolved logical owner
+separately from the slot.
 
 ### [`go_callable.rs`](../_code/go_callable.rs)
 

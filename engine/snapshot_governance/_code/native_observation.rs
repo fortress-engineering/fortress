@@ -18,6 +18,7 @@ use crate::implementation_observation::{
 };
 use crate::observation::SourceView;
 use crate::program_semantics::native_body::{NativeBoundCall, NativeCallTopology};
+use crate::program_semantics::native_callable::{LinkedNativeCallable, NativeCallableOutcome};
 
 const MAX_DEPENDENCY_FILES: usize = 8192;
 const MAX_DEPENDENCY_BYTES: usize = 32 << 20;
@@ -92,7 +93,7 @@ impl<'a> NativeSource<'a> {
         compare_dependency_intent(&self.binding, observed)
     }
 
-    pub(crate) fn original_declared_owner(
+    fn original_declared_owner(
         &self,
         path: &str,
     ) -> Result<Option<SourceOwnership>, NativeSourceError> {
@@ -111,6 +112,34 @@ impl<'a> NativeSource<'a> {
                 && owner.basis() == SourceOwnershipBasis::LogicalPathBinding)
                 .then(|| owner.clone()),
         )
+    }
+
+    pub(crate) fn bind_callable(
+        &self,
+        outcome: &mut NativeCallableOutcome,
+    ) -> Result<(), NativeSourceError> {
+        let NativeCallableOutcome::Linked(subject) = outcome else {
+            return Ok(());
+        };
+        if subject.original_source_view_ref().is_some()
+            || !self.matches_callable_evaluation(subject)
+        {
+            return Err(NativeSourceError::Changed);
+        }
+        let owner = self.original_declared_owner(subject.source_path())?;
+        subject.record_original_source(self.view.digest(), owner);
+        Ok(())
+    }
+
+    pub(crate) fn matches_callable(&self, subject: &LinkedNativeCallable) -> bool {
+        subject.original_source_view_ref() == Some(self.view.digest())
+            && self.matches_callable_evaluation(subject)
+    }
+
+    fn matches_callable_evaluation(&self, subject: &LinkedNativeCallable) -> bool {
+        let evaluation = subject.evaluation();
+        evaluation.source_manifest_digest() == self.binding.source_manifest_digest
+            && evaluation.authority_binding_digest() == self.binding.authority_digest
     }
 
     pub(crate) fn revalidate(&self) -> Result<(), NativeSourceError> {

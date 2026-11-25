@@ -123,10 +123,7 @@ fn link_with_owner(
     exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
 ) -> Result<(NativeCallableOutcome, Option<NativeBooleanCallEvaluation>), PythonObservationError> {
     let (mut result, observed) = link(source, selected, scope, producer, call_returns, exchange)?;
-    if let NativeCallableOutcome::Linked(subject) = &mut result {
-        let owner = source.original_declared_owner(subject.source_path())?;
-        subject.record_original_owner(owner);
-    }
+    source.bind_callable(&mut result)?;
     Ok((result, observed))
 }
 

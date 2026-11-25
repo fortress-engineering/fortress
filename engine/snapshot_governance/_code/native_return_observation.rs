@@ -141,6 +141,9 @@ fn compare_link(
 ) -> Result<BoundNativeReturnComparison, NativeReturnComparisonLimitation> {
     use NativeReturnComparisonLimitation as Limit;
 
+    if !source.matches_callable(link) {
+        return Err(Limit::SubjectUnavailable);
+    }
     let owner = link
         .declared_source_owner()
         .ok_or(Limit::OwnerUnavailable)?;

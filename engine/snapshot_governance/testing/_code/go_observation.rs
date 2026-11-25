@@ -2931,6 +2931,15 @@ mod callable_links {
             fs::remove_file(fixture.root.join(row["path"].as_str().unwrap())).unwrap();
         }
         assert_eq!(links[0].slot_ref(), links[1].slot_ref());
+        assert!(
+            links
+                .iter()
+                .all(|link| link.original_source_view_ref().is_some())
+        );
+        assert_ne!(
+            links[0].original_source_view_ref(),
+            links[1].original_source_view_ref()
+        );
         assert_ne!(links[0].link_ref(), links[1].link_ref());
         assert_ne!(links[0].body().binding(), links[1].body().binding());
     }

@@ -64,6 +64,7 @@ pub struct LinkedNativeCallable {
     exchange_ref: String,
     evaluation: EvaluationKey,
     body: Box<NativeScalarBody>,
+    original_source_view_ref: Option<String>,
     declared_owner: Option<SourceOwnership>,
 }
 
@@ -134,7 +135,18 @@ impl LinkedNativeCallable {
         self.declared_owner.as_ref()
     }
 
-    pub(crate) fn record_original_owner(&mut self, owner: Option<SourceOwnership>) {
+    /// Returns the complete physical view captured and revalidated by the host.
+    #[must_use]
+    pub fn original_source_view_ref(&self) -> Option<&str> {
+        self.original_source_view_ref.as_deref()
+    }
+
+    pub(crate) fn record_original_source(
+        &mut self,
+        source_view_ref: &str,
+        owner: Option<SourceOwnership>,
+    ) {
+        self.original_source_view_ref = Some(source_view_ref.into());
         self.link_ref =
             canonical_fact_id("native_callable_owned_link:v1", &(&self.link_ref, &owner));
         self.declared_owner = owner;
@@ -226,6 +238,7 @@ impl VerifiedCallableLink<'_> {
             exchange_ref: self.exchange_ref.into(),
             evaluation,
             body,
+            original_source_view_ref: None,
             declared_owner: None,
         }))
     }
