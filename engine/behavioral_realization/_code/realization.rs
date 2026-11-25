@@ -36,7 +36,7 @@ use crate::program_semantics::{
     CallResolutionState, ProgramExpression, ProgramMatchArm, ProgramProvenance,
     ProgramSemanticModel, ProgramStatement,
 };
-use crate::semantic_analysis::{SemanticAnalysisModel, SemanticDomain};
+use crate::semantic_analysis::{NativeGuardProof, SemanticAnalysisModel, SemanticDomain};
 use crate::state_effect_analysis::{
     StateEffectAnalysisModel, StateEffectCoverage, TypestateClassification,
 };
@@ -566,7 +566,7 @@ struct EventBuilder {
     sequence: usize,
     strict: bool,
     call_window: Option<CallWindow>,
-    native_boolean_guards: BTreeMap<ProgramProvenance, bool>,
+    native_boolean_guards: BTreeMap<ProgramProvenance, NativeGuardProof>,
     frames: BTreeMap<String, (String, String)>,
     budget_bytes: usize,
     lowering_steps: usize,
@@ -676,7 +676,7 @@ impl EventBuilder {
 #[must_use]
 pub(crate) fn observe_native_control_events(
     callable: &crate::program_semantics::native_callable::LinkedNativeCallable,
-    use_constant_guards: bool,
+    observe_guard_values: bool,
 ) -> NativeControlEventObservation {
     let occurrence = callable.body().binding();
     let outcome = callable.declared_source_owner().map_or(
@@ -684,8 +684,8 @@ pub(crate) fn observe_native_control_events(
             reason: "ORIGINAL_DECLARED_OWNER_UNAVAILABLE",
         },
         |owner| {
-            let guards = if use_constant_guards {
-                crate::semantic_analysis::native_constant_guards(callable.body())
+            let guards = if observe_guard_values {
+                crate::semantic_analysis::native_control_guards(callable.body())
             } else {
                 BTreeMap::new()
             };
@@ -703,7 +703,7 @@ fn native_control_graph(
     body: &crate::program_semantics::ProgramBody,
     occurrence: &str,
     module: &str,
-    native_boolean_guards: BTreeMap<ProgramProvenance, bool>,
+    native_boolean_guards: BTreeMap<ProgramProvenance, NativeGuardProof>,
 ) -> NativeControlEventOutcome {
     let mut builder = EventBuilder {
         strict: true,
@@ -1124,8 +1124,12 @@ fn lower_block(
             } => {
                 let verified_guard = builder.native_boolean_guards.get(provenance).copied();
                 let (condition_exits, reason) = match verified_guard {
-                    Some(true) => (inputs, "constant_native_guard_true"),
-                    Some(false) => (inputs, "constant_native_guard_false"),
+                    Some(NativeGuardProof::Closed(true)) => (inputs, "constant_native_guard_true"),
+                    Some(NativeGuardProof::Closed(false)) => {
+                        (inputs, "constant_native_guard_false")
+                    }
+                    Some(NativeGuardProof::Local(true)) => (inputs, "local_native_guard_true"),
+                    Some(NativeGuardProof::Local(false)) => (inputs, "local_native_guard_false"),
                     None => (
                         lower_expression(builder, caller, module, condition, inputs, symbols),
                         "if_condition",
@@ -1149,10 +1153,13 @@ fn lower_block(
                     builder.add_edge(exit, branch.clone(), RealizationCoverage::Proven, reason);
                 }
                 if builder.strict {
-                    let constant = verified_guard.or(match condition {
-                        ProgramExpression::Boolean { value } => Some(*value),
-                        _ => None,
-                    });
+                    let constant =
+                        verified_guard
+                            .map(NativeGuardProof::value)
+                            .or(match condition {
+                                ProgramExpression::Boolean { value } => Some(*value),
+                                _ => None,
+                            });
                     if let Some(value) = constant {
                         inputs = lower_block(
                             builder,

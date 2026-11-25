@@ -2949,6 +2949,93 @@ mod callable_links {
         rows
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R49-004`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R49
+    #[test]
+    fn native_local_guards_respect_joined_and_abrupt_paths() {
+        use fortress_core::audit::NativeProgramCapture;
+
+        for (assignment, guard_proven_false) in [("False", true), ("True", false)] {
+            let text = format!(
+                "def subject(gate):\n    local = False\n    if gate:\n        local = {assignment}\n    if local:\n        raise\n    return True"
+            );
+            let fixture = dependency_fixture("python-local-control");
+            fs::write(fixture.root.join(PATH), &text).unwrap();
+            let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+            let linked = capture
+                .observe_python_abrupt_control(
+                    selection("source"),
+                    &scope(),
+                    &producer(),
+                    &["gate".into()],
+                    |bytes| {
+                        let frame: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(frame["source_ref"], digest(text.as_bytes()));
+                        assert_eq!(frame["parameter_domains"], json!(["BOOL"]));
+                        let lines = text.split('\n').collect::<Vec<_>>();
+                        let span = |first: usize, column: usize, last: usize, last_column: usize| {
+                            let start = lines[..first - 1].iter().map(|line| line.len() + 1).sum::<usize>()
+                                + column - 1;
+                            let end = lines[..last - 1].iter().map(|line| line.len() + 1).sum::<usize>()
+                                + last_column - 1;
+                            json!({"path":PATH,"start_byte":start,"end_byte":end,
+                                   "start_line":first,"start_byte_column":column})
+                        };
+                        let actual = assignment == "True";
+                        let mut response = frame.as_object().unwrap().clone();
+                        response.remove("source");
+                        response.extend(json!({
+                            "schema":"fortress:python:abrupt-control-response:1",
+                            "target_execution":"NOT_RUN","status":"LOWERABLE","diagnostic":null,
+                            "symbol":{"name":"subject","span":span(1,5,1,12),
+                                      "declaration_span":span(1,1,7,16)},
+                            "parameters":[{"name":"gate","scalar":"BOOL","span":span(1,13,1,17)}],
+                            "locals":[{"name":"local","scalar":"BOOL","span":span(2,5,2,10)}],
+                            "result_scalar":"BOOL",
+                            "body":[
+                                {"kind":"assign","target":"local","span":span(2,5,2,18),
+                                 "value":{"kind":"boolean","value":false}},
+                                {"kind":"if","span":span(3,5,4,17+assignment.len()),
+                                 "condition":{"kind":"binding","name":"gate"},"else_branch":[],
+                                 "then_branch":[{"kind":"assign","target":"local",
+                                    "span":span(4,9,4,17+assignment.len()),"value":{"kind":"boolean","value":actual}}]},
+                                {"kind":"if","span":span(5,5,6,14),
+                                 "condition":{"kind":"binding","name":"local"},"else_branch":[],
+                                 "then_branch":[{"kind":"abrupt_exit","span":span(6,9,6,14),
+                                                "mechanism":"python_raise"}]},
+                                {"kind":"return","span":span(7,5,7,16),
+                                 "value":{"kind":"boolean","value":true}},
+                            ],
+                        }).as_object().unwrap().clone());
+                        Ok(serde_json::to_vec(&response).unwrap())
+                    },
+                )
+                .unwrap();
+            let NativeCallableOutcome::Linked(link) = linked else {
+                panic!("the exact local scalar body must link");
+            };
+            let result = capture.compose_abrupt_behavioral_events(&[&link]).unwrap();
+            let rows = serde_json::to_value(&result.events()[0]).unwrap();
+            let graph = &rows["outcome"]["graph"];
+            let raised = graph["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["kind"] == "python_raise");
+            let has_known_false = graph["edges"].as_array().unwrap().iter().any(|row| {
+                row["derivation"] == "local_native_guard_false" && row["coverage"] == "PROVEN"
+            });
+            assert_eq!(has_known_false, guard_proven_false);
+            assert_eq!(raised.is_none(), guard_proven_false);
+            assert!(
+                graph["edges"].as_array().unwrap().iter().any(|row| {
+                    row["derivation"] == "unknown_branch_predicate" && row["coverage"] == "PARTIAL"
+                }),
+                "the input-controlled first guard remains partial"
+            );
+        }
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R49-003`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R49
     #[test]

@@ -26,9 +26,11 @@ Selected native control evidence uses the existing strict event lowering over th
 exact bound body and its original declared owner. Unsupported conditions or
 expressions retain partial paths. Native fallthrough remains unresolved, and no
 native event establishes an authored checkpoint or bypass result. The abrupt
-control report consumes closed scalar guard results from Semantic Analysis.
-It keeps only the proven branch when the guard is constant and retains partial
-coverage for input-dependent or unsupported predicates.
+control report consumes closed and local scalar guard proofs from Semantic
+Analysis. A local proof holds when its guard is reached under the admitted
+input domains. Competing values and unsupported predicates keep partial
+coverage. Earlier local assignments can still have separate event coverage
+limits.
 
 ### [`realization_contract.rs`](../_code/realization_contract.rs)
 

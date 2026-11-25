@@ -1684,7 +1684,7 @@ impl<'root> NativeProgramCapture<'root> {
         self.compose_native_behavioral_events(selected, false)
     }
 
-    /// Composes local native abrupt control with statically proven closed guards.
+    /// Composes native abrupt control with exact closed and local guard proofs.
     ///
     /// The ordinary Rust result and original authority remain independently bound.
     ///
@@ -1720,7 +1720,7 @@ impl<'root> NativeProgramCapture<'root> {
     fn compose_native_behavioral_events<'a>(
         &self,
         selected: &[&'a LinkedNativeCallable],
-        use_constant_guards: bool,
+        observe_guard_values: bool,
     ) -> Result<ComposedBehavioralEvents<'a>, AuditError> {
         check_native_program_population(selected)?;
         let original = self.source.binding.composition.as_deref().ok_or_else(|| {
@@ -1729,7 +1729,7 @@ impl<'root> NativeProgramCapture<'root> {
         let native = select_captured_native_program(&self.source, selected)?;
         let prepared = prepare_audit_from_analysis(self.root(), original.clone())?;
         let rust = compile_prepared_realized_bfg(&prepared)?;
-        let events = native_control_events(&native, use_constant_guards);
+        let events = native_control_events(&native, observe_guard_values);
         self.source
             .revalidate()
             .map_err(native_program_capture_error)?;
@@ -1854,14 +1854,14 @@ fn check_native_program_population(selected: &[&LinkedNativeCallable]) -> Result
 
 fn native_control_events(
     native: &SelectedNativeProgram<'_>,
-    use_constant_guards: bool,
+    observe_guard_values: bool,
 ) -> Vec<crate::behavioral_realization::NativeControlEventObservation> {
     native
         .callables()
         .map(|callable| {
             crate::behavioral_realization::observe_native_control_events(
                 callable,
-                use_constant_guards,
+                observe_guard_values,
             )
         })
         .collect()

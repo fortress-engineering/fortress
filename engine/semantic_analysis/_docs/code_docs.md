@@ -60,7 +60,12 @@ bounds JSON decoding and validates canonical format and distinct sorted
 callable references. Snapshot Governance owns original territory selection
 and exact body linkage. The reader has no source mutation capability.
 
-Closed native guard evidence reuses the typed scalar expression interpreter.
+Native guard evidence reuses the typed scalar expression and statement
+interpreter. A closed expression of literals has a separate proof category.
+Local guard evidence uses the incoming scalar environment and the full admitted
+parameter domains. Branch joins retain competing values and abrupt paths stop
+contributing state. A local proof applies when the guard is reached under those
+premises.
 Literal Booleans and integers, supported comparisons, and Boolean negation
 can establish one exact branch value. Ambiguous source locations, bindings,
 calls, and other nonconstant expressions retain unknown branch selection.
