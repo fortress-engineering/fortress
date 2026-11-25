@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::behavioral_realization::{NativeControlEventObservation, NativeControlEventOutcome};
-use crate::program_semantics::native_callable::LinkedNativeCallable;
+use crate::program_semantics::native_callable::{LinkedNativeCallable, SelectedNativeProgram};
 
 use super::{ExplainParameters, ExplanationPage, QueryError, QueryRecord, QueryService, digest};
 
@@ -31,10 +31,10 @@ struct NativeControlExplanation {
 impl NativeControlQuery {
     pub(crate) fn prepare(
         source_ref: String,
-        analysis: &crate::audit::ComposedBehavioralEvents<'_>,
+        native: &SelectedNativeProgram<'_>,
+        events: &[NativeControlEventObservation],
     ) -> Result<Self, QueryError> {
-        let native = analysis.native();
-        if analysis.events().is_empty() || analysis.events().len() > MAX_NATIVE_SUBJECTS {
+        if events.is_empty() || events.len() > MAX_NATIVE_SUBJECTS {
             return Err(QueryError::new(
                 "RESOURCE_LIMIT",
                 "native inspection selection exceeds its subject limit",
@@ -42,7 +42,7 @@ impl NativeControlQuery {
         }
         let mut catalog = Vec::new();
         let mut subjects = BTreeMap::new();
-        for (callable, event) in native.callables().zip(analysis.events()) {
+        for (callable, event) in native.callables().zip(events) {
             let subject = NativeControlExplanation::prepare(
                 callable,
                 event,
@@ -52,7 +52,7 @@ impl NativeControlQuery {
             catalog.push(subject.description["subject"].clone());
             subjects.insert(callable.slot_ref().to_owned(), subject);
         }
-        if subjects.len() != analysis.events().len() || subjects.len() != native.callables().len() {
+        if subjects.len() != events.len() || subjects.len() != native.callables().len() {
             return Err(QueryError::new(
                 "STATE_MISMATCH",
                 "native inspection population is inconsistent",

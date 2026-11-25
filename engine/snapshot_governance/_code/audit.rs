@@ -1700,15 +1700,21 @@ impl<'root> NativeProgramCapture<'root> {
     /// Prepares selected original-source native control evidence for immutable inspection.
     ///
     /// # Errors
-    /// Refuses unavailable composition, unstable source, or excessive retained results.
+    /// Refuses incompatible links, unstable source, or excessive retained results.
     pub fn prepare_native_control_query(
         &self,
         selected: &[&LinkedNativeCallable],
     ) -> Result<crate::query::NativeControlQuery, AuditError> {
-        let analysis = self.compose_abrupt_behavioral_events(selected)?;
+        check_native_program_population(selected)?;
+        let native = select_captured_native_program(&self.source, selected)?;
+        let events = native_control_events(&native, true);
         let source = certification_source_digest(&self.source.view);
-        crate::query::NativeControlQuery::prepare(source, &analysis)
-            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))
+        let query = crate::query::NativeControlQuery::prepare(source, &native, &events)
+            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(query)
     }
 
     fn compose_native_behavioral_events<'a>(
@@ -1723,15 +1729,7 @@ impl<'root> NativeProgramCapture<'root> {
         let native = select_captured_native_program(&self.source, selected)?;
         let prepared = prepare_audit_from_analysis(self.root(), original.clone())?;
         let rust = compile_prepared_realized_bfg(&prepared)?;
-        let events = native
-            .callables()
-            .map(|callable| {
-                crate::behavioral_realization::observe_native_control_events(
-                    callable,
-                    use_constant_guards,
-                )
-            })
-            .collect();
+        let events = native_control_events(&native, use_constant_guards);
         self.source
             .revalidate()
             .map_err(native_program_capture_error)?;
@@ -1852,6 +1850,21 @@ fn check_native_program_population(selected: &[&LinkedNativeCallable]) -> Result
         ));
     }
     Ok(())
+}
+
+fn native_control_events(
+    native: &SelectedNativeProgram<'_>,
+    use_constant_guards: bool,
+) -> Vec<crate::behavioral_realization::NativeControlEventObservation> {
+    native
+        .callables()
+        .map(|callable| {
+            crate::behavioral_realization::observe_native_control_events(
+                callable,
+                use_constant_guards,
+            )
+        })
+        .collect()
 }
 
 fn select_captured_native_program<'a>(

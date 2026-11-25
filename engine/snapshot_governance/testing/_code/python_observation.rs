@@ -2915,7 +2915,7 @@ mod callable_links {
         const SOURCE: &str = "def subject(gate):\n    if gate:\n        raise\n    return True";
         let fixture = dependency_fixture("python-control-query");
         fs::write(fixture.root.join(PATH), SOURCE).unwrap();
-        let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+        let capture = NativeProgramCapture::capture(&fixture.root).unwrap();
         let linked = observe_control_fixture(
             &capture,
             SOURCE,

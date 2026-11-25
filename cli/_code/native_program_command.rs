@@ -278,8 +278,7 @@ pub(super) fn prepare_control_query(
     expected: &str,
 ) -> Result<fortress_core::query::NativeControlQuery, String> {
     with_registration(root, registration, expected, |root, registration| {
-        let capture = NativeProgramCapture::capture_for_composition(root)
-            .map_err(|error| error.to_string())?;
+        let capture = NativeProgramCapture::capture(root).map_err(|error| error.to_string())?;
         let retained = collect_native_callables(Mode::AbruptEvents, &capture, registration)?;
         let selected = retained
             .iter()

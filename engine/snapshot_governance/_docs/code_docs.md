@@ -313,7 +313,9 @@ Bounded typed SARIF2.1 single-run and single-invocation observations. Successful
 ### [`query_native_control.rs`](../_code/query_native_control.rs)
 
 Admits explicitly prepared native control observations over the same exact
-source as the immutable inspection service. Protocol v5 advertises the
+source as the immutable inspection service. The native projection uses the
+same event derivation as the composition command. Its startup leaves Rust
+realization to the explicit composition command. Protocol v5 advertises the
 available feature, lists selected occurrences, and pages their original event
 and edge records through explanation. Source freshness describes loading.
 Native results retain their independent producer and authored source bindings.

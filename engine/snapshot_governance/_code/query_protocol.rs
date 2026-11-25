@@ -284,7 +284,7 @@ pub enum QueryKind {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExplainParameters {
-    /// Stable finding, claim, obligation or defeater identity.
+    /// Stable finding, claim, obligation, defeater or explicitly retained v5 native identity.
     pub selector: String,
     /// Explicit bounded page.
     #[serde(default)]
