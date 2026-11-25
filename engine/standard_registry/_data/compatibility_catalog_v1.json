@@ -48,7 +48,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:program-call-composition",
-      "schema_path": "cli/_data/program_call_composition_schema_v1.json",
+      "schema_path": "cli/_data/program_call_composition_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
@@ -70,7 +70,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:program-domain-composition",
-      "schema_path": "cli/_data/program_domain_composition_schema_v1.json",
+      "schema_path": "cli/_data/program_domain_composition_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
@@ -92,7 +92,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:program-model-composition",
-      "schema_path": "cli/_data/program_model_composition_schema_v1.json",
+      "schema_path": "cli/_data/program_model_composition_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
@@ -114,7 +114,7 @@
     },
     {
       "schema_id": "urn:fortress:derived:v1:native-program-returns",
-      "schema_path": "cli/_data/native_program_returns_schema_v1.json",
+      "schema_path": "cli/_data/native_program_returns_v1.json",
       "version": 1,
       "writer": {
         "status": "ACTIVE",
