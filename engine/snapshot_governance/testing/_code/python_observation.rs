@@ -3061,6 +3061,10 @@ mod filesystem {
     const EFFECT_OWNER: &str = "AF-PYTHON-EFFECTS-0001";
 
     fn select_effect_owner(fixture: &Fixture) {
+        select_effect_owner_for(fixture, "src/effect.py");
+    }
+
+    fn select_effect_owner_for(fixture: &Fixture, path: &str) {
         write_dependency_contract(
             &fixture.root.join("contract.json"),
             json!({
@@ -3072,15 +3076,27 @@ mod filesystem {
                 "guarantees":[],"features":[],"behavior":[]
             }),
         );
-        fixture.configure(&serde_json::to_vec(&json!({
-            "$schema":"urn:fortress:schema:v3:project-configuration", "schema_version":3,
-            "observation_exclusions":[],
-            "logical_modules":[{"module":EFFECT_OWNER,"contract":EFFECT_CONTRACT,
-                "parent":"PF-PYTHON-EFFECTS","bindings":[{"kind":"file","path":"src/effect.py"}]}]
-        })).unwrap());
+        fixture.configure(
+            &serde_json::to_vec(&json!({
+                "$schema":"urn:fortress:schema:v3:project-configuration", "schema_version":3,
+                "observation_exclusions":[],
+                "logical_modules":[{"module":EFFECT_OWNER,"contract":EFFECT_CONTRACT,
+                    "parent":"PF-PYTHON-EFFECTS","bindings":[{"kind":"file","path":path}]}]
+            }))
+            .unwrap(),
+        );
     }
 
     fn write_effect_contract(fixture: &Fixture, allow_write: Option<bool>) -> String {
+        write_selected_effect_contract(fixture, "filesystem", "filesystem.write", allow_write)
+    }
+
+    fn write_selected_effect_contract(
+        fixture: &Fixture,
+        capability: &str,
+        effect: &str,
+        allow_operation: Option<bool>,
+    ) -> String {
         let output = fixture.root.join(EFFECT_CONTRACT);
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         let mut contract = json!({
@@ -3089,18 +3105,21 @@ mod filesystem {
             "provides":[],"requires":[],"relationships":[],"constraints":[],
             "guarantees":[],"features":[],"behavior":[]
         });
-        if let Some(allow) = allow_write {
+        if let Some(allow) = allow_operation {
             contract["$schema"] = json!("urn:fortress:schema:v3:module-contract");
             contract["schema_version"] = json!(3);
+            let effect = [effect];
+            let capability = [capability];
+            let absent = [];
             let (effect_allow, effect_deny) = if allow {
-                (["filesystem.write"].as_slice(), [].as_slice())
+                (effect.as_slice(), absent.as_slice())
             } else {
-                ([].as_slice(), ["filesystem.write"].as_slice())
+                (absent.as_slice(), effect.as_slice())
             };
             let (capability_allow, capability_deny) = if allow {
-                ([].as_slice(), ["filesystem"].as_slice())
+                (absent.as_slice(), capability.as_slice())
             } else {
-                (["filesystem"].as_slice(), [].as_slice())
+                (capability.as_slice(), absent.as_slice())
             };
             contract["semantic_policy"] = json!({
                 "default":"UNDECLARED",
@@ -3110,6 +3129,144 @@ mod filesystem {
         }
         write_dependency_contract(&output, contract);
         digest(&fs::read(output).unwrap())
+    }
+
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R29-022`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R29
+    #[test]
+    fn conditional_environment_policy_preserves_original_owner_and_precedence() {
+        use fortress_core::python_observation::observe_hypothetical_python_environment_policy;
+
+        let records: Vec<Value> = serde_json::from_slice(include_bytes!(
+            "../_data/python_environment_exchange_v1.json"
+        ))
+        .unwrap();
+        let case = &records[0];
+        assert_eq!(case["platform"], "windows");
+        let fixture = Fixture::new("closed-environment-policy");
+        fs::create_dir(fixture.root.join("src")).unwrap();
+        let source = case["source"].as_str().unwrap().as_bytes();
+        let path = "src/probe.py";
+        fs::write(fixture.root.join(path), source).unwrap();
+        let subject = PythonScalarSubject {
+            source_path: path.into(),
+            source_ref: digest(source),
+            function: case["function"].as_str().unwrap().into(),
+            exact_bool_parameters: vec![],
+        };
+        let (scope, scope_ref) = super::import_scope(&["src"], "COMPLETE_SOURCE_ONLY");
+        let scope = PythonImportScope::admit(&scope, &scope_ref).unwrap();
+        let ready = &case["ready"];
+        let producer = PythonScalarProducer::new(
+            ready["worker_ref"].as_str().unwrap(),
+            ready["bootstrap_ref"].as_str().unwrap(),
+            ready["runtime_ref"].as_str().unwrap(),
+        )
+        .unwrap();
+        let host = fortress_core::python_observation::PythonSourceCallHost {
+            producer: &producer,
+            profile: fortress_core::python_observation::PythonFilesystemProfile::WindowsX64,
+            supervisor_ref: CONTEXT,
+        };
+        let compile = |request: &[u8], ready: &[u8]| {
+            Ok(super::replay_environment_frame(case, request, ready, false))
+        };
+        let origin =
+            || Ok(b"fortress:python:environment-origin:1 windows/amd64 3.13.5 frozen\n".to_vec());
+        let observe = || {
+            let report = observe_hypothetical_python_environment_policy(
+                &fixture.root,
+                &subject,
+                &scope,
+                host,
+                compile,
+                origin,
+            )
+            .unwrap();
+            serde_json::to_value(report).unwrap()
+        };
+        let unowned = observe();
+        assert!(unowned["ownership"].is_null() && unowned["authored_policy"].is_null());
+        select_effect_owner_for(&fixture, path);
+        write_selected_effect_contract(&fixture, "environment", "environment.read", None);
+        let absent = observe();
+        assert_eq!(absent["authored_policy"]["authored_policy"], "ABSENT");
+        for (allow, expected) in [(false, "DENY"), (true, "ALLOW")] {
+            let contract = write_selected_effect_contract(
+                &fixture,
+                "environment",
+                "environment.read",
+                Some(allow),
+            );
+            let report = observe();
+            assert_environment_policy_decision(&report, &contract, path, expected);
+            assert_eq!(report, observe());
+        }
+        let drifted = observe_hypothetical_python_environment_policy(
+            &fixture.root,
+            &subject,
+            &scope,
+            host,
+            compile,
+            || {
+                write_selected_effect_contract(
+                    &fixture,
+                    "environment",
+                    "environment.read",
+                    Some(false),
+                );
+                origin()
+            },
+        );
+        assert!(matches!(
+            drifted,
+            Err(PythonObservationError::SourceChanged)
+        ));
+        assert_eq!(fs::read(fixture.root.join(path)).unwrap(), source);
+    }
+
+    fn assert_environment_policy_decision(
+        report: &Value,
+        contract: &str,
+        path: &str,
+        expected: &str,
+    ) {
+        assert_eq!(report["original_contract_digest"], contract);
+        assert_eq!(report["original_contract_path"], EFFECT_CONTRACT);
+        assert_eq!(report["ownership"]["owner"], EFFECT_OWNER);
+        assert_eq!(report["ownership"]["source_path"], path);
+        assert_eq!(report["canonical_conformance"], "NOT_EVALUATED");
+        assert_eq!(report["runtime_reachability"], "UNKNOWN");
+        assert_eq!(report["hypothetical_receipt"]["status"], "CONDITIONAL");
+        let decision = &report["authored_policy"]["site"]["effects"][0]["disposition"]["decision"];
+        assert_eq!(decision["governing_target_kind"], "EFFECT");
+        assert_eq!(decision["governing_target"], "environment.read");
+        assert_eq!(decision["disposition"], expected);
+        validate_environment_policy_receipt(report);
+    }
+
+    fn validate_environment_policy_receipt(report: &Value) {
+        const WRITER: &str = include_str!("../../_data/python_env_policy_v1.json");
+        const LOOKUP: &str = include_str!("../../_data/python_env_effect_v1.json");
+        const SOURCE: &str = include_str!("../../_data/python_env_source_v1.json");
+        let schema = serde_json::from_str(WRITER).unwrap();
+        let lookup = serde_json::from_str(LOOKUP).unwrap();
+        let source = serde_json::from_str(SOURCE).unwrap();
+        let validator = jsonschema::draft202012::options()
+            .with_resource(
+                "urn:fortress:derived:v1:python-hypothetical-environment-read",
+                jsonschema::Resource::from_contents(lookup).unwrap(),
+            )
+            .with_resource(
+                "urn:fortress:derived:v1:python-environment-read-source",
+                jsonschema::Resource::from_contents(source).unwrap(),
+            )
+            .build(&schema)
+            .unwrap();
+        validator.validate(report).unwrap();
+        let mut forged = report.clone();
+        forged["authorization"] = json!("VALIDATED_GRANT");
+        assert!(!validator.is_valid(&forged));
     }
 
     fn policy_receipt(

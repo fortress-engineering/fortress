@@ -19,7 +19,7 @@ use crate::program_semantics::python_scalar::python_filesystem::environment::{
 };
 use crate::project::EvaluationKey;
 use crate::semantic_conformance::{
-    HypotheticalPythonFilesystemPolicyProjection, project_hypothetical_python_filesystem_policy,
+    HypotheticalPythonOperationPolicyProjection, project_hypothetical_python_operation_policy,
 };
 use crate::source_architecture::python_lexical::python_static_imports::UniquePythonModule;
 use crate::state_effect_analysis::{
@@ -32,8 +32,9 @@ use crate::state_effect_analysis::{
 mod environment_effect;
 
 pub use environment_effect::{
-    HypotheticalPythonEnvironmentObservation, PYTHON_ENVIRONMENT_ORIGIN,
-    observe_hypothetical_python_environment,
+    HypotheticalPythonEnvironmentObservation, HypotheticalPythonEnvironmentPolicyObservation,
+    PYTHON_ENVIRONMENT_ORIGIN, observe_hypothetical_python_environment,
+    observe_hypothetical_python_environment_policy,
 };
 
 pub use crate::source_architecture::python_lexical::PYTHON_ORIGIN_WORKER;
@@ -137,7 +138,7 @@ pub struct HypotheticalPythonFilesystemPolicyObservation {
     ownership: Option<SourceOwnership>,
     original_contract_path: Option<String>,
     original_contract_digest: Option<String>,
-    authored_policy: Option<HypotheticalPythonFilesystemPolicyProjection>,
+    authored_policy: Option<HypotheticalPythonOperationPolicyProjection>,
     hypothetical_receipt: HypotheticalPythonFilesystemObservation,
 }
 
@@ -167,7 +168,11 @@ pub fn observe_hypothetical_python_filesystem_policy(
     let hypothetical_receipt =
         observe_captured(&source, subject, scope, host, compile, origin, |effect| {
             authored_policy = owner.and_then(|binding| {
-                project_hypothetical_python_filesystem_policy(effect, binding.policy.as_ref())
+                project_hypothetical_python_operation_policy(
+                    effect.site(),
+                    effect.catalog_disposition(),
+                    binding.policy.as_ref(),
+                )
             });
         })?;
     Ok(HypotheticalPythonFilesystemPolicyObservation {

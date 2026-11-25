@@ -777,7 +777,7 @@ changed source prevents the conditional projection. Actual project imports,
 runtime execution, physical write effects and their upper bound stay unresolved.
 
 ```text
-fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION [ROOT_SCOPE ROOT_SCOPE_SHA256]
+fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION [ROOT_SCOPE ROOT_SCOPE_SHA256 [--policy]]
 ```
 
 Use the environment-read registration schema to bind the selected source
@@ -794,6 +794,8 @@ neither actual runtime import binding nor execution, environment values,
 effects, findings, or certification.
 
 To model the conditional read, provide an independently authored, SHA-256-pinned import root scope and place the reviewed `python_env_origin.py` alongside the two source workers. A local alternative or uncertain source scope prevents projection. The optional result keeps runtime execution, actual import binding and certification unresolved.
+
+With the closed import scope, `--policy` displays the original declared Module's effective decision for that conditional site, when the owner and site are established. A missing policy is reported explicitly. The policy report retains the conditional evidence and supplies no application permission.
 
 ### [`python_scalar_command.rs`](../_code/python_scalar_command.rs)
 

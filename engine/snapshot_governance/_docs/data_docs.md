@@ -335,6 +335,10 @@ It has no field for environment values or inferred effects.
 
 Registers the closed-reference environment lookup receipt. It binds the original source and import scope, the source-only observation, the separate origin response and the conditional Operation Summary. Its closed-reference disposition and original evidence do not establish actual execution, authority or a certificate.
 
+### [`python_env_policy_v1.json`](../_data/python_env_policy_v1.json)
+
+Registers the optional authored policy projection over the closed lookup. It retains the exact original owner and contract identity when available. The nested lookup receipt keeps actual execution unresolved, and the policy rows have no application authority.
+
 ### [`go_env_policy_v1.json`](../_data/go_env_policy_v1.json)
 
 Binds the environment-read observation to the original declared Module

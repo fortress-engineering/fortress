@@ -337,7 +337,14 @@ def inspect_installed_python_closed_environment(run, exe, args, results):
     assert effect["environment_values_read"] is False
     assert effect["upper_bound"] == {"state": "UNKNOWN"}
     assert run(exe, *args, scope, "sha256:" + "0" * 64, success=(2,)) == b""
+    inspected = run(exe, *args, scope, scope_ref, "--policy")
+    policy = json.loads(inspected)
+    assert policy["$schema"] == "urn:fortress:derived:v1:python-hypothetical-environment-policy"
+    assert policy["canonical_conformance"] == "NOT_EVALUATED"
+    assert policy["ownership"] is None and policy["authored_policy"] is None
+    assert policy["hypothetical_receipt"] == report
     return {"status": "PASS", "receipt": "sha256:" + distribution.digest(receipt),
+            "unowned_policy_receipt": "sha256:" + distribution.digest(inspected),
             "stale_scope_refused": True}
 
 

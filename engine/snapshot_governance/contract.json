@@ -567,7 +567,7 @@
         },
         {
           "id": "AF-SNAPSHOT-GOVERNANCE-0001-R29",
-          "statement": "Explicit trusted Python lexical observation binds complete physical source, scoped observation context and original selected authority before dispatch. It passes immutable selected bytes, validates exact response correlation, and refuses stale physical source or directory identity before publication without granting semantic or certification authority. Optional static dependency inspection joins admitted file origins only to exact original authored ownership and retains unresolved observations. Scoped source regions can cite resolved and unresolved static import occurrences from the same current lexical and root selection evidence. Explicit Source Artifact Model composition uses the same current admitted observations while retaining existing authored and verification authorities. An explicit intent comparison joins positive observed edges to the independently captured original CCG and retains unavailable premises. Separately selected hypothetical filesystem and environment lookup models retain independently observed installed origin and closed startup premises. Source-only environment inspection independently binds the frozen definition and original source. Environment inspection records no actual values, runtime binding, execution, or conformance. Conditional models do not confer runtime truth, findings, or approval.",
+          "statement": "Explicit trusted Python lexical observation binds complete physical source, scoped observation context and original selected authority before dispatch. It passes immutable selected bytes, validates exact response correlation, and refuses stale physical source or directory identity before publication without granting semantic or certification authority. Optional static dependency inspection joins admitted file origins only to exact original authored ownership and retains unresolved observations. Scoped source regions can cite resolved and unresolved static import occurrences from the same current lexical and root selection evidence. Explicit Source Artifact Model composition uses the same current admitted observations while retaining existing authored and verification authorities. An explicit intent comparison joins positive observed edges to the independently captured original CCG and retains unavailable premises. Separately selected hypothetical filesystem and environment lookup models retain independently observed installed origin and closed startup premises. Source-only environment inspection independently binds the frozen definition and original source. Environment inspection records no actual values, runtime binding, execution, or conformance. The optional policy view binds an effective decision to the original declared owner and exact conditional site. Actual runtime, conformance and application authority remain unestablished.",
           "tests": [
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-001",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-002",
@@ -589,7 +589,8 @@
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-018",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-019",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-020",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-021"
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-021",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-022"
           ]
         },
         {

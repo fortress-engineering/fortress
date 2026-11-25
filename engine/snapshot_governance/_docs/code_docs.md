@@ -63,6 +63,8 @@ The opt-in policy view selects one original declared Module from the same verifi
 
 Checks the same original source and authority against an independently pinned import scope. The closed model requires one admitted literal call and a separate pristine interpreter origin exchange. It passes the exact binding to the State and Effect Analysis matcher, retaining the conditional lower effect, unknown upper bound, and unavailable actual runtime evidence.
 
+The optional policy view uses the same source capture to establish the original declared owner. It applies Architecture Evaluation's effective-effect decision to the conditional site and retains the underlying receipt.
+
 Captures the exact source and original authority before a bounded compile-only exchange. The selected import scope can veto local alternatives. When the closed shape and a separate live isolated origin agree, the existing Operation Summary catalog reports a conditional effect under explicit closed startup and invocation premises. The source-only workflow reports no actual project binding, write outcome, finding, or certificate.
 
 ### [`python_test_observation.rs`](../_code/python_test_observation.rs)

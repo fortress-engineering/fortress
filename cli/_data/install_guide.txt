@@ -117,6 +117,10 @@ process, then reports a conditional environment.read when the selected
 source supports it. An unresolved or competing local import prevents that
 result. The model carries no actual execution or certification conclusion.
 
+Add --policy after the scope digest to inspect the original declared Module's
+policy for the conditional site. An unowned source file or unsupported call
+provides no favorable policy conclusion.
+
 ## Optional Go native inspection
 
 A package may contain prebuilt Go workers in its bin directory. Check

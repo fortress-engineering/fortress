@@ -69,9 +69,10 @@ pub use crate::source_architecture::python_lexical::{
 };
 pub use filesystem::{
     ActualPythonEnvironmentReadObservation, HypotheticalPythonEnvironmentObservation,
-    HypotheticalPythonFilesystemObservation, HypotheticalPythonFilesystemPolicyObservation,
-    PYTHON_ENVIRONMENT_ORIGIN, PYTHON_ORIGIN_WORKER, PythonFilesystemHost, PythonSourceCallHost,
-    observe_hypothetical_python_environment, observe_hypothetical_python_filesystem,
+    HypotheticalPythonEnvironmentPolicyObservation, HypotheticalPythonFilesystemObservation,
+    HypotheticalPythonFilesystemPolicyObservation, PYTHON_ENVIRONMENT_ORIGIN, PYTHON_ORIGIN_WORKER,
+    PythonFilesystemHost, PythonSourceCallHost, observe_hypothetical_python_environment,
+    observe_hypothetical_python_environment_policy, observe_hypothetical_python_filesystem,
     observe_hypothetical_python_filesystem_policy, observe_python_environment_read,
     python_filesystem_origin_manifest,
 };

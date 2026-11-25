@@ -465,6 +465,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:derived:v1:python-hypothetical-environment-policy",
+      "schema_path": "engine/snapshot_governance/_data/python_env_policy_v1.json",
+      "version": 1,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/snapshot_governance/_code/python_env_effect.rs"
+      },
+      "reader": {
+        "status": "UNSUPPORTED",
+        "source": null
+      },
+      "migration": "NOT_APPLICABLE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "engine/snapshot_governance/_code/python_env_effect.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:host:v1:go-filesystem-registration",
       "schema_path": "cli/_data/go_fs_registration_v1.json",
       "version": 1,

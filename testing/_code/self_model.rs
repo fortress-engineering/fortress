@@ -285,6 +285,10 @@ fn assert_required_test_coverage(graph: &ContractCoherencyGraph) {
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-021",
         ),
         (
+            "AF-SNAPSHOT-GOVERNANCE-0001-R29",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-022",
+        ),
+        (
             "AF-STATE-EFFECT-ANALYSIS-0001-R08",
             "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-007",
         ),
@@ -314,7 +318,7 @@ const REQUIRED_SELF_MODEL_TEST_COUNTS: &[(&str, usize)] = &[
     ("AF-SEMANTIC-ANALYSIS-0001-R07", 2),
     ("AF-SEMANTIC-ANALYSIS-0001-R08", 3),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R28", 33),
-    ("AF-SNAPSHOT-GOVERNANCE-0001-R29", 21),
+    ("AF-SNAPSHOT-GOVERNANCE-0001-R29", 22),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R30", 9),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R31", 3),
     ("AF-SNAPSHOT-GOVERNANCE-0001-R32", 3),

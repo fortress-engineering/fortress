@@ -10,8 +10,9 @@ use fortress_core::python_observation::{
     PYTHON_ENVIRONMENT_ORIGIN, PYTHON_ENVIRONMENT_WORKER, PYTHON_FILESYSTEM_WORKER,
     PYTHON_LEXICAL_WORKER, PYTHON_ORIGIN_WORKER, PythonFilesystemHost, PythonFilesystemProfile,
     PythonObservationError, PythonScalarProducer, PythonScalarSubject, PythonSourceCallHost,
-    observe_hypothetical_python_environment, observe_hypothetical_python_filesystem,
-    observe_hypothetical_python_filesystem_policy, observe_python_environment_read,
+    observe_hypothetical_python_environment, observe_hypothetical_python_environment_policy,
+    observe_hypothetical_python_filesystem, observe_hypothetical_python_filesystem_policy,
+    observe_python_environment_read,
 };
 use fortress_core::wire::{
     JsonAdmissionLimits, admit_json, parse_strict_json_bytes, readable_text,
@@ -234,7 +235,7 @@ fn checked(
 
 const ENVIRONMENT_REGISTRATION_SCHEMA: &str =
     "urn:fortress:host:v1:python-environment-read-registration";
-const ENVIRONMENT_USAGE: &str = "fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION [ROOT_SCOPE ROOT_SCOPE_SHA256]";
+const ENVIRONMENT_USAGE: &str = "fortress source-artifacts --observe-python-environment-read PROJECT REGISTRATION [ROOT_SCOPE ROOT_SCOPE_SHA256 [--policy]]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -294,8 +295,12 @@ pub(super) fn run_environment<O: Write, E: Write>(
 }
 
 fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
+    let (arguments, policy) = match arguments.split_last() {
+        Some((flag, others)) if flag == "--policy" => (others, true),
+        _ => (arguments, false),
+    };
     let (root, registration, scope_args) = match arguments {
-        [root, registration] => (root, registration, None),
+        [root, registration] if !policy => (root, registration, None),
         [root, registration, scope, scope_ref] => (root, registration, Some((scope, scope_ref))),
         _ => return Err("An exact project and external trusted registration are required.".into()),
     };
@@ -366,6 +371,7 @@ fn collect_environment(arguments: &[String]) -> Result<Vec<u8>, String> {
             host,
             (Path::new(scope), scope_ref.as_str()),
             cwd,
+            policy,
             compile,
         )?
     } else {
@@ -383,6 +389,7 @@ fn collect_closed_environment(
     host: PythonSourceCallHost<'_>,
     (scope_path, scope_ref): (&Path, &str),
     cwd: &Path,
+    policy: bool,
     compile: impl FnOnce(&[u8], &[u8]) -> Result<Vec<u8>, PythonObservationError>,
 ) -> Result<serde_json::Value, String> {
     let (scope, scope_raw) = load_import_scope(root, scope_path, scope_ref)?;
@@ -411,27 +418,43 @@ fn collect_closed_environment(
         supervisor_ref: &supervisor_ref,
         ..host
     };
-    let result = observe_hypothetical_python_environment(
-        root,
-        &selected.subject,
-        &scope,
-        host,
-        |payload, ready| {
-            revalidate_scope()?;
-            compile(payload, ready)
-        },
-        || {
-            revalidate_scope()?;
-            checked(run_pinned(
-                pinned_python_command(&selected.interpreter, cwd, &origin_worker),
-                DEADLINE,
-                &selected.interpreter_sha256,
-            ))
-        },
-    )
-    .map_err(|failure| failure.to_string())?;
+    let compile_checked = |payload: &[u8], ready: &[u8]| {
+        revalidate_scope()?;
+        compile(payload, ready)
+    };
+    let origin = || {
+        revalidate_scope()?;
+        checked(run_pinned(
+            pinned_python_command(&selected.interpreter, cwd, &origin_worker),
+            DEADLINE,
+            &selected.interpreter_sha256,
+        ))
+    };
+    let value = if policy {
+        let result = observe_hypothetical_python_environment_policy(
+            root,
+            &selected.subject,
+            &scope,
+            host,
+            compile_checked,
+            origin,
+        )
+        .map_err(|failure| failure.to_string())?;
+        serde_json::to_value(result)
+    } else {
+        let result = observe_hypothetical_python_environment(
+            root,
+            &selected.subject,
+            &scope,
+            host,
+            compile_checked,
+            origin,
+        )
+        .map_err(|failure| failure.to_string())?;
+        serde_json::to_value(result)
+    };
     revalidate_scope().map_err(|failure| failure.to_string())?;
-    serde_json::to_value(result).map_err(|failure| failure.to_string())
+    value.map_err(|failure| failure.to_string())
 }
 
 fn read_registration<T: DeserializeOwned>(

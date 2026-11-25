@@ -6,8 +6,8 @@ use super::{EffectiveEffectDecision, EffectivePolicy, compile_effective_policy};
 use crate::contract_coherency::ModuleSemanticPolicy;
 use crate::semantic_analysis::FunctionEffect;
 use crate::state_effect_analysis::{
-    HypotheticalPythonFilesystemProjection, NativeFilesystemDisposition, NativeFilesystemOperation,
-    NativeFilesystemProjection, registered_effect_catalog,
+    NativeFilesystemDisposition, NativeFilesystemOperation, NativeFilesystemProjection,
+    registered_effect_catalog,
 };
 
 /// Authored policy context for modeled sites in one exact native filesystem report.
@@ -87,7 +87,7 @@ pub(crate) fn project_native_filesystem_policy(
 
 /// Original policy at a single operation under the closed Python model.
 #[derive(Serialize)]
-pub(crate) struct HypotheticalPythonFilesystemPolicyProjection {
+pub(crate) struct HypotheticalPythonOperationPolicyProjection {
     scope: &'static str,
     authored_policy: &'static str,
     effect_registry_sha256: Option<String>,
@@ -95,20 +95,21 @@ pub(crate) struct HypotheticalPythonFilesystemPolicyProjection {
 }
 
 /// Describes policy only where the conditional catalog decision models the site.
-pub(crate) fn project_hypothetical_python_filesystem_policy(
-    observation: &HypotheticalPythonFilesystemProjection<'_>,
+pub(crate) fn project_hypothetical_python_operation_policy(
+    site: [usize; 2],
+    disposition: &NativeFilesystemDisposition<'_>,
     original_policy: Option<&ModuleSemanticPolicy>,
-) -> Option<HypotheticalPythonFilesystemPolicyProjection> {
+) -> Option<HypotheticalPythonOperationPolicyProjection> {
     let NativeFilesystemDisposition::ModeledOperation {
         operation, effects, ..
-    } = observation.catalog_disposition()
+    } = disposition
     else {
         return None;
     };
     let compiled = original_policy
         .map(|policy| compile_effective_policy(policy, &registered_effect_catalog()));
-    let site = describe_site(observation.site(), *operation, effects, compiled.as_ref());
-    Some(HypotheticalPythonFilesystemPolicyProjection {
+    let site = describe_site(site, *operation, effects, compiled.as_ref());
+    Some(HypotheticalPythonOperationPolicyProjection {
         scope: "HYPOTHETICAL_CLOSED_REFERENCE_ONLY",
         authored_policy: if original_policy.is_some() {
             "PRESENT"

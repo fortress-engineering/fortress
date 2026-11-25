@@ -10,8 +10,8 @@ use std::fmt::{self, Display, Formatter};
 #[path = "native_filesystem_policy.rs"]
 mod native_filesystem_policy;
 pub(crate) use native_filesystem_policy::{
-    HypotheticalPythonFilesystemPolicyProjection, NativeFilesystemPolicyProjection,
-    project_hypothetical_python_filesystem_policy, project_native_filesystem_policy,
+    HypotheticalPythonOperationPolicyProjection, NativeFilesystemPolicyProjection,
+    project_hypothetical_python_operation_policy, project_native_filesystem_policy,
 };
 
 use serde::Serialize;
