@@ -2717,6 +2717,55 @@ mod callable_links {
         ));
     }
 
+    fn observe_control_fixture(
+        capture: &fortress_core::audit::NativeProgramCapture<'_>,
+        source: &str,
+        guard: &str,
+        expression: serde_json::Value,
+    ) -> NativeCallableOutcome {
+        capture
+            .observe_python_abrupt_control(
+                selection("source"),
+                &scope(),
+                &producer(),
+                &["gate".into()],
+                |bytes| {
+                    let frame: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(frame["schema"], "fortress:python:abrupt-control-request:1");
+                    assert_eq!(frame["source_ref"], digest(source.as_bytes()));
+                    assert_eq!(frame["parameter_domains"], json!(["BOOL"]));
+                    let span = |text: &str, line: usize, column: usize| {
+                        let start = source.find(text).unwrap();
+                        json!({"path":PATH,"start_byte":start,"end_byte":start+text.len(),
+                               "start_line":line,"start_byte_column":column})
+                    };
+                    let mut response = frame.as_object().unwrap().clone();
+                    response.remove("source");
+                    response.extend(
+                        json!({
+                            "schema":"fortress:python:abrupt-control-response:1",
+                            "target_execution":"NOT_RUN","status":"LOWERABLE","diagnostic":null,
+                            "symbol":{"name":"subject","span":span("subject",1,5),
+                                      "declaration_span":span(source,1,1)},
+                            "parameters":[{"name":"gate","scalar":"BOOL","span":span("gate",1,13)}],
+                            "locals":[],"result_scalar":"BOOL",
+                            "body":[{"kind":"if","span":span(guard,2,5),
+                                     "condition":expression,"else_branch":[],
+                                     "then_branch":[{"kind":"abrupt_exit","span":span("raise",3,9),
+                                                     "mechanism":"python_raise"}]},
+                                    {"kind":"return","span":span("return True",4,5),
+                                     "value":{"kind":"boolean","value":true}}],
+                        })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    );
+                    Ok(serde_json::to_vec(&response).unwrap())
+                },
+            )
+            .unwrap()
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R49-001`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R49
     #[test]
@@ -2728,43 +2777,12 @@ mod callable_links {
         let fixture = dependency_fixture("python-abrupt-source");
         fs::write(fixture.root.join(PATH), SOURCE).unwrap();
         let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
-        let linked =
-            capture
-                .observe_python_abrupt_control(
-                    selection("source"),
-                    &scope(),
-                    &producer(),
-                    &["gate".into()],
-                    |bytes| {
-                        let frame: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                        assert_eq!(frame["schema"], "fortress:python:abrupt-control-request:1");
-                        assert_eq!(frame["source_ref"], digest(SOURCE.as_bytes()));
-                        assert_eq!(frame["parameter_domains"], json!(["BOOL"]));
-                        let span = |text: &str, line: usize, column: usize| {
-                            let start = SOURCE.find(text).unwrap();
-                            json!({"path":PATH,"start_byte":start,"end_byte":start+text.len(),
-                           "start_line":line,"start_byte_column":column})
-                        };
-                        let mut response = frame.as_object().unwrap().clone();
-                        response.remove("source");
-                        response.extend(json!({
-                    "schema":"fortress:python:abrupt-control-response:1",
-                    "target_execution":"NOT_RUN","status":"LOWERABLE","diagnostic":null,
-                    "symbol":{"name":"subject","span":span("subject",1,5),
-                              "declaration_span":span(SOURCE,1,1)},
-                    "parameters":[{"name":"gate","scalar":"BOOL","span":span("gate",1,13)}],
-                    "locals":[],"result_scalar":"BOOL",
-                    "body":[{"kind":"if","span":span("if gate:\n        raise",2,5),
-                             "condition":{"kind":"binding","name":"gate"},"else_branch":[],
-                             "then_branch":[{"kind":"abrupt_exit","span":span("raise",3,9),
-                                             "mechanism":"python_raise"}]},
-                            {"kind":"return","span":span("return True",4,5),
-                             "value":{"kind":"boolean","value":true}}],
-                }).as_object().unwrap().clone());
-                        Ok(serde_json::to_vec(&response).unwrap())
-                    },
-                )
-                .unwrap();
+        let linked = observe_control_fixture(
+            &capture,
+            SOURCE,
+            "if gate:\n        raise",
+            json!({"kind":"binding","name":"gate"}),
+        );
         let NativeCallableOutcome::Linked(link) = linked else {
             panic!("selected lexical body must link");
         };
@@ -2804,6 +2822,84 @@ mod callable_links {
                     && edge["coverage"] == "PARTIAL")
         );
         assert!(!edges.iter().any(|edge| edge["source"] == raised["id"]));
+    }
+
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R49-002`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R49
+    #[test]
+    fn closed_native_guards_prune_only_proven_unreachable_paths() {
+        use fortress_core::audit::NativeProgramCapture;
+
+        let fixture = dependency_fixture("python-closed-guards");
+        for (condition, expression, decision, abrupt, returns) in [
+            (
+                "False == True",
+                json!({"kind":"binary","operator":"==",
+                       "left":{"kind":"boolean","value":false},
+                       "right":{"kind":"boolean","value":true}}),
+                "constant_native_guard_false",
+                false,
+                true,
+            ),
+            (
+                "not False",
+                json!({"kind":"unary","operator":"!","value":{"kind":"boolean","value":false}}),
+                "constant_native_guard_true",
+                true,
+                false,
+            ),
+            (
+                "gate == True",
+                json!({"kind":"binary","operator":"==",
+                       "left":{"kind":"binding","name":"gate"},
+                       "right":{"kind":"boolean","value":true}}),
+                "unknown_branch_predicate",
+                true,
+                true,
+            ),
+        ] {
+            let guard = format!("if {condition}:\n        raise");
+            let source = format!("def subject(gate):\n    {guard}\n    return True");
+            fs::write(fixture.root.join(PATH), &source).unwrap();
+            let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+            let linked = observe_control_fixture(&capture, &source, &guard, expression);
+            let NativeCallableOutcome::Linked(link) = linked else {
+                panic!("exact selected body must link for {condition}");
+            };
+            let composed = capture.compose_abrupt_behavioral_events(&[&link]).unwrap();
+            let ordinary = capture.compose_behavioral_events(&[&link]).unwrap();
+            assert_eq!(
+                composed.rust().digest().unwrap(),
+                ordinary.rust().digest().unwrap()
+            );
+            let result = serde_json::to_value(&composed.events()[0]).unwrap();
+            let graph = &result["outcome"]["graph"];
+            let nodes = graph["events"].as_array().unwrap();
+            let edges = graph["edges"].as_array().unwrap();
+            assert_eq!(
+                nodes.iter().any(|node| node["kind"] == "python_raise"),
+                abrupt,
+                "{condition}"
+            );
+            assert_eq!(
+                edges
+                    .iter()
+                    .any(|edge| edge["derivation"] == "explicit_return"),
+                returns,
+                "{condition}"
+            );
+            assert!(
+                edges.iter().any(|edge| edge["derivation"] == decision),
+                "{condition}"
+            );
+            let old = serde_json::to_value(&ordinary.events()[0]).unwrap();
+            let old_edges = old["outcome"]["graph"]["edges"].as_array().unwrap();
+            assert!(
+                old_edges
+                    .iter()
+                    .any(|edge| edge["derivation"] == "unknown_branch_predicate")
+            );
+        }
     }
 
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R47-001`

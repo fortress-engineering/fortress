@@ -991,6 +991,107 @@ fn native_analysis_context(body: &NativeScalarBody) -> AnalysisContext<'_> {
     }
 }
 
+/// Reuses exact scalar expression transfer for closed, side-effect-free native guards.
+///
+/// An unsupported, nonconstant, or ambiguously located guard supplies no proof.
+/// The result addresses only typed source expressions under the admitted body
+/// premises. It does not establish runtime execution or general reachability.
+pub(crate) fn native_constant_guards(body: &NativeScalarBody) -> BTreeMap<ProgramProvenance, bool> {
+    let context = native_analysis_context(body);
+    let environment = Environment {
+        values: BTreeMap::new(),
+        reachable: true,
+        unsupported_pattern_reachability: false,
+    };
+    let outputs = BTreeMap::new();
+    let mut pending = body.body().statements().iter().collect::<Vec<_>>();
+    let mut guards = BTreeMap::new();
+    while let Some(statement) = pending.pop() {
+        let ProgramStatement::If {
+            condition,
+            then_branch,
+            else_branch,
+            provenance,
+        } = statement
+        else {
+            continue;
+        };
+        pending.extend(then_branch);
+        pending.extend(else_branch);
+        let proven = constant_native_guard(
+            &context,
+            body,
+            condition,
+            provenance,
+            &environment,
+            &outputs,
+        );
+        guards
+            .entry(provenance.clone())
+            .and_modify(|slot| *slot = None)
+            .or_insert(proven);
+    }
+    guards
+        .into_iter()
+        .filter_map(|(source, value)| value.map(|value| (source, value)))
+        .collect()
+}
+
+fn constant_native_guard(
+    context: &AnalysisContext<'_>,
+    body: &NativeScalarBody,
+    expression: &ProgramExpression,
+    provenance: &ProgramProvenance,
+    environment: &Environment,
+    outputs: &BTreeMap<String, SemanticDomain>,
+) -> Option<bool> {
+    if matches!(expression, ProgramExpression::Boolean { .. }) || !closed_native_guard(expression) {
+        return None;
+    }
+    let mut state = AnalysisState::default();
+    let value = context.evaluate_expression(
+        BodySubject::Native(body),
+        expression,
+        Some(NATIVE_BOOL),
+        environment,
+        outputs,
+        &mut state,
+        provenance,
+    );
+    let SemanticDomain::Boolean { values, .. } = value else {
+        return None;
+    };
+    if values.len() == 1
+        && !state.native_call_unresolved
+        && !state.native_integer_unresolved
+        && state.checks.is_empty()
+        && state.exceptional.is_empty()
+    {
+        values.into_iter().next()
+    } else {
+        None
+    }
+}
+
+fn closed_native_guard(expression: &ProgramExpression) -> bool {
+    match expression {
+        ProgramExpression::Boolean { .. } | ProgramExpression::Integer { .. } => true,
+        ProgramExpression::Unary { operator, value } => {
+            operator == "!" && closed_native_guard(value)
+        }
+        ProgramExpression::Binary {
+            operator,
+            left,
+            right,
+        } => {
+            matches!(operator.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
+                && closed_native_guard(left)
+                && closed_native_guard(right)
+        }
+        _ => false,
+    }
+}
+
 fn interpret_native_body(
     body: &NativeScalarBody,
     context: &AnalysisContext<'_>,

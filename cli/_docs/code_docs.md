@@ -902,7 +902,9 @@ workers. The report retains the original source and binds static control
 exits to exact body occurrences. The Go edition requires a compiler-resolved
 predeclared panic with one string literal. The Python edition admits a bare
 raise in the existing closed ordinary function scope. The selected Python
-Boolean parameter model describes ordered analysis premises. Shadowed Go
+Boolean parameter model describes ordered analysis premises. Closed scalar
+comparisons and Boolean negation can establish one reachable branch within the
+static model. Input-dependent predicates retain partial coverage. Shadowed Go
 names, unsupported operands or handlers, and unestablished source ownership
 remain unavailable. The report records no named exception, recovery, retry,
 runtime effect reachability, checkpoint fulfillment or process exit.

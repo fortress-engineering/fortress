@@ -33,7 +33,8 @@ use crate::finding::{
 };
 use crate::information_flow::InformationFlowAnalysisModel;
 use crate::program_semantics::{
-    CallResolutionState, ProgramExpression, ProgramMatchArm, ProgramSemanticModel, ProgramStatement,
+    CallResolutionState, ProgramExpression, ProgramMatchArm, ProgramProvenance,
+    ProgramSemanticModel, ProgramStatement,
 };
 use crate::semantic_analysis::{SemanticAnalysisModel, SemanticDomain};
 use crate::state_effect_analysis::{
@@ -547,6 +548,7 @@ struct EventBuilder {
     sequence: usize,
     strict: bool,
     call_window: Option<CallWindow>,
+    native_boolean_guards: BTreeMap<ProgramProvenance, bool>,
     frames: BTreeMap<String, (String, String)>,
     budget_bytes: usize,
     lowering_steps: usize,
@@ -656,13 +658,21 @@ impl EventBuilder {
 #[must_use]
 pub(crate) fn observe_native_control_events(
     callable: &crate::program_semantics::native_callable::LinkedNativeCallable,
+    use_constant_guards: bool,
 ) -> NativeControlEventObservation {
     let occurrence = callable.body().binding();
     let outcome = callable.declared_source_owner().map_or(
         NativeControlEventOutcome::Unavailable {
             reason: "ORIGINAL_DECLARED_OWNER_UNAVAILABLE",
         },
-        |owner| native_control_graph(callable.body().body(), occurrence, owner.owner()),
+        |owner| {
+            let guards = if use_constant_guards {
+                crate::semantic_analysis::native_constant_guards(callable.body())
+            } else {
+                BTreeMap::new()
+            };
+            native_control_graph(callable.body().body(), occurrence, owner.owner(), guards)
+        },
     );
     NativeControlEventObservation {
         occurrence_ref: occurrence.into(),
@@ -675,9 +685,11 @@ fn native_control_graph(
     body: &crate::program_semantics::ProgramBody,
     occurrence: &str,
     module: &str,
+    native_boolean_guards: BTreeMap<ProgramProvenance, bool>,
 ) -> NativeControlEventOutcome {
     let mut builder = EventBuilder {
         strict: true,
+        native_boolean_guards,
         ..EventBuilder::default()
     };
     let source = body.provenance();
@@ -1092,8 +1104,15 @@ fn lower_block(
                 else_branch,
                 provenance,
             } => {
-                let condition_exits =
-                    lower_expression(builder, caller, module, condition, inputs, symbols);
+                let verified_guard = builder.native_boolean_guards.get(provenance).copied();
+                let (condition_exits, reason) = match verified_guard {
+                    Some(true) => (inputs, "constant_native_guard_true"),
+                    Some(false) => (inputs, "constant_native_guard_false"),
+                    None => (
+                        lower_expression(builder, caller, module, condition, inputs, symbols),
+                        "if_condition",
+                    ),
+                };
                 let branch = builder.add_event(
                     "control_decision",
                     &format!(
@@ -1109,20 +1128,19 @@ fn lower_block(
                     RealizationCoverage::Proven,
                 );
                 for exit in condition_exits {
-                    builder.add_edge(
-                        exit,
-                        branch.clone(),
-                        RealizationCoverage::Proven,
-                        "if_condition",
-                    );
+                    builder.add_edge(exit, branch.clone(), RealizationCoverage::Proven, reason);
                 }
                 if builder.strict {
-                    if let ProgramExpression::Boolean { value } = condition {
+                    let constant = verified_guard.or(match condition {
+                        ProgramExpression::Boolean { value } => Some(*value),
+                        _ => None,
+                    });
+                    if let Some(value) = constant {
                         inputs = lower_block(
                             builder,
                             caller,
                             module,
-                            if *value { then_branch } else { else_branch },
+                            if value { then_branch } else { else_branch },
                             vec![branch],
                             symbols,
                         );

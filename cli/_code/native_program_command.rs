@@ -365,12 +365,16 @@ fn selected_program_projection(
                 .compose_information_flow(&selected)
                 .map_err(|cause| cause.to_string())?,
         )?,
-        Mode::Events | Mode::AbruptEvents => event_composition(
-            &capture
-                .compose_behavioral_events(&selected)
-                .map_err(|cause| cause.to_string())?,
-            matches!(mode, Mode::AbruptEvents),
-        )?,
+        Mode::Events | Mode::AbruptEvents => {
+            let abrupt = matches!(mode, Mode::AbruptEvents);
+            let analysis = if abrupt {
+                capture.compose_abrupt_behavioral_events(&selected)
+            } else {
+                capture.compose_behavioral_events(&selected)
+            }
+            .map_err(|cause| cause.to_string())?;
+            event_composition(&analysis, abrupt)?
+        }
         Mode::Calls => {
             let closures = retained
                 .iter()

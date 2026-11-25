@@ -60,6 +60,11 @@ bounds JSON decoding and validates canonical format and distinct sorted
 callable references. Snapshot Governance owns original territory selection
 and exact body linkage. The reader has no source mutation capability.
 
+Closed native guard evidence reuses the typed scalar expression interpreter.
+Literal Booleans and integers, supported comparisons, and Boolean negation
+can establish one exact branch value. Ambiguous source locations, bindings,
+calls, and other nonconstant expressions retain unknown branch selection.
+
 ### [`native_sensitivity.rs`](../_code/native_sensitivity.rs)
 
 Compares returned values from one admitted native body under every valuation

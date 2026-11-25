@@ -25,7 +25,10 @@ Owns implementation-event derivation, coverage-aware checkpoint reachability, ne
 Selected native control evidence uses the existing strict event lowering over the
 exact bound body and its original declared owner. Unsupported conditions or
 expressions retain partial paths. Native fallthrough remains unresolved, and no
-native event establishes an authored checkpoint or bypass result.
+native event establishes an authored checkpoint or bypass result. The abrupt
+control report consumes closed scalar guard results from Semantic Analysis.
+It keeps only the proven branch when the guard is constant and retains partial
+coverage for input-dependent or unsupported predicates.
 
 ### [`realization_contract.rs`](../_code/realization_contract.rs)
 

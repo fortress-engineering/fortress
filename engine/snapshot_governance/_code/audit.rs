@@ -1681,6 +1681,27 @@ impl<'root> NativeProgramCapture<'root> {
         &self,
         selected: &[&'a LinkedNativeCallable],
     ) -> Result<ComposedBehavioralEvents<'a>, AuditError> {
+        self.compose_native_behavioral_events(selected, false)
+    }
+
+    /// Composes local native abrupt control with statically proven closed guards.
+    ///
+    /// The ordinary Rust result and original authority remain independently bound.
+    ///
+    /// # Errors
+    /// Refuses invalid source selection, unavailable governance, and source drift.
+    pub fn compose_abrupt_behavioral_events<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<ComposedBehavioralEvents<'a>, AuditError> {
+        self.compose_native_behavioral_events(selected, true)
+    }
+
+    fn compose_native_behavioral_events<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+        use_constant_guards: bool,
+    ) -> Result<ComposedBehavioralEvents<'a>, AuditError> {
         check_native_program_population(selected)?;
         let original = self.source.binding.composition.as_deref().ok_or_else(|| {
             AuditError::InputMismatch("program composition was not selected by this capture".into())
@@ -1690,7 +1711,12 @@ impl<'root> NativeProgramCapture<'root> {
         let rust = compile_prepared_realized_bfg(&prepared)?;
         let events = native
             .callables()
-            .map(crate::behavioral_realization::observe_native_control_events)
+            .map(|callable| {
+                crate::behavioral_realization::observe_native_control_events(
+                    callable,
+                    use_constant_guards,
+                )
+            })
             .collect();
         self.source
             .revalidate()
