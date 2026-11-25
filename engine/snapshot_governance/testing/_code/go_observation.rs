@@ -2959,9 +2959,25 @@ mod callable_links {
                 same.body(linked.slot_ref()).unwrap(),
                 linked.body().body()
             ));
+            assert!(capture.compose(&[&linked]).is_err());
+            let original =
+                fortress_core::audit::NativeProgramCapture::capture_for_composition(&fixture.root)
+                    .unwrap();
+            let result = original.compose(&[&linked]).unwrap();
+            let standalone_rust =
+                fortress_core::audit::compile_repository_psm(&fixture.root).unwrap();
+            assert_eq!(
+                result.rust_program().to_canonical_json().unwrap(),
+                standalone_rust.to_canonical_json().unwrap()
+            );
+            assert!(std::ptr::eq(
+                result.native_program().body(linked.slot_ref()).unwrap(),
+                linked.body().body()
+            ));
             let bystander = fixture.root.join("unrelated-native-selection.txt");
             fs::write(&bystander, b"changed original source\n").unwrap();
             assert!(capture.select(&[&linked]).is_err());
+            assert!(original.compose(&[&linked]).is_err());
             fs::remove_file(&bystander).unwrap();
             assert!(capture.select(&[&linked]).is_ok());
             assert_ne!(linked.link_ref(), linked.body().binding());

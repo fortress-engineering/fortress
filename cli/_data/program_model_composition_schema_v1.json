@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:derived:v1:program-model-composition",
+  "type": "object",
+  "required": [
+    "$schema",
+    "schema_version",
+    "scope",
+    "rust",
+    "native",
+    "cross_language_calls",
+    "canonical_conformance"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:derived:v1:program-model-composition"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "const": "RUST_PROJECTION_WITH_SELECTED_NATIVE_CALLABLES"
+    },
+    "rust": {
+      "type": "object",
+      "required": [
+        "schema",
+        "digest",
+        "source_identity",
+        "symbols"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "urn:fortress:schema:v6:program-semantic-model"
+        },
+        "digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_identity": {
+          "$ref": "#/$defs/sha256"
+        },
+        "symbols": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "native": {
+      "$ref": "urn:fortress:derived:v1:native-program-selection"
+    },
+    "cross_language_calls": {
+      "const": "NOT_EVALUATED"
+    },
+    "canonical_conformance": {
+      "const": "NOT_EVALUATED"
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

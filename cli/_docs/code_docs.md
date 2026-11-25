@@ -960,3 +960,11 @@ requirements, conflicting ownership, invalid documents and an unresolved
 static bound remain visible. The comparison analyzes only selected bodies.
 It leaves project execution, canonical enforcement and certification outside
 the assessment.
+
+Use `fortress psm --compose-program-model PROJECT REGISTRATION SHA256` to
+inspect the ordinary Rust Program Semantic Model and selected Go or Python
+bodies over a shared repository capture. The report references the exact
+Rust v6 artifact by digest. Use ordinary `fortress psm` to inspect that
+artifact. The native component retains individual producer contexts and
+explicit selection coverage. Cross-language calls and full project
+conformance remain unevaluated.

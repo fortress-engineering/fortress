@@ -285,3 +285,10 @@ source and evaluation model used by the filesystem exchange. It checks exact
 readiness and the installed frozen `os.getenv` definition independently of
 the lexical source occurrence. It keeps distinct unsupported call reasons and
 refuses any environment value or runtime claim in the worker result.
+
+The composed model retains one ordinary Rust v6 model and an explicit native
+selection admitted against the same original source. It borrows admitted
+native bodies and preserves each producer's context and occurrence. The Rust
+model retains its historical identity and the native portion describes only
+selected declarations. Complete topology and cross-language relationships
+require additional observations.

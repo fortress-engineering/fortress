@@ -223,3 +223,9 @@ Defines the selected original native Boolean return assessment. It reuses the
 existing linked-callable and authored comparison shapes and carries one
 physical source view, source manifest and original authority. Results are
 ordered by declaration slot and retain independent producer contexts.
+
+### [`program_model_composition_schema_v1.json`](../_data/program_model_composition_schema_v1.json)
+
+Binds the canonical Rust model digest and source identity to a bounded native
+program selection over the same original repository capture. Each component
+retains its own representation, provenance, and coverage.

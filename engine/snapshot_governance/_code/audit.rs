@@ -92,7 +92,8 @@ use crate::observation::{
 };
 use crate::profile::{ProfileResolutionError, ResolvedProfiles, resolve_profiles};
 use crate::program_semantics::native_callable::{
-    LinkedNativeCallable, NativeCallableOutcome, SelectedNativeProgram,
+    ComposedProgramSemanticModel, LinkedNativeCallable, NativeCallableOutcome,
+    SelectedNativeProgram,
 };
 use crate::program_semantics::{
     ProgramDependencyRead, ProgramInputRole, ProgramPreparationFallback, ProgramSemanticError,
@@ -940,10 +941,16 @@ pub fn compile_repository_reference_resolution(
 /// analysis failure, or disagreement between supported source analyzers.
 pub fn compile_repository_psm(root: impl AsRef<Path>) -> Result<ProgramSemanticModel, AuditError> {
     let prepared = prepare_analysis(root.as_ref())?;
-    let observation_input = analysis_implementation_input(&prepared);
+    compile_prepared_rust_program(&prepared)
+}
+
+fn compile_prepared_rust_program(
+    prepared: &PreparedAnalysis,
+) -> Result<ProgramSemanticModel, AuditError> {
+    let observation_input = analysis_implementation_input(prepared);
     let observed = observe_rust_implementation(&observation_input)
         .map_err(AuditError::ImplementationObservation)?;
-    compile_analysis_psm(&prepared, observation_input, &observed)
+    compile_analysis_psm(prepared, observation_input, &observed)
 }
 
 /// Resolves a verified machine-local cache and complete semantic dependency
@@ -1117,6 +1124,20 @@ impl<'root> NativeProgramCapture<'root> {
             .map_err(native_program_capture_error)
     }
 
+    /// Captures one original snapshot for scoped native and ordinary Rust composition.
+    ///
+    /// # Errors
+    /// Refuses unavailable, unsafe, incomplete or changing original source and authority.
+    pub fn capture_for_composition(root: &'root Path) -> Result<Self, AuditError> {
+        NativeSource::capture_with(
+            root,
+            "Program Semantics composition",
+            NativeAuthorityScope::ProgramComposition,
+        )
+        .map(|source| Self { source })
+        .map_err(native_program_capture_error)
+    }
+
     /// Captures the original source, ownership and authored return contracts.
     ///
     /// # Errors
@@ -1196,6 +1217,27 @@ impl<'root> NativeProgramCapture<'root> {
             .revalidate()
             .map_err(native_program_capture_error)?;
         Ok(program)
+    }
+
+    /// Assembles ordinary Rust and selected native facts over one stabilized source.
+    ///
+    /// # Errors
+    /// Refuses captures unprepared for composition, incompatible links, invalid
+    /// Rust input and original source or authority drift.
+    pub fn compose<'a>(
+        &self,
+        selected: &[&'a LinkedNativeCallable],
+    ) -> Result<ComposedProgramSemanticModel<'a>, AuditError> {
+        check_native_program_population(selected)?;
+        let original = self.source.binding.composition.as_deref().ok_or_else(|| {
+            AuditError::InputMismatch("program composition was not selected by this capture".into())
+        })?;
+        let native = select_captured_native_program(&self.source, selected)?;
+        let rust = compile_prepared_rust_program(original)?;
+        self.source
+            .revalidate()
+            .map_err(native_program_capture_error)?;
+        Ok(ComposedProgramSemanticModel::from_snapshot(rust, native))
     }
 
     /// Compares selected admitted bodies with the original authored return requirements.
@@ -5175,6 +5217,7 @@ pub(crate) enum NativeAuthorityScope<'a> {
     Observation,
     Dependencies,
     DependenciesWithIntent,
+    ProgramComposition,
     AuthoredReturn,
     AuthoredEffect(&'a str),
 }
@@ -5189,6 +5232,7 @@ pub(crate) struct NativeObservationBinding {
     pub(crate) native_return_contracts:
         Option<Vec<crate::contract_coherency::DistributedContractOwnership>>,
     pub(crate) native_effect_policy: Option<NativeEffectPolicyBinding>,
+    composition: Option<Box<PreparedAnalysis>>,
 }
 
 pub(crate) struct NativeEffectPolicyBinding {
@@ -5209,7 +5253,9 @@ pub(crate) fn bind_native_observation_source(
     let authority_digest = prepared_authority_binding(&prepared)?.digest();
     let dependency_ownership = match scope {
         NativeAuthorityScope::Observation => None,
-        NativeAuthorityScope::Dependencies | NativeAuthorityScope::DependenciesWithIntent => Some(
+        NativeAuthorityScope::Dependencies
+        | NativeAuthorityScope::DependenciesWithIntent
+        | NativeAuthorityScope::ProgramComposition => Some(
             native_dependency_ownership(&prepared)
                 .with_physical_fallback(&prepared.native_source_ownerships),
         ),
@@ -5258,15 +5304,23 @@ pub(crate) fn bind_native_observation_source(
         })
         .map(str::to_owned)
         .collect();
+    let source_manifest_digest = prepared.source_manifest.entries_digest().to_owned();
+    let (source_fingerprint, composition) =
+        if matches!(scope, NativeAuthorityScope::ProgramComposition) {
+            (prepared.source_identity.clone(), Some(Box::new(prepared)))
+        } else {
+            (prepared.source_identity, None)
+        };
     Ok(NativeObservationBinding {
-        source_fingerprint: prepared.source_identity,
-        source_manifest_digest: prepared.source_manifest.entries_digest().to_owned(),
+        source_fingerprint,
+        source_manifest_digest,
         authority_digest,
         dependency_ownership,
         dependency_intent,
         logical_contracts,
         native_return_contracts,
         native_effect_policy,
+        composition,
     })
 }
 

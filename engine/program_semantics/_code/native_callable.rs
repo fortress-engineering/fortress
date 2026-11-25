@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::native_body::{NativeBodyLanguage, NativeScalar, NativeScalarBody, digest};
-use super::{ProgramBody, canonical_fact_id};
+use super::{ProgramBody, ProgramSemanticModel, canonical_fact_id};
 use crate::implementation_observation::SourceOwnership;
 use crate::project::EvaluationKey;
 
@@ -222,6 +222,38 @@ impl<'a> SelectedNativeProgram<'a> {
     #[must_use]
     pub fn body(&self, slot: &str) -> Option<&'a ProgramBody> {
         self.callables.get(slot).map(|link| link.body().body())
+    }
+}
+
+/// Program Semantics evidence composed over one exact original source.
+///
+/// The ordinary Rust model retains its original artifact identity. The selected
+/// native part retains bounded bodies and individual producer contexts. The
+/// composition does not establish a complete or cross-language call graph.
+#[derive(Debug)]
+pub struct ComposedProgramSemanticModel<'a> {
+    rust: ProgramSemanticModel,
+    native: SelectedNativeProgram<'a>,
+}
+
+impl<'a> ComposedProgramSemanticModel<'a> {
+    pub(crate) const fn from_snapshot(
+        rust: ProgramSemanticModel,
+        native: SelectedNativeProgram<'a>,
+    ) -> Self {
+        Self { rust, native }
+    }
+
+    /// Returns the unchanged canonical Rust component compiled from the snapshot.
+    #[must_use]
+    pub const fn rust_program(&self) -> &ProgramSemanticModel {
+        &self.rust
+    }
+
+    /// Returns the selected native callables and shared original state bindings.
+    #[must_use]
+    pub const fn native_program(&self) -> &SelectedNativeProgram<'a> {
+        &self.native
     }
 }
 

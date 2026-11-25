@@ -744,3 +744,10 @@ observed, missing, ambiguous and invalid dispositions per slot, and
 revalidates source after analysis. A bound follows the selected static
 language premises. Canonical findings, runtime execution and certification
 remain outside this assessment.
+
+Program composition retains the ordinary Rust preparation only when selected.
+It prepares Rust and native inputs from the same original immutable view and
+authority, passes the Rust preparation to the ordinary analyzer, and checks
+the source again after assembly. Consumers receive the original Rust model
+and the exact selected native bodies together. Both components retain their
+declared coverage and individually bound producer contexts.

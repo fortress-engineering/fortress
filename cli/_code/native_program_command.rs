@@ -8,9 +8,10 @@ use fortress_core::go_observation::{GoCallableSelection, GoModuleSelection};
 use fortress_core::implementation_observation::SourceOwnership;
 use fortress_core::native_return_observation::SelectedNativeReturnAssessment;
 use fortress_core::portable::{canonical, digest};
+use fortress_core::program_semantics::PROGRAM_SEMANTIC_MODEL_SCHEMA;
 use fortress_core::program_semantics::native_body::NativeBodyLanguage;
 use fortress_core::program_semantics::native_callable::{
-    NativeCallableOutcome, SelectedNativeProgram,
+    ComposedProgramSemanticModel, NativeCallableOutcome, SelectedNativeProgram,
 };
 use fortress_core::semantic_analysis::{NativeBooleanReturn, compare_native_boolean_return};
 use fortress_core::wire::{
@@ -22,6 +23,7 @@ use serde_json::{Value, json};
 const HOST_SCHEMA: &str = "urn:fortress:host:v1:native-program-selection";
 const REPORT_SCHEMA: &str = "urn:fortress:derived:v1:native-program-selection";
 const RETURN_SCHEMA: &str = "urn:fortress:derived:v1:native-program-returns";
+const COMPOSITION_SCHEMA: &str = "urn:fortress:derived:v1:program-model-composition";
 const HOST_LIMIT: usize = 16 * 1024;
 const REPORT_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_SELECTIONS: usize = 8;
@@ -107,6 +109,7 @@ impl NativeSelection {
 pub(super) enum Mode {
     Observe,
     AuthoredReturns,
+    Compose,
 }
 
 impl Mode {
@@ -114,6 +117,7 @@ impl Mode {
         match flag {
             "--observe-native-program" => Some(Self::Observe),
             "--compare-native-program-returns" => Some(Self::AuthoredReturns),
+            "--compose-program-model" => Some(Self::Compose),
             _ => None,
         }
     }
@@ -125,6 +129,9 @@ impl Mode {
             }
             Self::AuthoredReturns => {
                 "usage: fortress psm --compare-native-program-returns project registration sha256"
+            }
+            Self::Compose => {
+                "usage: fortress psm --compose-program-model project registration sha256"
             }
         }
     }
@@ -189,6 +196,7 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     let capture = match mode {
         Mode::Observe => NativeProgramCapture::capture(&root),
         Mode::AuthoredReturns => NativeProgramCapture::capture_for_authored_returns(&root),
+        Mode::Compose => NativeProgramCapture::capture_for_composition(&root),
     }
     .map_err(|cause| cause.to_string())?;
     let retained = registration
@@ -216,6 +224,11 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
                 .assess_authored_returns(&selected)
                 .map_err(|cause| cause.to_string())?,
         ),
+        Mode::Compose => composition(
+            &capture
+                .compose(&selected)
+                .map_err(|cause| cause.to_string())?,
+        )?,
     };
     let bytes = canonical(&projection).map_err(|cause| cause.to_string())?;
     if bytes.len() > REPORT_LIMIT {
@@ -284,4 +297,22 @@ fn authored_returns(assessment: &SelectedNativeReturnAssessment<'_>) -> Value {
         "canonical_finding_or_certificate": "NOT_ISSUED",
         "comparisons": comparisons,
     })
+}
+
+fn composition(composed: &ComposedProgramSemanticModel<'_>) -> Result<Value, String> {
+    let rust = composed.rust_program();
+    let rust_digest = rust.digest().map_err(|cause| cause.to_string())?;
+    Ok(json!({
+        "$schema": COMPOSITION_SCHEMA, "schema_version": 1,
+        "scope": "RUST_PROJECTION_WITH_SELECTED_NATIVE_CALLABLES",
+        "rust": {
+            "schema": PROGRAM_SEMANTIC_MODEL_SCHEMA,
+            "digest": rust_digest,
+            "source_identity": rust.source_identity(),
+            "symbols": rust.symbols().len(),
+        },
+        "native": observe(composed.native_program()),
+        "cross_language_calls": "NOT_EVALUATED",
+        "canonical_conformance": "NOT_EVALUATED",
+    }))
 }
