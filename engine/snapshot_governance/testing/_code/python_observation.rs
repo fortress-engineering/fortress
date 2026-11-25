@@ -3322,8 +3322,7 @@ mod callable_links {
             json!({"status":"UNAVAILABLE","reason":"INVALID_CONTRACT_DOCUMENT"})
         );
 
-        let fixture = Fixture::new("native-return-coverage-ungoverned");
-        fs::create_dir_all(fixture.root.join(Path::new(PATH).parent().unwrap())).unwrap();
+        let fixture = import_fixture("native-return-coverage-ungoverned");
         fs::write(fixture.root.join(PATH), UNCHANGED).unwrap();
         let capture = NativeProgramCapture::capture_for_authored_returns(&fixture.root).unwrap();
         let observed = capture
