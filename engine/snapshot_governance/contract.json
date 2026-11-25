@@ -755,10 +755,11 @@
         },
         {
           "id": "AF-SNAPSHOT-GOVERNANCE-0001-R49",
-          "statement": "Versioned selected native abrupt-control evidence retains exact original ownership, language mechanism, path coverage and source occurrence. Closed admitted scalar guards can refine branch selection while input-dependent guards retain partial coverage. Abrupt paths do not create normal return successors or authorize claims about runtime effects, recovery, checkpoints or whole-program termination. The canonical Rust realization retains its original interpretation.",
+          "statement": "Versioned selected native abrupt-control evidence retains exact original ownership, language mechanism, path coverage and source occurrence. Closed admitted scalar guards can refine branch selection while input-dependent guards retain partial coverage. Abrupt paths do not create normal return successors or authorize claims about runtime effects, recovery, checkpoints or whole-program termination. The canonical Rust realization retains its original interpretation. Explicitly prepared native inspection uses exact source-bound retention and bounded explanation pages.",
           "tests": [
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-001",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-002"
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-002",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-003"
           ]
         }
       ]

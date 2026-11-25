@@ -13,6 +13,8 @@ mod explanation;
 mod lifecycle;
 #[path = "query_load.rs"]
 mod load;
+#[path = "query_native_control.rs"]
+mod native_control;
 #[path = "query_protocol.rs"]
 mod protocol;
 #[path = "query_transition.rs"]
@@ -20,6 +22,7 @@ mod transition;
 
 pub(crate) use load::safe_read;
 pub use load::{QueryLoadOptions, load_repository_query};
+pub use native_control::NativeControlQuery;
 pub use protocol::*;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,6 +113,7 @@ impl QueryInput {
 /// One admitted immutable input, with canonical ID and readable selector indexes.
 pub struct QueryService {
     candidates: candidate::LoadedCandidates,
+    native_control: Option<NativeControlQuery>,
     flow_context: Option<(
         crate::program_semantics::ProgramSemanticModel,
         crate::information_flow::InformationFlowPolicy,
@@ -224,6 +228,7 @@ impl QueryService {
         }
         let mut service = Self {
             flow_context: None,
+            native_control: None,
             input,
             state_ref: String::new(),
             names: BTreeMap::new(),
@@ -407,12 +412,23 @@ impl QueryService {
             QueryOperation::Transition(parameters) => {
                 QueryPayload::Transition(self.compare_transition(&parameters, cancelled)?)
             }
-            QueryOperation::Status(_) => QueryPayload::Status(self.status()),
+            QueryOperation::Status(_) => {
+                let mut status = self.status();
+                if request.protocol_version >= 5
+                    && let Some(native) = &self.native_control
+                {
+                    status["native_control"] = native.inventory();
+                }
+                QueryPayload::Status(status)
+            }
             QueryOperation::Doctor(_) => QueryPayload::Doctor(self.input.diagnostics.clone()),
             QueryOperation::Protocol(_) => {
                 let mut protocol = json!({"methods":METHODS.iter().filter(|m| (request.protocol_version >= 2 || **m != "transition") && (request.protocol_version >= 3 || **m != "flow_author") && (request.protocol_version >= 4 || **m != "behavior_author") && (request.protocol_version >= 5 || **m != "candidate")).collect::<Vec<_>>(),"protocol_versions":[1,2,3,4,5],"flow_authoring_context":self.flow_context.as_ref().map(|(psm,_)|json!({"context_ref":psm.program_context().digest(),"psm_source_ref":psm.source_identity()})),"comparison_states":self.comparison_state_inventory(),"max_request_bytes":MAX_REQUEST_BYTES,"max_response_bytes":MAX_RESPONSE_BYTES,"max_page_size":MAX_PAGE_SIZE,"framing":"one strict UTF-8 JSON request per LF-delimited line","mutation":false});
                 if request.protocol_version >= 5 {
                     protocol["finding_inventory"] = json!(true);
+                    if self.native_control.is_some() {
+                        protocol["native_control_explanations"] = json!(true);
+                    }
                 }
                 QueryPayload::Protocol(protocol)
             }
@@ -420,7 +436,15 @@ impl QueryService {
                 QueryPayload::Page(self.select(&parameters, cancelled)?)
             }
             QueryOperation::Explain(parameters) => {
-                QueryPayload::Explanation(self.explain(&parameters, cancelled)?)
+                let explanation = if request.protocol_version >= 5 {
+                    self.explain_native_control(&parameters, cancelled)?
+                } else {
+                    None
+                };
+                QueryPayload::Explanation(match explanation {
+                    Some(native) => native,
+                    None => self.explain(&parameters, cancelled)?,
+                })
             }
             QueryOperation::Author(parameters) => {
                 QueryPayload::Authoring(self.author(&parameters)?)
@@ -826,6 +850,17 @@ impl QueryService {
         query_key: &str,
         cancelled: &AtomicBool,
     ) -> Result<QueryPage, QueryError> {
+        self.page_records(&self.records, selected, parameters, query_key, cancelled)
+    }
+
+    fn page_records(
+        &self,
+        records: &[QueryRecord],
+        selected: &[usize],
+        parameters: &PageParameters,
+        query_key: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<QueryPage, QueryError> {
         if !(1..=MAX_PAGE_SIZE).contains(&parameters.limit) {
             return Err(QueryError::new(
                 "RESOURCE_LIMIT",
@@ -856,15 +891,15 @@ impl QueryService {
             ));
         }
         let end = offset.saturating_add(parameters.limit).min(selected.len());
-        let mut records = Vec::with_capacity(end - offset);
+        let mut page_records = Vec::with_capacity(end - offset);
         for index in &selected[offset..end] {
             check_cancelled(cancelled)?;
-            records.push(self.records[*index].clone());
+            page_records.push(records[*index].clone());
         }
         Ok(QueryPage {
             total: selected.len(),
             offset,
-            records,
+            records: page_records,
             next_cursor: (end < selected.len()).then(|| format!("{signature}:{end}")),
         })
     }

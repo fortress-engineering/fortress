@@ -246,7 +246,8 @@ fn assert_native_requirement_bindings(resolved: &ContractCoherencyGraph) {
         resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R49"].tests(),
         [
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-001",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-002"
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-002",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R49-003"
         ]
     );
     assert_eq!(

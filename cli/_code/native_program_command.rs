@@ -257,16 +257,53 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     let [root, configuration, expected] = arguments else {
         return Err(mode.usage().into());
     };
-    let root = Path::new(root)
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    let configuration = Path::new(configuration);
+    with_registration(
+        Path::new(root),
+        Path::new(configuration),
+        expected,
+        |root, registration| {
+            let projection = selected_program_projection(mode, root, registration)?;
+            let bytes = canonical(&projection).map_err(|cause| cause.to_string())?;
+            if bytes.len() > REPORT_LIMIT {
+                return Err("NATIVE_PROGRAM_REPORT_LIMIT".into());
+            }
+            Ok(bytes)
+        },
+    )
+}
+
+pub(super) fn prepare_control_query(
+    root: &Path,
+    registration: &Path,
+    expected: &str,
+) -> Result<fortress_core::query::NativeControlQuery, String> {
+    with_registration(root, registration, expected, |root, registration| {
+        let capture = NativeProgramCapture::capture_for_composition(root)
+            .map_err(|error| error.to_string())?;
+        let retained = collect_native_callables(Mode::AbruptEvents, &capture, registration)?;
+        let selected = retained
+            .iter()
+            .filter_map(Collected::callable)
+            .collect::<Vec<_>>();
+        capture
+            .prepare_native_control_query(&selected)
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn with_registration<T>(
+    root: &Path,
+    configuration: &Path,
+    expected: &str,
+    run: impl FnOnce(&Path, &Registration) -> Result<T, String>,
+) -> Result<T, String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
     let read = || {
         super::verifier_process::require_external_asset(configuration, &root)?;
         super::provider_command::read_bounded(configuration, HOST_LIMIT)
     };
     let original = read()?;
-    if digest(&original) != *expected {
+    if digest(&original) != expected {
         return Err("NATIVE_PROGRAM_REGISTRATION_DIGEST_MISMATCH".into());
     }
     admit_json(
@@ -287,15 +324,11 @@ fn collect(mode: Mode, arguments: &[String]) -> Result<Vec<u8>, String> {
     if registration.callables.is_empty() || registration.callables.len() > MAX_SELECTIONS {
         return Err("NATIVE_PROGRAM_SELECTION_LIMIT".into());
     }
-    let projection = selected_program_projection(mode, &root, &registration)?;
-    let bytes = canonical(&projection).map_err(|cause| cause.to_string())?;
-    if bytes.len() > REPORT_LIMIT {
-        return Err("NATIVE_PROGRAM_REPORT_LIMIT".into());
-    }
+    let result = run(&root, &registration)?;
     if read()? != original {
         return Err("SOURCE_DRIFT: Native program registration changed.".into());
     }
-    Ok(bytes)
+    Ok(result)
 }
 
 fn selected_program_projection(
@@ -316,19 +349,7 @@ fn selected_program_projection(
         | Mode::AbruptEvents => NativeProgramCapture::capture_for_composition(root),
     }
     .map_err(|cause| cause.to_string())?;
-    let retained = registration
-        .callables
-        .iter()
-        .map(|selection| {
-            let collected = selection.collect(&capture, mode)?;
-            match collected.subject() {
-                NativeCallableOutcome::Linked(_) => Ok(collected),
-                NativeCallableOutcome::Unavailable(reason) => {
-                    Err(format!("NATIVE_PROGRAM_SUBJECT_UNAVAILABLE: {reason:?}"))
-                }
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let retained = collect_native_callables(mode, &capture, registration)?;
     let selected = retained
         .iter()
         .filter_map(Collected::callable)
@@ -387,6 +408,26 @@ fn selected_program_projection(
             )?
         }
     })
+}
+
+fn collect_native_callables(
+    mode: Mode,
+    capture: &NativeProgramCapture<'_>,
+    registration: &Registration,
+) -> Result<Vec<Collected>, String> {
+    registration
+        .callables
+        .iter()
+        .map(|selection| {
+            let collected = selection.collect(capture, mode)?;
+            match collected.subject() {
+                NativeCallableOutcome::Linked(_) => Ok(collected),
+                NativeCallableOutcome::Unavailable(reason) => {
+                    Err(format!("NATIVE_PROGRAM_SUBJECT_UNAVAILABLE: {reason:?}"))
+                }
+            }
+        })
+        .collect()
 }
 
 fn observe(program: &SelectedNativeProgram<'_>) -> Value {

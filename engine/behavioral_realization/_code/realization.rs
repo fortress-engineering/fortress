@@ -227,6 +227,10 @@ impl ImplementationEventModel {
     pub fn edges(&self) -> &[ImplementationEventEdge] {
         &self.edges
     }
+
+    pub(crate) fn unsupported_semantics(&self) -> &[String] {
+        &self.unsupported_semantics
+    }
 }
 
 /// Bounded structural control evidence for an exact selected native occurrence.
@@ -237,9 +241,23 @@ pub struct NativeControlEventObservation {
     outcome: NativeControlEventOutcome,
 }
 
+impl NativeControlEventObservation {
+    pub(crate) fn occurrence_ref(&self) -> &str {
+        &self.occurrence_ref
+    }
+
+    pub(crate) fn slot_ref(&self) -> &str {
+        &self.slot_ref
+    }
+
+    pub(crate) fn outcome(&self) -> &NativeControlEventOutcome {
+        &self.outcome
+    }
+}
+
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
-enum NativeControlEventOutcome {
+pub(crate) enum NativeControlEventOutcome {
     Observed { graph: ImplementationEventModel },
     Unavailable { reason: &'static str },
 }

@@ -590,6 +590,17 @@ Offline verification uses `FORTRESS_VERIFIER_PYTHON` when explicitly configured 
 
 Streams CLI diagnostics through bounded UTF-8 admission and escapes terminal, carriage-return and direction controls, including when a multibyte character spans writes. Machine-readable stdout is untouched. The adapter preserves trusted line framing and escapes incomplete/invalid diagnostic bytes rather than executing them as terminal controls.
 
+For explicitly selected native control inspection, launch the installed host
+with `fortress serve --stdio PROJECT --native-control-registration ABSOLUTE_FILE SHA256`.
+The same optional configuration is available through local `--mcp`. Use the
+existing externally owned native program selection and independently pinned
+producer registrations. Reports are prepared once at startup. The protocol v5
+`protocol` response advertises `native_control_explanations` when available.
+The v5 `status` response lists exact native selectors and source-at-load
+bindings. Pass a selected identity to `explain` and follow its continuation
+cursor for the complete event and edge records. Reload after source changes.
+Project input and inspection requests do not select executable registrations.
+
 ### [`projection_command.rs`](../_code/projection_command.rs)
 
 `fortress projections [path] --output-dir new-external-directory --format json` explicitly constructs one complete canonical static stack. The destination parent must exist and be ordinary; the final directory must be new and outside source. Existing paths, traversal, unsafe ancestors and observable directory or member replacement are refused. Retained native handles validate completed files, and `manifest.json` is written last. Interrupted output is incomplete and may be discarded only by its established owner. The operation is not a transaction over repository authority and does not claim protection against an actively hostile operating system or filesystem-wide atomicity.

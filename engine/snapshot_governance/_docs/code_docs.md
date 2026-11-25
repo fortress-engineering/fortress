@@ -310,6 +310,14 @@ Bounded typed SARIF2.1 single-run and single-invocation observations. Successful
 
 `quality_certificate.py` stages both registered executables, invokes the test-owned correctness qualifier and replay, and publishes compact metadata in its separate production group. `execution_storage.py` reserves bounded external retained evidence under the active existing lease; journals record the allocation, and compiler/staging cleanup never prunes observations. Unknown history counts toward the budget and is retained on refusal.
 
+### [`query_native_control.rs`](../_code/query_native_control.rs)
+
+Admits explicitly prepared native control observations over the same exact
+source as the immutable inspection service. Protocol v5 advertises the
+available feature, lists selected occurrences, and pages their original event
+and edge records through explanation. Source freshness describes loading.
+Native results retain their independent producer and authored source bindings.
+
 ### [`query.rs`](../_code/query.rs)
 
 Owns the single immutable inspection index, state/context identity, selector ambiguity, route permission classification, bounded pages and cancellation. Loaded queries perform no semantic evaluation or state writes.

@@ -28,6 +28,16 @@ pub(super) fn run<O: Write, E: Write>(
         )?;
         return Ok(crate::EXIT_USAGE);
     }
+    if parsed.native_control.is_some()
+        && parsed.transport != Some(Transport::Mcp)
+        && !external_executable(&parsed.root)?
+    {
+        writeln!(
+            error,
+            "Native control preparation requires an installed executable outside the inspected repository"
+        )?;
+        return Ok(crate::EXIT_USAGE);
+    }
     let started = std::time::Instant::now();
     let service = match load_repository_query(&parsed.root, &parsed.options) {
         Ok(service) => service,
@@ -75,6 +85,17 @@ pub(super) fn run<O: Write, E: Write>(
     } else {
         service
     };
+    let service = match preload_native_control(service, &parsed) {
+        Ok(service) => service,
+        Err(cause) => {
+            writeln!(
+                error,
+                "explicit native inspection preparation failed: {}",
+                fortress_core::wire::readable_text(&cause)
+            )?;
+            return Ok(crate::EXIT_USAGE);
+        }
+    };
     let load_duration = started.elapsed();
     let service = match preload_proposals(service, &parsed) {
         Ok(service) => service,
@@ -110,6 +131,20 @@ pub(super) fn run<O: Write, E: Write>(
     } else {
         crate::EXIT_SUCCESS
     })
+}
+
+fn preload_native_control(
+    service: fortress_core::query::QueryService,
+    parsed: &Parsed,
+) -> Result<fortress_core::query::QueryService, String> {
+    let Some((registration, pin)) = &parsed.native_control else {
+        return Ok(service);
+    };
+    let prepared =
+        super::native_program_command::prepare_control_query(&parsed.root, registration, pin)?;
+    service
+        .with_native_control(prepared)
+        .map_err(|cause| cause.to_string())
 }
 
 fn external_executable(root: &std::path::Path) -> io::Result<bool> {
@@ -228,6 +263,7 @@ struct Parsed {
     comparison_states: Vec<String>,
     transport: Option<Transport>,
     candidate_storage: Option<PathBuf>,
+    native_control: Option<(PathBuf, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -246,6 +282,7 @@ fn parse(name: &str, arguments: &[String]) -> Result<Parsed, String> {
     let mut timing = false;
     let mut transport = None;
     let mut candidate_storage = None;
+    let mut native_control = None;
     let mut flow_authoring = false;
     let mut page = json!({});
     let mut index = 0;
@@ -264,6 +301,10 @@ fn parse(name: &str, arguments: &[String]) -> Result<Parsed, String> {
                 push_retirement_path(&mut options, arguments.get(index))?;
             }
             "--stdio" | "--mcp" if name == "serve" => select_transport(&mut transport, arg)?,
+            "--native-control-registration" if name == "serve" => {
+                native_control = Some(parse_native_control(arguments.get(index + 1..index + 3))?);
+                index += 2;
+            }
             "--candidate-storage" if name == "serve" => {
                 index += 1;
                 let path = arguments
@@ -334,7 +375,28 @@ fn parse(name: &str, arguments: &[String]) -> Result<Parsed, String> {
         comparison_states,
         transport,
         candidate_storage,
+        native_control,
     })
+}
+
+fn parse_native_control(values: Option<&[String]>) -> Result<(PathBuf, String), String> {
+    const USAGE: &str =
+        "--native-control-registration requires an absolute external file and SHA-256 digest";
+    let Some([file, pin]) = values else {
+        return Err(USAGE.into());
+    };
+    let registration = PathBuf::from(file);
+    let valid_digest = pin.strip_prefix("sha256:").is_some_and(|hash| {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    });
+    if registration.is_absolute() && valid_digest {
+        Ok((registration, pin.clone()))
+    } else {
+        Err(USAGE.into())
+    }
 }
 
 fn select_transport(selected: &mut Option<Transport>, flag: &str) -> Result<(), String> {

@@ -1697,6 +1697,20 @@ impl<'root> NativeProgramCapture<'root> {
         self.compose_native_behavioral_events(selected, true)
     }
 
+    /// Prepares selected original-source native control evidence for immutable inspection.
+    ///
+    /// # Errors
+    /// Refuses unavailable composition, unstable source, or excessive retained results.
+    pub fn prepare_native_control_query(
+        &self,
+        selected: &[&LinkedNativeCallable],
+    ) -> Result<crate::query::NativeControlQuery, AuditError> {
+        let analysis = self.compose_abrupt_behavioral_events(selected)?;
+        let source = certification_source_digest(&self.source.view);
+        crate::query::NativeControlQuery::prepare(source, &analysis)
+            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))
+    }
+
     fn compose_native_behavioral_events<'a>(
         &self,
         selected: &[&'a LinkedNativeCallable],

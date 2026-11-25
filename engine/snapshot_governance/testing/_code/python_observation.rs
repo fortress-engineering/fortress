@@ -2902,6 +2902,131 @@ mod callable_links {
         }
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R49-003`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R49
+    #[test]
+    fn native_control_inspection_is_bound_paged_and_available_only_in_v5() {
+        use fortress_core::audit::NativeProgramCapture;
+        use fortress_core::query::{
+            QueryLoadOptions, QueryPayload, QueryRequest, load_repository_query,
+        };
+        use std::sync::atomic::AtomicBool;
+
+        const SOURCE: &str = "def subject(gate):\n    if gate:\n        raise\n    return True";
+        let fixture = dependency_fixture("python-control-query");
+        fs::write(fixture.root.join(PATH), SOURCE).unwrap();
+        let capture = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+        let linked = observe_control_fixture(
+            &capture,
+            SOURCE,
+            "if gate:\n        raise",
+            &json!({"kind":"binding","name":"gate"}),
+        );
+        let NativeCallableOutcome::Linked(link) = linked else {
+            panic!("exact selected native body must link before query admission");
+        };
+        let load = || load_repository_query(&fixture.root, &QueryLoadOptions::default()).unwrap();
+        let prepared = || capture.prepare_native_control_query(&[&link]).unwrap();
+        let service = load().with_native_control(prepared()).unwrap();
+        let historical_attachment = prepared();
+        let request = |protocol_version, method: &str, parameters| QueryRequest {
+            protocol_version,
+            request_id: "native-control".into(),
+            method: method.into(),
+            state_ref: Some(service.state_ref().into()),
+            context_ref: None,
+            parameters,
+        };
+        let active = AtomicBool::new(false);
+        let status = service.execute(&request(5, "status", json!({})), &active);
+        let Some(QueryPayload::Status(status_body)) = status.result else {
+            panic!("expected v5 status");
+        };
+        assert_eq!(
+            status_body["native_control"]["source_at_load"],
+            status.actual_source_ref
+        );
+        assert_eq!(
+            status_body["native_control"]["freshness"],
+            "RETAINED_OBSERVATION_AT_LOAD"
+        );
+        assert_eq!(
+            status_body["native_control"]["subjects"][0]["selector"],
+            link.slot_ref()
+        );
+        let older = service.execute(&request(4, "status", json!({})), &active);
+        let Some(QueryPayload::Status(older_body)) = older.result else {
+            panic!("expected ordinary v4 status");
+        };
+        assert!(older_body.get("native_control").is_none());
+        let old_explanation = service.execute(
+            &request(4, "explain", json!({"selector":link.slot_ref()})),
+            &active,
+        );
+        assert!(old_explanation.error.is_some());
+
+        let mut cursor = None;
+        let mut rows = Vec::new();
+        loop {
+            let response = service.execute(
+                &request(
+                    5,
+                    "explain",
+                    json!({"selector":link.slot_ref(),"page":{"limit":1,"cursor":cursor}}),
+                ),
+                &active,
+            );
+            let Some(QueryPayload::Explanation(explanation)) = response.result else {
+                panic!(
+                    "expected paged source-bound native explanation, got {:?}",
+                    response.error
+                );
+            };
+            assert_eq!(
+                explanation.description["occurrence_ref"],
+                link.body().binding()
+            );
+            assert_eq!(explanation.description["runtime_execution"], "NOT_RUN");
+            assert_eq!(
+                explanation.description["canonical_conformance"],
+                "NOT_EVALUATED"
+            );
+            assert_eq!(explanation.evidence.offset, rows.len());
+            assert!(explanation.evidence.total <= 12);
+            rows.extend(explanation.evidence.records);
+            cursor = explanation.evidence.next_cursor;
+            if cursor.is_none() {
+                assert_eq!(rows.len(), explanation.evidence.total);
+                break;
+            }
+            assert!(rows.len() < 12);
+        }
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.kind == "native_control_event")
+                .count(),
+            5
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.kind == "native_control_edge")
+                .count(),
+            4
+        );
+        let stopped = service.execute(
+            &request(5, "explain", json!({"selector":link.slot_ref()})),
+            &AtomicBool::new(true),
+        );
+        assert_eq!(stopped.error.unwrap().code, "CANCELLED");
+
+        fs::write(fixture.root.join(PATH), format!("{SOURCE}\n# new source")).unwrap();
+        let mismatch = load()
+            .with_native_control(historical_attachment)
+            .err()
+            .unwrap();
+        assert_eq!(mismatch.code, "STATE_MISMATCH");
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R47-001`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R47
     #[test]

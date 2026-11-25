@@ -98,7 +98,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "serve",
         aliases: &[],
         description: "Serve native inspection or local MCP over bounded stdio. Optional candidate analysis remains hypothetical.",
-        usage: "fortress serve --stdio|--mcp [path] [--selection key] [--state path] [--decision receipt] [--proposal file] [--comparison-state reference] [--flow-authoring] [--candidate-storage external-directory]",
+        usage: "fortress serve --stdio|--mcp [path] [--selection key] [--state path] [--decision receipt] [--proposal file] [--comparison-state reference] [--flow-authoring] [--native-control-registration external-file sha256:digest] [--candidate-storage external-directory]",
     },
     CommandDescriptor {
         id: "CMD-REPOSITORY-LAYOUT",
