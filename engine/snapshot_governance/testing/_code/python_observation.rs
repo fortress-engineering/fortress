@@ -3502,12 +3502,26 @@ mod filesystem {
     }
 
     fn environment_policy_validator() -> jsonschema::Validator {
-        const WRITER: &str = include_str!("../../_data/python_env_policy_v1.json");
-        const LOOKUP: &str = include_str!("../../_data/python_env_effect_v1.json");
-        const SOURCE: &str = include_str!("../../_data/python_env_source_v1.json");
-        let schema = serde_json::from_str(WRITER).unwrap();
-        let lookup = serde_json::from_str(LOOKUP).unwrap();
-        let source = serde_json::from_str(SOURCE).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manifest: Value = serde_json::from_slice(
+            &fs::read(root.join("engine/standard_registry/_data/schema_manifest.json"))
+                .expect("registered schema inventory"),
+        )
+        .expect("registered schema manifest");
+        let load = |relative: &str| {
+            assert!(
+                manifest["schemas"]
+                    .as_array()
+                    .expect("registered paths")
+                    .iter()
+                    .any(|path| path == relative)
+            );
+            serde_json::from_slice(&fs::read(root.join(relative)).expect("registered schema"))
+                .expect("registered JSON schema")
+        };
+        let schema = load("engine/snapshot_governance/_data/python_env_policy_v1.json");
+        let lookup = load("engine/snapshot_governance/_data/python_env_effect_v1.json");
+        let source = load("engine/snapshot_governance/_data/python_env_source_v1.json");
         jsonschema::draft202012::options()
             .with_resource(
                 "urn:fortress:derived:v1:python-hypothetical-environment-read",

@@ -3464,10 +3464,10 @@ mod filesystem {
     }
 
     fn check_environment_receipt_schema(report: &Value) {
-        let schema: Value =
-            serde_json::from_str(include_str!("../../_data/go_env_schema_v1.json")).unwrap();
-        let filesystem: Value =
-            serde_json::from_str(include_str!("../../_data/go_fs_schema_v1.json")).unwrap();
+        let schema =
+            registered_schema_path("engine/snapshot_governance/_data/go_env_schema_v1.json");
+        let filesystem =
+            registered_schema_path("engine/snapshot_governance/_data/go_fs_schema_v1.json");
         let validator = jsonschema::draft202012::options()
             .with_resource(
                 "urn:fortress:derived:v1:go-filesystem-effects",
