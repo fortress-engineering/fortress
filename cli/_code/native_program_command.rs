@@ -97,11 +97,7 @@ impl Collected {
 }
 
 impl NativeSelection {
-    fn collect(
-        &self,
-        capture: &NativeProgramCapture<'_>,
-        finite_calls: bool,
-    ) -> Result<Collected, String> {
+    fn collect(&self, capture: &NativeProgramCapture<'_>, mode: Mode) -> Result<Collected, String> {
         match self {
             Self::Go {
                 module_registration,
@@ -128,7 +124,7 @@ impl NativeSelection {
                         function,
                     },
                     body_registration,
-                    finite_calls,
+                    matches!(mode, Mode::Calls),
                 )
             }
             Self::Go { .. } => Err("UNSUPPORTED_NATIVE_PROGRAM_GO_TARGET".into()),
@@ -143,7 +139,7 @@ impl NativeSelection {
                 module,
                 root_scope,
                 root_scope_ref,
-                finite_calls,
+                mode,
             ),
         }
     }
@@ -289,7 +285,7 @@ fn selected_program_projection(
         .callables
         .iter()
         .map(|selection| {
-            let collected = selection.collect(&capture, matches!(mode, Mode::Calls))?;
+            let collected = selection.collect(&capture, mode)?;
             match collected.subject() {
                 NativeCallableOutcome::Linked(_) => Ok(collected),
                 NativeCallableOutcome::Unavailable(reason) => {
@@ -362,7 +358,10 @@ fn observe_with(
         .map(|link| {
             let source_binding = match link.language() {
                 NativeBodyLanguage::Go => "CLOSED_GO_PACKAGE",
-                NativeBodyLanguage::Python => "LEXICAL_PYTHON_MODULE",
+                NativeBodyLanguage::Python if link.body().parameters().is_empty() => {
+                    "LEXICAL_PYTHON_MODULE"
+                }
+                NativeBodyLanguage::Python => "LEXICAL_PYTHON_BOOLEAN_PARAMETER_MODEL",
             };
             json!({
                 "language": link.language(), "source_binding": source_binding,

@@ -1300,6 +1300,34 @@ impl<'root> NativeProgramCapture<'root> {
         )
     }
 
+    /// Links a Python lexical body under independently selected ordered Boolean inputs.
+    ///
+    /// This mode is for explicit finite analysis. It does not establish a Python
+    /// calling convention or the types of actual project inputs.
+    ///
+    /// # Errors
+    /// Refuses incompatible inputs, source scope or mismatched trusted worker evidence.
+    pub fn observe_python_parameter_model(
+        &self,
+        selected: crate::python_observation::PythonCallableSelection<'_>,
+        scope: &crate::python_observation::PythonImportScope,
+        producer: &crate::python_observation::PythonScalarProducer,
+        parameters: &[String],
+        exchange: impl FnOnce(
+            Vec<u8>,
+        )
+            -> Result<Vec<u8>, crate::python_observation::PythonObservationError>,
+    ) -> Result<NativeCallableOutcome, crate::python_observation::PythonObservationError> {
+        crate::python_observation::parameter_model_from_capture(
+            &self.source,
+            selected,
+            scope,
+            producer,
+            parameters,
+            exchange,
+        )
+    }
+
     /// Observes a finite Go callable closure over this immutable source.
     ///
     /// # Errors

@@ -61,7 +61,9 @@ pub use callable::{
     PythonCallableSelection, observe_python_authored_call_return,
     observe_python_authored_native_return, observe_python_linked_callable,
 };
-pub(crate) use callable::{calls_from_capture, linked_callable_from_capture};
+pub(crate) use callable::{
+    calls_from_capture, linked_callable_from_capture, parameter_model_from_capture,
+};
 
 #[path = "python_fs_observation.rs"]
 mod filesystem;

@@ -81,7 +81,8 @@
           "source_binding": {
             "enum": [
               "CLOSED_GO_PACKAGE",
-              "LEXICAL_PYTHON_MODULE"
+              "LEXICAL_PYTHON_MODULE",
+              "LEXICAL_PYTHON_BOOLEAN_PARAMETER_MODEL"
             ]
           },
           "namespace": {
@@ -105,7 +106,7 @@
           },
           "slot_ref": {
             "type": "string",
-            "pattern": "^(go_callable_slot|python_lexical_callable_slot):v1:sha256:[0-9a-f]{64}$"
+            "pattern": "^(go_callable_slot|python_lexical_callable_slot|python_lexical_parameter_model_slot):v1:sha256:[0-9a-f]{64}$"
           },
           "link_ref": {
             "type": "string",
@@ -212,14 +213,38 @@
         "else": {
           "properties": {
             "source_binding": {
-              "const": "LEXICAL_PYTHON_MODULE"
+              "enum": [
+                "LEXICAL_PYTHON_MODULE",
+                "LEXICAL_PYTHON_BOOLEAN_PARAMETER_MODEL"
+              ]
             },
             "slot_ref": {
-              "pattern": "^python_lexical_callable_slot:"
+              "pattern": "^python_lexical_(callable|parameter_model)_slot:"
             },
             "origin_ref": {
               "type": "string",
               "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          },
+          "if": {
+            "properties": {
+              "source_binding": {
+                "const": "LEXICAL_PYTHON_BOOLEAN_PARAMETER_MODEL"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "slot_ref": {
+                "pattern": "^python_lexical_parameter_model_slot:v1:sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "slot_ref": {
+                "pattern": "^python_lexical_callable_slot:v1:sha256:[0-9a-f]{64}$"
+              }
             }
           }
         }

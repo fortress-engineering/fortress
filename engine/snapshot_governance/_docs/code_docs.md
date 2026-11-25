@@ -762,7 +762,9 @@ after assembly.
 Information-flow composition uses the same admitted native callable selection
 and canonical Rust flow evaluator over one retained original capture. Direct native
 data edges, observed inputs to conditions and finite returned-value comparisons
-retain separate coverage and exact occurrence references. A source edit invalidates
+retain separate coverage and exact occurrence references. A separately selected
+Python Boolean parameter model has its own lexical identity and carries no
+claim about actual parameter types or calling conventions. A source edit invalidates
 the composition. The native rows carry no classified sink proof or cross-language
 propagation conclusion.
 

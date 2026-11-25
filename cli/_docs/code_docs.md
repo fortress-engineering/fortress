@@ -893,7 +893,9 @@ comparison with an empty record set provides no absence guarantee.
 Use `fortress information-flow --compose-program-flows PROJECT REGISTRATION SHA256`
 to inspect selected Go and Python source-site transfers and finite returned-value
 sensitivity on the same original source as the standard Rust information-flow
-result. The command requires the same declared repository that ordinary
+result. Python registrations may select an exact ordered Boolean input model for
+this command. The report identifies lexical parameter models separately from
+zero-argument links. The command requires the same declared repository that ordinary
 `information-flow` requires. Empty data edges and an invariant Boolean result
 supply no native sink classification, proof of noninterference or assurance.
 

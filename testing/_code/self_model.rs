@@ -167,17 +167,7 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
     assert_eq!(resolved.requirements().len(), 204);
     let source_region_tests = resolved.requirements()["TF-CLI-0001-R32"].tests();
     assert_eq!(source_region_tests, ["T-TF-CLI-0001-R32-001"]);
-    assert_eq!(
-        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R43"].tests(),
-        ["T-AF-SNAPSHOT-GOVERNANCE-0001-R43-001"]
-    );
-    assert_eq!(
-        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R44"].tests(),
-        [
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R44-001",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R44-002"
-        ]
-    );
+    assert_native_requirement_bindings(resolved);
     assert!(
         resolved
             .requirements()
@@ -186,17 +176,6 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
     for id in REQUIRED_SELF_MODEL_REQUIREMENTS {
         assert!(resolved.requirements().contains_key(*id));
     }
-    assert_eq!(
-        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R45"].tests(),
-        [
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-001",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-002"
-        ]
-    );
-    assert_eq!(
-        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R46"].tests(),
-        ["T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001"]
-    );
     let admission = &resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R26"];
     assert_eq!(admission.tests().len(), 8);
     assert_required_test_coverage(resolved);
@@ -220,6 +199,34 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
             .effective_constraints()
             .values()
             .all(|values| values.len() == 9)
+    );
+}
+
+fn assert_native_requirement_bindings(resolved: &ContractCoherencyGraph) {
+    assert_eq!(
+        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R43"].tests(),
+        ["T-AF-SNAPSHOT-GOVERNANCE-0001-R43-001"]
+    );
+    assert_eq!(
+        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R44"].tests(),
+        [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R44-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R44-002"
+        ]
+    );
+    assert_eq!(
+        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R45"].tests(),
+        [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R45-002"
+        ]
+    );
+    assert_eq!(
+        resolved.requirements()["AF-SNAPSHOT-GOVERNANCE-0001-R46"].tests(),
+        [
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-002"
+        ]
     );
 }
 

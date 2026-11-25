@@ -731,9 +731,10 @@
         },
         {
           "id": "AF-SNAPSHOT-GOVERNANCE-0001-R46",
-          "statement": "Explicit information-flow composition binds ordinary Rust information flow and selected native direct data transfers and finite returned-value sensitivity to one stabilized source and original authority. Each native row keeps the exact admitted occurrence and separate coverage, and duplicate or stale source selections cannot publish.",
+          "statement": "Explicit information-flow composition binds ordinary Rust information flow and selected native direct data transfers and finite returned-value sensitivity to one stabilized source and original authority. Each native row keeps the exact admitted occurrence and separate coverage, and duplicate or stale source selections cannot publish. Independently selected Boolean inputs for a Python flow can bind an ordered lexical parameter model without establishing the project calling convention or changing a zero-argument identity.",
           "tests": [
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001"
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-001",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R46-002"
           ]
         }
       ]

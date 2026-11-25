@@ -63,7 +63,7 @@
         "properties": {
           "slot_ref": {
             "type": "string",
-            "pattern": "^(go_callable_slot|python_lexical_callable_slot):v1:sha256:[0-9a-f]{64}$"
+            "pattern": "^(go_callable_slot|python_lexical_callable_slot|python_lexical_parameter_model_slot):v1:sha256:[0-9a-f]{64}$"
           },
           "source_site_flow": {
             "$ref": "urn:fortress:derived:v1:native-scalar-flow-inspection#/$defs/flow"

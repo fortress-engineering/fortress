@@ -31,6 +31,25 @@ pub struct PythonCallableSelection<'a> {
     pub function: &'a str,
 }
 
+#[derive(Clone, Copy)]
+enum Observation<'a> {
+    Scalar(&'a [String]),
+    Calls,
+}
+
+impl Observation<'_> {
+    fn parameters(self) -> Vec<String> {
+        match self {
+            Self::Scalar(parameters) => parameters.to_vec(),
+            Self::Calls => Vec::new(),
+        }
+    }
+
+    const fn follows_calls(self) -> bool {
+        matches!(self, Self::Calls)
+    }
+}
+
 /// Links one uniquely selected regular Python source module to an admitted body.
 ///
 /// Both use the same complete physical view. The caller supervises the exact
@@ -60,7 +79,33 @@ pub(crate) fn linked_callable_from_capture(
     producer: &PythonScalarProducer,
     exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
 ) -> Result<NativeCallableOutcome, PythonObservationError> {
-    let (linked, _) = link_with_owner(source, selected, scope, producer, false, exchange)?;
+    let (linked, _) = link_with_owner(
+        source,
+        selected,
+        scope,
+        producer,
+        Observation::Scalar(&[]),
+        exchange,
+    )?;
+    Ok(linked)
+}
+
+pub(crate) fn parameter_model_from_capture(
+    source: &NativeSource<'_>,
+    selected: PythonCallableSelection<'_>,
+    scope: &PythonImportScope,
+    producer: &PythonScalarProducer,
+    parameters: &[String],
+    exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
+) -> Result<NativeCallableOutcome, PythonObservationError> {
+    let (linked, _) = link_with_owner(
+        source,
+        selected,
+        scope,
+        producer,
+        Observation::Scalar(parameters),
+        exchange,
+    )?;
     Ok(linked)
 }
 
@@ -71,7 +116,14 @@ pub(crate) fn calls_from_capture(
     producer: &PythonScalarProducer,
     exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
 ) -> Result<NativeCallObservation, PythonObservationError> {
-    let (linked, evaluated) = link_with_owner(source, selected, scope, producer, true, exchange)?;
+    let (linked, evaluated) = link_with_owner(
+        source,
+        selected,
+        scope,
+        producer,
+        Observation::Calls,
+        exchange,
+    )?;
     Ok(NativeCallObservation::new(linked, evaluated))
 }
 
@@ -131,8 +183,13 @@ fn observe_authored<'a>(
 > {
     let source =
         NativeSource::capture_with(project_root, "Python", NativeAuthorityScope::AuthoredReturn)?;
+    let observation = if call_returns {
+        Observation::Calls
+    } else {
+        Observation::Scalar(&[])
+    };
     let (linked, observed) =
-        link_with_owner(&source, selected, scope, producer, call_returns, exchange)?;
+        link_with_owner(&source, selected, scope, producer, observation, exchange)?;
     Ok((source, linked, observed))
 }
 
@@ -141,10 +198,10 @@ fn link_with_owner(
     selected: PythonCallableSelection<'_>,
     scope: &PythonImportScope,
     producer: &PythonScalarProducer,
-    call_returns: bool,
+    observation: Observation<'_>,
     exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
 ) -> Result<(NativeCallableOutcome, Option<NativeBooleanCallEvaluation>), PythonObservationError> {
-    let (mut result, observed) = link(source, selected, scope, producer, call_returns, exchange)?;
+    let (mut result, observed) = link(source, selected, scope, producer, observation, exchange)?;
     source.bind_callable(&mut result)?;
     Ok((result, observed))
 }
@@ -154,7 +211,7 @@ fn link(
     selected: PythonCallableSelection<'_>,
     scope: &PythonImportScope,
     producer: &PythonScalarProducer,
-    call_returns: bool,
+    observation: Observation<'_>,
     exchange: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, PythonObservationError>,
 ) -> Result<(NativeCallableOutcome, Option<NativeBooleanCallEvaluation>), PythonObservationError> {
     let origin = match scope.unique_regular_module(&source.view, selected.module)? {
@@ -182,7 +239,7 @@ fn link(
         source_path: origin.0.into(),
         source_ref: origin.1,
         function: selected.function.into(),
-        exact_bool_parameters: Vec::new(),
+        exact_bool_parameters: observation.parameters(),
     };
     let context = serde_json_canonicalizer::to_vec(&(
         "fortress-python-lexical-callable-v1",
@@ -200,13 +257,13 @@ fn link(
         &source.binding.authority_digest,
     );
     let request = bind_scalar_request(&source.view, &subject, producer, &evaluation)?;
-    let request = if call_returns {
+    let request = if observation.follows_calls() {
         request.into_lexical_calls()?
     } else {
         request
     };
     let reply = exchange(request.worker_payload(&source.view, &evaluation)?)?;
-    let (outcome, observed) = if call_returns {
+    let (outcome, observed) = if observation.follows_calls() {
         let observed = request.admit_lexical_calls(&source.view, &evaluation, &reply)?;
         let value = match &observed.root {
             NativeBodyOutcome::Lowered(body) => {
@@ -233,5 +290,10 @@ fn link(
         origin_ref: &context_ref,
         exchange_ref: &sha256(&reply),
     };
-    Ok((link.attach(evaluation, body), observed))
+    let bound = if subject.exact_bool_parameters.is_empty() {
+        link.attach(evaluation, body)
+    } else {
+        link.attach_python_parameter_model(evaluation, body)
+    };
+    Ok((bound, observed))
 }

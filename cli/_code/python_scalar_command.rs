@@ -344,10 +344,11 @@ pub(super) fn collect_program_callable(
     module: &str,
     scope_path: &Path,
     scope_ref: &str,
-    finite_calls: bool,
+    mode: super::native_program_command::Mode,
 ) -> Result<super::native_program_command::Collected, String> {
-    use super::native_program_command::Collected;
+    use super::native_program_command::{Collected, Mode};
 
+    let finite_calls = matches!(mode, Mode::Calls);
     let root = capture.root();
     let (scope, scope_bytes) = load_import_scope(root, scope_path, scope_ref)?;
     let worker = if finite_calls {
@@ -357,7 +358,7 @@ pub(super) fn collect_program_callable(
     };
     let host = RegisteredScalarHost::load_mode(root, registration, worker)?;
     let subject = &host.registration.subject;
-    if !subject.exact_bool_parameters.is_empty() {
+    if !matches!(mode, Mode::Flows) && !subject.exact_bool_parameters.is_empty() {
         return Err("PYTHON_LINKED_CALLABLE_REQUIRES_ZERO_ARGUMENT_SUBJECT".into());
     }
     let selected = PythonCallableSelection {
@@ -373,6 +374,16 @@ pub(super) fn collect_program_callable(
         capture
             .observe_python_calls(selected, &scope, &host.producer, exchange)
             .map(Collected::FiniteCall)
+    } else if matches!(mode, Mode::Flows) {
+        capture
+            .observe_python_parameter_model(
+                selected,
+                &scope,
+                &host.producer,
+                &subject.exact_bool_parameters,
+                exchange,
+            )
+            .map(Collected::Scalar)
     } else {
         capture
             .observe_python(selected, &scope, &host.producer, exchange)
@@ -669,7 +680,11 @@ fn check_contract_subject(
     if actual.source_path != expected.source_path
         || actual.source_ref != expected.source_ref
         || actual.function != expected.function
-        || !actual.parameter_domains.is_empty()
+        || actual.parameter_domains.len() != expected.exact_bool_parameters.len()
+        || actual
+            .parameter_domains
+            .iter()
+            .any(|domain| domain != "BOOL")
     {
         return Err(PythonScalarError::Binding.into());
     }

@@ -2661,6 +2661,62 @@ mod callable_links {
         assert_eq!(serde_json::to_value(&restored.flows()[0]).unwrap(), row);
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R46-002`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R46
+    #[test]
+    fn selected_boolean_parameters_bind_the_exact_python_flow_body() {
+        use fortress_core::audit::NativeProgramCapture;
+
+        let fixture = dependency_fixture("python-conditional-flow");
+        fs::write(fixture.root.join(PATH), SCALAR_SOURCE).unwrap();
+        let original = NativeProgramCapture::capture_for_composition(&fixture.root).unwrap();
+        let select = |parameter: &str| {
+            original.observe_python_parameter_model(
+                selection("source"),
+                &scope(),
+                &producer(),
+                &[parameter.to_owned()],
+                |frame| scalar_reply(&frame),
+            )
+        };
+        let NativeCallableOutcome::Linked(subject) = select("gate").unwrap() else {
+            panic!("the exact positional Boolean model must link");
+        };
+        assert!(
+            subject
+                .slot_ref()
+                .starts_with("python_lexical_parameter_model_slot:v1:sha256:")
+        );
+        let analysis = original.compose_information_flow(&[&subject]).unwrap();
+        let [result] = analysis.flows() else {
+            panic!("the selected input model produces one result");
+        };
+        let row = serde_json::to_value(result).unwrap();
+        assert_eq!(row["slot_ref"], subject.slot_ref());
+        let site = &row["source_site_flow"];
+        let edge = &site["facts"]["explicit_data_edges"][0];
+        assert_eq!(site["occurrence_ref"], subject.body().binding());
+        assert_eq!(edge["producer"]["name"], "gate");
+        assert_eq!(edge["consumer"]["role"], "return");
+        assert_eq!(edge["path"], PATH);
+        assert_eq!(edge["line"], 2);
+        let sensitivity = &row["returned_value_sensitivity"];
+        assert_eq!(sensitivity["valuation_count"], 2);
+        assert_eq!(sensitivity["parameters"][0]["parameter"], "gate");
+        assert_eq!(
+            sensitivity["parameters"][0]["disposition"]["return_with_parameter_false"],
+            true
+        );
+        assert_eq!(
+            sensitivity["parameters"][0]["disposition"]["return_with_parameter_true"],
+            false
+        );
+        assert!(!matches!(
+            select("other"),
+            Ok(NativeCallableOutcome::Linked(_))
+        ));
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R30-004`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R30
     #[test]

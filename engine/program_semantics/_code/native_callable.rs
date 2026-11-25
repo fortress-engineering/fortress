@@ -274,6 +274,26 @@ impl VerifiedCallableLink<'_> {
         evaluation: EvaluationKey,
         body: Box<NativeScalarBody>,
     ) -> NativeCallableOutcome {
+        self.attach_with_parameter_selection(evaluation, body, false)
+    }
+
+    pub(crate) fn attach_python_parameter_model(
+        self,
+        evaluation: EvaluationKey,
+        body: Box<NativeScalarBody>,
+    ) -> NativeCallableOutcome {
+        if self.language != NativeBodyLanguage::Python || body.parameters().is_empty() {
+            return NativeCallableOutcome::Unavailable(NativeCallableLimitation::UnsupportedScope);
+        }
+        self.attach_with_parameter_selection(evaluation, body, true)
+    }
+
+    fn attach_with_parameter_selection(
+        self,
+        evaluation: EvaluationKey,
+        body: Box<NativeScalarBody>,
+        python_parameter_model: bool,
+    ) -> NativeCallableOutcome {
         if !body.matches_declaration(
             self.language,
             &evaluation,
@@ -307,17 +327,27 @@ impl VerifiedCallableLink<'_> {
                     &(self.namespace, self.function, parameters, body.result()),
                 )
             }
-            NativeBodyLanguage::Python => {
-                // Scalar v1 does not distinguish positional-only and keyword slots.
-                if !body.parameters().is_empty() {
-                    return NativeCallableOutcome::Unavailable(
-                        NativeCallableLimitation::UnsupportedScope,
-                    );
-                }
+            NativeBodyLanguage::Python if body.parameters().is_empty() => canonical_fact_id(
+                slot_namespace(self.language),
+                &(self.namespace, self.function),
+            ),
+            NativeBodyLanguage::Python
+                if python_parameter_model
+                    && body
+                        .parameters()
+                        .iter()
+                        .all(|(_, kind)| *kind == NativeScalar::Bool) =>
+            {
+                // This identity describes ordered selected inputs, not a runtime calling convention.
                 canonical_fact_id(
-                    slot_namespace(self.language),
-                    &(self.namespace, self.function),
+                    "python_lexical_parameter_model_slot:v1",
+                    &(self.namespace, self.function, body.parameters()),
                 )
+            }
+            NativeBodyLanguage::Python => {
+                return NativeCallableOutcome::Unavailable(
+                    NativeCallableLimitation::UnsupportedScope,
+                );
             }
         };
         let link_ref = canonical_fact_id(
