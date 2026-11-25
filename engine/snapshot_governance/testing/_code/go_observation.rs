@@ -3267,7 +3267,7 @@ mod callable_links {
             assert_eq!(observed.constant_return(), constant);
             let composed = capture.compose_native_calls(&[&observed]).unwrap();
             let exact = composed.observation(link.slot_ref()).unwrap();
-            assert!(std::ptr::eq(exact, &observed));
+            assert!(std::ptr::eq(exact, std::ptr::from_ref(&observed)));
             let evaluation = serde_json::to_value(exact.evaluation()).unwrap();
             assert_eq!(evaluation["occurrence"], link.body().binding());
             if let Some(value) = constant {
