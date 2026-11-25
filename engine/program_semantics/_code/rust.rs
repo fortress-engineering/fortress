@@ -43,6 +43,28 @@ use super::{
 
 const RUST_SIGNATURE_CATALOG_SOURCE: &str = include_str!("../_data/rust_signature_catalog_v1.json");
 
+const UNSUPPORTED_SEMANTICS: &[&str] = &[
+    "arbitrary_dynamic_dispatch_resolution",
+    "authentication_authorization_state",
+    "behavioral_realization",
+    "capability_to_symbol_realization",
+    "concurrency_interleaving_semantics",
+    "full_alias_analysis",
+    "general_effect_inference",
+    "general_function_preconditions_postconditions",
+    "heap_object_field_flow",
+    "macro_generated_executable_semantics",
+    "macro_shadowing_for_builtin_failure_classification",
+    "reflection",
+    "refinement_value_ranges",
+    "resource_typestate",
+    "runtime_function_pointer_target_sets",
+    "security_information_flow_proof",
+    "semantic_units",
+    "symbolic_execution",
+    "taint_trust_state",
+];
+
 static RUST_SIGNATURE_CATALOG: LazyLock<RustSignatureCatalog> = LazyLock::new(|| {
     let catalog: RustSignatureCatalog = serde_json::from_str(RUST_SIGNATURE_CATALOG_SOURCE)
         .expect("installed Rust signature catalog must be valid JSON");
@@ -756,6 +778,7 @@ fn analyze_internal(
             declaration_authority: "structural_ast".into(),
             call_resolution_authority: "type_directed_structural".into(),
         },
+        unsupported_semantics: UNSUPPORTED_SEMANTICS,
         source_identity,
         program_context,
         source_inputs,

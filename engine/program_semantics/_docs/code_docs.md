@@ -70,6 +70,8 @@ classification for the affected caller.
 
 ### [`program.rs`](../_code/program.rs)
 
+The model assembler retains the producer's explicit unsupported semantic classes in canonical output. The Rust producer supplies the existing v6 list in its established order.
+
 Defines canonical language-neutral PSM v6 types, nominal and impl facts, executable-symbol provenance, syntactic operation outcomes, file coverage, structured places and mutations, input/output boundaries, canonical serialization, digests, resolution/coverage summaries, and analyzer coherency.
 
 ### [`analysis_context.rs`](../_code/analysis_context.rs)

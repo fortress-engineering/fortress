@@ -63,28 +63,6 @@ pub const RUST_PROGRAM_ANALYZER_ID: &str = "fortress-rust-program-semantics";
 /// Semantic version of supported Rust program analysis.
 pub const RUST_PROGRAM_ANALYZER_VERSION: &str = "6.2.0";
 
-const UNSUPPORTED_SEMANTICS: &[&str] = &[
-    "arbitrary_dynamic_dispatch_resolution",
-    "authentication_authorization_state",
-    "behavioral_realization",
-    "capability_to_symbol_realization",
-    "concurrency_interleaving_semantics",
-    "full_alias_analysis",
-    "general_effect_inference",
-    "general_function_preconditions_postconditions",
-    "heap_object_field_flow",
-    "macro_generated_executable_semantics",
-    "macro_shadowing_for_builtin_failure_classification",
-    "reflection",
-    "refinement_value_ranges",
-    "resource_typestate",
-    "runtime_function_pointer_target_sets",
-    "security_information_flow_proof",
-    "semantic_units",
-    "symbolic_execution",
-    "taint_trust_state",
-];
-
 /// Immutable input for one snapshot-bound PSM compilation.
 #[derive(Clone, Debug)]
 pub struct ProgramSemanticInput {
@@ -2568,6 +2546,7 @@ impl ProgramSemanticModel {
 /// Facts and attribution supplied together by the in-process producer.
 struct ProgramProducerFacts {
     analyzer: AnalyzerDescriptor,
+    unsupported_semantics: &'static [&'static str],
     source_identity: String,
     program_context: ProgramContext,
     source_inputs: Vec<ProgramSourceInput>,
@@ -3085,7 +3064,8 @@ fn assemble_program_semantic_model(
         resolution_summary,
         coverage,
         analyzer_coherency,
-        unsupported_semantics: UNSUPPORTED_SEMANTICS
+        unsupported_semantics: facts
+            .unsupported_semantics
             .iter()
             .map(|value| (*value).into())
             .collect(),
