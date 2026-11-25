@@ -1045,7 +1045,7 @@ fn constant_native_guard(
     environment: &Environment,
     outputs: &BTreeMap<String, SemanticDomain>,
 ) -> Option<bool> {
-    if matches!(expression, ProgramExpression::Boolean { .. }) || !closed_native_guard(expression) {
+    if !closed_native_guard(expression) {
         return None;
     }
     let mut state = AnalysisState::default();
