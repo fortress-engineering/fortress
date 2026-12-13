@@ -30,7 +30,7 @@ Builds deterministic production Module profiles, computes physical lowest common
 
 ### [`realization.rs`](../_code/realization.rs)
 
-Reconciles independent observed Module dependencies with exact direct CCG authorization, preserves all realization states, and normalizes hard architecture findings.
+Reconciles independent observed Module dependencies with exact direct CCG authorization, preserves all realization states, and normalizes hard architecture findings. Finding text names Go for solely Go source evidence, Rust for solely Rust evidence, and source for mixed evidence.
 
 ### [`native_filesystem_policy.rs`](../_code/native_filesystem_policy.rs)
 

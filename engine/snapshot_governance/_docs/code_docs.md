@@ -170,6 +170,8 @@ Audit supplies existing profile scopes and registered global policy to Informati
 
 Orchestrates declaration loading, stabilized snapshot construction, shared CCG, Intended BFG, implementation observation, PSM, semantic-domain, state/effect, Module semantic-conformance, information-flow, environmental, Behavioral Realization, and Reference Resolution analysis, rule execution, and deterministic audit v5 rendering that leads with raw conformance, progressive enforcement where applicable, foundational authority state, and explicit unavailable-evaluation reasons while keeping normative findings, non-normative architecture diagnostics, and unsupported analysis distinct.
 
+The explicitly selected v4 Go workspace audit captures one verified native receipt, checks it against the ordinary prepared source and authority, merges owned Go dependency facts with Rust implementation facts under the governed Snapshot fingerprint, and supplies selected Go source profile facts to the shared Source Artifact Model. It revalidates source before returning. Certification-backed audit refuses this selection until Go execution evidence is integrated.
+
 ### [`contract.rs`](../_code/contract.rs)
 
 Projects CCG compilation, supported logical coherency, and README synchronization into canonical CONTRACT-COHERENCY-001 findings.
@@ -185,6 +187,8 @@ Parses canonical Markdown structurally and reconciles Module contracts, catalogs
 ### [`evaluation.rs`](../_code/evaluation.rs)
 
 Dispatches only implemented applicable rules, including behavioral, program-domain/state/effect/information/environment, and REPO-REFERENCE-001 evaluators from shared results; consumes resolved profile applicability before dispatch; and distinguishes evaluated pass or failure, explicit profile-driven non-applicability, and unsupported capability.
+
+Architecture realization describes direct Go dependency evidence as Go in its result detail; Go semantic rules remain unsupported in the selected workspace audit.
 
 ### [`execution_storage.py`](../_code/execution_storage.py)
 
@@ -575,7 +579,7 @@ Observes exact governed endpoints and composes existing migration, Standard and 
 
 ### [`go_observation.rs`](../_code/go_observation.rs)
 
-Captures the existing bounded physical source inventory and original selected authority before passing a closed Go request to an explicit trusted host. The host selects and supervises the pinned executable. Snapshot Governance reobserves physical source and checks the native directory identity before exposing the observation. Ordinary audit, discovery, query, and candidate evaluation never launch this helper. The result remains separate from application assessment, governance decisions, and native certification.
+Captures the existing bounded physical source inventory and original selected authority before passing a closed Go request to an explicit trusted host. The host selects and supervises the pinned executable. Snapshot Governance reobserves physical source and checks the native directory identity before exposing the observation. The explicitly selected ordinary Go workspace audit invokes this helper; discovery, query, and candidate evaluation do not. The result remains separate from application assessment, governance decisions, and native certification.
 
 The test declaration mode separately pins its worker and requires an explicit
 Go 1.22 test context. It revalidates both selected and excluded source before
@@ -621,7 +625,7 @@ The library starts no process, writes no source and makes no execution, semantic
 
 The explicit Go module entry point in [go_observation.rs](../_code/go_observation.rs) binds the pure-Go module to the same complete immutable physical source and original authority as the other native observations. It revalidates the whole source and directory before publishing. The callback receives only admitted bytes and uses the trusted host's separate pin.
 
-The explicit v4 Go workspace entry point reuses the exact physical capture and pinned worker boundary. It selects member module identities from a root `go.work`, verifies a cross-module package graph through Program Semantics, and revalidates original source before publication. Its dependency entry point sends verified cross-module import sites through shared Implementation Observation and authored Module ownership, retaining missing or ambiguous authority as unavailable. Ordinary audit and Progress are not yet populated by this receipt.
+The explicit v4 Go workspace entry point reuses the exact physical capture and pinned worker boundary. It selects member module identities from a root `go.work`, verifies a cross-module package graph through Program Semantics, and revalidates original source before publication. Its dependency entry point sends verified cross-module import sites through shared Implementation Observation and authored Module ownership, retaining missing or ambiguous authority as unavailable. A retained native source capture allows the selected ordinary audit to verify the same physical source after evaluation. Progress is not yet populated by this receipt.
 
 The scalar entrypoint in `python_observation.rs` uses the same physical source
 capture. It verifies the trusted subject digest before dispatch, consumes the

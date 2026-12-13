@@ -161,7 +161,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "audit",
         aliases: &[],
         description: "Build and evaluate a stabilized repository snapshot.",
-        usage: "fortress audit [path] [--format human|json]",
+        usage: "fortress audit [path] [--format human|json] | fortress audit PROJECT --go-workspace HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-FINDING-CHECK",

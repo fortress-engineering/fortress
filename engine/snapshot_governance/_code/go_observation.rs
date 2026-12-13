@@ -12,7 +12,9 @@ use crate::candidate::{
     inspect_hypothetical_native_call_boundaries, inspect_hypothetical_native_calls,
     inspect_hypothetical_native_integer_domain, native_error,
 };
-use crate::implementation_observation::{NativeDependencyContext, SourceOwnershipDiagnostic};
+use crate::implementation_observation::{
+    NativeDependencyContext, ObservedImplementation, SourceOwnershipDiagnostic,
+};
 use crate::information_flow::NativeScalarFlowObservation;
 use crate::migration_governance::MigrationError;
 use crate::native_observation::{
@@ -330,6 +332,47 @@ pub fn observe_go_workspace_dependencies(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<Vec<u8>, GoObservationError> {
+    let evidence = observe_go_workspace_snapshot_evidence(
+        project_root,
+        selected,
+        build_context,
+        collector,
+        launch,
+    )?;
+    let report = GoDependencyInspection {
+        schema: "urn:fortress:derived:v2:go-source-dependency-inspection",
+        schema_version: 2,
+        source_manifest_sha256: &evidence.source.binding.source_manifest_digest,
+        scope: "SCOPED_SOURCE_OBSERVATION",
+        native_receipt: &evidence.receipt,
+        ownership_diagnostics: &evidence.ownership_diagnostics,
+        dependencies: evidence.dependencies,
+    };
+    let report = serde_json::to_value(report).map_err(|_| GoObservationError::WireEncoding)?;
+    let report =
+        crate::portable::canonical(&report).map_err(|_| GoObservationError::WireEncoding)?;
+    if report.len() > 2 << 20 {
+        return Err(GoObservationError::ResourceLimit);
+    }
+    evidence.source.revalidate().map_err(source_failure)?;
+    Ok(report)
+}
+
+pub(crate) struct GoWorkspaceSnapshotEvidence<'a> {
+    pub(crate) source: NativeSource<'a>,
+    pub(crate) receipt: GoNativeWorkspaceObservation,
+    pub(crate) dependencies: Option<serde_json::Value>,
+    pub(crate) observed: Option<ObservedImplementation>,
+    pub(crate) ownership_diagnostics: Vec<SourceOwnershipDiagnostic>,
+}
+
+pub(crate) fn observe_go_workspace_snapshot_evidence<'a>(
+    project_root: &'a Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
     let source = NativeSource::capture_with(project_root, "Go", NativeAuthorityScope::Dependencies)
         .map_err(source_failure)?;
     let entry = GoPackageSelection {
@@ -356,24 +399,22 @@ pub fn observe_go_workspace_dependencies(
         authority_sha256: &source.binding.authority_digest,
         context_sha256: admitted.dependency_context(),
     };
-    let dependencies = admitted.project_dependencies(&input, context, &receipt, |_| Ok(()))?;
-    let report = GoDependencyInspection {
-        schema: "urn:fortress:derived:v2:go-source-dependency-inspection",
-        schema_version: 2,
-        source_manifest_sha256: &source.binding.source_manifest_digest,
-        scope: "SCOPED_SOURCE_OBSERVATION",
-        native_receipt: &receipt,
-        ownership_diagnostics: diagnostics,
+    let mut observed = None;
+    let dependencies = admitted.project_dependencies(&input, context, &receipt, |facts| {
+        observed = Some(facts.clone());
+        Ok(())
+    })?;
+    let ownership_diagnostics = diagnostics.to_vec();
+    drop(admitted);
+    let evidence = GoWorkspaceSnapshotEvidence {
+        source,
+        receipt,
         dependencies,
+        observed,
+        ownership_diagnostics,
     };
-    let report = serde_json::to_value(report).map_err(|_| GoObservationError::WireEncoding)?;
-    let report =
-        crate::portable::canonical(&report).map_err(|_| GoObservationError::WireEncoding)?;
-    if report.len() > 2 << 20 {
-        return Err(GoObservationError::ResourceLimit);
-    }
-    source.revalidate().map_err(source_failure)?;
-    Ok(report)
+    evidence.source.revalidate().map_err(source_failure)?;
+    Ok(evidence)
 }
 
 #[derive(Serialize)]

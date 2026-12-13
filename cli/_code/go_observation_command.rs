@@ -155,6 +155,104 @@ pub(super) fn run_workspace<O: Write, E: Write>(
     }
 }
 
+pub(super) fn run_workspace_audit<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    match collect_workspace_audit(arguments) {
+        Ok((result, format)) => {
+            match format {
+                super::AuditFormat::Human => write!(output, "{}", result.to_human())?,
+                super::AuditFormat::Json => writeln!(
+                    output,
+                    "{}",
+                    result.to_json_pretty().map_err(io::Error::other)?
+                )?,
+            }
+            Ok(if result.is_success() {
+                super::EXIT_SUCCESS
+            } else {
+                super::EXIT_VIOLATION
+            })
+        }
+        Err(failure) => {
+            writeln!(
+                error,
+                "Go workspace audit failed: {}\nusage: fortress audit PROJECT --go-workspace HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
+                readable_text(&failure)
+            )?;
+            Ok(super::EXIT_USAGE)
+        }
+    }
+}
+
+fn collect_workspace_audit(
+    arguments: &[String],
+) -> Result<(fortress_core::audit::AuditResult, super::AuditFormat), String> {
+    let [
+        root,
+        flag,
+        registration,
+        workspace,
+        entry,
+        target_os,
+        target_arch,
+        options @ ..,
+    ] = arguments
+    else {
+        return Err(
+            "An exact workspace, entry package and trusted host registration are required.".into(),
+        );
+    };
+    if flag != "--go-workspace" || workspace != "go.work" {
+        return Err("The selected v4 workspace must be the project root go.work.".into());
+    }
+    let format = match options {
+        [] => super::AuditFormat::Human,
+        [flag, value] if flag == "--format" => {
+            super::parse_audit_format(value).map_err(str::to_owned)?
+        }
+        _ => return Err("Unsupported Go workspace audit arguments.".into()),
+    };
+    let root = Path::new(root)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let members = selected_workspace_members(&root)?;
+    let selected = members
+        .iter()
+        .map(|(directory, module_path)| GoWorkspaceMember {
+            directory,
+            module_path,
+        })
+        .collect::<Vec<_>>();
+    let result = with_registered_collector(
+        &root,
+        Path::new(registration),
+        Mode::Workspace,
+        |context, pin, command| {
+            let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
+            let selection = GoWorkspaceSelection {
+                workspace_path: workspace,
+                members: &selected,
+                entry_path: entry,
+                target_os,
+                target_arch,
+                comparison: None,
+            };
+            fortress_core::audit::audit_repository_with_go_workspace(
+                &root,
+                selection,
+                context,
+                pin,
+                |bytes| run_collector(command, bytes, pin.executable_sha256),
+            )
+            .map_err(|error| error.to_string())
+        },
+    )?;
+    Ok((result, format))
+}
+
 fn collect_workspace(arguments: &[String]) -> Result<Vec<u8>, String> {
     let [
         root,

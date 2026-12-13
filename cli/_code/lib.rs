@@ -2169,6 +2169,12 @@ fn run_audit<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
+    if arguments
+        .iter()
+        .any(|argument| argument == "--go-workspace")
+    {
+        return go_observation_command::run_workspace_audit(arguments, output, error);
+    }
     let (root, format) = match parse_audit_arguments(arguments) {
         Ok(parsed) => parsed,
         Err(message) => {

@@ -114,6 +114,14 @@ impl GoNativeWorkspaceObservation {
         self.observation.status == Status::Observed
     }
 
+    pub(crate) fn selected_source_paths(&self) -> impl Iterator<Item = &str> {
+        self.observation
+            .selection
+            .iter()
+            .filter(|entry| entry.disposition == Disposition::SelectedGoSource)
+            .map(|entry| entry.path.as_str())
+    }
+
     pub(crate) const fn status(&self) -> &Status {
         &self.observation.status
     }

@@ -991,6 +991,16 @@ fn realization_execution(
 ) -> (RuleExecution, Vec<CanonicalFinding>) {
     let findings = result.findings().to_vec();
     let summary = result.summary();
+    let scope = if result.records().iter().any(|record| {
+        record
+            .evidence()
+            .iter()
+            .any(|site| !site.source_path().ends_with(".rs"))
+    }) {
+        "Source"
+    } else {
+        "Rust"
+    };
     (
         RuleExecution {
             rule_id: rule_id.into(),
@@ -1003,7 +1013,7 @@ fn realization_execution(
             applicability_reason: None,
             findings: findings.len(),
             detail: format!(
-                "Rust realization reconciliation produced {} declared-and-observed, {} observed-undeclared, {} transitive-bypass, {} declared-unobserved, {} external, {} unresolved, {} unsupported, and {} invalid conclusion(s); capability realization remains unsupported.",
+                "{scope} realization reconciliation produced {} declared-and-observed, {} observed-undeclared, {} transitive-bypass, {} declared-unobserved, {} external, {} unresolved, {} unsupported, and {} invalid conclusion(s); capability realization remains unsupported.",
                 summary.declared_and_observed(),
                 summary.observed_undeclared(),
                 summary.observed_transitive_bypass(),

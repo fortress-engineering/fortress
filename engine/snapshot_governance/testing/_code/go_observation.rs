@@ -4219,7 +4219,8 @@ mod filesystem_policy {
 mod workspace_v4 {
     use super::*;
     use fortress_core::audit::{
-        NativeSourceArtifactInput, compile_repository_source_artifact_model_with_native,
+        NativeSourceArtifactInput, audit_repository, audit_repository_with_go_workspace,
+        compile_repository_source_artifact_model_with_native,
     };
     use fortress_core::go_observation::{
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
@@ -4491,6 +4492,43 @@ ROOT_ECOSYSTEM  "provides": [],
             dependencies["dependencies"]["observation"]["module_dependencies"][0]["target_module"],
             "AF-GO-ALPHA-0001"
         );
+        let baseline = serde_json::to_value(audit_repository(&fixture.root).unwrap()).unwrap();
+        assert!(
+            baseline["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|finding| { finding["rule_id"] != "ARCH-REALIZATION-001" })
+        );
+        let audit = audit_repository_with_go_workspace(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN,
+            |request| Ok(frozen(request)),
+        )
+        .expect("ordinary Snapshot audit with admitted Go workspace");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert_eq!(audit["governance"]["project_authority"], "DECLARED");
+        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+                && finding["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Observed direct Go dependency")
+        }));
+        assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["rule_id"] == "ARCH-REALIZATION-001"
+                && rule["state"] == "FAILED"
+                && rule["detail"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Source realization reconciliation")
+        }));
+        assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["rule_id"] == "SOURCE-PROFILE-001" && rule["state"] == "UNSUPPORTED"
+        }));
         assert!(matches!(
             project_native_source_regions(
                 &fixture.root,

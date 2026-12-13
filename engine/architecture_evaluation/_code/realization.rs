@@ -471,13 +471,30 @@ fn record_finding(
             Ok(FindingLocation::at_path(evidence.source_path())?.with_span(span))
         },
     )?;
+    let observed_language = if !record.evidence.is_empty()
+        && record
+            .evidence
+            .iter()
+            .all(|site| site.source_path().ends_with(".go"))
+    {
+        "Go"
+    } else if !record.evidence.is_empty()
+        && record
+            .evidence
+            .iter()
+            .all(|site| site.source_path().ends_with(".rs"))
+    {
+        "Rust"
+    } else {
+        "source"
+    };
     let message = match record.state {
         ReconciliationState::ObservedUndeclared => format!(
-            "Observed direct Rust dependency {} -> {target} has no direct CCG dependency authorization.",
+            "Observed direct {observed_language} dependency {} -> {target} has no direct CCG dependency authorization.",
             record.source_module
         ),
         ReconciliationState::ObservedTransitiveBypass => format!(
-            "Observed direct Rust dependency {} -> {target} bypasses declared path {}; transitive reachability is not direct authorization.",
+            "Observed direct {observed_language} dependency {} -> {target} bypasses declared path {}; transitive reachability is not direct authorization.",
             record.source_module,
             record.declared_path.join(" -> ")
         ),
