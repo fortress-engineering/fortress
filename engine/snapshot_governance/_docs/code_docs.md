@@ -393,6 +393,8 @@ Identity governance normalization additionally consumes the existing non-deseria
 
 Composes versioned native/logical and strict canonical onboarding from existing read-only discovery, canonical contract/profile owners, hypothetical evaluation, exact reviewed finding-baseline selection and the shared transactional migration engine. A proposal is PROPOSED, content-bound and unauthenticated. Explicit application preserves original-policy protection and independently observes the actual result; no runtime certification is inferred. Recovery delegates to the same journals and preserves independent edits.
 
+Native discovery also records exact `go.mod` file occurrences. Nested Go module manifests suggest logical Module boundaries without moving application files; each suggestion remains subject to owner review. A manifest occurrence does not validate its module path, package membership, workspace selection, or build context. Mixed Cargo and Go boundaries produce one proposed Module at that directory. Existing Rust-only proposals retain their prior observed-fact shape.
+
 Discovery retains declared Module capabilities and outbound relationships separately from a bounded preview of canonical PSM call relationships. The call preview includes at most 1,024 existing owner records with total and truncation indicators; it never asserts complete flow coverage or permission. Other recognized intent declarations remain explicitly unverified occurrences until evaluated by their semantic owners, and existing intent requires a repair review.
 
 ### [`bounded_io.py`](../_code/bounded_io.py)

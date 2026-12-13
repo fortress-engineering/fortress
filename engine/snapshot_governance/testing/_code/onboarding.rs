@@ -230,6 +230,103 @@ fn native_discovery_is_exact_read_only_and_has_no_inferred_permissions() {
     );
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-029`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn native_go_workspace_suggests_reviewable_module_boundaries_without_semantic_overclaim() {
+    let fixture = Fixture::new(&[
+        ("go.work", "go 1.22\nuse (\n    ./alpha\n    ./beta\n)\n"),
+        ("alpha/go.mod", "module example.com/alpha\n\ngo 1.22\n"),
+        (
+            "alpha/alpha.go",
+            "package alpha\nfunc Ready() bool { return true }\n",
+        ),
+        ("beta/go.mod", "module example.com/beta\n\ngo 1.22\n"),
+        (
+            "beta/beta.go",
+            "package beta\nfunc Ready() bool { return true }\n",
+        ),
+    ]);
+    let original = fixture.files();
+    let proposal = discover_repository_onboarding(&fixture.root, &Fixture::options()).unwrap();
+    let value = json(&proposal);
+    assert_eq!(value["mode"], "NATIVE");
+    assert_eq!(
+        value["observed_facts"]["go_manifests"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let modules = value["candidate_modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 3);
+    for directory in ["alpha", "beta"] {
+        let module = modules
+            .iter()
+            .find(|module| module["choice"]["contract"] == format!("{directory}/contract.json"))
+            .unwrap();
+        assert_eq!(module["basis"], "OBSERVED_GO_MANIFEST_BOUNDARY");
+        assert_eq!(module["choice"]["bindings"][0]["path"], directory);
+        assert!(
+            module["rationale"]
+                .as_str()
+                .unwrap()
+                .contains("require separate native verification")
+        );
+    }
+    assert_eq!(value["observed_facts"]["permissions_inferred"], false);
+    assert_eq!(value["observed_facts"]["project_code_execution"], "NOT_RUN");
+    assert_eq!(original, fixture.files());
+    assert_eq!(
+        proposal.to_canonical_json().unwrap(),
+        discover_repository_onboarding(&fixture.root, &Fixture::options())
+            .unwrap()
+            .to_canonical_json()
+            .unwrap()
+    );
+    assert!(proposal.is_ready(), "{}", proposal.to_human());
+    apply_repository_onboarding(&fixture.root, &proposal).unwrap();
+    for (path, bytes) in original {
+        assert_eq!(fs::read(fixture.root.join(path)).unwrap(), bytes);
+    }
+    assert!(fixture.root.join("alpha/contract.json").is_file());
+    assert!(fixture.root.join("beta/contract.json").is_file());
+}
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn mixed_cargo_and_go_directory_proposes_one_reviewable_module() {
+    let fixture = Fixture::native();
+    fs::write(
+        fixture.root.join("alpha/go.mod"),
+        "module example.com/alpha\n\ngo 1.22\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join("alpha/alpha.go"),
+        "package alpha\nfunc Ready() bool { return true }\n",
+    )
+    .unwrap();
+    let original = fixture.files();
+    let proposal = discover_repository_onboarding(&fixture.root, &Fixture::options()).unwrap();
+    let value = json(&proposal);
+    let modules = value["candidate_modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 3);
+    let alpha = modules
+        .iter()
+        .find(|module| module["choice"]["contract"] == "alpha/contract.json")
+        .unwrap();
+    assert_eq!(alpha["basis"], "OBSERVED_CARGO_AND_GO_BOUNDARY");
+    assert!(
+        alpha["rationale"]
+            .as_str()
+            .unwrap()
+            .contains("separate native verification")
+    );
+    assert_eq!(original, fixture.files());
+}
+
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-002`
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
 #[test]

@@ -847,14 +847,47 @@ fn proposed_modules(
             "No architectural or behavioral promises are inferred from the source.".into(),
         ],
     }];
-    let mut boundaries = BTreeMap::<String, (String, String)>::new();
+    let mut boundaries = BTreeMap::<String, (String, String, &'static str, String)>::new();
     if options.mode == OnboardingMode::Native {
         for package in facts {
             let directory = package.manifest_path().rsplit_once('/').map_or("", |p| p.0);
             if !directory.is_empty() {
                 boundaries.insert(
                     directory.into(),
-                    (package.package_name().into(), package.identity().into()),
+                    (
+                        package.package_name().into(),
+                        package.identity().into(),
+                        "OBSERVED_CARGO_BOUNDARY",
+                        format!(
+                            "Cargo declares an observed package at `{directory}`. This offers a reviewable logical boundary without moving source or changing Cargo."
+                        ),
+                    ),
+                );
+            }
+        }
+        for (manifest, bytes) in files {
+            let Some(directory) = manifest.strip_suffix("/go.mod") else {
+                continue;
+            };
+            let Some(display) = directory.rsplit('/').next() else {
+                continue;
+            };
+            if let Some((_, _, basis, rationale)) = boundaries.get_mut(directory) {
+                *basis = "OBSERVED_CARGO_AND_GO_BOUNDARY";
+                rationale.push_str(&format!(
+                    " A Go module manifest is also present at `{manifest}`; its module path, workspace selection, and build context require separate native verification."
+                ));
+            } else {
+                boundaries.insert(
+                    directory.into(),
+                    (
+                        display.into(),
+                        sha256_bytes(bytes),
+                        "OBSERVED_GO_MANIFEST_BOUNDARY",
+                        format!(
+                            "A Go module manifest is present at `{manifest}`. This suggests a reviewable logical boundary without moving source. Its module path, package membership, workspace selection, and build context require separate native verification."
+                        ),
+                    ),
                 );
             }
         }
@@ -871,14 +904,19 @@ fn proposed_modules(
                         .iter()
                         .all(|part| crate::module_index::is_module_name(part))
                     {
-                        boundaries.insert(directory.clone(), (parts[length - 1].into(), directory));
+                        boundaries.insert(directory.clone(), (
+                            parts[length - 1].into(),
+                            directory.clone(),
+                            "OBSERVED_CANONICAL_ELEMENT_BOUNDARY",
+                            format!("Source already uses a reserved Element below `{directory}`; the proposal adds its missing canonical Module intent."),
+                        ));
                     }
                 }
             }
         }
     }
     let mut ids = BTreeSet::from([id.clone()]);
-    for (path, (display, identity)) in boundaries {
+    for (path, (display, identity, basis, rationale)) in boundaries {
         let mut module = format!("{id}-{}", component_id(&display));
         if !ids.insert(module.clone()) {
             module = format!(
@@ -891,7 +929,25 @@ fn proposed_modules(
                 ));
             }
         }
-        modules.push(OnboardingModuleCandidate{choice:OnboardingModuleChoice{module,display_name:display.clone(),contract:sibling(&path,"contract.json"),parent:id.clone(),bindings:if options.mode==OnboardingMode::Native{vec![source_binding("directory",&path)?]}else{vec![]}},selector:format!("{name}::{display}@{path}"),basis:if options.mode==OnboardingMode::Native{"OBSERVED_CARGO_BOUNDARY"}else{"OBSERVED_CANONICAL_ELEMENT_BOUNDARY"}.into(),rationale:if options.mode==OnboardingMode::Native{format!("Cargo declares an observed package at `{path}`. This offers a reviewable logical boundary without moving source or changing Cargo.")}else{format!("Source already uses a reserved Element below `{path}`; the proposal adds its missing canonical Module intent.")},uncertainty:vec!["A build or filesystem boundary does not establish the intended architectural responsibility or authorize observed dependencies.".into()]});
+        modules.push(OnboardingModuleCandidate {
+            choice: OnboardingModuleChoice {
+                module,
+                display_name: display.clone(),
+                contract: sibling(&path, "contract.json"),
+                parent: id.clone(),
+                bindings: if options.mode == OnboardingMode::Native {
+                    vec![source_binding("directory", &path)?]
+                } else {
+                    vec![]
+                },
+            },
+            selector: format!("{name}::{display}@{path}"),
+            basis: basis.into(),
+            rationale,
+            uncertainty: vec![
+                "A build or filesystem boundary does not establish the intended architectural responsibility or authorize observed dependencies.".into(),
+            ],
+        });
     }
     let parents = modules
         .iter()
@@ -1331,6 +1387,15 @@ fn build_proposal(
         Ok(ops) => operations.extend(ops),
         Err(e) => unresolved.push(choice("AUTHORITY_PATH_CONFLICT", e.to_string())),
     }
+    let go_manifests = files
+        .iter()
+        .filter(|(path, _)| path.as_str() == "go.mod" || path.ends_with("/go.mod"))
+        .map(|(path, bytes)| json!({"path":path,"sha256":sha256_bytes(bytes),"interpretation":"MANIFEST_OCCURRENCE_ONLY"}))
+        .collect::<Vec<_>>();
+    let mut observed_facts = json!({"repository_files":files.len(),"rust_source_files":files.keys().filter(|p| Path::new(p).extension().is_some_and(|extension| extension == "rs")).count(),"cargo_territories":cargo.iter().cloned().map(super::BootstrapCargoTerritory::from).collect::<Vec<_>>(),"tests":test_observation,"semantic_observation":semantic_observation,"governance_state":governance.0,"governance_detail":governance.1,"permissions_inferred":false,"project_code_execution":"NOT_RUN"});
+    if !go_manifests.is_empty() {
+        observed_facts["go_manifests"] = json!(go_manifests);
+    }
     let mut body = OnboardingProposal {
         schema: ONBOARDING_PROPOSAL_SCHEMA.into(),
         schema_version: 2,
@@ -1353,7 +1418,7 @@ fn build_proposal(
                 byte_count: b.len(),
             })
             .collect(),
-        observed_facts: json!({"repository_files":files.len(),"rust_source_files":files.keys().filter(|p| Path::new(p).extension().is_some_and(|extension| extension == "rs")).count(),"cargo_territories":cargo.iter().cloned().map(super::BootstrapCargoTerritory::from).collect::<Vec<_>>(),"tests":test_observation,"semantic_observation":semantic_observation,"governance_state":governance.0,"governance_detail":governance.1,"permissions_inferred":false,"project_code_execution":"NOT_RUN"}),
+        observed_facts,
         observed_program_context: program_context,
         existing_contracts: existing,
         candidate_modules: modules,
