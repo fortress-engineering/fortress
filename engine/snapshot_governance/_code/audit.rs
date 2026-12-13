@@ -5447,14 +5447,15 @@ fn build_affected_snapshot(
     }
 
     if let Some(ccg) = prepared.ccg() {
+        let go_manifests = prepared
+            .observed_files
+            .keys()
+            .filter(|path| path.as_str() == "go.mod" || path.ends_with("/go.mod"))
+            .collect::<Vec<_>>();
         for (module_id, module) in ccg.modules() {
-            let contract_path = if module.path().is_empty() {
-                "contract.json".to_owned()
-            } else {
-                format!("{}/contract.json", module.path())
-            };
+            let contract_path = module.contract_path();
             let mut dependencies = Vec::new();
-            if prepared.observed_files.contains_key(&contract_path) {
+            if prepared.observed_files.contains_key(contract_path) {
                 dependencies.push(format!("authority:{contract_path}"));
             }
             dependencies.extend(
@@ -5471,13 +5472,34 @@ fn build_affected_snapshot(
                     .filter(|ownership| ownership.owner() == module_id)
                     .map(|ownership| format!("source:{}", ownership.source_path())),
             );
-            let native_manifest = if module.path().is_empty() {
-                "go.mod".to_owned()
-            } else {
-                format!("{}/go.mod", module.path())
-            };
-            if prepared.observed_files.contains_key(&native_manifest) {
-                dependencies.push(format!("authority:{native_manifest}"));
+            let native_manifest = contract_path
+                .strip_suffix("contract.json")
+                .map(|directory| format!("{directory}go.mod"));
+            if let Some(manifest) =
+                native_manifest.filter(|manifest| prepared.observed_files.contains_key(manifest))
+            {
+                dependencies.push(format!("authority:{manifest}"));
+            }
+            for ownership in prepared
+                .native_source_ownerships
+                .iter()
+                .filter(|ownership| ownership.owner() == module_id)
+                .filter(|ownership| ownership.source_path().ends_with(".go"))
+            {
+                let physical_manifest = go_manifests
+                    .iter()
+                    .filter(|manifest| {
+                        let directory = manifest.strip_suffix("/go.mod").unwrap_or_default();
+                        directory.is_empty()
+                            || ownership
+                                .source_path()
+                                .strip_prefix(directory)
+                                .is_some_and(|suffix| suffix.starts_with('/'))
+                    })
+                    .max_by_key(|manifest| manifest.len());
+                if let Some(manifest) = physical_manifest {
+                    dependencies.push(format!("authority:{manifest}"));
+                }
             }
             if prepared.observed_files.contains_key("go.work") {
                 dependencies.push("authority:go.work".into());

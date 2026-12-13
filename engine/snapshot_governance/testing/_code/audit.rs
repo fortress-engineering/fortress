@@ -472,6 +472,54 @@ fn a_go_module_manifest_edit_invalidates_its_declared_module() {
     assert!(analysis.affected_projections().contains(&"ccg".to_owned()));
 }
 
+/// `T-NATIVE-GO-PHYSICAL-MANIFEST-AFFECTED-001`
+/// Fortress classification: infrastructure
+#[test]
+fn logical_module_tracks_the_physical_go_manifest_of_its_owned_source() {
+    let repository = mixed_native_artifact_repository(false);
+    repository.write("go.mod", "module example.test/root\n\ngo 1.22\n");
+    repository.write("left/go.mod", "module example.test/left\n\ngo 1.22\n");
+    let before = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+        .expect("original physical Go module snapshot");
+    let logical = before
+        .units()
+        .iter()
+        .find(|unit| unit.id() == "module:AF-NATIVE-0001")
+        .expect("declared logical Module");
+    assert!(
+        logical
+            .dependencies()
+            .contains(&"authority:_data/logical_modules/native/contract.json".to_owned())
+    );
+    assert!(
+        logical
+            .dependencies()
+            .contains(&"authority:left/go.mod".to_owned())
+    );
+    repository.write("left/go.mod", "module example.test/left\n\ngo 1.23\n");
+    let changed = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+        .expect("changed physical Go module snapshot");
+    let analysis = fortress_core::affected_analysis::analyze_affected(&before, &changed);
+    assert!(
+        analysis
+            .affected_modules()
+            .contains(&"AF-NATIVE-0001".to_owned())
+    );
+    repository.write(
+        "_data/logical_modules/native/contract.json",
+        &minimal_contract("AF-NATIVE-0001", "Updated Native", false),
+    );
+    let contract_changed =
+        fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+            .expect("changed logical Module contract snapshot");
+    let analysis = fortress_core::affected_analysis::analyze_affected(&changed, &contract_changed);
+    assert!(
+        analysis
+            .affected_modules()
+            .contains(&"AF-NATIVE-0001".to_owned())
+    );
+}
+
 /// `T-NATIVE-PHYSICAL-OWNERSHIP-001`
 /// Fortress classification: infrastructure
 #[test]
