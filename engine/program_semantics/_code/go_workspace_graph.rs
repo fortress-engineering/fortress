@@ -45,7 +45,7 @@ impl GoNativeWorkspaceObservation {
         &self,
         ownerships: &[SourceOwnership],
     ) -> Result<NativeLanguageGraph, GoObservationError> {
-        if self.schema_version != 5 || !self.is_observed() {
+        if !matches!(self.schema_version, 5 | 6) || !self.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
         }
         let workspace = self
@@ -121,6 +121,7 @@ impl GoNativeWorkspaceObservation {
                     name: declaration.name.clone(),
                     kind,
                     signature: Some(declaration.declared_signature.clone()),
+                    receiver_type: declaration.receiver_type.clone(),
                     declaration: graph_span(&declaration.span),
                     has_body: declaration.implementation == Implementation::SourceBody,
                 });
@@ -186,6 +187,7 @@ impl GoNativeWorkspaceObservation {
                                 name: name.into(),
                                 kind: kind.into(),
                                 signature: None,
+                                receiver_type: None,
                                 declaration: graph_span(anchor),
                                 has_body: true,
                             });

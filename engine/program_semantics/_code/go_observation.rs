@@ -32,6 +32,7 @@ pub(crate) use build_selection::admit_go_build;
 pub use build_selection::{GoBuildContext, GoBuildTestMode, GoNativeBuildObservation};
 pub(crate) use module_observation::{
     GoLinkedBodyEdition, admit_go_module, admit_go_workspace, admit_go_workspace_v5,
+    admit_go_workspace_v6,
 };
 pub use module_observation::{
     GoModuleSelection, GoNativeModuleObservation, GoNativeWorkspaceObservation, GoTypeComparison,
@@ -237,6 +238,8 @@ struct Declaration {
     name: String,
     kind: DeclarationKind,
     declared_signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receiver_type: Option<String>,
     implementation: Implementation,
     span: Span,
 }

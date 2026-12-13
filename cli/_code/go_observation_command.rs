@@ -13,7 +13,8 @@ use fortress_core::go_observation::{
     GoWorkspaceSelection, observe_go_authored_call_return, observe_go_authored_native_return,
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
-    observe_go_native_workspace, observe_go_native_workspace_v5, observe_go_workspace_dependencies,
+    observe_go_native_workspace, observe_go_native_workspace_v5, observe_go_native_workspace_v6,
+    observe_go_workspace_dependencies,
 };
 use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::observation::is_canonical_relative_path;
@@ -28,6 +29,7 @@ const SCHEMA: &str = "urn:fortress:host:v1:go-collector-registration";
 const MODULE_SCHEMA: &str = "urn:fortress:host:v3:go-module-collector-registration";
 const WORKSPACE_SCHEMA: &str = "urn:fortress:host:v4:go-workspace-collector-registration";
 const WORKSPACE_V5_SCHEMA: &str = "urn:fortress:host:v5:go-workspace-collector-registration";
+const WORKSPACE_V6_SCHEMA: &str = "urn:fortress:host:v6:go-workspace-collector-registration";
 const BUILD_SCHEMA: &str = "urn:fortress:host:v2:go-build-collector-registration";
 const TEST_SCHEMA: &str = "urn:fortress:host:v1:go-test-registration";
 const REGISTRATION_LIMIT: usize = 16 * 1024;
@@ -68,6 +70,7 @@ enum Mode {
     Module,
     Workspace,
     WorkspaceV5,
+    WorkspaceV6,
     Tests,
 }
 
@@ -92,6 +95,9 @@ impl Mode {
             Self::WorkspaceV5 => {
                 "--observe-go-workspace-v5 project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path]"
             }
+            Self::WorkspaceV6 => {
+                "--observe-go-workspace-v6 project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path]"
+            }
         }
     }
 
@@ -103,6 +109,7 @@ impl Mode {
             Self::Module => "pinned-go-module-collector-host-v3",
             Self::Workspace => "pinned-go-workspace-collector-host-v4",
             Self::WorkspaceV5 => "pinned-go-workspace-collector-host-v5",
+            Self::WorkspaceV6 => "pinned-go-workspace-collector-host-v6",
         }
     }
 }
@@ -155,6 +162,14 @@ pub(super) fn run_workspace_v5<O: Write, E: Write>(
     run_workspace_mode(arguments, output, error, Mode::WorkspaceV5)
 }
 
+pub(super) fn run_workspace_v6<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    run_workspace_mode(arguments, output, error, Mode::WorkspaceV6)
+}
+
 fn run_workspace_mode<O: Write, E: Write>(
     arguments: &[String],
     output: &mut O,
@@ -184,7 +199,24 @@ pub(super) fn run_workspace_model_v5<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    match collect_workspace_model_v5(arguments) {
+    run_workspace_model_version(arguments, output, error, Mode::WorkspaceV5)
+}
+
+pub(super) fn run_workspace_model_v6<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    run_workspace_model_version(arguments, output, error, Mode::WorkspaceV6)
+}
+
+fn run_workspace_model_version<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+    mode: Mode,
+) -> io::Result<u8> {
+    match collect_workspace_model_version(arguments, mode) {
         Ok(bytes) => {
             super::write_projection(None, output, &bytes)?;
             Ok(super::EXIT_SUCCESS)
@@ -192,17 +224,18 @@ pub(super) fn run_workspace_model_v5<O: Write, E: Write>(
         Err(failure) => {
             writeln!(
                 error,
-                "Go PSM compilation failed: {}\nusage: fortress psm --compile-go-workspace-v5 project host-registration go.work entry-package target-os target-arch",
-                readable_text(&failure)
+                "Go PSM compilation failed: {}\nusage: fortress psm --compile-go-workspace-v{} project host-registration go.work entry-package target-os target-arch",
+                readable_text(&failure),
+                if mode == Mode::WorkspaceV6 { 6 } else { 5 },
             )?;
             Ok(super::EXIT_USAGE)
         }
     }
 }
 
-fn collect_workspace_model_v5(arguments: &[String]) -> Result<Vec<u8>, String> {
+fn collect_workspace_model_version(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String> {
     let [root, registration, workspace, entry, target_os, target_arch] = arguments else {
-        return Err("An exact workspace and trusted v5 host registration are required.".into());
+        return Err("An exact workspace and trusted host registration are required.".into());
     };
     if workspace != "go.work" {
         return Err("The selected workspace must be the project root go.work.".into());
@@ -221,7 +254,7 @@ fn collect_workspace_model_v5(arguments: &[String]) -> Result<Vec<u8>, String> {
     with_registered_collector(
         &root,
         Path::new(registration),
-        Mode::WorkspaceV5,
+        mode,
         |context, pin, command| {
             let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
             let selection = GoWorkspaceSelection {
@@ -232,13 +265,23 @@ fn collect_workspace_model_v5(arguments: &[String]) -> Result<Vec<u8>, String> {
                 target_arch,
                 comparison: None,
             };
-            let model = fortress_core::audit::compile_repository_psm_with_go_workspace_v5(
-                &root,
-                selection,
-                context,
-                pin,
-                |bytes| run_collector(command, bytes, pin.executable_sha256),
-            )
+            let model = if mode == Mode::WorkspaceV6 {
+                fortress_core::audit::compile_repository_psm_with_go_workspace_v6(
+                    &root,
+                    selection,
+                    context,
+                    pin,
+                    |bytes| run_collector(command, bytes, pin.executable_sha256),
+                )
+            } else {
+                fortress_core::audit::compile_repository_psm_with_go_workspace_v5(
+                    &root,
+                    selection,
+                    context,
+                    pin,
+                    |bytes| run_collector(command, bytes, pin.executable_sha256),
+                )
+            }
             .map_err(|error| error.to_string())?;
             encode_observation(model)
         },
@@ -259,6 +302,14 @@ pub(super) fn run_workspace_audit_v5<O: Write, E: Write>(
     error: &mut E,
 ) -> io::Result<u8> {
     run_workspace_audit_mode(arguments, output, error, Mode::WorkspaceV5)
+}
+
+pub(super) fn run_workspace_audit_v6<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    run_workspace_audit_mode(arguments, output, error, Mode::WorkspaceV6)
 }
 
 fn run_workspace_audit_mode<O: Write, E: Write>(
@@ -286,7 +337,7 @@ fn run_workspace_audit_mode<O: Write, E: Write>(
         Err(failure) => {
             writeln!(
                 error,
-                "Go workspace audit failed: {}\nusage: fortress audit PROJECT --go-workspace HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
+                "Go workspace audit failed: {}\nusage: fortress audit PROJECT --go-workspace[-v5|-v6] HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
                 readable_text(&failure)
             )?;
             Ok(super::EXIT_USAGE)
@@ -313,10 +364,10 @@ fn collect_workspace_audit(
             "An exact workspace, entry package and trusted host registration are required.".into(),
         );
     };
-    let expected_flag = if mode == Mode::WorkspaceV5 {
-        "--go-workspace-v5"
-    } else {
-        "--go-workspace"
+    let expected_flag = match mode {
+        Mode::WorkspaceV5 => "--go-workspace-v5",
+        Mode::WorkspaceV6 => "--go-workspace-v6",
+        _ => "--go-workspace",
     };
     if flag != expected_flag || workspace != "go.work" {
         return Err("The selected workspace must be the project root go.work.".into());
@@ -353,7 +404,15 @@ fn collect_workspace_audit(
                 target_arch,
                 comparison: None,
             };
-            if mode == Mode::WorkspaceV5 {
+            if mode == Mode::WorkspaceV6 {
+                fortress_core::audit::audit_repository_with_go_workspace_v6(
+                    &root,
+                    selection,
+                    context,
+                    pin,
+                    |bytes| run_collector(command, bytes, pin.executable_sha256),
+                )
+            } else if mode == Mode::WorkspaceV5 {
                 fortress_core::audit::audit_repository_with_go_workspace_v5(
                     &root,
                     selection,
@@ -392,7 +451,7 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
         );
     };
     let dependencies = matches!(options, [flag] if flag == "--dependencies");
-    if dependencies && mode == Mode::WorkspaceV5 {
+    if dependencies && matches!(mode, Mode::WorkspaceV5 | Mode::WorkspaceV6) {
         return Err("UNSUPPORTED_GO_WORKSPACE_V5_PROJECTION".into());
     }
     let projection = match options {
@@ -409,7 +468,7 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
         _ => return Err("UNSUPPORTED_GO_WORKSPACE_PROJECTION".into()),
     };
     if workspace != "go.work" {
-        return Err("The selected v4 workspace must be the project root go.work.".into());
+        return Err("The selected workspace must be the project root go.work.".into());
     }
     let root = Path::new(root)
         .canonicalize()
@@ -446,7 +505,11 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
                 )
                 .map_err(|error| error.to_string());
             }
-            let result = if mode == Mode::WorkspaceV5 {
+            let result = if mode == Mode::WorkspaceV6 {
+                observe_go_native_workspace_v6(&root, selection, context, pin, |bytes| {
+                    run_collector(command, bytes, pin.executable_sha256)
+                })
+            } else if mode == Mode::WorkspaceV5 {
                 observe_go_native_workspace_v5(&root, selection, context, pin, |bytes| {
                     run_collector(command, bytes, pin.executable_sha256)
                 })
@@ -852,7 +915,7 @@ fn prepare_command(
         Mode::Build => {
             command.arg("--select-build-go");
         }
-        Mode::Module | Mode::Workspace | Mode::WorkspaceV5 | Mode::Tests => {
+        Mode::Module | Mode::Workspace | Mode::WorkspaceV5 | Mode::WorkspaceV6 | Mode::Tests => {
             if !matches!(
                 (
                     std::env::consts::OS,
@@ -863,7 +926,7 @@ fn prepare_command(
             ) {
                 return Err(match mode {
                     Mode::Module => "UNSUPPORTED_GO_MODULE_HOST_TOOLCHAIN",
-                    Mode::Workspace | Mode::WorkspaceV5 => {
+                    Mode::Workspace | Mode::WorkspaceV5 | Mode::WorkspaceV6 => {
                         "UNSUPPORTED_GO_WORKSPACE_HOST_TOOLCHAIN"
                     }
                     Mode::Tests => "UNSUPPORTED_GO_TEST_HOST_TOOLCHAIN",
@@ -875,6 +938,7 @@ fn prepare_command(
                 Mode::Module => "--observe-go-module",
                 Mode::Workspace => "--observe-go-workspace",
                 Mode::WorkspaceV5 => "--observe-go-workspace-v5",
+                Mode::WorkspaceV6 => "--observe-go-workspace-v6",
                 Mode::Tests => "--observe-go-tests",
                 Mode::Legacy | Mode::Build => unreachable!(),
             });
@@ -932,6 +996,7 @@ fn parse_registration(
         Mode::Module => (MODULE_SCHEMA, 3),
         Mode::Workspace => (WORKSPACE_SCHEMA, 4),
         Mode::WorkspaceV5 => (WORKSPACE_V5_SCHEMA, 5),
+        Mode::WorkspaceV6 => (WORKSPACE_V6_SCHEMA, 6),
         Mode::Tests => (TEST_SCHEMA, 1),
         Mode::Build | Mode::Legacy => (BUILD_SCHEMA, 2),
     };

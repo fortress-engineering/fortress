@@ -287,3 +287,7 @@ Defines the pinned host registration for the bounded Go workspace worker, includ
 ### [`go_collector_schema_v5.json`](../_data/go_collector_schema_v5.json)
 
 Defines the separately pinned v5 Go workspace host registration, including executable digest, Go toolchain and target context.
+
+### [`go_collector_schema_v6.json`](../_data/go_collector_schema_v6.json)
+
+Defines the separately pinned v6 Go workspace host registration for compiler-qualified method receiver evidence.

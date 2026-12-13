@@ -4220,12 +4220,14 @@ mod workspace_v4 {
     use super::*;
     use fortress_core::audit::{
         NativeSourceArtifactInput, audit_repository, audit_repository_with_go_workspace,
-        audit_repository_with_go_workspace_v5, compile_repository_psm_with_go_workspace_v5,
+        audit_repository_with_go_workspace_v5, audit_repository_with_go_workspace_v6,
+        compile_repository_psm_with_go_workspace_v5, compile_repository_psm_with_go_workspace_v6,
         compile_repository_source_artifact_model_with_native,
     };
     use fortress_core::go_observation::{
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
-        observe_go_native_workspace_v5, observe_go_workspace_dependencies,
+        observe_go_native_workspace_v5, observe_go_native_workspace_v6,
+        observe_go_workspace_dependencies,
     };
 
     const WORKER: &[u8] = include_bytes!("../_data/go_workspace_observed_v4.json");
@@ -4253,6 +4255,132 @@ mod workspace_v4 {
     };
 
     const CALLER_CASES_V5: &[u8] = include_bytes!("../_data/go_callers_v5.json");
+    const RECEIVERS_V6: &[u8] = include_bytes!("../_data/go_receivers_v6.json");
+    const PIN_V6: GoCollectorPin<'static> = GoCollectorPin {
+        executable_sha256: "sha256:55c98e6b5894a0b740f2877989e216e64c770d2fa7e2d2e7b7d2331aad50695f",
+        supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000006",
+        go_toolchain: "go1.22.12",
+    };
+
+    /// `T-GO-WORKSPACE-V8-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn receiver_qualified_v6_method_reaches_psm_and_snapshot() {
+        let fixture = project_named("workspace-v8-receivers");
+        declare_owners(&fixture);
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            b"package alpha\ntype Counter struct { Base int }\nfunc (c Counter) Twice(v int) int { return c.Base + v*2 }\ntype Twicer interface { Twice(int) int }\nfunc ViaInterface(t Twicer, v int) int { return t.Twice(v) }\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            b"package beta\nimport \"example.test/alpha\"\nfunc Use(v int) int { c := alpha.Counter{Base: 1}; return c.Twice(v) + alpha.ViaInterface(c, v) }\n",
+        )
+        .unwrap();
+        let receipt = observe_go_native_workspace_v6(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V6,
+            |request| {
+                let mut value: Value = serde_json::from_slice(RECEIVERS_V6).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("v6 receiver observation");
+        let receipt = serde_json::to_value(receipt).unwrap();
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v6.json"),
+            &receipt
+        ));
+        let psm = compile_repository_psm_with_go_workspace_v6(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V6,
+            |request| {
+                let mut value: Value = serde_json::from_slice(RECEIVERS_V6).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("compiler receiver identity enters the shared PSM");
+        let value = serde_json::to_value(&psm).unwrap();
+        assert_eq!(value["schema_version"], 8);
+        let graph = &value["native_graphs"][0];
+        let symbols = graph["symbols"].as_array().unwrap();
+        let method = symbols
+            .iter()
+            .find(|symbol| symbol["name"] == "Twice")
+            .unwrap();
+        assert_eq!(method["kind"], "METHOD");
+        assert_eq!(method["receiver_type"], "example.test/alpha.Counter");
+        assert_eq!(method["signature"], "func(v int) int");
+        assert_eq!(
+            graph["call_topology"]["cross_package_calls"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(graph["calls"].as_array().unwrap().iter().any(|call| {
+            call["resolution"] == "DIRECT_METHOD" && call["callee"] == method["id"]
+        }));
+        assert!(graph["calls"].as_array().unwrap().iter().any(|call| {
+            call["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH" && call["callee"].is_null()
+        }));
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v8.json"),
+            &value
+        ));
+
+        let audit = audit_repository_with_go_workspace_v6(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V6,
+            |request| {
+                let mut value: Value = serde_json::from_slice(RECEIVERS_V6).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("receiver-qualified PSM enters selected Snapshot");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+        }));
+        let forged = observe_go_native_workspace_v6(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V6,
+            |request| {
+                let mut value: Value = serde_json::from_slice(RECEIVERS_V6).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let method = value["observed_packages"][0]["declarations"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|declaration| declaration["kind"] == "METHOD")
+                    .unwrap();
+                method["receiver_type"] = json!("example.test/beta.Counter");
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        );
+        assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
+    }
     const METHODS_V5: &[u8] = include_bytes!("../_data/go_methods_v5.json");
 
     /// `T-GO-WORKSPACE-V7-004`

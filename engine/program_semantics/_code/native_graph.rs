@@ -45,6 +45,9 @@ pub struct NativeGraphSymbol {
     pub kind: String,
     /// Native declared signature when available.
     pub signature: Option<String>,
+    /// Compiler-qualified receiver type for native method declarations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiver_type: Option<String>,
     /// Physical declaration or synthetic scope source.
     pub declaration: NativeGraphSpan,
     /// True only for observed source bodies or syntactic initialization scopes.

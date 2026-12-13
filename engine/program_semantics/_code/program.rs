@@ -60,6 +60,8 @@ pub const PROGRAM_SEMANTIC_MODEL_SCHEMA: &str = "urn:fortress:schema:v6:program-
 pub const PROGRAM_SEMANTIC_MODEL_SCHEMA_VERSION: u16 = 6;
 /// Registered multilingual PSM schema, retaining the v6 Rust projection.
 pub const PROGRAM_SEMANTIC_MODEL_V7_SCHEMA: &str = "urn:fortress:schema:v7:program-semantic-model";
+/// Receiver-qualified multilingual PSM schema.
+pub const PROGRAM_SEMANTIC_MODEL_V8_SCHEMA: &str = "urn:fortress:schema:v8:program-semantic-model";
 /// Semantic version of the language-neutral PSM compiler.
 pub const PROGRAM_SEMANTIC_MODEL_VERSION: &str = "6.2.0";
 /// Stable Rust analyzer identity.
@@ -2476,11 +2478,11 @@ impl ProgramSemanticModel {
 
     /// Attaches a verified Go workspace graph to this exact-snapshot model.
     ///
-    /// The v6 Rust projection remains intact; the v7 envelope adds a typed
-    /// language-neutral graph produced by the same shared topology engine.
+    /// The v6 Rust projection remains intact. A selected v5 receipt uses the
+    /// v7 graph envelope; a receiver-qualified v6 receipt uses v8.
     ///
     /// # Errors
-    /// Refuses a non-v5 receipt or missing declared source ownership.
+    /// Refuses an unsupported receipt or missing declared source ownership.
     pub fn with_go_workspace_graph(
         mut self,
         receipt: &self::go_observation::GoNativeWorkspaceObservation,
@@ -2523,19 +2525,28 @@ impl ProgramSemanticModel {
             return Err(ProgramSemanticError::AnalyzerDisagreement(missing));
         }
         self.analyzer_coherency.checked_cross_module_calls += checked;
-        self.schema = PROGRAM_SEMANTIC_MODEL_V7_SCHEMA.into();
-        self.schema_version = 7;
-        self.semantic_version = "7.0.0".into();
+        let receiver_qualified = receipt.schema_version() == 6;
+        self.schema = if receiver_qualified {
+            PROGRAM_SEMANTIC_MODEL_V8_SCHEMA
+        } else {
+            PROGRAM_SEMANTIC_MODEL_V7_SCHEMA
+        }
+        .into();
+        self.schema_version = if receiver_qualified { 8 } else { 7 };
+        self.semantic_version = if receiver_qualified { "8.0.0" } else { "7.0.0" }.into();
         self.languages.push("go".into());
         self.languages.sort();
         self.languages.dedup();
         self.analyzers.push(AnalyzerDescriptor {
             id: "fortress-go-program-semantics".into(),
-            semantic_version: "1.0.0".into(),
+            semantic_version: if receiver_qualified { "2.0.0" } else { "1.0.0" }.into(),
             language: "go".into(),
-            package_authority: "pinned-go-workspace-v5".into(),
-            declaration_authority: "go-types-source-bound-v5".into(),
-            call_resolution_authority: "go-types-static-direct-v5".into(),
+            package_authority: format!("pinned-go-workspace-v{}", receipt.schema_version()),
+            declaration_authority: format!("go-types-source-bound-v{}", receipt.schema_version()),
+            call_resolution_authority: format!(
+                "go-types-static-direct-v{}",
+                receipt.schema_version()
+            ),
         });
         self.analyzers.sort();
         self.native_graphs = Some(vec![graph]);

@@ -286,3 +286,7 @@ Retains the native-tested workspace response for an initializer call, a nested f
 ### [`go_methods_v5.json`](../_data/go_methods_v5.json)
 
 Retains the native Go 1.22.12 workspace response for a concrete cross-Module method call and an interface call whose implementation target is unresolved. A separate native Go test checks the runtime result; the governed PSM and Snapshot regression checks the source-bound call classifications and architecture finding.
+
+### [`go_receivers_v6.json`](../_data/go_receivers_v6.json)
+
+Retains the pinned Go 1.22.12 workspace response with a compiler-qualified `Counter` receiver and an unresolved interface call. The v8 PSM regression checks receiver ownership, static call topology and Snapshot findings; a forged foreign receiver is refused.

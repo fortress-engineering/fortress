@@ -16,6 +16,8 @@ const SCHEMA: &str = "urn:fortress:derived:v4:go-native-workspace-observation";
 const PRODUCER: &str = "fortress.go-workspace-observations@0.1.0";
 const SCHEMA_V5: &str = "urn:fortress:derived:v5:go-native-workspace-observation";
 const PRODUCER_V5: &str = "fortress.go-workspace-observations@0.2.0";
+const SCHEMA_V6: &str = "urn:fortress:derived:v6:go-native-workspace-observation";
+const PRODUCER_V6: &str = "fortress.go-workspace-observations@0.3.0";
 const LIMITATIONS: [&str; 6] = [
     "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
     "ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
@@ -122,6 +124,9 @@ pub struct GoNativeWorkspaceObservation {
 }
 
 impl GoNativeWorkspaceObservation {
+    pub(crate) const fn schema_version(&self) -> u16 {
+        self.schema_version
+    }
     /// True when the selected package closure was observed successfully.
     #[must_use]
     pub fn is_observed(&self) -> bool {
@@ -329,6 +334,15 @@ pub(crate) fn admit_go_workspace_v5<'a>(
     build_context: GoBuildContext,
 ) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
     admit_go_workspace_version(closed, selected, pin, build_context, 5)
+}
+
+pub(crate) fn admit_go_workspace_v6<'a>(
+    closed: ExactClosedPackage<'a>,
+    selected: GoWorkspaceSelection<'a>,
+    pin: &'a GoCollectorPin<'a>,
+    build_context: GoBuildContext,
+) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+    admit_go_workspace_version(closed, selected, pin, build_context, 6)
 }
 
 fn admit_go_workspace_version<'a>(
@@ -586,10 +600,11 @@ fn admit_go_workspace_version<'a>(
         inventory.files,
         context,
         (wire, context_bytes),
-        if version == 4 {
-            "fortress-go-workspace-observation-input-v4"
-        } else {
-            "fortress-go-workspace-observation-input-v5"
+        match version {
+            4 => "fortress-go-workspace-observation-input-v4",
+            5 => "fortress-go-workspace-observation-input-v5",
+            6 => "fortress-go-workspace-observation-input-v6",
+            _ => return Err(GoObservationError::UnsupportedContext),
         },
     )?;
     let core = GoModuleRequest {
@@ -623,6 +638,24 @@ fn admit_go_workspace_version<'a>(
 }
 
 impl GoWorkspaceRequest<'_> {
+    fn verify_receivers(&self, answer: &Response) -> Result<(), GoObservationError> {
+        for package in &answer.observed_packages {
+            for declaration in &package.declarations {
+                match (self.version, &declaration.kind, &declaration.receiver_type) {
+                    (6, DeclarationKind::Method, Some(receiver))
+                        if receiver.len() <= 2048
+                            && receiver
+                                .trim_start_matches('*')
+                                .starts_with(&format!("{}.", package.import_path))
+                            && !receiver.chars().any(char::is_control) => {}
+                    (6, DeclarationKind::Function, None) | (4 | 5, _, None) => {}
+                    _ => return Err(GoObservationError::InvalidResponse),
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn verify_callers(&self, answer: &Response) -> Result<(), GoObservationError> {
         for package in &answer.observed_packages {
             for call in &package.calls {
@@ -716,10 +749,11 @@ impl GoWorkspaceRequest<'_> {
         let line = self.core.base.verify_transport(launched, stdout)?;
         let answer: Response =
             parse_strict_json_bytes(line).map_err(|_| GoObservationError::InvalidResponse)?;
-        let (schema, producer, limitations) = if self.version == 4 {
-            (SCHEMA, PRODUCER, LIMITATIONS.as_slice())
-        } else {
-            (SCHEMA_V5, PRODUCER_V5, LIMITATIONS_V5.as_slice())
+        let (schema, producer, limitations) = match self.version {
+            4 => (SCHEMA, PRODUCER, LIMITATIONS.as_slice()),
+            5 => (SCHEMA_V5, PRODUCER_V5, LIMITATIONS_V5.as_slice()),
+            6 => (SCHEMA_V6, PRODUCER_V6, LIMITATIONS_V5.as_slice()),
+            _ => return Err(GoObservationError::UnsupportedContext),
         };
         if answer.schema_version != self.version
             || answer.producer != producer
@@ -739,6 +773,7 @@ impl GoWorkspaceRequest<'_> {
             return Err(GoObservationError::InvalidResponse);
         }
         self.verify_callers(&answer)?;
+        self.verify_receivers(&answer)?;
         let observation =
             serde_json::to_value(&answer).map_err(|_| GoObservationError::WireEncoding)?;
         let module_answer = super::Response {

@@ -28,7 +28,7 @@ mod callable;
 mod workspace;
 pub(crate) use callable::GoLinkedBodyEdition;
 pub use workspace::{GoNativeWorkspaceObservation, GoWorkspaceMember, GoWorkspaceSelection};
-pub(crate) use workspace::{admit_go_workspace, admit_go_workspace_v5};
+pub(crate) use workspace::{admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6};
 
 const SCHEMA: &str = "urn:fortress:derived:v3:go-native-module-observation";
 const PRODUCER: &str = "fortress.go-module-observations@0.1.0";

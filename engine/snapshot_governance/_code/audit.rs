@@ -70,7 +70,7 @@ use crate::finding_governance::{
 use crate::go_observation::{
     GoBuildContext, GoCollectorPin, GoNativeWorkspaceObservation, GoObservationError,
     GoWorkspaceSelection, observe_go_workspace_snapshot_evidence,
-    observe_go_workspace_snapshot_evidence_v5,
+    observe_go_workspace_snapshot_evidence_v5, observe_go_workspace_snapshot_evidence_v6,
 };
 use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
@@ -678,14 +678,7 @@ pub fn audit_repository_with_go_workspace(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<AuditResult, AuditError> {
-    audit_repository_with_go_workspace_version(
-        root,
-        selected,
-        build_context,
-        collector,
-        launch,
-        false,
-    )
+    audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 4)
 }
 
 /// Audits one exact repository with verified Go v5 caller facts in PSM v7.
@@ -699,14 +692,21 @@ pub fn audit_repository_with_go_workspace_v5(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<AuditResult, AuditError> {
-    audit_repository_with_go_workspace_version(
-        root,
-        selected,
-        build_context,
-        collector,
-        launch,
-        true,
-    )
+    audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 5)
+}
+
+/// Audits one exact repository with receiver-qualified Go v6 evidence in PSM v8.
+///
+/// # Errors
+/// Refuses mismatched source, host, ownership, or worker facts.
+pub fn audit_repository_with_go_workspace_v6(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<AuditResult, AuditError> {
+    audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 6)
 }
 
 fn audit_repository_with_go_workspace_version(
@@ -715,12 +715,31 @@ fn audit_repository_with_go_workspace_version(
     build_context: GoBuildContext,
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
-    caller_bound: bool,
+    version: u16,
 ) -> Result<AuditResult, AuditError> {
-    let evidence = if caller_bound {
-        observe_go_workspace_snapshot_evidence_v5(root, selected, build_context, collector, launch)
-    } else {
-        observe_go_workspace_snapshot_evidence(root, selected, build_context, collector, launch)
+    let evidence = match version {
+        4 => {
+            observe_go_workspace_snapshot_evidence(root, selected, build_context, collector, launch)
+        }
+        5 => observe_go_workspace_snapshot_evidence_v5(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
+        6 => observe_go_workspace_snapshot_evidence_v6(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
+        _ => {
+            return Err(AuditError::InputMismatch(
+                "unsupported Go workspace receipt version".into(),
+            ));
+        }
     }
     .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     let analysis = prepare_analysis(root)?;
@@ -766,7 +785,7 @@ fn audit_repository_with_go_workspace_version(
         true,
         true,
         evidence.observed.as_ref(),
-        caller_bound.then_some(GoProgramSelection {
+        (version >= 5).then_some(GoProgramSelection {
             receipt: &evidence.receipt,
             ownerships: &evidence.native_ownerships,
         }),
@@ -1098,9 +1117,68 @@ pub fn compile_repository_psm_with_go_workspace_v5(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<ProgramSemanticModel, AuditError> {
-    let evidence =
-        observe_go_workspace_snapshot_evidence_v5(root, selected, build_context, collector, launch)
-            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    compile_repository_psm_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        5,
+    )
+}
+
+/// Compiles a receiver-qualified v8 PSM from one pinned Go v6 workspace.
+///
+/// # Errors
+/// Refuses changed source, missing authority, unsupported worker context, or
+/// disagreement between semantic calls and Implementation Observation.
+pub fn compile_repository_psm_with_go_workspace_v6(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ProgramSemanticModel, AuditError> {
+    compile_repository_psm_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        6,
+    )
+}
+
+fn compile_repository_psm_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<ProgramSemanticModel, AuditError> {
+    let evidence = match version {
+        5 => observe_go_workspace_snapshot_evidence_v5(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
+        6 => observe_go_workspace_snapshot_evidence_v6(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
+        _ => {
+            return Err(AuditError::InputMismatch(
+                "unsupported Go workspace receipt version".into(),
+            ));
+        }
+    }
+    .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     let analysis = prepare_analysis(root)?;
     let authority = prepared_authority_binding(&analysis)?.digest();
     if analysis.observed_files.digest() != evidence.source.view.digest()

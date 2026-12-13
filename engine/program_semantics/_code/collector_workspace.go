@@ -67,11 +67,14 @@ func baseGoWorkspaceResult(requestSHA string) goWorkspaceResponse {
 
 func baseGoWorkspaceResultVersion(requestSHA string, version int) goWorkspaceResponse {
 	result := baseGoWorkspaceResult(requestSHA)
-	if version == 5 {
-		result.Version = 5
+	if version >= 5 {
+		result.Version = version
 		result.Producer = "fortress.go-workspace-observations@0.2.0"
 		result.Limitations = append(result.Limitations,
 			"CALLER_BOUND_STATIC_SITES_DO_NOT_PROVE_EXECUTION_OR_DYNAMIC_DISPATCH")
+	}
+	if version == 6 {
+		result.Producer = "fortress.go-workspace-observations@0.3.0"
 	}
 	return result
 }
@@ -251,7 +254,8 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 	if failure != nil {
 		return result.refused(failure)
 	}
-	graph.callOwnership = version == 5
+	graph.callOwnership = version >= 5
+	graph.receiverIdentity = version >= 6
 	context := contextualIdentity{req.PackagePath, req.GoVersion, req.TargetOS, req.TargetArch,
 		make([]identity, 0, len(req.Files))}
 	for _, source := range req.Files {
@@ -299,6 +303,10 @@ func executeGoWorkspaceV5() int {
 	return executeGoWorkspaceVersion(5)
 }
 
+func executeGoWorkspaceV6() int {
+	return executeGoWorkspaceVersion(6)
+}
+
 func executeGoWorkspaceVersion(version int) int {
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
 	var result goWorkspaceResponse
@@ -329,5 +337,6 @@ var _ = registerGoWorkspaceMode()
 func registerGoWorkspaceMode() bool {
 	goWorkspaceMode = executeGoWorkspace
 	goWorkspaceV5Mode = executeGoWorkspaceV5
+	goWorkspaceV6Mode = executeGoWorkspaceV6
 	return true
 }

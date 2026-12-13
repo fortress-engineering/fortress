@@ -96,3 +96,11 @@ Defines the separate pinned Go workspace receipt with caller-bound static call s
 ### [`program_model_schema_v7.json`](../_data/program_model_schema_v7.json)
 
 Adds typed, source-bound native language graphs to the canonical PSM. The retained v6 Rust projection and its historical schema remain unchanged. The initial v7 producer lowers a verified Go workspace v5 receipt into package, executable symbol, call, and shared topology facts; unresolved calls and frontend limitations remain explicit.
+
+### [`go_observation_schema_v6.json`](../_data/go_observation_schema_v6.json)
+
+Defines the receiver-qualified Go workspace receipt. Compiler-verified method declarations carry their native receiver type, while functions have no receiver. The v4 and v5 receipt schemas remain unchanged.
+
+### [`program_model_schema_v8.json`](../_data/program_model_schema_v8.json)
+
+Adds receiver-qualified native method symbols to the shared PSM graph. The v6 Rust and v7 Go projections remain versioned separately; interface dispatch without a proven target remains unresolved.

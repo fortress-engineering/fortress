@@ -161,7 +161,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "audit",
         aliases: &[],
         description: "Build and evaluate a stabilized repository snapshot.",
-        usage: "fortress audit [path] [--format human|json] | fortress audit PROJECT --go-workspace HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
+        usage: "fortress audit [path] [--format human|json] | fortress audit PROJECT --go-workspace-v6 HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]; fortress audit PROJECT --go-workspace HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-FINDING-CHECK",
@@ -238,7 +238,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "psm",
         aliases: &[],
         description: "Compile and render the deterministic Program Semantic Model.",
-        usage: "fortress psm [path] [--format json] [--output path]; fortress psm --compile-go-workspace-v5 project host-registration go.work entry-package target-os target-arch; fortress psm --observe-go-workspace-v5 project host-registration go.work entry-package target-os target-arch; fortress psm --observe-go-workspace project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path | --dependencies]; fortress psm --observe-native-program project registration sha256; fortress psm --compare-native-program-returns project registration sha256; fortress psm --inspect-native-return-coverage project registration sha256; fortress psm --compose-program-model project registration sha256",
+        usage: "fortress psm [path] [--format json] [--output path]; fortress psm --compile-go-workspace-v6 project host-registration go.work entry-package target-os target-arch; fortress psm --observe-go-workspace-v6 project host-registration go.work entry-package target-os target-arch; fortress psm --compile-go-workspace-v5 project host-registration go.work entry-package target-os target-arch; fortress psm --observe-go-workspace-v5 project host-registration go.work entry-package target-os target-arch; fortress psm --observe-go-workspace project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path | --dependencies]; fortress psm --observe-native-program project registration sha256; fortress psm --compare-native-program-returns project registration sha256; fortress psm --inspect-native-return-coverage project registration sha256; fortress psm --compose-program-model project registration sha256",
     },
     CommandDescriptor {
         id: "CMD-SEMANTIC-ANALYSIS",

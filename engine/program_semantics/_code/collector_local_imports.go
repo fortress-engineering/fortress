@@ -249,16 +249,17 @@ type loadedGoModulePackage struct {
 }
 
 type goModuleImporter struct {
-	request       goModuleRequest
-	workspace     bool
-	callOwnership bool
-	packages      []goModulePackage
-	positions     *token.FileSet
-	members       map[string]*loadedGoModulePackage
-	selection     map[string]goFileSelection
-	failure       *goModuleRefusal
-	nodes         int
-	imports       int
+	request          goModuleRequest
+	workspace        bool
+	callOwnership    bool
+	receiverIdentity bool
+	packages         []goModulePackage
+	positions        *token.FileSet
+	members          map[string]*loadedGoModulePackage
+	selection        map[string]goFileSelection
+	failure          *goModuleRefusal
+	nodes            int
+	imports          int
 }
 
 func newGoModuleImporter(req goModuleRequest) (*goModuleImporter, *goModuleRefusal) {
@@ -396,7 +397,7 @@ func (graph *goModuleImporter) load(name string) *goModuleRefusal {
 	return nil
 }
 
-func goModuleDeclaration(decl *ast.FuncDecl, function *types.Func, positions *token.FileSet) declaration {
+func goModuleDeclaration(decl *ast.FuncDecl, function *types.Func, positions *token.FileSet, receiverIdentity bool) declaration {
 	kind, implementation := "FUNCTION", "SOURCE_BODY"
 	if decl.Recv != nil {
 		kind = "METHOD"
@@ -404,7 +405,14 @@ func goModuleDeclaration(decl *ast.FuncDecl, function *types.Func, positions *to
 	if decl.Body == nil {
 		implementation = "EXTERNAL_BODY_UNOBSERVED"
 	}
-	return declaration{Implementation: implementation, Name: decl.Name.Name, Kind: kind,
+	receiverType := ""
+	if receiverIdentity && decl.Recv != nil {
+		receiver := function.Type().(*types.Signature).Recv()
+		if receiver != nil {
+			receiverType = types.TypeString(receiver.Type(), func(pkg *types.Package) string { return pkg.Path() })
+		}
+	}
+	return declaration{Implementation: implementation, Name: decl.Name.Name, Kind: kind, ReceiverType: receiverType,
 		Signature: types.TypeString(function.Type(), func(pkg *types.Package) string { return pkg.Path() }),
 		Span:      span(positions, decl.Name.Pos(), decl.Name.End())}
 }
@@ -475,7 +483,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				if !bound {
 					return nil, refuseGoModule("GO_UNRESOLVED_DECLARATION", "UNSUPPORTED", nil)
 				}
-				fact := goModuleDeclaration(decl, function, graph.positions)
+				fact := goModuleDeclaration(decl, function, graph.positions, graph.receiverIdentity)
 				total++
 				if total > maxRecords || len(fact.Signature) > maxTypeBytes {
 					return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)

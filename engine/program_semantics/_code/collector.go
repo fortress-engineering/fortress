@@ -83,6 +83,7 @@ type declaration struct {
 	Name           string     `json:"name"`
 	Kind           string     `json:"kind"`
 	Signature      string     `json:"declared_signature"`
+	ReceiverType   string     `json:"receiver_type,omitempty"`
 	Span           sourceSpan `json:"span"`
 }
 

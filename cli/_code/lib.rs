@@ -1878,9 +1878,19 @@ fn run_psm<O: Write, E: Write>(
         return go_observation_command::run_workspace_model_v5(rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
+        && first == "--compile-go-workspace-v6"
+    {
+        return go_observation_command::run_workspace_model_v6(rest, output, error);
+    }
+    if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-workspace-v5"
     {
         return go_observation_command::run_workspace_v5(rest, output, error);
+    }
+    if let Some((first, rest)) = arguments.split_first()
+        && first == "--observe-go-workspace-v6"
+    {
+        return go_observation_command::run_workspace_v6(rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-workspace"
@@ -2185,6 +2195,12 @@ fn run_audit<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
+    if arguments
+        .iter()
+        .any(|argument| argument == "--go-workspace-v6")
+    {
+        return go_observation_command::run_workspace_audit_v6(arguments, output, error);
+    }
     if arguments
         .iter()
         .any(|argument| argument == "--go-workspace-v5")
