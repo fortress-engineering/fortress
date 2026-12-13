@@ -455,14 +455,10 @@ impl SnapshotRuleEngine {
     ) -> Result<SnapshotEvaluation, EvaluationError> {
         validate_standard_edition(standard, snapshot)?;
 
-        let go_module_source = snapshot
+        let go_source_present = snapshot
             .files()
             .iter()
-            .any(|file| file.path().ends_with(".go"))
-            && snapshot
-                .files()
-                .iter()
-                .any(|file| file.path() == "go.mod" || file.path().ends_with("/go.mod"));
+            .any(|file| file.path().ends_with(".go"));
         let mut rules = Vec::with_capacity(standard.rules().len());
         let mut findings = Vec::new();
         for rule in standard.rules() {
@@ -478,13 +474,13 @@ impl SnapshotRuleEngine {
                         inputs,
                     )?
                 };
-            if go_module_source
+            if go_source_present
                 && go_semantic_rule(rule.id())
                 && execution.state == RuleExecutionState::Passed
             {
                 execution.state = RuleExecutionState::Unsupported;
                 execution.detail = format!(
-                    "Go module source is present, but ordinary Snapshot evaluation has no admitted Go semantic evidence. {}",
+                    "Go source is present, but ordinary Snapshot evaluation has no admitted Go semantic evidence. {}",
                     execution.detail
                 );
             }

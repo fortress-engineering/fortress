@@ -367,6 +367,17 @@ fn logical_go_and_python_artifacts_keep_exact_paths_and_unsupported_profiles() {
     assert_eq!(audit_json["governance"]["declared_source_owners"], 3);
     assert_eq!(audit_json["governance"]["analysis_source_owners"], 0);
     assert_eq!(audit_json["governance"]["project_authority"], "DECLARED");
+    assert!(!repository.path().join("go.mod").exists());
+    for rule_id in ["ARCH-REALIZATION-001", "PROGRAM-DOMAIN-001"] {
+        let rule = audit
+            .rules()
+            .iter()
+            .find(|rule| rule.rule_id() == rule_id)
+            .expect("Go-dependent rule exists");
+        assert_eq!(rule.state(), RuleExecutionState::Unsupported, "{rule_id}");
+        assert!(rule.detail().contains("no admitted Go semantic evidence"));
+    }
+    assert!(!audit.enforcement_success());
 }
 
 /// `T-NATIVE-ARTIFACT-AMBIGUITY-001`
