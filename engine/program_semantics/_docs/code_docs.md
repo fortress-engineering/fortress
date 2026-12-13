@@ -168,11 +168,11 @@ Shares legacy native response admission and verifies the explicit Go build-conte
 
 ### [`go_module_observation.rs`](../_code/go_module_observation.rs)
 
-Admits the exact current Go module and package map from independently captured ordinary source. It checks the separately selected build context, source and module digests, known worker and request identity, package reachability, returned file dispositions and bounded declaration, call, import and type-comparison coordinates. Unsupported paths and contexts fail closed. A public projection contains only these actual native observations and their provenance.
+Admits the exact current Go module and package map from independently captured ordinary source. It checks the separately selected build context, source and module digests, known worker and request identity, package reachability, returned file dispositions and bounded declaration, call, import and type-comparison coordinates. Unsupported paths and contexts fail closed. A public projection contains only these actual native observations and their provenance. The shared dependency adapter consumes selected import occurrences from both v3 module and v4 workspace receipts.
 
 ### [`go_workspace_protocol.rs`](../_code/go_workspace_protocol.rs)
 
-Builds a v4 request from the exact captured workspace and selected member manifests, with physical source digests, module/package identities, build context and pinned worker provenance. It verifies every selected file, reachable package, cross-module import and call declaration against the admitted bytes. A retained response cannot be reused after a source or workspace change. The protocol is a bounded native observation; ordinary PSM, policy and certification still require integration.
+Builds a v4 request from the exact captured workspace and selected member manifests, with physical source digests, module/package identities, build context and pinned worker provenance. It verifies every selected file, reachable package, cross-module import and call declaration against the admitted bytes. A retained response cannot be reused after a source or workspace change. Selected import occurrences can enter shared Implementation Observation under original source and authority bindings. The protocol is a bounded native observation; ordinary PSM, policy and certification still require integration.
 
 ### [`native_body.rs`](../_code/native_body.rs)
 

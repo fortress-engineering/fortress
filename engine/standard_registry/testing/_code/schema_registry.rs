@@ -62,6 +62,7 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "engine/implementation_observation/_data/native_dependency_schema_v1.json",
     "engine/program_semantics/_data/go_test_schema_v1.json",
     "engine/snapshot_governance/_data/go_dependency_schema_v1.json",
+    "engine/snapshot_governance/_data/go_dependency_schema_v2.json",
     "engine/snapshot_governance/_data/dependency_intent_schema_v1.json",
     "engine/snapshot_governance/_data/python_metadata_schema_v1.json",
     "engine/snapshot_governance/_data/go_workspace_schema_v1.json",

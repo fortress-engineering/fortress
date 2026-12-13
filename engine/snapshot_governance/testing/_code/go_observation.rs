@@ -4223,6 +4223,7 @@ mod workspace_v4 {
     };
     use fortress_core::go_observation::{
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
+        observe_go_workspace_dependencies,
     };
 
     const WORKER: &[u8] = include_bytes!("../_data/go_workspace_observed_v4.json");
@@ -4442,6 +4443,54 @@ ROOT_ECOSYSTEM  "provides": [],
                     fact["kind"] == "IMPORT_DECLARATION" && fact["name"] == "example.test/alpha"
                 })
         );
+        let dependencies = observe_go_workspace_dependencies(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN,
+            |request| Ok(frozen(request)),
+        )
+        .expect("cross-module Implementation Observation");
+        let dependencies: Value = serde_json::from_slice(&dependencies).unwrap();
+        let resources = [
+            super::registered_schema("go_observation_schema_v4.json"),
+            super::registered_schema_path(
+                "engine/implementation_observation/_data/native_dependency_schema_v1.json",
+            ),
+        ]
+        .into_iter()
+        .map(|schema| {
+            (
+                schema["$id"].as_str().unwrap().to_owned(),
+                jsonschema::Resource::from_contents(schema).unwrap(),
+            )
+        });
+        jsonschema::draft202012::options()
+            .with_resources(resources)
+            .build(&super::registered_schema_path(
+                "engine/snapshot_governance/_data/go_dependency_schema_v2.json",
+            ))
+            .unwrap()
+            .validate(&dependencies)
+            .expect("registered workspace dependency schema");
+        assert_eq!(dependencies["scope"], "SCOPED_SOURCE_OBSERVATION");
+        assert_eq!(dependencies["ownership_diagnostics"], json!([]));
+        assert_eq!(
+            dependencies["dependencies"]["sites"][0]["occurrence"]["file"]["path"],
+            "beta/beta.go"
+        );
+        assert_eq!(
+            dependencies["dependencies"]["sites"][0]["target"]["files"][0]["path"],
+            "alpha/alpha.go"
+        );
+        assert_eq!(
+            dependencies["dependencies"]["observation"]["module_dependencies"][0]["source_module"],
+            "AF-GO-BETA-0001"
+        );
+        assert_eq!(
+            dependencies["dependencies"]["observation"]["module_dependencies"][0]["target_module"],
+            "AF-GO-ALPHA-0001"
+        );
         assert!(matches!(
             project_native_source_regions(
                 &fixture.root,
@@ -4492,6 +4541,27 @@ ROOT_ECOSYSTEM  "provides": [],
             serde_json::to_value(&invalid).unwrap()["observation"]["status"],
             "INVALID_SOURCE"
         );
+        let unavailable = observe_go_workspace_dependencies(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN,
+            |request| {
+                let response: Value = serde_json::from_slice(INVALID).unwrap();
+                assert_eq!(
+                    fortress_core::portable::digest(request),
+                    response["request_sha256"].as_str().unwrap()
+                );
+                Ok(INVALID.to_vec())
+            },
+        )
+        .expect("invalid native source retains unavailable dependencies");
+        let unavailable: Value = serde_json::from_slice(&unavailable).unwrap();
+        assert_eq!(
+            unavailable["native_receipt"]["observation"]["status"],
+            "INVALID_SOURCE"
+        );
+        assert!(unavailable["dependencies"].is_null());
         let stale =
             observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |_| {
                 Ok(WORKER.to_vec())

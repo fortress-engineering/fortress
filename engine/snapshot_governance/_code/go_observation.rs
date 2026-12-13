@@ -315,14 +315,75 @@ fn collect_go_module_dependencies(
     Ok(bytes)
 }
 
+/// Projects exact cross-module Go workspace imports into shared Implementation Observation.
+///
+/// The pinned worker and original authored Module graph are independently bound.
+/// An unselected package never establishes an absent dependency.
+///
+/// # Errors
+/// Refuses source or authority drift, unverified worker output, ownership
+/// ambiguity, unsupported context, and an excessive report.
+pub fn observe_go_workspace_dependencies(
+    project_root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<Vec<u8>, GoObservationError> {
+    let source = NativeSource::capture_with(project_root, "Go", NativeAuthorityScope::Dependencies)
+        .map_err(source_failure)?;
+    let entry = GoPackageSelection {
+        directory: "",
+        package_path: selected.entry_path,
+        go_version: "go1.22",
+        target_os: selected.target_os,
+        target_arch: selected.target_arch,
+    };
+    let admitted = admit_go_workspace(
+        closed_package(&source, entry),
+        selected,
+        collector,
+        build_context,
+    )?;
+    let output = launch(admitted.request_bytes())?;
+    let receipt = admitted.verify(collector, &output)?;
+    let (input, diagnostics) = source
+        .dependency_input(admitted.dependency_paths())
+        .map_err(source_failure)?;
+    let context = NativeDependencyContext {
+        snapshot_fingerprint: &source.binding.source_fingerprint,
+        source_view_sha256: source.view.digest(),
+        authority_sha256: &source.binding.authority_digest,
+        context_sha256: admitted.dependency_context(),
+    };
+    let dependencies = admitted.project_dependencies(&input, context, &receipt, |_| Ok(()))?;
+    let report = GoDependencyInspection {
+        schema: "urn:fortress:derived:v2:go-source-dependency-inspection",
+        schema_version: 2,
+        source_manifest_sha256: &source.binding.source_manifest_digest,
+        scope: "SCOPED_SOURCE_OBSERVATION",
+        native_receipt: &receipt,
+        ownership_diagnostics: diagnostics,
+        dependencies,
+    };
+    let report = serde_json::to_value(report).map_err(|_| GoObservationError::WireEncoding)?;
+    let report =
+        crate::portable::canonical(&report).map_err(|_| GoObservationError::WireEncoding)?;
+    if report.len() > 2 << 20 {
+        return Err(GoObservationError::ResourceLimit);
+    }
+    source.revalidate().map_err(source_failure)?;
+    Ok(report)
+}
+
 #[derive(Serialize)]
-struct GoDependencyInspection<'a> {
+struct GoDependencyInspection<'a, R: Serialize> {
     #[serde(rename = "$schema")]
     schema: &'static str,
     schema_version: u16,
     source_manifest_sha256: &'a str,
     scope: &'static str,
-    native_receipt: &'a GoNativeModuleObservation,
+    native_receipt: &'a R,
     ownership_diagnostics: &'a [SourceOwnershipDiagnostic],
     dependencies: Option<serde_json::Value>,
 }

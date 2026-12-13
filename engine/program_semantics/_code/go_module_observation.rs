@@ -707,26 +707,51 @@ impl GoModuleRequest<'_> {
             &crate::implementation_observation::ObservedImplementation,
         ) -> Result<(), GoObservationError>,
     ) -> Result<Option<serde_json::Value>, GoObservationError> {
-        let response = &receipt.observation;
-        if response.status != Status::Observed {
+        self.project_dependencies_from(
+            input,
+            expected,
+            &receipt.observation.status,
+            &receipt.observation.selection,
+            &receipt.observation.observed_packages,
+            &receipt.provenance,
+            &receipt.binding_sha256,
+            &receipt.response_sha256,
+            inspect,
+        )
+    }
+
+    fn project_dependencies_from(
+        &self,
+        input: &ImplementationObservationInput,
+        expected: NativeDependencyContext<'_>,
+        status: &Status,
+        selection: &[Selection],
+        observed_packages: &[Facts],
+        provenance: &serde_json::Value,
+        binding_sha256: &str,
+        response_sha256: &str,
+        inspect: impl FnOnce(
+            &crate::implementation_observation::ObservedImplementation,
+        ) -> Result<(), GoObservationError>,
+    ) -> Result<Option<serde_json::Value>, GoObservationError> {
+        if *status != Status::Observed {
             return Ok(None);
         }
         let context = NativeDependencyContext {
-            snapshot_fingerprint: receipt.provenance["source_fingerprint"]
+            snapshot_fingerprint: provenance["source_fingerprint"]
                 .as_str()
                 .ok_or(GoObservationError::InvalidResponse)?,
-            source_view_sha256: receipt.provenance["source_view_sha256"]
+            source_view_sha256: provenance["source_view_sha256"]
                 .as_str()
                 .ok_or(GoObservationError::InvalidResponse)?,
-            authority_sha256: receipt.provenance["authority_sha256"]
+            authority_sha256: provenance["authority_sha256"]
                 .as_str()
                 .ok_or(GoObservationError::InvalidResponse)?,
-            context_sha256: &receipt.binding_sha256,
+            context_sha256: binding_sha256,
         };
         let mut selected = BTreeMap::new();
         let mut packages = BTreeMap::<&str, Vec<NativeDependencyFile<'_>>>::new();
-        for file in response
-            .selection
+        for file in selection
             .iter()
             .filter(|file| file.disposition == Disposition::SelectedGoSource)
         {
@@ -742,8 +767,7 @@ impl GoModuleRequest<'_> {
             selected.insert(file.path.as_str(), identity);
         }
         let mut endpoints = Vec::new();
-        for import in response
-            .observed_packages
+        for import in observed_packages
             .iter()
             .flat_map(|package| &package.imports)
         {
@@ -766,7 +790,7 @@ impl GoModuleRequest<'_> {
         let admitted = NativeDependencyBatch {
             language: NativeDependencyLanguage::Go,
             context,
-            observation_sha256: &receipt.response_sha256,
+            observation_sha256: response_sha256,
             endpoints: &endpoints,
         };
         let report =

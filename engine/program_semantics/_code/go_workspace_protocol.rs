@@ -554,6 +554,36 @@ pub(crate) fn admit_go_workspace<'a>(
 }
 
 impl GoWorkspaceRequest<'_> {
+    pub(crate) fn dependency_paths(&self) -> impl Iterator<Item = &str> {
+        self.core.dependency_paths()
+    }
+
+    pub(crate) fn dependency_context(&self) -> &str {
+        self.core.dependency_context()
+    }
+
+    pub(crate) fn project_dependencies(
+        &self,
+        input: &ImplementationObservationInput,
+        expected: NativeDependencyContext<'_>,
+        receipt: &GoNativeWorkspaceObservation,
+        inspect: impl FnOnce(
+            &crate::implementation_observation::ObservedImplementation,
+        ) -> Result<(), GoObservationError>,
+    ) -> Result<Option<serde_json::Value>, GoObservationError> {
+        self.core.project_dependencies_from(
+            input,
+            expected,
+            &receipt.observation.status,
+            &receipt.observation.selection,
+            &receipt.observation.observed_packages,
+            &receipt.provenance,
+            &receipt.binding_sha256,
+            &receipt.response_sha256,
+            inspect,
+        )
+    }
+
     pub(crate) fn request_bytes(&self) -> &[u8] {
         self.core.base.request_bytes()
     }

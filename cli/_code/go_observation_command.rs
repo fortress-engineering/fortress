@@ -13,7 +13,7 @@ use fortress_core::go_observation::{
     GoWorkspaceSelection, observe_go_authored_call_return, observe_go_authored_native_return,
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
-    observe_go_native_workspace,
+    observe_go_native_workspace, observe_go_workspace_dependencies,
 };
 use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::observation::is_canonical_relative_path;
@@ -85,7 +85,7 @@ impl Mode {
                 "--observe-go-module project host-registration module-directory module-path entry-path target-os target-arch [--source-regions source-path | --source-model source-path | --dependencies | --dependency-intent | --authored-return function body-registration | --authored-call-return function body-registration | left-package left-type right-package right-type]"
             }
             Self::Workspace => {
-                "--observe-go-workspace project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path]"
+                "--observe-go-workspace project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path | --dependencies]"
             }
         }
     }
@@ -170,8 +170,10 @@ fn collect_workspace(arguments: &[String]) -> Result<Vec<u8>, String> {
             "An exact workspace, entry package and trusted host registration are required.".into(),
         );
     };
+    let dependencies = matches!(options, [flag] if flag == "--dependencies");
     let projection = match options {
         [] => None,
+        [flag] if flag == "--dependencies" => None,
         [flag, path] => {
             let projection = NativeSourceProjection::from_flag(flag)
                 .ok_or("UNSUPPORTED_GO_WORKSPACE_PROJECTION")?;
@@ -210,6 +212,16 @@ fn collect_workspace(arguments: &[String]) -> Result<Vec<u8>, String> {
                 target_arch,
                 comparison: None,
             };
+            if dependencies {
+                return observe_go_workspace_dependencies(
+                    &root,
+                    selection,
+                    context,
+                    pin,
+                    |bytes| run_collector(command, bytes, pin.executable_sha256),
+                )
+                .map_err(|error| error.to_string());
+            }
             let result = observe_go_native_workspace(&root, selection, context, pin, |bytes| {
                 run_collector(command, bytes, pin.executable_sha256)
             })

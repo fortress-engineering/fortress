@@ -189,9 +189,10 @@ Build the worker from `collector.go`, `collector_build_context.go`, `collector_l
 ~~~text
 fortress psm --observe-go-workspace PROJECT HOST_REGISTRATION go.work example.test/beta windows amd64
 fortress source-artifacts --observe-native-go-workspace PROJECT HOST_REGISTRATION go.work example.test/beta windows amd64 --source-model beta/beta.go
+fortress source-artifacts --observe-native-go-workspace PROJECT HOST_REGISTRATION go.work example.test/beta windows amd64 --dependencies
 ~~~
 
-The host enumerates the workspace's explicit member manifests; Rust admission rechecks their exact source bytes, module paths and package mapping before sending a bounded request. The v4 worker checks local imports across the member modules. The source and host are revalidated before publishing the typed receipt. The optional `--source-regions` or `--source-model` projection applies that receipt to one selected file through the shared Source Artifact Model. These commands remain explicitly selected; ordinary audit, affected analysis and certification do not yet consume the receipt. The current context accepts a simple Go 1.22 workspace with pure-Go library packages and does not claim standard library, external dependencies, tests, cgo, generated code or runtime semantics.
+The host enumerates the workspace's explicit member manifests; Rust admission rechecks their exact source bytes, module paths and package mapping before sending a bounded request. The v4 worker checks local imports across the member modules. The source and host are revalidated before publishing the typed receipt. The optional `--source-regions` or `--source-model` projection applies that receipt to one selected file through the shared Source Artifact Model. `--dependencies` projects selected imports and authored Module ownership through the shared Implementation Observation adapter. These commands remain explicitly selected; ordinary audit, affected analysis and certification do not yet consume the receipt. The current context accepts a simple Go 1.22 workspace with pure-Go library packages and does not claim standard library, external dependencies, tests, cgo, generated code or runtime semantics.
 
 **Inspect original Go Module dependencies**
 

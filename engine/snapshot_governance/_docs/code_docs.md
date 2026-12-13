@@ -621,7 +621,7 @@ The library starts no process, writes no source and makes no execution, semantic
 
 The explicit Go module entry point in [go_observation.rs](../_code/go_observation.rs) binds the pure-Go module to the same complete immutable physical source and original authority as the other native observations. It revalidates the whole source and directory before publishing. The callback receives only admitted bytes and uses the trusted host's separate pin.
 
-The explicit v4 Go workspace entry point reuses the exact physical capture and pinned worker boundary. It selects member module identities from a root `go.work`, verifies a cross-module package graph through Program Semantics, and revalidates original source before publication. It currently remains a native inspection path; ordinary Snapshot and Progress are not yet populated by this receipt.
+The explicit v4 Go workspace entry point reuses the exact physical capture and pinned worker boundary. It selects member module identities from a root `go.work`, verifies a cross-module package graph through Program Semantics, and revalidates original source before publication. Its dependency entry point sends verified cross-module import sites through shared Implementation Observation and authored Module ownership, retaining missing or ambiguous authority as unavailable. Ordinary audit and Progress are not yet populated by this receipt.
 
 The scalar entrypoint in `python_observation.rs` uses the same physical source
 capture. It verifies the trusted subject digest before dispatch, consumes the
