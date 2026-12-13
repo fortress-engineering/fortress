@@ -5526,5 +5526,24 @@ ROOT_ECOSYSTEM  "provides": [],
             |request| answer(request, true),
         );
         assert!(matches!(rejected, Err(GoObservationError::InvalidResponse)));
+        let wrong_export = observe_go_native_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| {
+                let mut response: Value = serde_json::from_slice(RESPONSE).unwrap();
+                response["request_sha256"] = json!(fortress_core::portable::digest(request));
+                response["observed_packages"][0]["source_declarations"][0]["exported"] =
+                    json!(false);
+                let mut bytes = serde_json::to_vec(&response).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        );
+        assert!(matches!(
+            wrong_export,
+            Err(GoObservationError::InvalidResponse)
+        ));
     }
 }

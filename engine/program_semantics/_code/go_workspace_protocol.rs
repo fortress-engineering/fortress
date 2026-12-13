@@ -758,7 +758,9 @@ impl GoWorkspaceRequest<'_> {
                     || fact.name == "_"
                     || self.core.base.span(&fact.span)? != fact.name
                     || !seen.insert((fact.span.path.as_str(), fact.span.start_byte))
-                    || fact.exported != fact.name.chars().next().is_some_and(char::is_uppercase)
+                    || fact.name.chars().next().is_some_and(|first| {
+                        first.is_ascii() && fact.exported != first.is_ascii_uppercase()
+                    })
                     || fact.type_string.is_empty()
                     || fact.type_string.len() > 2048
                     || fact.type_string.chars().any(char::is_control)
