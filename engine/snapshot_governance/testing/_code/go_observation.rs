@@ -4380,6 +4380,11 @@ ROOT_ECOSYSTEM  "provides": [],
             .expect("frozen native worker response");
         assert!(actual.is_observed());
         let report = serde_json::to_value(&actual).unwrap();
+        jsonschema::draft202012::validate(
+            &super::registered_schema("go_observation_schema_v4.json"),
+            &report,
+        )
+        .expect("registered workspace observation schema");
         assert_eq!(
             report["observation"]["observed_packages"][1]["calls"][0]["declaration_package"],
             "example.test/alpha"

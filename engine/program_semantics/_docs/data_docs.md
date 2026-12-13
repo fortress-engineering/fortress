@@ -79,6 +79,10 @@ Defines the standalone version 2 Go build-selection projection. It binds the sep
 
 Defines the actual-state, exact-source native Go module observation, its explicit build and module context, physical imports and locations, and verified observation status. Earlier single-package projections keep their historical wire contracts.
 
+### [`go_observation_schema_v4.json`](../_data/go_observation_schema_v4.json)
+
+Defines the exact-source Go workspace receipt with its root `go.work`, bounded member module identities, package inventory, selected files, declarations, imports and calls. This new schema retains the separate v3 module receipt and does not imply ordinary PSM or certification coverage.
+
 ### [`go_call_schema_v1.json`](../_data/go_call_schema_v1.json)
 
 Declares the source-bound Go call relation report. Every admitted static
