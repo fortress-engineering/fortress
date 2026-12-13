@@ -766,6 +766,12 @@ fn run_source_artifacts<O: Write, E: Write>(
 ) -> io::Result<u8> {
     if arguments
         .first()
+        .is_some_and(|argument| argument == "--observe-native-go-workspace")
+    {
+        return go_observation_command::run_workspace(&arguments[1..], output, error);
+    }
+    if arguments
+        .first()
         .is_some_and(|argument| argument == "--observe-go-workspace")
     {
         return go_workspace_command::run(&arguments[1..], output, error);

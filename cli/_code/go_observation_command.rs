@@ -85,7 +85,7 @@ impl Mode {
                 "--observe-go-module project host-registration module-directory module-path entry-path target-os target-arch [--source-regions source-path | --source-model source-path | --dependencies | --dependency-intent | --authored-return function body-registration | --authored-call-return function body-registration | left-package left-type right-package right-type]"
             }
             Self::Workspace => {
-                "--observe-go-workspace project host-registration go.work entry-package target-os target-arch"
+                "--observe-go-workspace project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path]"
             }
         }
     }
@@ -156,10 +156,31 @@ pub(super) fn run_workspace<O: Write, E: Write>(
 }
 
 fn collect_workspace(arguments: &[String]) -> Result<Vec<u8>, String> {
-    let [root, registration, workspace, entry, target_os, target_arch] = arguments else {
+    let [
+        root,
+        registration,
+        workspace,
+        entry,
+        target_os,
+        target_arch,
+        options @ ..,
+    ] = arguments
+    else {
         return Err(
             "An exact workspace, entry package and trusted host registration are required.".into(),
         );
+    };
+    let projection = match options {
+        [] => None,
+        [flag, path] => {
+            let projection = NativeSourceProjection::from_flag(flag)
+                .ok_or("UNSUPPORTED_GO_WORKSPACE_PROJECTION")?;
+            if !is_canonical_relative_path(path) {
+                return Err("INVALID_GO_WORKSPACE_SOURCE_PATH".into());
+            }
+            Some((projection, path.as_str()))
+        }
+        _ => return Err("UNSUPPORTED_GO_WORKSPACE_PROJECTION".into()),
     };
     if workspace != "go.work" {
         return Err("The selected v4 workspace must be the project root go.work.".into());
@@ -193,7 +214,12 @@ fn collect_workspace(arguments: &[String]) -> Result<Vec<u8>, String> {
                 run_collector(command, bytes, pin.executable_sha256)
             })
             .map_err(|error| error.to_string())?;
-            encode_observation(result)
+            match projection {
+                Some((projection, path)) => {
+                    projection.encode(&root, path, NativeRegionInput::GoWorkspace(&result))
+                }
+                None => encode_observation(result),
+            }
         },
     )
 }
