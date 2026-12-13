@@ -4224,10 +4224,11 @@ mod workspace_v4 {
     };
     use fortress_core::go_observation::{
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
-        observe_go_workspace_dependencies,
+        observe_go_native_workspace_v5, observe_go_workspace_dependencies,
     };
 
     const WORKER: &[u8] = include_bytes!("../_data/go_workspace_observed_v4.json");
+    const CALLER_V5: &[u8] = include_bytes!("../_data/go_workspace_caller_v5.json");
     const INVALID: &[u8] = include_bytes!("../_data/go_workspace_invalid_v4.json");
     const MEMBERS: [GoWorkspaceMember<'static>; 2] = [
         GoWorkspaceMember {
@@ -4244,6 +4245,56 @@ mod workspace_v4 {
         supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000004",
         go_toolchain: "go1.22.12",
     };
+    const PIN_V5: GoCollectorPin<'static> = GoCollectorPin {
+        executable_sha256: "sha256:db93345024072d18fffeafe72ad1443bb43abc147ce9ee2cfa4062365e22b591",
+        supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000005",
+        go_toolchain: "go1.22.12",
+    };
+
+    /// `T-GO-WORKSPACE-V5-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn verified_v5_calls_bind_source_caller_and_refuse_forgery() {
+        let fixture = project_named("workspace-v5-caller");
+        declare_owners(&fixture);
+        let response = |request: &[u8]| {
+            let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
+            value["request_sha256"] = json!(fortress_core::portable::digest(request));
+            let mut bytes = serde_json::to_vec(&value).unwrap();
+            bytes.push(b'\n');
+            bytes
+        };
+        let observed = observe_go_native_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| Ok(response(request)),
+        )
+        .expect("verified native v5 caller association");
+        let observed = serde_json::to_value(observed).unwrap();
+        let call = &observed["observation"]["observed_packages"][1]["calls"][0];
+        assert_eq!(observed["schema_version"], 5);
+        assert_eq!(call["caller_kind"], "FUNCTION");
+        assert_eq!(call["caller_declaration"]["path"], "beta/beta.go");
+        assert_eq!(call["caller_declaration"]["start_byte"], 46);
+        assert_eq!(call["declaration_package"], "example.test/alpha");
+        let forged = observe_go_native_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(&response(request)).unwrap();
+                value["observed_packages"][1]["calls"][0]["caller_declaration"] =
+                    value["observed_packages"][0]["declarations"][0]["span"].clone();
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        );
+        assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
+    }
 
     fn project() -> Fixture {
         project_named("workspace-v4")

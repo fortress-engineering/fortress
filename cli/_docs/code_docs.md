@@ -1054,3 +1054,12 @@ bound source scope. The report preserves canonical Rust state/effect
 identity and original native Module-policy comparisons. Go's resolved
 standard-call sites and Python's conditional installed-origin assumptions
 remain distinct. The native whole-operation upper bound stays unknown.
+
+The pinned v5 workspace path uses a distinct [host registration](../_data/go_collector_schema_v5.json) and worker flag:
+
+~~~text
+fortress psm --observe-go-workspace-v5 PROJECT HOST_REGISTRATION go.work example.test/beta windows amd64
+fortress source-artifacts --observe-native-go-workspace-v5 PROJECT HOST_REGISTRATION go.work example.test/beta windows amd64 --source-model beta/beta.go
+~~~
+
+Its receipt binds static call sites to physical caller source. It does not produce the ordinary Program Semantic Model or certify the project.

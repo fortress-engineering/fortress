@@ -88,3 +88,7 @@ Defines the exact-source Go workspace receipt with its root `go.work`, bounded m
 Declares the source-bound Go call relation report. Every admitted static
 target remains distinct from target body availability and evaluation.
 The report references first-order identities without changing their schema.
+
+### [`go_observation_schema_v5.json`](../_data/go_observation_schema_v5.json)
+
+Defines the separate pinned Go workspace receipt with caller-bound static call sites. Each call identifies a function, function literal, or package initializer; function callers include declaration and body source spans. The receipt remains a bounded native source observation, without ordinary PSM or execution claims.

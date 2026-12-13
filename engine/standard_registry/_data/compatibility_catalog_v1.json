@@ -1565,6 +1565,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:derived:v5:go-native-workspace-observation",
+      "schema_path": "engine/program_semantics/_data/go_observation_schema_v5.json",
+      "version": 5,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/program_semantics/_code/go_workspace_protocol.rs"
+      },
+      "reader": {
+        "status": "UNSUPPORTED",
+        "source": null
+      },
+      "migration": "NOT_APPLICABLE",
+      "identity_algorithm": {
+        "id": "sha256-owner-exact-go-observation-binding",
+        "source": "engine/program_semantics/_code/go_workspace_protocol.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "engine/program_semantics/_code/go_workspace_protocol.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:host:v3:go-module-collector-registration",
       "schema_path": "cli/_data/go_collector_schema_v3.json",
       "version": 3,
@@ -1590,6 +1612,28 @@
       "schema_id": "urn:fortress:host:v4:go-workspace-collector-registration",
       "schema_path": "cli/_data/go_collector_schema_v4.json",
       "version": 4,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "cli/_code/go_observation_command.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "cli/_code/go_observation_command.rs"
+      }
+    },
+    {
+      "schema_id": "urn:fortress:host:v5:go-workspace-collector-registration",
+      "schema_path": "cli/_data/go_collector_schema_v5.json",
+      "version": 5,
       "writer": {
         "status": "AUTHORED",
         "source": null

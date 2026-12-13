@@ -83,6 +83,7 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "cli/_data/go_collector_schema_v2.json",
     "cli/_data/go_collector_schema_v3.json",
     "cli/_data/go_collector_schema_v4.json",
+    "cli/_data/go_collector_schema_v5.json",
     "cli/_data/python_lexical_schema_v1.json",
     "cli/_data/python_scalar_schema_v1.json",
     "cli/_data/python_scalar_schema_v2.json",
@@ -95,6 +96,7 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "engine/program_semantics/_data/go_observation_schema_v2.json",
     "engine/program_semantics/_data/go_observation_schema_v3.json",
     "engine/program_semantics/_data/go_observation_schema_v4.json",
+    "engine/program_semantics/_data/go_observation_schema_v5.json",
 ];
 
 /// Returns the checked-out repository root.

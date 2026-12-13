@@ -62,7 +62,10 @@ type goModuleIdentity struct {
 
 type goModuleCall struct {
 	callObservation
-	DeclarationPackage string `json:"declaration_package,omitempty"`
+	DeclarationPackage string      `json:"declaration_package,omitempty"`
+	CallerKind         string      `json:"caller_kind,omitempty"`
+	CallerDeclaration  *sourceSpan `json:"caller_declaration,omitempty"`
+	CallerBody         *sourceSpan `json:"caller_body,omitempty"`
 }
 
 type goModuleImport struct {
@@ -246,15 +249,16 @@ type loadedGoModulePackage struct {
 }
 
 type goModuleImporter struct {
-	request   goModuleRequest
-	workspace bool
-	packages  []goModulePackage
-	positions *token.FileSet
-	members   map[string]*loadedGoModulePackage
-	selection map[string]goFileSelection
-	failure   *goModuleRefusal
-	nodes     int
-	imports   int
+	request       goModuleRequest
+	workspace     bool
+	callOwnership bool
+	packages      []goModulePackage
+	positions     *token.FileSet
+	members       map[string]*loadedGoModulePackage
+	selection     map[string]goFileSelection
+	failure       *goModuleRefusal
+	nodes         int
+	imports       int
 }
 
 func newGoModuleImporter(req goModuleRequest) (*goModuleImporter, *goModuleRefusal) {
@@ -486,34 +490,64 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 		facts := &packages[index]
 		entry := graph.members[facts.ImportPath]
 		for _, file := range entry.files {
-			activations := make(map[*ast.CallExpr]string)
-			ast.Inspect(file, func(node ast.Node) bool {
-				if total > maxRecords {
-					return false
-				}
-				switch current := node.(type) {
-				case *ast.GoStmt:
-					activations[current.Call] = "GOROUTINE"
-				case *ast.DeferStmt:
-					activations[current.Call] = "DEFERRED"
-				case *ast.CallExpr:
-					total++
+			var walkCalls func(ast.Node, string, *sourceSpan, *sourceSpan)
+			walkCalls = func(root ast.Node, callerKind string, callerDeclaration, callerBody *sourceSpan) {
+				activations := make(map[*ast.CallExpr]string)
+				ast.Inspect(root, func(node ast.Node) bool {
 					if total > maxRecords {
 						return false
 					}
-					activation := activations[current]
-					if activation == "" {
-						activation = "ORDINARY"
+					if literal, ok := node.(*ast.FuncLit); ok && node != root && graph.callOwnership {
+						declaration := span(graph.positions, literal.Type.Func, literal.Type.Func+token.Pos(len("func")))
+						body := span(graph.positions, literal.Body.Lbrace, literal.Body.Rbrace+1)
+						walkCalls(literal.Body, "FUNCTION_LITERAL", &declaration, &body)
+						return false
 					}
-					row := classifyGoModuleCall(current, entry.info, graph.positions, activation, bindings)
-					observed := goModuleCall{callObservation: row}
-					if row.Declaration != nil {
-						observed.DeclarationPackage = sources[row.Declaration.Path]
+					switch current := node.(type) {
+					case *ast.GoStmt:
+						activations[current.Call] = "GOROUTINE"
+					case *ast.DeferStmt:
+						activations[current.Call] = "DEFERRED"
+					case *ast.CallExpr:
+						total++
+						if total > maxRecords {
+							return false
+						}
+						activation := activations[current]
+						if activation == "" {
+							activation = "ORDINARY"
+						}
+						row := classifyGoModuleCall(current, entry.info, graph.positions, activation, bindings)
+						observed := goModuleCall{callObservation: row}
+						if graph.callOwnership {
+							observed.CallerKind = callerKind
+							observed.CallerDeclaration = callerDeclaration
+							observed.CallerBody = callerBody
+						}
+						if row.Declaration != nil {
+							observed.DeclarationPackage = sources[row.Declaration.Path]
+						}
+						facts.Calls = append(facts.Calls, observed)
 					}
-					facts.Calls = append(facts.Calls, observed)
+					return true
+				})
+			}
+			if graph.callOwnership {
+				for _, node := range file.Decls {
+					switch declaration := node.(type) {
+					case *ast.FuncDecl:
+						if declaration.Body != nil {
+							name := span(graph.positions, declaration.Name.Pos(), declaration.Name.End())
+							body := span(graph.positions, declaration.Body.Lbrace, declaration.Body.Rbrace+1)
+							walkCalls(declaration.Body, "FUNCTION", &name, &body)
+						}
+					case *ast.GenDecl:
+						walkCalls(declaration, "PACKAGE_INITIALIZER", nil, nil)
+					}
 				}
-				return true
-			})
+			} else {
+				walkCalls(file, "", nil, nil)
+			}
 			if total > maxRecords {
 				return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)
 			}

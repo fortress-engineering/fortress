@@ -24,7 +24,7 @@ use crate::native_observation::{
 use crate::observation::SourceView;
 use crate::program_semantics::go_observation::{
     ExactClosedPackage, GoNativeBodyObservation, admit_go, admit_go_build, admit_go_module,
-    admit_go_tests, admit_go_workspace,
+    admit_go_tests, admit_go_workspace, admit_go_workspace_v5,
 };
 use crate::program_semantics::native_body::{
     NativeCallTopology, NativeScalarBody, inspect_native_call_topology,
@@ -176,6 +176,46 @@ pub fn observe_go_native_workspace(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<GoNativeWorkspaceObservation, GoObservationError> {
+    observe_go_native_workspace_version(
+        project_root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        false,
+    )
+}
+
+/// Observes one exact Go workspace with caller-bound v5 call sites.
+///
+/// # Errors
+/// Refuses unsupported source, workspace, host or build context; malformed or
+/// stale worker output; and source drift during execution.
+pub fn observe_go_native_workspace_v5(
+    project_root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoNativeWorkspaceObservation, GoObservationError> {
+    observe_go_native_workspace_version(
+        project_root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        true,
+    )
+}
+
+fn observe_go_native_workspace_version(
+    project_root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    caller_bound: bool,
+) -> Result<GoNativeWorkspaceObservation, GoObservationError> {
     let entry = GoPackageSelection {
         directory: "",
         package_path: selected.entry_path,
@@ -184,7 +224,11 @@ pub fn observe_go_native_workspace(
         target_arch: selected.target_arch,
     };
     observe_exact(project_root, entry, |source| {
-        let admitted = admit_go_workspace(source, selected, collector, build_context)?;
+        let admitted = if caller_bound {
+            admit_go_workspace_v5(source, selected, collector, build_context)?
+        } else {
+            admit_go_workspace(source, selected, collector, build_context)?
+        };
         let output = launch(admitted.request_bytes())?;
         admitted.verify(collector, &output)
     })

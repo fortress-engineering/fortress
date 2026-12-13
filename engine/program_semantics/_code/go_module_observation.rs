@@ -27,8 +27,8 @@ mod callable;
 #[path = "go_workspace_protocol.rs"]
 mod workspace;
 pub(crate) use callable::GoLinkedBodyEdition;
-pub(crate) use workspace::admit_go_workspace;
 pub use workspace::{GoNativeWorkspaceObservation, GoWorkspaceMember, GoWorkspaceSelection};
+pub(crate) use workspace::{admit_go_workspace, admit_go_workspace_v5};
 
 const SCHEMA: &str = "urn:fortress:derived:v3:go-native-module-observation";
 const PRODUCER: &str = "fortress.go-module-observations@0.1.0";
@@ -123,6 +123,20 @@ struct ModuleCall {
     span: Span,
     declaration: Option<Span>,
     declaration_package: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller_kind: Option<CallerKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller_declaration: Option<Span>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller_body: Option<Span>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum CallerKind {
+    Function,
+    FunctionLiteral,
+    PackageInitializer,
 }
 
 impl ModuleCall {
@@ -820,6 +834,15 @@ impl GoModuleRequest<'_> {
             parse_strict_json_bytes(line).map_err(|_| GoObservationError::InvalidResponse)?;
         if answer.schema_version != 3
             || answer.producer != PRODUCER
+            || answer
+                .observed_packages
+                .iter()
+                .flat_map(|package| &package.calls)
+                .any(|call| {
+                    call.caller_kind.is_some()
+                        || call.caller_declaration.is_some()
+                        || call.caller_body.is_some()
+                })
             || answer.go_toolchain != self.base.pin.go_toolchain
             || answer.request_sha256 != self.base.request_sha256
             || !answer

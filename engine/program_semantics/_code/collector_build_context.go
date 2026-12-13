@@ -470,6 +470,7 @@ func executeSelectedGoBuild() int {
 // retain their original protocol. Package variable initialization precedes init.
 var goLocalImportsMode func() int
 var goWorkspaceMode func() int
+var goWorkspaceV5Mode func() int
 var goTestDeclarationsMode func() int
 
 // This file is linked only into trusted builds exposing the explicit v2 mode.
@@ -483,6 +484,9 @@ func init() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--observe-go-workspace" && goWorkspaceMode != nil {
 		os.Exit(goWorkspaceMode())
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--observe-go-workspace-v5" && goWorkspaceV5Mode != nil {
+		os.Exit(goWorkspaceV5Mode())
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--observe-go-tests" && goTestDeclarationsMode != nil {
 		os.Exit(goTestDeclarationsMode())

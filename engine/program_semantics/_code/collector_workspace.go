@@ -65,6 +65,17 @@ func baseGoWorkspaceResult(requestSHA string) goWorkspaceResponse {
 	}
 }
 
+func baseGoWorkspaceResultVersion(requestSHA string, version int) goWorkspaceResponse {
+	result := baseGoWorkspaceResult(requestSHA)
+	if version == 5 {
+		result.Version = 5
+		result.Producer = "fortress.go-workspace-observations@0.2.0"
+		result.Limitations = append(result.Limitations,
+			"CALLER_BOUND_STATIC_SITES_DO_NOT_PROVE_EXECUTION_OR_DYNAMIC_DISPATCH")
+	}
+	return result
+}
+
 func (result goWorkspaceResponse) refused(failure *goModuleRefusal) goWorkspaceResponse {
 	result.Status, result.Diagnostic = failure.Status, &failure.Diagnostic
 	return result
@@ -111,7 +122,7 @@ func workspaceDefinition(file *sourceFile, modules []goModuleInput) *goModuleRef
 	return nil
 }
 
-func validateGoWorkspace(req *goWorkspaceRequest) *goModuleRefusal {
+func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal {
 	context := req.goBuildRequest
 	context.Version = 2
 	if code := validateGoBuildContext(&context); code != "" {
@@ -125,7 +136,7 @@ func validateGoWorkspace(req *goWorkspaceRequest) *goModuleRefusal {
 		return refuseGoModule(code, status, nil)
 	}
 	workspace := req.Workspace
-	if req.Version != 4 || workspace == nil || len(workspace.Modules) == 0 ||
+	if req.Version != version || workspace == nil || len(workspace.Modules) == 0 ||
 		len(workspace.Modules) > maxGoWorkspaceModules {
 		return refuseGoModule("INVALID_WORKSPACE_REQUEST_CONTEXT", "INVALID_REQUEST", nil)
 	}
@@ -217,12 +228,16 @@ func newGoWorkspaceImporter(req goWorkspaceRequest) (*goModuleImporter, *goModul
 }
 
 func observeGoWorkspace(raw []byte) goWorkspaceResponse {
-	result := baseGoWorkspaceResult(sha(raw))
+	return observeGoWorkspaceVersion(raw, 4)
+}
+
+func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
+	result := baseGoWorkspaceResultVersion(sha(raw), version)
 	var req goWorkspaceRequest
 	if code := decodeGoBuildWire(raw, &req); code != "" {
 		return result.refused(refuseGoModule(code, "INVALID_REQUEST", nil))
 	}
-	if failure := validateGoWorkspace(&req); failure != nil {
+	if failure := validateGoWorkspace(&req, version); failure != nil {
 		return result.refused(failure)
 	}
 	if code := decodeGoBuildFiles(req.Files, false); code != "" {
@@ -236,6 +251,7 @@ func observeGoWorkspace(raw []byte) goWorkspaceResponse {
 	if failure != nil {
 		return result.refused(failure)
 	}
+	graph.callOwnership = version == 5
 	context := contextualIdentity{req.PackagePath, req.GoVersion, req.TargetOS, req.TargetArch,
 		make([]identity, 0, len(req.Files))}
 	for _, source := range req.Files {
@@ -276,22 +292,30 @@ func observeGoWorkspace(raw []byte) goWorkspaceResponse {
 }
 
 func executeGoWorkspace() int {
+	return executeGoWorkspaceVersion(4)
+}
+
+func executeGoWorkspaceV5() int {
+	return executeGoWorkspaceVersion(5)
+}
+
+func executeGoWorkspaceVersion(version int) int {
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
 	var result goWorkspaceResponse
 	switch {
 	case err != nil:
-		result = baseGoWorkspaceResult("").refused(refuseGoModule("STDIN_READ_FAILURE", "INVALID_REQUEST", nil))
+		result = baseGoWorkspaceResultVersion("", version).refused(refuseGoModule("STDIN_READ_FAILURE", "INVALID_REQUEST", nil))
 	case len(raw) > maxWireBytes:
-		result = baseGoWorkspaceResult("").refused(refuseGoModule("REQUEST_BYTE_LIMIT", "RESOURCE_LIMIT", nil))
+		result = baseGoWorkspaceResultVersion("", version).refused(refuseGoModule("REQUEST_BYTE_LIMIT", "RESOURCE_LIMIT", nil))
 	default:
-		result = observeGoWorkspace(raw)
+		result = observeGoWorkspaceVersion(raw, version)
 	}
 	wire, err := json.Marshal(result)
 	if err != nil {
 		return 2
 	}
 	if len(wire)+1 > maxWireBytes {
-		limited := baseGoWorkspaceResult(result.RequestSHA).refused(refuseGoModule("RESPONSE_BYTE_LIMIT", "RESOURCE_LIMIT", nil))
+		limited := baseGoWorkspaceResultVersion(result.RequestSHA, version).refused(refuseGoModule("RESPONSE_BYTE_LIMIT", "RESOURCE_LIMIT", nil))
 		wire, _ = json.Marshal(limited)
 	}
 	if _, err := os.Stdout.Write(append(wire, '\n')); err != nil {
@@ -304,5 +328,6 @@ var _ = registerGoWorkspaceMode()
 
 func registerGoWorkspaceMode() bool {
 	goWorkspaceMode = executeGoWorkspace
+	goWorkspaceV5Mode = executeGoWorkspaceV5
 	return true
 }

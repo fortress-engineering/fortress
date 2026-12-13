@@ -305,3 +305,5 @@ native bodies and preserves each producer's context and occurrence. The Rust
 model retains its historical identity and the native portion describes only
 selected declarations. Complete topology and cross-language relationships
 require additional observations.
+
+The separate `--observe-go-workspace-v5` mode extends the v4 worker with source-bound caller identity for each static call site. It records enclosing function or function literal declaration and body spans; package initializer calls have their own caller kind. The v4 response remains unchanged. Rust admission verifies the new caller spans and declaration association against captured source. This is prerequisite evidence for a multilingual PSM, which is not produced by this mode.

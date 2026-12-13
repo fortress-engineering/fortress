@@ -11,6 +11,8 @@ use super::*;
 
 const SCHEMA: &str = "urn:fortress:derived:v4:go-native-workspace-observation";
 const PRODUCER: &str = "fortress.go-workspace-observations@0.1.0";
+const SCHEMA_V5: &str = "urn:fortress:derived:v5:go-native-workspace-observation";
+const PRODUCER_V5: &str = "fortress.go-workspace-observations@0.2.0";
 const LIMITATIONS: [&str; 6] = [
     "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
     "ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
@@ -18,6 +20,15 @@ const LIMITATIONS: [&str; 6] = [
     "BODYLESS_DECLARATIONS_DO_NOT_ESTABLISH_IMPLEMENTATION",
     "NO_RUNTIME_EFFECT_REACHABILITY_OR_EXECUTION_PROOF",
     "INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
+];
+const LIMITATIONS_V5: [&str; 7] = [
+    "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
+    "ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
+    "NO_EXTERNAL_STANDARD_LIBRARY_CGO_GENERATED_OR_TEST_CONTEXT",
+    "BODYLESS_DECLARATIONS_DO_NOT_ESTABLISH_IMPLEMENTATION",
+    "NO_RUNTIME_EFFECT_REACHABILITY_OR_EXECUTION_PROOF",
+    "INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
+    "CALLER_BOUND_STATIC_SITES_DO_NOT_PROVE_EXECUTION_OR_DYNAMIC_DISPATCH",
 ];
 
 /// One explicitly selected member of the exact Go workspace.
@@ -248,6 +259,7 @@ impl GoNativeWorkspaceObservation {
 pub(crate) struct GoWorkspaceRequest<'a> {
     core: GoModuleRequest<'a>,
     workspace: WorkspaceIdentity,
+    version: u16,
 }
 
 fn workspace_definition(
@@ -302,7 +314,26 @@ pub(crate) fn admit_go_workspace<'a>(
     closed: ExactClosedPackage<'a>,
     selected: GoWorkspaceSelection<'a>,
     pin: &'a GoCollectorPin<'a>,
+    build_context: GoBuildContext,
+) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+    admit_go_workspace_version(closed, selected, pin, build_context, 4)
+}
+
+pub(crate) fn admit_go_workspace_v5<'a>(
+    closed: ExactClosedPackage<'a>,
+    selected: GoWorkspaceSelection<'a>,
+    pin: &'a GoCollectorPin<'a>,
+    build_context: GoBuildContext,
+) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+    admit_go_workspace_version(closed, selected, pin, build_context, 5)
+}
+
+fn admit_go_workspace_version<'a>(
+    closed: ExactClosedPackage<'a>,
+    selected: GoWorkspaceSelection<'a>,
+    pin: &'a GoCollectorPin<'a>,
     mut build_context: GoBuildContext,
+    version: u16,
 ) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
     let first = selected
         .members
@@ -499,7 +530,7 @@ pub(crate) fn admit_go_workspace<'a>(
         .collect::<Result<Vec<_>, GoObservationError>>()?;
     let wire = serde_json::to_vec(&WireRequest {
         request: Request {
-            schema_version: 4,
+            schema_version: version,
             package_path: selected.entry_path,
             go_version: "go1.22",
             target_os: selected.target_os,
@@ -533,7 +564,11 @@ pub(crate) fn admit_go_workspace<'a>(
         inventory.files,
         context,
         (wire, context_bytes),
-        "fortress-go-workspace-observation-input-v4",
+        if version == 4 {
+            "fortress-go-workspace-observation-input-v4"
+        } else {
+            "fortress-go-workspace-observation-input-v5"
+        },
     )?;
     let core = GoModuleRequest {
         base,
@@ -558,10 +593,65 @@ pub(crate) fn admit_go_workspace<'a>(
         comparison: selected.comparison,
         owners: inventory.owners,
     };
-    Ok(GoWorkspaceRequest { core, workspace })
+    Ok(GoWorkspaceRequest {
+        core,
+        workspace,
+        version,
+    })
 }
 
 impl GoWorkspaceRequest<'_> {
+    fn verify_callers(&self, answer: &Response) -> Result<(), GoObservationError> {
+        for package in &answer.observed_packages {
+            for call in &package.calls {
+                if self.version == 4 {
+                    if call.caller_kind.is_some()
+                        || call.caller_declaration.is_some()
+                        || call.caller_body.is_some()
+                    {
+                        return Err(GoObservationError::InvalidResponse);
+                    }
+                    continue;
+                }
+                match call.caller_kind {
+                    Some(CallerKind::PackageInitializer)
+                        if call.caller_declaration.is_none() && call.caller_body.is_none() => {}
+                    Some(CallerKind::Function | CallerKind::FunctionLiteral) => {
+                        let (Some(declaration), Some(body)) =
+                            (&call.caller_declaration, &call.caller_body)
+                        else {
+                            return Err(GoObservationError::InvalidResponse);
+                        };
+                        if declaration.path != call.span.path
+                            || body.path != call.span.path
+                            || declaration.end_byte > body.start_byte
+                            || body.start_byte > call.span.start_byte
+                            || call.span.end_byte > body.end_byte
+                        {
+                            return Err(GoObservationError::InvalidResponse);
+                        }
+                        let body_text = self.core.base.span(body)?;
+                        if !body_text.starts_with('{') || !body_text.ends_with('}') {
+                            return Err(GoObservationError::InvalidResponse);
+                        }
+                        match call.caller_kind {
+                            Some(CallerKind::Function)
+                                if package.declarations.iter().any(|fact| {
+                                    fact.span == *declaration
+                                        && fact.implementation == Implementation::SourceBody
+                                }) => {}
+                            Some(CallerKind::FunctionLiteral)
+                                if self.core.base.span(declaration)? == "func" => {}
+                            _ => return Err(GoObservationError::InvalidResponse),
+                        }
+                    }
+                    _ => return Err(GoObservationError::InvalidResponse),
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn dependency_paths(&self) -> impl Iterator<Item = &str> {
         self.core.dependency_paths()
     }
@@ -604,15 +694,20 @@ impl GoWorkspaceRequest<'_> {
         let line = self.core.base.verify_transport(launched, stdout)?;
         let answer: Response =
             parse_strict_json_bytes(line).map_err(|_| GoObservationError::InvalidResponse)?;
-        if answer.schema_version != 4
-            || answer.producer != PRODUCER
+        let (schema, producer, limitations) = if self.version == 4 {
+            (SCHEMA, PRODUCER, LIMITATIONS.as_slice())
+        } else {
+            (SCHEMA_V5, PRODUCER_V5, LIMITATIONS_V5.as_slice())
+        };
+        if answer.schema_version != self.version
+            || answer.producer != producer
             || answer.go_toolchain != self.core.base.pin.go_toolchain
             || answer.request_sha256 != self.core.base.request_sha256
             || !answer
                 .limitations
                 .iter()
                 .map(String::as_str)
-                .eq(LIMITATIONS)
+                .eq(limitations.iter().copied())
             || answer.context.as_ref() != Some(&self.core.base.context)
             || answer.context_sha256.as_deref() != Some(self.core.base.context_sha256.as_str())
             || answer.build_context.as_ref() != Some(&self.core.build_context)
@@ -621,6 +716,7 @@ impl GoWorkspaceRequest<'_> {
         {
             return Err(GoObservationError::InvalidResponse);
         }
+        self.verify_callers(&answer)?;
         let observation =
             serde_json::to_value(&answer).map_err(|_| GoObservationError::WireEncoding)?;
         let module_answer = super::Response {
@@ -646,8 +742,8 @@ impl GoWorkspaceRequest<'_> {
             self.core.verify_refusal(&module_answer, &selected)?;
         }
         Ok(GoNativeWorkspaceObservation {
-            schema: SCHEMA,
-            schema_version: 4,
+            schema,
+            schema_version: self.version,
             binding_sha256: self.core.base.binding_sha256.clone(),
             response_sha256: sha256(stdout),
             provenance: self.core.base.provenance.clone(),

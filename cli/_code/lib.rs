@@ -766,6 +766,12 @@ fn run_source_artifacts<O: Write, E: Write>(
 ) -> io::Result<u8> {
     if arguments
         .first()
+        .is_some_and(|argument| argument == "--observe-native-go-workspace-v5")
+    {
+        return go_observation_command::run_workspace_v5(&arguments[1..], output, error);
+    }
+    if arguments
+        .first()
         .is_some_and(|argument| argument == "--observe-native-go-workspace")
     {
         return go_observation_command::run_workspace(&arguments[1..], output, error);
@@ -1865,6 +1871,11 @@ fn run_psm<O: Write, E: Write>(
         && first == "--observe-go-module"
     {
         return go_observation_command::run_module(rest, output, error);
+    }
+    if let Some((first, rest)) = arguments.split_first()
+        && first == "--observe-go-workspace-v5"
+    {
+        return go_observation_command::run_workspace_v5(rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-workspace"
