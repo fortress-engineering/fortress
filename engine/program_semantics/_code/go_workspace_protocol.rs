@@ -104,14 +104,135 @@ pub struct GoNativeWorkspaceObservation {
     binding_sha256: String,
     response_sha256: String,
     provenance: serde_json::Value,
-    observation: serde_json::Value,
+    observation: Response,
 }
 
 impl GoNativeWorkspaceObservation {
     /// True when the selected package closure was observed successfully.
     #[must_use]
     pub fn is_observed(&self) -> bool {
-        self.observation["status"] == "OBSERVED"
+        self.observation.status == Status::Observed
+    }
+
+    pub(crate) const fn status(&self) -> &Status {
+        &self.observation.status
+    }
+
+    pub(crate) fn matches_actual_source(&self, view_digest: &str, authority_digest: &str) -> bool {
+        self.provenance["actual"] == true
+            && self.provenance["source_view_sha256"] == view_digest
+            && self.provenance["authority_sha256"] == authority_digest
+    }
+
+    pub(crate) fn region_source(&self, path: &str) -> Option<(&str, bool)> {
+        let entry = self
+            .observation
+            .selection
+            .iter()
+            .find(|entry| entry.path == path)?;
+        Some((
+            entry.sha256.as_str(),
+            entry.disposition == Disposition::SelectedGoSource,
+        ))
+    }
+
+    pub(crate) fn declaration_regions<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (usize, usize, usize, bool)> + 'a {
+        self.observation
+            .observed_packages
+            .iter()
+            .enumerate()
+            .flat_map(move |(package, facts)| {
+                facts
+                    .declarations
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, declaration)| declaration.span.path == path)
+                    .map(move |(index, declaration)| {
+                        (
+                            package,
+                            index,
+                            declaration.span.start_line,
+                            declaration.implementation == Implementation::SourceBody,
+                        )
+                    })
+            })
+    }
+
+    pub(crate) fn profile_declarations<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (usize, usize, &'a str, &'static str, usize, bool)> + 'a {
+        self.observation
+            .observed_packages
+            .iter()
+            .enumerate()
+            .flat_map(move |(package, facts)| {
+                facts
+                    .declarations
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, declaration)| declaration.span.path == path)
+                    .map(move |(index, declaration)| {
+                        let kind = match declaration.kind {
+                            DeclarationKind::Function => "FUNCTION_DECLARATION",
+                            DeclarationKind::Method => "METHOD_DECLARATION",
+                        };
+                        (
+                            package,
+                            index,
+                            declaration.name.as_str(),
+                            kind,
+                            declaration.span.start_line,
+                            declaration.implementation == Implementation::SourceBody,
+                        )
+                    })
+            })
+    }
+
+    pub(crate) fn profile_imports<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (usize, usize, &'a str, usize)> + 'a {
+        self.observation
+            .observed_packages
+            .iter()
+            .enumerate()
+            .flat_map(move |(package, facts)| {
+                facts
+                    .imports
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, import)| import.span.path == path)
+                    .map(move |(index, import)| {
+                        (
+                            package,
+                            index,
+                            import.target_package.as_str(),
+                            import.span.start_line,
+                        )
+                    })
+            })
+    }
+
+    pub(crate) fn import_regions<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
+        self.observation
+            .observed_packages
+            .iter()
+            .enumerate()
+            .flat_map(move |(package, facts)| {
+                facts
+                    .imports
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, import)| import.span.path == path)
+                    .map(move |(index, import)| (package, index, import.span.start_line))
+            })
     }
 }
 
@@ -492,7 +613,8 @@ impl GoWorkspaceRequest<'_> {
             binding_sha256: self.core.base.binding_sha256.clone(),
             response_sha256: sha256(stdout),
             provenance: self.core.base.provenance.clone(),
-            observation,
+            observation: serde_json::from_value(observation)
+                .map_err(|_| GoObservationError::InvalidResponse)?,
         })
     }
 }

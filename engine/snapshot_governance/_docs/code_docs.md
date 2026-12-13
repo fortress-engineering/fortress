@@ -609,7 +609,7 @@ specific original declaration, scope or unresolved import entries. A source
 file can have an independently selected native layout role without any
 authored Module, approval or profile assignment. A changed bystander file,
 missing subject, mismatched authority or unresolved scope prevents favorable
-reuse. No process or project code executes during projection.
+reuse. The verified v4 Go workspace receipt can project selected declarations and cross-module import regions through the same Source Artifact Model adapter as the v3 module receipt. No process or project code executes during projection.
 
 ### [`python_observation.rs`](../_code/python_observation.rs)
 

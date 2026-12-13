@@ -4,7 +4,9 @@ use std::path::Path;
 
 use crate::affected_analysis::sha256;
 use crate::filing::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
-use crate::go_observation::{GoNativeModuleObservation, GoNativeObservation};
+use crate::go_observation::{
+    GoNativeModuleObservation, GoNativeObservation, GoNativeWorkspaceObservation,
+};
 use crate::native_observation::{NativeSource, NativeSourceError};
 use crate::observation::{SourceView, is_canonical_relative_path};
 use crate::program_semantics::go_observation::Status as GoStatus;
@@ -35,6 +37,8 @@ pub enum NativeRegionInput<'a> {
     Go(&'a GoNativeObservation),
     /// Exact selected declarations and import sites of the admitted native Go module.
     GoModule(&'a GoNativeModuleObservation),
+    /// Exact selected declarations and imports across a verified Go workspace.
+    GoWorkspace(&'a GoNativeWorkspaceObservation),
     /// The admitted Python compile-only observation.
     Python(&'a ActualPythonLexicalObservation),
     /// The admitted lexical observation and independently scoped static import lookups.
@@ -44,7 +48,7 @@ pub enum NativeRegionInput<'a> {
 impl NativeRegionInput<'_> {
     const fn language(self) -> &'static str {
         match self {
-            Self::Go(_) | Self::GoModule(_) => "go",
+            Self::Go(_) | Self::GoModule(_) | Self::GoWorkspace(_) => "go",
             Self::Python(_) | Self::PythonImports(_) => "python",
         }
     }
@@ -193,18 +197,42 @@ impl NativeRegionContext<'_> {
     ) -> Result<NativeProfileObservation, NativeRegionError> {
         let source_ref = self.source_ref(path)?;
         let (availability, receipt, mut observations) = self.observe(path, &source_ref, input)?;
-        let NativeRegionInput::GoModule(module) = input else {
-            return Ok(NativeProfileObservation {
-                observations,
-                archetype: None,
-                facts: Vec::new(),
-            });
+        let (selected, declarations, imports) = match input {
+            NativeRegionInput::GoModule(module) => (
+                module
+                    .region_source(path)
+                    .is_some_and(|(_, selected)| selected),
+                module
+                    .profile_declarations(path)
+                    .map(|(p, i, name, kind, line, body)| (p, i, name.to_owned(), kind, line, body))
+                    .collect::<Vec<_>>(),
+                module
+                    .profile_imports(path)
+                    .map(|(p, i, target, line)| (p, i, target.to_owned(), line))
+                    .collect::<Vec<_>>(),
+            ),
+            NativeRegionInput::GoWorkspace(workspace) => (
+                workspace
+                    .region_source(path)
+                    .is_some_and(|(_, selected)| selected),
+                workspace
+                    .profile_declarations(path)
+                    .map(|(p, i, name, kind, line, body)| (p, i, name.to_owned(), kind, line, body))
+                    .collect::<Vec<_>>(),
+                workspace
+                    .profile_imports(path)
+                    .map(|(p, i, target, line)| (p, i, target.to_owned(), line))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => {
+                return Ok(NativeProfileObservation {
+                    observations,
+                    archetype: None,
+                    facts: Vec::new(),
+                });
+            }
         };
-        if availability != NativeRegionAvailability::Observed
-            || !module
-                .region_source(path)
-                .is_some_and(|(_, selected)| selected)
-        {
+        if availability != NativeRegionAvailability::Observed || !selected {
             return Ok(NativeProfileObservation {
                 observations,
                 archetype: None,
@@ -229,13 +257,13 @@ impl NativeRegionContext<'_> {
             &package_reference,
             None,
         )];
-        for (package, index, name, kind, line, has_body) in module.profile_declarations(path) {
+        for (package, index, name, kind, line, has_body) in declarations {
             let reference =
                 format!("{receipt}#/observation/observed_packages/{package}/declarations/{index}");
             facts.push(SourceProfileFact::new(
                 GO_SOURCE_PROFILE_ID,
                 kind,
-                Some(name.to_owned()),
+                Some(name.clone()),
                 None,
                 RegionCoverage::Observed,
                 &reference,
@@ -245,7 +273,7 @@ impl NativeRegionContext<'_> {
                 facts.push(SourceProfileFact::new(
                     GO_SOURCE_PROFILE_ID,
                     "SOURCE_BODY",
-                    Some(name.to_owned()),
+                    Some(name),
                     None,
                     RegionCoverage::Observed,
                     reference,
@@ -253,11 +281,11 @@ impl NativeRegionContext<'_> {
                 ));
             }
         }
-        for (package, index, target, line) in module.profile_imports(path) {
+        for (package, index, target, line) in imports {
             facts.push(SourceProfileFact::new(
                 GO_SOURCE_PROFILE_ID,
                 "IMPORT_DECLARATION",
-                Some(target.to_owned()),
+                Some(target),
                 None,
                 RegionCoverage::Observed,
                 format!("{receipt}#/observation/observed_packages/{package}/imports/{index}"),
@@ -289,6 +317,9 @@ impl NativeRegionContext<'_> {
             NativeRegionInput::Go(admitted) => go_regions(self, path, source_ref, admitted),
             NativeRegionInput::GoModule(admitted) => {
                 go_module_regions(self, path, source_ref, admitted)
+            }
+            NativeRegionInput::GoWorkspace(admitted) => {
+                go_workspace_regions(self, path, source_ref, admitted)
             }
             NativeRegionInput::Python(admitted) => python_regions(self, path, source_ref, admitted),
             NativeRegionInput::PythonImports(admitted) => {
@@ -334,6 +365,57 @@ fn go_module_regions(
     path: &str,
     source_ref: &str,
     admitted: &GoNativeModuleObservation,
+) -> Result<Regions, NativeRegionError> {
+    let (received, selected) = admitted
+        .region_source(path)
+        .ok_or(NativeRegionError::SubjectMismatch)?;
+    if received != source_ref
+        || !admitted.matches_actual_source(source.view.digest(), source.authority_ref)
+    {
+        return Err(NativeRegionError::StaleReceipt);
+    }
+    let receipt = hash_receipt(admitted)?;
+    let availability = go_availability(admitted.status())?;
+    if !selected || availability != NativeRegionAvailability::Observed {
+        let unavailable = if availability == NativeRegionAvailability::Observed {
+            NativeRegionAvailability::Unsupported
+        } else {
+            availability
+        };
+        return Ok((unavailable, receipt, Vec::new()));
+    }
+    let mut observations = go_declarations(
+        path,
+        admitted
+            .declaration_regions(path)
+            .map(|(package, index, line, has_body)| {
+                (
+                    format!(
+                        "{receipt}#/observation/observed_packages/{package}/declarations/{index}"
+                    ),
+                    line,
+                    has_body,
+                )
+            }),
+    );
+    observations.extend(admitted.import_regions(path).map(|(package, index, line)| {
+        SourceObservation::new(
+            path,
+            SemanticRegion::Dependencies,
+            RegionCoverage::Observed,
+            GO_ANALYZER,
+            format!("{receipt}#/observation/observed_packages/{package}/imports/{index}"),
+            u32::try_from(line).ok(),
+        )
+    }));
+    Ok((availability, receipt, observations))
+}
+
+fn go_workspace_regions(
+    source: &NativeRegionContext<'_>,
+    path: &str,
+    source_ref: &str,
+    admitted: &GoNativeWorkspaceObservation,
 ) -> Result<Regions, NativeRegionError> {
     let (received, selected) = admitted
         .region_source(path)

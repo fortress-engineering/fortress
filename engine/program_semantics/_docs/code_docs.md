@@ -160,7 +160,7 @@ A successful result gives per-package lexical import occurrences, aliases, decla
 
 ### [`collector_workspace.go`](../_code/collector_workspace.go)
 
-Adds the separately selected v4 workspace worker mode to the pinned Go collector. It accepts exact `go.work` and member `go.mod` bytes, a complete bounded package map, immutable source bytes and an explicit build context. The shared `go/types` package loader resolves imports across observed member modules and records exact package, declaration, import and call facts. Invalid source and forged or unsupported inputs remain distinct. This initial worker requires Go 1.22 library packages under a simple `use` block; standard library/external imports, cgo, generated source, tests and full runtime semantics still require additional evidence.
+Adds the separately selected v4 workspace worker mode to the pinned Go collector. It accepts exact `go.work` and member `go.mod` bytes, a complete bounded package map, immutable source bytes and an explicit build context. The shared `go/types` package loader resolves imports across observed member modules and records exact package, declaration, import and call facts. Invalid source and forged or unsupported inputs remain distinct. This initial worker requires Go 1.22 library packages under a simple `use` block; standard library/external imports, cgo, generated source, tests and full runtime semantics still require additional evidence. The admitted receipt exposes typed selected-file, declaration and import facts for the shared source-region adapter while retaining its exact source and authority binding.
 
 ### [`go_build_selection.rs`](../_code/go_build_selection.rs)
 

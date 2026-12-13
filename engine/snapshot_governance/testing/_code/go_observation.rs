@@ -4218,6 +4218,9 @@ mod filesystem_policy {
 
 mod workspace_v4 {
     use super::*;
+    use fortress_core::audit::{
+        NativeSourceArtifactInput, compile_repository_source_artifact_model_with_native,
+    };
     use fortress_core::go_observation::{
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
     };
@@ -4271,6 +4274,67 @@ mod workspace_v4 {
         fixture
     }
 
+    fn declare_owners(fixture: &Fixture) {
+        let contract = |id: &str, project: bool| {
+            let ecosystem = if project {
+                r#"  "ecosystem": {
+    "repository_grammar": 1,
+    "standard": {
+      "id": "STD-FORTRESS-ENGINEERING",
+      "edition": "1.0.0-draft.2"
+    }
+  },
+"#
+            } else {
+                ""
+            };
+            r#"{
+  "$schema": "urn:fortress:schema:v2:module-contract",
+  "schema_version": 2,
+  "id": "MODULE_ID",
+  "display_name": "MODULE_ID",
+ROOT_ECOSYSTEM  "provides": [],
+  "requires": [],
+  "relationships": [],
+  "constraints": [],
+  "guarantees": [],
+  "features": [],
+  "behavior": []
+}
+"#
+            .replace("MODULE_ID", id)
+            .replace("ROOT_ECOSYSTEM", ecosystem)
+        };
+        fs::write(
+            fixture.root.join("contract.json"),
+            contract("PF-GO-WORKSPACE", true),
+        )
+        .unwrap();
+        fs::create_dir(fixture.root.join("__fortress")).unwrap();
+        let mut modules = Vec::new();
+        for (directory, id) in [("alpha", "AF-GO-ALPHA-0001"), ("beta", "AF-GO-BETA-0001")] {
+            let path = format!("_data/logical_modules/{directory}/contract.json");
+            let file = fixture.root.join(&path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, contract(id, false)).unwrap();
+            modules.push(json!({
+                "module": id, "contract": path, "parent": "PF-GO-WORKSPACE",
+                "bindings": [{"path": directory, "kind": "directory"}],
+            }));
+        }
+        fs::write(
+            fixture.root.join("__fortress/.fsconfig"),
+            serde_json::to_vec(&json!({
+                "$schema": "urn:fortress:schema:v3:project-configuration",
+                "schema_version": 3,
+                "observation_exclusions": [],
+                "logical_modules": modules,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
     fn selection() -> GoWorkspaceSelection<'static> {
         GoWorkspaceSelection {
             workspace_path: "go.work",
@@ -4308,6 +4372,7 @@ mod workspace_v4 {
     #[test]
     fn verified_workspace_resolves_cross_module_call_and_rejects_forgery() {
         let fixture = project();
+        declare_owners(&fixture);
         let actual =
             observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |request| {
                 Ok(frozen(request))
@@ -4326,6 +4391,61 @@ mod workspace_v4 {
                 .len(),
             2
         );
+        let regions = project_native_source_regions(
+            &fixture.root,
+            "beta/beta.go",
+            NativeRegionInput::GoWorkspace(&actual),
+            &[],
+        )
+        .expect("cross-module source regions");
+        let regions = serde_json::to_value(regions).unwrap();
+        assert!(regions["regions"].as_array().unwrap().iter().any(|region| {
+            region["region"] == "DEPENDENCIES"
+                && region["coverage"] == "OBSERVED"
+                && region["evidence"][0]["source_reference"]
+                    .as_str()
+                    .unwrap()
+                    .contains("#/observation/observed_packages/1/imports/0")
+        }));
+        let model = compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[
+                NativeSourceArtifactInput {
+                    path: "alpha/alpha.go",
+                    receipt: NativeRegionInput::GoWorkspace(&actual),
+                },
+                NativeSourceArtifactInput {
+                    path: "beta/beta.go",
+                    receipt: NativeRegionInput::GoWorkspace(&actual),
+                },
+            ],
+        )
+        .expect("workspace profiles in the shared source artifact model");
+        let beta = model
+            .artifacts()
+            .iter()
+            .find(|artifact| artifact.path() == "beta/beta.go")
+            .unwrap();
+        let beta = serde_json::to_value(beta).unwrap();
+        assert_eq!(beta["profile"]["archetype_id"], "GO_PACKAGE_SOURCE");
+        assert!(
+            beta["profile"]["structural_facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|fact| {
+                    fact["kind"] == "IMPORT_DECLARATION" && fact["name"] == "example.test/alpha"
+                })
+        );
+        assert!(matches!(
+            project_native_source_regions(
+                &fixture.root,
+                "go.work",
+                NativeRegionInput::GoWorkspace(&actual),
+                &[],
+            ),
+            Err(NativeRegionError::SubjectMismatch)
+        ));
 
         let forged =
             observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |request| {
@@ -4343,6 +4463,15 @@ mod workspace_v4 {
             b"package alpha\nfunc Twice(v string) int { return len(v) * 2 }\n",
         )
         .unwrap();
+        assert!(matches!(
+            project_native_source_regions(
+                &fixture.root,
+                "beta/beta.go",
+                NativeRegionInput::GoWorkspace(&actual),
+                &[],
+            ),
+            Err(NativeRegionError::StaleReceipt)
+        ));
         let invalid =
             observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |request| {
                 let response: Value = serde_json::from_slice(INVALID).unwrap();
