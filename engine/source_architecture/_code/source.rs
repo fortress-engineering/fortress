@@ -45,6 +45,10 @@ use crate::program_semantics::{ProgramSemanticModel, SymbolVisibility};
 pub const RUST_SOURCE_PROFILE_ID: &str = "FORTRESS-SOURCE-RUST";
 /// Standard Rust Source Profile semantic version.
 pub const RUST_SOURCE_PROFILE_VERSION: &str = "1.0.0";
+/// Standard Go Source Profile identity for verified module-selected source.
+pub const GO_SOURCE_PROFILE_ID: &str = "FORTRESS-SOURCE-GO";
+/// Standard Go Source Profile adapter identity.
+pub const GO_SOURCE_PROFILE_ADAPTER: &str = "fortress-core/go-source-profile-v1";
 
 /// Universal source-profile conformance rule.
 pub const SOURCE_PROFILE_RULE_ID: &str = "SOURCE-PROFILE-001";
@@ -111,7 +115,7 @@ impl CodeFileResponsibility {
     }
 }
 /// Semantic implementation version of Source Architecture.
-pub const SOURCE_ARCHITECTURE_SEMANTIC_VERSION: &str = "1.4.0";
+pub const SOURCE_ARCHITECTURE_SEMANTIC_VERSION: &str = "1.5.1";
 
 const PROFILE_REMEDIATION: &str = "Correct the registered language profile so its identity, adapter, extensions, semantic-region mapping, archetypes, composition constraints, and coverage limitations conform to Source Profile v1.";
 const ARTIFACT_REMEDIATION: &str = "Document the file's single architectural responsibility in canonical code_docs.md, register or correct the applicable language profile, and align observed composition with exactly one permitted archetype without suppressing unsupported coverage.";
@@ -266,11 +270,24 @@ pub struct SourceProfile {
     extensions: Vec<String>,
     generated_source_recognition: String,
     observation_adapter: String,
+    #[serde(default)]
+    adapter_scope: AdapterScope,
     archetypes: Vec<SourceArchetype>,
     semantic_region_mapping: Vec<SemanticRegionMapping>,
     visibility_mapping: Vec<VisibilityMapping>,
     responsibility_required: bool,
     coverage_limitations: Vec<String>,
+}
+
+/// Scope at which a registered adapter can establish source-profile coverage.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum AdapterScope {
+    /// One adapter covers all applicable source artifacts in the compilation.
+    #[default]
+    Global,
+    /// An adapter receipt must be selected and admitted for each source artifact.
+    Source,
 }
 
 /// Profile mapping from one adapter-native fact to a universal concern.
@@ -312,8 +329,7 @@ impl SourceProfileRegistry {
         Ok(registry)
     }
 
-    /// Loads the Standard-owned profile registry. It intentionally contains no
-    /// Rust content profile until that separately governed milestone exists.
+    /// Loads the Standard-owned Rust and bounded Go source profiles.
     ///
     /// # Panics
     ///
@@ -1212,8 +1228,10 @@ pub struct SourceArchitectureInput<'a> {
     pub generated_sources: &'a [GeneratedSource],
     /// Existing authoritative verification relationships.
     pub verification_relationships: &'a [SourceVerificationRelationship],
-    /// Adapter identities available for this compilation.
+    /// Adapter identities available for every artifact in this compilation.
     pub available_adapters: &'a BTreeSet<String>,
+    /// Exact source paths with an independently admitted profile adapter.
+    pub available_adapters_by_path: &'a BTreeMap<String, BTreeSet<String>>,
     /// Digest of reused PSM facts, without copying the graph.
     pub psm_digest: Option<&'a str>,
     /// Applicable Standard edition.
@@ -1396,7 +1414,8 @@ pub fn evaluate_source_architecture(
             artifacts,
             summary,
             unsupported_semantics: vec![
-                "language-specific source-file idioms without a registered Source Profile".into(),
+                "language-specific source-file idioms without admitted Source Profile observations"
+                    .into(),
                 "semantic natural-language responsibility-to-code matching".into(),
                 "universal textual source ordering".into(),
                 "automatic source splitting or rewriting".into(),
@@ -1446,25 +1465,36 @@ fn resolve_profile(
     if !input
         .available_adapters
         .contains(&profile.observation_adapter)
+        && !input
+            .available_adapters_by_path
+            .get(path)
+            .is_some_and(|adapters| adapters.contains(&profile.observation_adapter))
     {
-        push_conclusion(
-            conclusions,
-            SourceFindingKind::SourceProfileUnsupported,
-            SOURCE_PROFILE_RULE_ID,
-            artifact_id,
-            path,
-            format!(
-                "Profile `{}` requires unavailable observation adapter `{}`.",
-                profile.id, profile.observation_adapter
-            ),
-        );
+        if profile.adapter_scope == AdapterScope::Global {
+            push_conclusion(
+                conclusions,
+                SourceFindingKind::SourceProfileUnsupported,
+                SOURCE_PROFILE_RULE_ID,
+                artifact_id,
+                path,
+                format!(
+                    "Profile `{}` requires unavailable observation adapter `{}`.",
+                    profile.id, profile.observation_adapter
+                ),
+            );
+        }
+        let mut coverage_limitations = profile.coverage_limitations.clone();
+        coverage_limitations.push(format!(
+            "Observation adapter `{}` is unavailable for this exact source.",
+            profile.observation_adapter
+        ));
         return SourceProfileEvaluation {
             status: ArchetypeResolution::ProfileUnsupported,
             profile_id: Some(profile.id.clone()),
             profile_version: Some(profile.version.clone()),
             archetype_id: None,
             candidate_archetypes: Vec::new(),
-            coverage_limitations: profile.coverage_limitations.clone(),
+            coverage_limitations,
             structural_facts: profile_facts
                 .iter()
                 .filter(|fact| fact.profile_id == profile.id)

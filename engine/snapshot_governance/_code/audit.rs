@@ -128,11 +128,11 @@ use crate::snapshot::{
     observe_repository_stably_bounded,
 };
 use crate::source_architecture::{
-    CodeFileResponsibility, LanguageAssignment, SourceArchitectureEvaluation,
-    SourceArchitectureInput, SourceArtifactInput, SourceArtifactModel,
-    SourceArtifactOwnershipAuthority, SourceObservation, SourceProfileRegistry,
-    SourceVerificationRelationship, evaluate_source_architecture, observations_from_psm,
-    observe_rust_source_profile,
+    CodeFileResponsibility, GO_SOURCE_PROFILE_ADAPTER, LanguageAssignment,
+    SourceArchetypeObservation, SourceArchitectureEvaluation, SourceArchitectureInput,
+    SourceArtifactInput, SourceArtifactModel, SourceArtifactOwnershipAuthority, SourceObservation,
+    SourceProfileFact, SourceProfileRegistry, SourceVerificationRelationship,
+    evaluate_source_architecture, observations_from_psm, observe_rust_source_profile,
 };
 use crate::standard::{StandardBundle, StandardLoadError, installed_standard_manifest};
 use crate::state_effect_analysis::{
@@ -186,8 +186,12 @@ impl RepositoryProjectionCache {
     ///
     /// Returns [`AuditError`] when source-profile observation or projection fails.
     pub fn compile_source_artifacts(&self) -> Result<SourceArtifactModel, AuditError> {
-        compile_analysis_source_architecture(&self.prepared, None, &[])
-            .map(|value| value.model().clone())
+        compile_analysis_source_architecture(
+            &self.prepared,
+            None,
+            &NativeArtifactProjection::default(),
+        )
+        .map(|value| value.model().clone())
     }
 
     /// Compiles State/Effect from the exact stabilized inputs used by the cache key.
@@ -1084,7 +1088,8 @@ pub fn compile_repository_source_artifact_model(
     root: impl AsRef<Path>,
 ) -> Result<SourceArtifactModel, AuditError> {
     let prepared = prepare_analysis(root.as_ref())?;
-    compile_analysis_source_architecture(&prepared, None, &[]).map(|value| value.model().clone())
+    compile_analysis_source_architecture(&prepared, None, &NativeArtifactProjection::default())
+        .map(|value| value.model().clone())
 }
 
 /// Selects previously admitted actual-state callables for one captured program input.
@@ -1942,8 +1947,8 @@ pub fn compile_repository_source_artifact_model_with_native(
         manifest_ref: prepared.source_manifest.entries_digest(),
         authority_ref: &authority,
     };
-    let observations = selected_native_source_observations(&binding, selected)?;
-    let result = compile_analysis_source_architecture(&prepared, None, &observations)?;
+    let native = selected_native_source_observations(&binding, selected)?;
+    let result = compile_analysis_source_architecture(&prepared, None, &native)?;
     if selected.iter().any(|entry| {
         !result
             .model()
@@ -1957,25 +1962,47 @@ pub fn compile_repository_source_artifact_model_with_native(
     Ok(result.model().clone())
 }
 
+#[derive(Default)]
+struct NativeArtifactProjection {
+    observations: Vec<SourceObservation>,
+    archetypes: Vec<SourceArchetypeObservation>,
+    facts: BTreeMap<String, Vec<SourceProfileFact>>,
+    adapters_by_path: BTreeMap<String, BTreeSet<String>>,
+}
+
 fn selected_native_source_observations(
     binding: &NativeRegionContext<'_>,
     selected: &[NativeSourceArtifactInput<'_>],
-) -> Result<Vec<SourceObservation>, NativeRegionError> {
+) -> Result<NativeArtifactProjection, NativeRegionError> {
     let mut unique = BTreeSet::new();
-    let mut observations = Vec::new();
+    let mut native = NativeArtifactProjection::default();
     for entry in selected {
         if !unique.insert(entry.path) {
             return Err(NativeRegionError::DuplicateSubject);
         }
-        let facts = binding.observations(entry.path, entry.receipt)?;
-        if observations.len().saturating_add(facts.len()) > 32_768 {
+        let projection = binding.profile_observations(entry.path, entry.receipt)?;
+        if native
+            .observations
+            .len()
+            .saturating_add(projection.observations.len())
+            > 32_768
+        {
             return Err(NativeRegionError::SourceUnavailable(
                 "native source model exceeds the observation limit".into(),
             ));
         }
-        observations.extend(facts);
+        native.observations.extend(projection.observations);
+        if let Some(archetype) = projection.archetype {
+            native.archetypes.push(archetype);
+            native
+                .adapters_by_path
+                .entry(entry.path.to_owned())
+                .or_default()
+                .insert(GO_SOURCE_PROFILE_ADAPTER.to_owned());
+            native.facts.insert(entry.path.to_owned(), projection.facts);
+        }
     }
-    Ok(observations)
+    Ok(native)
 }
 
 impl From<AuditError> for NativeRegionError {
@@ -2253,7 +2280,7 @@ fn compile_source_architecture_from(
             ownerships: &prepared.ownerships,
             native_source_ownerships: &prepared.native_source_ownerships,
             standard: &prepared.standard,
-            native_observations: &[],
+            native: &NativeArtifactProjection::default(),
         },
         &observation_input,
         &responsibilities,
@@ -2269,7 +2296,7 @@ struct SnapshotSourceArchitecture<'a> {
     ownerships: &'a [SourceOwnership],
     native_source_ownerships: &'a [SourceOwnership],
     standard: &'a LoadedStandard,
-    native_observations: &'a [SourceObservation],
+    native: &'a NativeArtifactProjection,
 }
 
 fn compile_source_architecture(
@@ -2310,9 +2337,20 @@ fn compile_source_architecture(
         );
         observations.extend(observations_from_psm(psm));
     }
-    observations.extend_from_slice(snapshot.native_observations);
+    observations.extend_from_slice(&snapshot.native.observations);
     observations.sort();
     observations.dedup();
+    let mut archetypes = rust_profile.archetypes().to_vec();
+    archetypes.extend_from_slice(&snapshot.native.archetypes);
+    archetypes.sort();
+    archetypes.dedup();
+    let mut profile_facts = rust_profile.facts().clone();
+    for (path, facts) in &snapshot.native.facts {
+        profile_facts
+            .entry(path.clone())
+            .or_default()
+            .extend(facts.clone());
+    }
     let available_adapters = [
         "fortress-core/program-semantics-v4".to_owned(),
         "fortress-core/rust-source-profile-v1".to_owned(),
@@ -2341,11 +2379,12 @@ fn compile_source_architecture(
         profiles: &SourceProfileRegistry::standard(),
         languages: &languages,
         observations: &observations,
-        archetype_observations: rust_profile.archetypes(),
-        profile_facts: rust_profile.facts(),
+        archetype_observations: &archetypes,
+        profile_facts: &profile_facts,
         generated_sources: &[],
         verification_relationships,
         available_adapters: &available_adapters,
+        available_adapters_by_path: &snapshot.native.adapters_by_path,
         psm_digest: psm_digest.as_deref(),
         standard_edition: snapshot.standard.bundle.edition(),
     })
@@ -2491,7 +2530,8 @@ fn operation_summary_catalog(
 
 #[allow(clippy::too_many_lines)]
 fn observation_only_audit(prepared: &PreparedAnalysis) -> Result<AuditResult, AuditError> {
-    let source = compile_analysis_source_architecture(prepared, None, &[])?;
+    let source =
+        compile_analysis_source_architecture(prepared, None, &NativeArtifactProjection::default())?;
     let observation_input = analysis_implementation_input(prepared);
     let (psm, psm_failure) = match observe_rust_implementation(&observation_input) {
         Ok(observed) => match compile_analysis_psm(prepared, observation_input, &observed) {
@@ -2623,7 +2663,7 @@ fn observation_only_audit(prepared: &PreparedAnalysis) -> Result<AuditResult, Au
 fn compile_analysis_source_architecture(
     prepared: &PreparedAnalysis,
     psm: Option<&ProgramSemanticModel>,
-    native_observations: &[SourceObservation],
+    native: &NativeArtifactProjection,
 ) -> Result<SourceArchitectureEvaluation, AuditError> {
     let governed = prepared.project_id().is_some();
     let responsibilities = prepared
@@ -2660,7 +2700,7 @@ fn compile_analysis_source_architecture(
             ownerships: &prepared.ownerships,
             native_source_ownerships: &prepared.native_source_ownerships,
             standard: &prepared.standard,
-            native_observations,
+            native,
         },
         &observation_input,
         &responsibilities,

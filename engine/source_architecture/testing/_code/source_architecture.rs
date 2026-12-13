@@ -206,6 +206,7 @@ fn evaluate(
         generated_sources: generated,
         verification_relationships: verifications,
         available_adapters: &available_adapters,
+        available_adapters_by_path: &BTreeMap::new(),
         psm_digest: Some("sha256:fixture-psm"),
         standard_edition: EDITION,
     })
@@ -348,6 +349,7 @@ fn relocation_preserves_artifact_and_cross_module_semantic_identity() {
             generated_sources: &[],
             verification_relationships: &[],
             available_adapters: &BTreeSet::new(),
+            available_adapters_by_path: &BTreeMap::new(),
             psm_digest: None,
             standard_edition: EDITION,
         })
@@ -370,7 +372,7 @@ fn relocation_preserves_artifact_and_cross_module_semantic_identity() {
 #[test]
 fn universal_region_vocabulary_and_rust_standard_profile_are_stable() {
     assert_eq!(SEMANTIC_REGIONS.len(), 11);
-    assert_eq!(SourceProfileRegistry::standard().profiles().len(), 1);
+    assert_eq!(SourceProfileRegistry::standard().profiles().len(), 2);
     assert_eq!(SEMANTIC_REGIONS[0], SemanticRegion::IdentityResponsibility);
     assert_eq!(
         SEMANTIC_REGIONS[10],
@@ -1008,19 +1010,28 @@ fn live_fortress_inventory_is_complete_and_rust_profile_status_is_truthful() {
         model.summary().documented_responsibilities(),
         expected.len()
     );
-    let known_without_profile = expected
+    let python_without_profile = expected
         .iter()
         .filter(|path| {
-            Path::new(path).extension().is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("py") || extension.eq_ignore_ascii_case("go")
-            })
+            Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("py"))
+        })
+        .count();
+    let go_without_adapter = expected
+        .iter()
+        .filter(|path| {
+            Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("go"))
         })
         .count();
     assert_eq!(
         model.summary().profile_not_registered(),
-        known_without_profile
+        python_without_profile
     );
     assert_eq!(model.summary().findings(), 0);
+    assert!(go_without_adapter > 0);
     for artifact in model.artifacts() {
         let status = match Path::new(artifact.path())
             .extension()
@@ -1039,7 +1050,11 @@ fn live_fortress_inventory_is_complete_and_rust_profile_status_is_truthful() {
                     "{}",
                     artifact.path()
                 );
-                ArchetypeResolution::ProfileNotRegistered
+                if extension == "go" {
+                    ArchetypeResolution::ProfileUnsupported
+                } else {
+                    ArchetypeResolution::ProfileNotRegistered
+                }
             }
             _ => ArchetypeResolution::LanguageUnknown,
         };
@@ -1119,6 +1134,7 @@ fn ten_thousand_artifacts_remain_deterministic_and_lightweight() {
             generated_sources: &[],
             verification_relationships: &[],
             available_adapters: &adapters,
+            available_adapters_by_path: &BTreeMap::new(),
             psm_digest: None,
             standard_edition: EDITION,
         })
@@ -1177,6 +1193,7 @@ fn exact_language_assignments_resist_shared_suffix_conflict_and_source_drift() {
             generated_sources: &[],
             verification_relationships: &[],
             available_adapters: &BTreeSet::new(),
+            available_adapters_by_path: &BTreeMap::new(),
             psm_digest: None,
             standard_edition: EDITION,
         })

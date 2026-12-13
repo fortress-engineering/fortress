@@ -291,6 +291,65 @@
         "Archetype classification uses Cargo target authority and repository-relative source role only.",
         "Borrow checking, type checking, effect semantics, and compiler equivalence are outside this profile."
       ]
+    },
+    {
+      "id": "FORTRESS-SOURCE-GO",
+      "language": "go",
+      "version": "0.1.0",
+      "extensions": [
+        "go"
+      ],
+      "generated_source_recognition": "Explicit Source Architecture generator provenance only; Go filenames and comments do not establish generation.",
+      "observation_adapter": "fortress-core/go-source-profile-v1",
+      "adapter_scope": "SOURCE",
+      "archetypes": [
+        {
+          "id": "GO_PACKAGE_SOURCE",
+          "required_regions": [
+            "DECLARATIONS"
+          ],
+          "allowed_regions": [
+            "IDENTITY_RESPONSIBILITY",
+            "DEPENDENCIES",
+            "DECLARATIONS",
+            "STATE",
+            "INITIALIZATION",
+            "PUBLIC_INTERFACE",
+            "IMPLEMENTATION",
+            "FAILURE_SEMANTICS",
+            "EFFECTS",
+            "DOCUMENTATION_INTENT",
+            "VERIFICATION_RELATIONSHIPS"
+          ],
+          "forbidden_regions": []
+        }
+      ],
+      "semantic_region_mapping": [
+        {
+          "fact": "go:package",
+          "region": "DECLARATIONS"
+        },
+        {
+          "fact": "go:import",
+          "region": "DEPENDENCIES"
+        },
+        {
+          "fact": "go:function",
+          "region": "IMPLEMENTATION"
+        },
+        {
+          "fact": "go:method",
+          "region": "IMPLEMENTATION"
+        }
+      ],
+      "visibility_mapping": [],
+      "responsibility_required": false,
+      "coverage_limitations": [
+        "Only source files selected by a verified Go module collector receive this profile adapter.",
+        "Package clauses, imports, and callable declarations are observed; type, variable, constant, and other file content is not yet classified.",
+        "Function bodies establish syntactic presence only; type, call, effect, and runtime semantics require separate analysis.",
+        "Test files, generated source, cgo, unsupported build contexts, and unresolved external imports require separate evidence."
+      ]
     }
   ]
 }

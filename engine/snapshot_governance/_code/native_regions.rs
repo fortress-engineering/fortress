@@ -15,7 +15,10 @@ use crate::python_observation::{
 };
 use crate::source_architecture::native_regions::{NativeRegionBinding, NativeRegionLayout};
 use crate::source_architecture::python_lexical::python_static_imports::PythonStaticImportTarget;
-use crate::source_architecture::{RegionCoverage, SemanticRegion, SourceObservation};
+use crate::source_architecture::{
+    GO_SOURCE_PROFILE_ID, RegionCoverage, SemanticRegion, SourceArchetypeObservation,
+    SourceObservation, SourceProfileFact,
+};
 
 pub use crate::source_architecture::native_regions::{
     NativeRegionAvailability, NativeSourceRegions,
@@ -160,6 +163,12 @@ pub fn project_native_source_regions(
 type Regions = (NativeRegionAvailability, String, Vec<SourceObservation>);
 
 /// Independently selected current physical source and original authority.
+pub(crate) struct NativeProfileObservation {
+    pub(crate) observations: Vec<SourceObservation>,
+    pub(crate) archetype: Option<SourceArchetypeObservation>,
+    pub(crate) facts: Vec<SourceProfileFact>,
+}
+
 pub(crate) struct NativeRegionContext<'a> {
     pub(crate) view: &'a SourceView,
     pub(crate) manifest_ref: &'a str,
@@ -177,14 +186,97 @@ impl NativeRegionContext<'_> {
             .ok_or(NativeRegionError::MissingSource)
     }
 
-    pub(crate) fn observations(
+    pub(crate) fn profile_observations(
         &self,
         path: &str,
         input: NativeRegionInput<'_>,
-    ) -> Result<Vec<SourceObservation>, NativeRegionError> {
+    ) -> Result<NativeProfileObservation, NativeRegionError> {
         let source_ref = self.source_ref(path)?;
-        self.observe(path, &source_ref, input)
-            .map(|(_, _, observations)| observations)
+        let (availability, receipt, mut observations) = self.observe(path, &source_ref, input)?;
+        let NativeRegionInput::GoModule(module) = input else {
+            return Ok(NativeProfileObservation {
+                observations,
+                archetype: None,
+                facts: Vec::new(),
+            });
+        };
+        if availability != NativeRegionAvailability::Observed
+            || !module
+                .region_source(path)
+                .is_some_and(|(_, selected)| selected)
+        {
+            return Ok(NativeProfileObservation {
+                observations,
+                archetype: None,
+                facts: Vec::new(),
+            });
+        }
+        let package_reference = format!("{receipt}#/observation/module/packages");
+        observations.push(SourceObservation::new(
+            path,
+            SemanticRegion::Declarations,
+            RegionCoverage::Observed,
+            GO_ANALYZER,
+            &package_reference,
+            None,
+        ));
+        let mut facts = vec![SourceProfileFact::new(
+            GO_SOURCE_PROFILE_ID,
+            "PACKAGE_CLAUSE",
+            None,
+            None,
+            RegionCoverage::Observed,
+            &package_reference,
+            None,
+        )];
+        for (package, index, name, kind, line, has_body) in module.profile_declarations(path) {
+            let reference =
+                format!("{receipt}#/observation/observed_packages/{package}/declarations/{index}");
+            facts.push(SourceProfileFact::new(
+                GO_SOURCE_PROFILE_ID,
+                kind,
+                Some(name.to_owned()),
+                None,
+                RegionCoverage::Observed,
+                &reference,
+                u32::try_from(line).ok(),
+            ));
+            if has_body {
+                facts.push(SourceProfileFact::new(
+                    GO_SOURCE_PROFILE_ID,
+                    "SOURCE_BODY",
+                    Some(name.to_owned()),
+                    None,
+                    RegionCoverage::Observed,
+                    reference,
+                    u32::try_from(line).ok(),
+                ));
+            }
+        }
+        for (package, index, target, line) in module.profile_imports(path) {
+            facts.push(SourceProfileFact::new(
+                GO_SOURCE_PROFILE_ID,
+                "IMPORT_DECLARATION",
+                Some(target.to_owned()),
+                None,
+                RegionCoverage::Observed,
+                format!("{receipt}#/observation/observed_packages/{package}/imports/{index}"),
+                u32::try_from(line).ok(),
+            ));
+        }
+        facts.sort();
+        facts.dedup();
+        Ok(NativeProfileObservation {
+            observations,
+            archetype: Some(SourceArchetypeObservation::new(
+                path,
+                GO_SOURCE_PROFILE_ID,
+                ["GO_PACKAGE_SOURCE"],
+                GO_ANALYZER,
+                package_reference,
+            )),
+            facts,
+        })
     }
 
     fn observe(

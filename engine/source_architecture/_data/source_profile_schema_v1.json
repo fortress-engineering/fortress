@@ -57,6 +57,7 @@
         },
         "generated_source_recognition": { "type": "string", "minLength": 1 },
         "observation_adapter": { "type": "string", "minLength": 1 },
+        "adapter_scope": { "enum": ["GLOBAL", "SOURCE"] },
         "archetypes": {
           "type": "array",
           "minItems": 1,

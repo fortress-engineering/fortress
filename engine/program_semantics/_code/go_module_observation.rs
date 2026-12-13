@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::build_selection::{Disposition, valid_source_path};
 use super::{
-    Activation, Call, Context, Declaration, Diagnostic, ExactClosedPackage, GoBuildContext,
-    GoCollectorPin, GoObservationError, GoRequest, Implementation, MAX_FILE, MAX_FILES,
-    MAX_RECORDS, MAX_SOURCE, MAX_WIRE, Request, RequestFile, Resolution, SourceIdentity,
+    Activation, Call, Context, Declaration, DeclarationKind, Diagnostic, ExactClosedPackage,
+    GoBuildContext, GoCollectorPin, GoObservationError, GoRequest, Implementation, MAX_FILE,
+    MAX_FILES, MAX_RECORDS, MAX_SOURCE, MAX_WIRE, Request, RequestFile, Resolution, SourceIdentity,
     SourceText, Span, Status, digest, display_name, has_case_alias, portable_ascii_path,
     seal_go_request, sha256,
 };
@@ -227,6 +227,62 @@ impl GoNativeModuleObservation {
                             index,
                             declaration.span.start_line,
                             declaration.implementation == Implementation::SourceBody,
+                        )
+                    })
+            })
+    }
+
+    pub(crate) fn profile_declarations<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (usize, usize, &'a str, &'static str, usize, bool)> + 'a {
+        self.observation
+            .observed_packages
+            .iter()
+            .enumerate()
+            .flat_map(move |(package, facts)| {
+                facts
+                    .declarations
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, declaration)| declaration.span.path == path)
+                    .map(move |(index, declaration)| {
+                        let kind = match declaration.kind {
+                            DeclarationKind::Function => "FUNCTION_DECLARATION",
+                            DeclarationKind::Method => "METHOD_DECLARATION",
+                        };
+                        (
+                            package,
+                            index,
+                            declaration.name.as_str(),
+                            kind,
+                            declaration.span.start_line,
+                            declaration.implementation == Implementation::SourceBody,
+                        )
+                    })
+            })
+    }
+
+    pub(crate) fn profile_imports<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (usize, usize, &'a str, usize)> + 'a {
+        self.observation
+            .observed_packages
+            .iter()
+            .enumerate()
+            .flat_map(move |(package, facts)| {
+                facts
+                    .imports
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, import)| import.span.path == path)
+                    .map(move |(index, import)| {
+                        (
+                            package,
+                            index,
+                            import.target_package.as_str(),
+                            import.span.start_line,
                         )
                     })
             })

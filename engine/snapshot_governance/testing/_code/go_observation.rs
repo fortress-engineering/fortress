@@ -2440,6 +2440,97 @@ ROOT_ECOSYSTEM  "provides": [],
         ));
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-034`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
+    #[test]
+    fn selected_go_module_source_profile_does_not_cover_an_unselected_sibling() {
+        use fortress_core::audit::{
+            NativeSourceArtifactInput, compile_repository_source_artifact_model_with_native,
+        };
+        use fortress_core::source_architecture::ArchetypeResolution;
+
+        let fixture = project("go-module-source-profile");
+        declare_owners(&fixture);
+        let native = observe_go_native_module(
+            &fixture.root,
+            selection(),
+            context(),
+            &BUILD_PIN,
+            |request| Ok(frozen(request, OBSERVED)),
+        )
+        .unwrap();
+        let model = compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[NativeSourceArtifactInput {
+                path: "app/app.go",
+                receipt: NativeRegionInput::GoModule(&native),
+            }],
+        )
+        .expect("selected source model");
+        let app = model
+            .artifacts()
+            .iter()
+            .find(|artifact| artifact.path() == "app/app.go")
+            .unwrap();
+        assert_eq!(app.profile().status(), ArchetypeResolution::Resolved);
+        let app_json = serde_json::to_value(app).unwrap();
+        assert_eq!(app_json["profile"]["profile_id"], "FORTRESS-SOURCE-GO");
+        assert_eq!(app_json["profile"]["archetype_id"], "GO_PACKAGE_SOURCE");
+        let facts = app_json["profile"]["structural_facts"].as_array().unwrap();
+        assert!(facts.iter().any(|fact| fact["kind"] == "PACKAGE_CLAUSE"));
+        assert!(facts.iter().any(|fact| {
+            fact["kind"] == "IMPORT_DECLARATION"
+                && fact["name"] == "example.test/fortresslocal/base"
+        }));
+        assert!(
+            facts
+                .iter()
+                .any(|fact| { fact["kind"] == "FUNCTION_DECLARATION" && fact["name"] == "Use" })
+        );
+        let sibling = model
+            .artifacts()
+            .iter()
+            .find(|artifact| artifact.path() == "base/base.go")
+            .unwrap();
+        assert_eq!(
+            sibling.profile().status(),
+            ArchetypeResolution::ProfileUnsupported
+        );
+        assert!(
+            serde_json::to_value(sibling).unwrap()["profile"]["structural_facts"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        fs::write(fixture.root.join("app/app.go"), MISSING).unwrap();
+        let unavailable = observe_go_native_module(
+            &fixture.root,
+            selection(),
+            context(),
+            &BUILD_PIN,
+            |request| Ok(frozen(request, UNAVAILABLE)),
+        )
+        .unwrap();
+        let unavailable_model = compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[NativeSourceArtifactInput {
+                path: "app/app.go",
+                receipt: NativeRegionInput::GoModule(&unavailable),
+            }],
+        )
+        .expect("unavailable source remains inspectable");
+        let app = unavailable_model
+            .artifacts()
+            .iter()
+            .find(|artifact| artifact.path() == "app/app.go")
+            .unwrap();
+        assert_eq!(
+            app.profile().status(),
+            ArchetypeResolution::ProfileUnsupported
+        );
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-016`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
     #[test]

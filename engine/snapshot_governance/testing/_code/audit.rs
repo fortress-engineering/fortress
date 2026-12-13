@@ -348,7 +348,11 @@ fn logical_go_and_python_artifacts_keep_exact_paths_and_unsupported_profiles() {
         );
         assert_eq!(
             artifact.profile().status(),
-            ArchetypeResolution::ProfileNotRegistered
+            if language == "go" {
+                ArchetypeResolution::ProfileUnsupported
+            } else {
+                ArchetypeResolution::ProfileNotRegistered
+            }
         );
         let row = json["artifacts"]
             .as_array()
@@ -483,8 +487,8 @@ fn a_go_module_manifest_edit_invalidates_its_declared_module() {
     assert!(analysis.affected_projections().contains(&"ccg".to_owned()));
 }
 
-/// `T-NATIVE-GO-WORKSPACE-CHECKSUM-AFFECTED-001`
-/// Fortress classification: infrastructure
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-027`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
 #[test]
 fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module() {
     let repository = mixed_native_artifact_repository(false);
