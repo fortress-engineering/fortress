@@ -438,13 +438,16 @@ fn run_affected<O: Write, E: Write>(
     let root = root.unwrap_or_else(|| PathBuf::from("."));
     let analysis = if let Some(registration) = go_host {
         (|| {
-            let before = go_observation_command::collect_workspace_affected_snapshot_v7(
+            let version = go_observation_command::workspace_host_mode(&registration)?;
+            let before = go_observation_command::collect_workspace_affected_snapshot(
                 &previous,
                 &registration,
+                version,
             )?;
-            let after = go_observation_command::collect_workspace_affected_snapshot_v7(
+            let after = go_observation_command::collect_workspace_affected_snapshot(
                 &root,
                 &registration,
+                version,
             )?;
             Ok::<_, String>(fortress_core::affected_analysis::analyze_affected(
                 &before, &after,
@@ -2245,7 +2248,13 @@ fn run_audit<O: Write, E: Write>(
     error: &mut E,
 ) -> io::Result<u8> {
     if arguments.iter().any(|argument| argument == "--go-host") {
-        return go_observation_command::run_workspace_audit_auto_v7(arguments, output, error);
+        return go_observation_command::run_workspace_audit_auto(arguments, output, error);
+    }
+    if arguments
+        .iter()
+        .any(|argument| argument == "--go-workspace-v8")
+    {
+        return go_observation_command::run_workspace_audit_v8(arguments, output, error);
     }
     if arguments
         .iter()

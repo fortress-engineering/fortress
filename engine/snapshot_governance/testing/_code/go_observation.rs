@@ -5413,8 +5413,9 @@ ROOT_ECOSYSTEM  "provides": [],
     #[test]
     fn v8_source_declarations_are_pinned_and_source_bound() {
         use base64::Engine as _;
-        const REQUEST: &[u8] = include_bytes!("../_data/go_source_profile_request_v8.json");
-        const RESPONSE: &[u8] = include_bytes!("../_data/go_source_profile_response_v8.json");
+        const REQUEST: &[u8] = include_bytes!("../_data/go_profile_request_v8.json");
+        const RESPONSE: &[u8] = include_bytes!("../_data/go_profile_response_v8.json");
+        const AFTER_RESPONSE: &[u8] = include_bytes!("../_data/go_profile_changed_v8.json");
         const PIN_V8: GoCollectorPin<'static> = GoCollectorPin {
             executable_sha256: "sha256:c84ad459e1b4ba0f036b1c86444cec791fdc58357a406864d4c5151ec9e004d4",
             supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000008",
@@ -5543,6 +5544,36 @@ ROOT_ECOSYSTEM  "provides": [],
             &registered_schema_path("engine/program_semantics/_data/program_model_schema_v10.json"),
             &psm
         ));
+        let affected =
+            fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_v8(
+                &fixture.root,
+                selection(),
+                context(),
+                &PIN_V8,
+                |request| answer(request, false),
+            )
+            .expect("v8 declarations enter ordinary affected analysis");
+        let native_declarations = affected
+            .units()
+            .iter()
+            .filter(|unit| unit.id().starts_with("declaration:native:"))
+            .collect::<Vec<_>>();
+        assert_eq!(native_declarations.len(), 7);
+        assert!(native_declarations.iter().any(|unit| {
+            unit.dependencies()
+                .iter()
+                .any(|dependency| dependency == "source:gamma/gamma.go")
+        }));
+        let audit = fortress_core::audit::audit_repository_with_go_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| answer(request, false),
+        )
+        .expect("v8 facts enter ordinary Snapshot audit");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert!(audit["findings"].is_array());
         let value = serde_json::to_value(observed).unwrap();
         assert!(jsonschema::is_valid(
             &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v8.json"),
@@ -5596,5 +5627,78 @@ ROOT_ECOSYSTEM  "provides": [],
             wrong_export,
             Err(GoObservationError::InvalidResponse)
         ));
+        let path = fixture.root.join("alpha/alpha.go");
+        let source = fs::read(&path).unwrap();
+        let original = b"var hiddenVariable = ExportedConstant";
+        assert_eq!(
+            source
+                .windows(original.len())
+                .filter(|bytes| *bytes == original)
+                .count(),
+            1
+        );
+        let changed_source = String::from_utf8(source).unwrap().replace(
+            "var hiddenVariable = ExportedConstant",
+            "var hiddenVariable string = \"ready\"",
+        );
+        fs::write(&path, changed_source).unwrap();
+        let after_answer = |request: &[u8]| {
+            let mut response: Value = serde_json::from_slice(AFTER_RESPONSE).unwrap();
+            response["request_sha256"] = json!(fortress_core::portable::digest(request));
+            let mut bytes = serde_json::to_vec(&response).unwrap();
+            bytes.push(b'\n');
+            Ok(bytes)
+        };
+        let changed_psm = fortress_core::audit::compile_repository_psm_with_go_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            after_answer,
+        )
+        .expect("native-tested changed declaration enters PSM");
+        let changed_psm = serde_json::to_value(changed_psm).unwrap();
+        assert!(
+            changed_psm["native_graphs"][0]["source_declarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|fact| fact["name"] == "hiddenVariable" && fact["type_string"] == "string")
+        );
+        let changed =
+            fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_v8(
+                &fixture.root,
+                selection(),
+                context(),
+                &PIN_V8,
+                after_answer,
+            )
+            .expect("native-tested changed declaration enters affected analysis");
+        let delta = fortress_core::affected_analysis::analyze_affected(&affected, &changed);
+        let delta = serde_json::to_value(delta).unwrap();
+        assert_eq!(delta["input_changes"].as_array().unwrap().len(), 1);
+        assert_eq!(delta["input_changes"][0]["current_path"], "alpha/alpha.go");
+        let recomputed = delta["affected"].as_array().unwrap();
+        assert!(recomputed.iter().any(|unit| {
+            unit["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("declaration:native:"))
+                && unit["state"] == "RECOMPUTE"
+        }));
+        let gamma = native_declarations
+            .iter()
+            .find(|unit| {
+                unit.dependencies()
+                    .iter()
+                    .any(|dependency| dependency == "source:gamma/gamma.go")
+            })
+            .unwrap();
+        assert!(
+            delta["reusable"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|id| id == gamma.id())
+        );
     }
 }

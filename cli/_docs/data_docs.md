@@ -295,3 +295,7 @@ Defines the separately pinned v6 Go workspace host registration for compiler-qua
 ### [`go_collector_schema_v7.json`](../_data/go_collector_schema_v7.json)
 
 Defines the pinned v7 whole-workspace Go host registration used by selected CLI commands and ordinary `audit PROJECT --go-host REGISTRATION`. The host remains explicitly authorized and executable-hash bound.
+
+### [`go_collector_schema_v8.json`](../_data/go_collector_schema_v8.json)
+
+Defines the pinned v8 Go workspace host registration used by ordinary Snapshot, Progress, and explicit PSM commands.

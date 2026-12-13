@@ -298,3 +298,15 @@ Retains the pinned Go 1.22.12 response for three native-tested modules. `gamma` 
 ### [`go_affected_after_v7.json`](../_data/go_affected_after_v7.json)
 
 Retains an independently generated Go 1.22.12 response after only the disconnected gamma function body changes. Affected analysis requires gamma recomputation and reuses unchanged alpha/beta symbol and call units.
+
+### [`go_profile_request_v8.json`](../_data/go_profile_request_v8.json)
+
+Retains the exact three-module Go workspace request for independent v8 source-declaration qualification.
+
+### [`go_profile_response_v8.json`](../_data/go_profile_response_v8.json)
+
+Retains the original pinned Go worker reply for type, constant, variable, visibility, and source-span facts.
+
+### [`go_profile_changed_v8.json`](../_data/go_profile_changed_v8.json)
+
+Retains the pinned native reply after a Go variable changes compiler type; the modified workspace also passed native Go tests.

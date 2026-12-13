@@ -1454,13 +1454,56 @@ pub fn compile_repository_affected_snapshot_with_go_workspace_v7(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<AffectedSnapshot, AuditError> {
-    let before = prepare_analysis(root)?;
-    let psm = compile_repository_psm_with_go_workspace_v7(
+    compile_repository_affected_snapshot_with_go_workspace_version(
         root,
         selected,
         build_context,
         collector,
         launch,
+        7,
+    )
+}
+
+/// Compiles affected dependencies from a complete, pinned Go v8 workspace.
+///
+/// Compiler-bound type, constant and variable declarations participate as
+/// stable semantic units alongside executable Go symbols and call sites.
+///
+/// # Errors
+/// Refuses changed source, incomplete Go observation or invalid semantic input.
+pub fn compile_repository_affected_snapshot_with_go_workspace_v8(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<AffectedSnapshot, AuditError> {
+    compile_repository_affected_snapshot_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        8,
+    )
+}
+
+fn compile_repository_affected_snapshot_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<AffectedSnapshot, AuditError> {
+    let before = prepare_analysis(root)?;
+    let psm = compile_repository_psm_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
     )?;
     let prepared = prepare_analysis(root)?;
     if before.source_identity != prepared.source_identity {
@@ -5962,6 +6005,39 @@ fn build_affected_snapshot(
                     symbol.declaration.start_byte,
                 ))?;
                 stable_symbols.insert(symbol.id.as_str(), format!("symbol:native:{identity}"));
+            }
+            // Top-level Go declarations use stable source-location identities.
+            // Their content digest excludes receipt and exact-snapshot IDs so
+            // unrelated source changes preserve reuse.
+            if let Some(declarations) = &graph.source_declarations {
+                for declaration in declarations {
+                    if !native_owned_paths.contains(declaration.declaration.path.as_str()) {
+                        continue;
+                    }
+                    let identity = serialized_digest(&(
+                        graph.language.as_str(),
+                        declaration.package.as_str(),
+                        declaration.kind.as_str(),
+                        declaration.name.as_str(),
+                        declaration.declaration.path.as_str(),
+                        declaration.declaration.start_byte,
+                    ))?;
+                    units.push(affected_unit(
+                        format!("declaration:native:{identity}"),
+                        AffectedUnitKind::Symbol,
+                        serialized_digest(&(
+                            &declaration.package,
+                            &declaration.fortress_module,
+                            &declaration.name,
+                            &declaration.kind,
+                            &declaration.type_form,
+                            &declaration.type_string,
+                            declaration.exported,
+                            &declaration.declaration,
+                        ))?,
+                        vec![format!("source:{}", declaration.declaration.path)],
+                    )?);
+                }
             }
             for symbol in &graph.symbols {
                 let Some(stable_id) = stable_symbols.get(symbol.id.as_str()) else {

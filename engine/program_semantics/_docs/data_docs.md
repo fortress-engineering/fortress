@@ -112,3 +112,11 @@ Defines the independently pinned whole-workspace Go receipt. Every declared pure
 ### [`program_model_schema_v9.json`](../_data/program_model_schema_v9.json)
 
 Defines the shared PSM envelope for a verified whole-workspace Go v7 receipt. The native graph includes every selected package and retains direct, unresolved, ownership, and topology facts without changing historical Rust or Go model versions.
+
+### [`go_observation_schema_v8.json`](../_data/go_observation_schema_v8.json)
+
+Defines the closed v8 Go workspace receipt with compiler-bound top-level type, constant, and variable declarations.
+
+### [`program_model_schema_v10.json`](../_data/program_model_schema_v10.json)
+
+Defines the shared PSM v10 native graph with a separate inventory of compiler-bound noncallable source declarations.
