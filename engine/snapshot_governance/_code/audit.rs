@@ -71,7 +71,7 @@ use crate::go_observation::{
     GoBuildContext, GoCollectorPin, GoNativeWorkspaceObservation, GoObservationError,
     GoWorkspaceSelection, observe_go_workspace_snapshot_evidence,
     observe_go_workspace_snapshot_evidence_v5, observe_go_workspace_snapshot_evidence_v6,
-    observe_go_workspace_snapshot_evidence_v7,
+    observe_go_workspace_snapshot_evidence_v7, observe_go_workspace_snapshot_evidence_v8,
 };
 use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
@@ -757,6 +757,13 @@ fn audit_repository_with_go_workspace_version(
             collector,
             launch,
         ),
+        8 => observe_go_workspace_snapshot_evidence_v8(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
         _ => {
             return Err(AuditError::InputMismatch(
                 "unsupported Go workspace receipt version".into(),
@@ -1216,6 +1223,13 @@ fn compile_repository_psm_with_go_workspace_version(
             launch,
         ),
         7 => observe_go_workspace_snapshot_evidence_v7(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
+        8 => observe_go_workspace_snapshot_evidence_v8(
             root,
             selected,
             build_context,

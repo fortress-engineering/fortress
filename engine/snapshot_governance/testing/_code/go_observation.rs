@@ -4230,7 +4230,8 @@ mod workspace_v4 {
     use fortress_core::go_observation::{
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
         observe_go_native_workspace_v5, observe_go_native_workspace_v6,
-        observe_go_native_workspace_v7, observe_go_workspace_dependencies,
+        observe_go_native_workspace_v7, observe_go_native_workspace_v8,
+        observe_go_workspace_dependencies,
     };
 
     const WORKER: &[u8] = include_bytes!("../_data/go_workspace_observed_v4.json");
@@ -5405,5 +5406,100 @@ ROOT_ECOSYSTEM  "provides": [],
                 Ok(WORKER.to_vec())
             });
         assert!(matches!(stale, Err(GoObservationError::InvalidResponse)));
+    }
+
+    /// `T-GO-WORKSPACE-V8-SOURCE-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn v8_source_declarations_are_pinned_and_source_bound() {
+        use base64::Engine as _;
+        const REQUEST: &[u8] = include_bytes!("../_data/go_source_profile_request_v8.json");
+        const RESPONSE: &[u8] = include_bytes!("../_data/go_source_profile_response_v8.json");
+        const PIN_V8: GoCollectorPin<'static> = GoCollectorPin {
+            executable_sha256: "sha256:c84ad459e1b4ba0f036b1c86444cec791fdc58357a406864d4c5151ec9e004d4",
+            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000008",
+            go_toolchain: "go1.22.12",
+        };
+        let fixture = project_named("workspace-v8-source-profile");
+        declare_owners(&fixture);
+        let request: Value = serde_json::from_slice(REQUEST).unwrap();
+        let write = |file: &Value| {
+            let path = fixture.root.join(file["path"].as_str().unwrap());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(
+                path,
+                base64::engine::general_purpose::STANDARD
+                    .decode(file["source_base64"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+        };
+        for file in request["files"].as_array().unwrap() {
+            write(file);
+        }
+        write(&request["workspace"]["definition"]);
+        for module in request["workspace"]["modules"].as_array().unwrap() {
+            write(&module["definition"]);
+        }
+        let selection = || GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &MEMBERS_V7,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        };
+        let answer = |request: &[u8], tamper: bool| {
+            let mut response: Value = serde_json::from_slice(RESPONSE).unwrap();
+            response["request_sha256"] = json!(fortress_core::portable::digest(request));
+            if tamper {
+                response["observed_packages"][0]["source_declarations"][0]["name"] = json!("Bogus");
+            }
+            let mut bytes = serde_json::to_vec(&response).unwrap();
+            bytes.push(b'\n');
+            Ok(bytes)
+        };
+        let observed = observe_go_native_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| answer(request, false),
+        )
+        .expect("v8 source facts admitted");
+        let value = serde_json::to_value(observed).unwrap();
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v8.json"),
+            &value
+        ));
+        assert_eq!(
+            value["observation"]["observed_packages"][0]["source_declarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+        assert_eq!(
+            value["observation"]["observed_packages"][1]["source_declarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            value["observation"]["observed_packages"][2]["source_declarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let rejected = observe_go_native_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| answer(request, true),
+        );
+        assert!(matches!(rejected, Err(GoObservationError::InvalidResponse)));
     }
 }

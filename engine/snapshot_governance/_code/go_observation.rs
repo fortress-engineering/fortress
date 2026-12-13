@@ -25,7 +25,7 @@ use crate::observation::SourceView;
 use crate::program_semantics::go_observation::{
     ExactClosedPackage, GoNativeBodyObservation, admit_go, admit_go_build, admit_go_module,
     admit_go_tests, admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6,
-    admit_go_workspace_v7,
+    admit_go_workspace_v7, admit_go_workspace_v8,
 };
 use crate::program_semantics::native_body::{
     NativeCallTopology, NativeScalarBody, inspect_native_call_topology,
@@ -223,6 +223,20 @@ pub fn observe_go_native_workspace_v7(
     observe_go_native_workspace_version(project_root, selected, build_context, collector, launch, 7)
 }
 
+/// Observes compiler-bound source declarations across one exact v8 workspace.
+///
+/// # Errors
+/// Refuses unsupported source, host, context, incomplete or malformed worker output.
+pub fn observe_go_native_workspace_v8(
+    project_root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoNativeWorkspaceObservation, GoObservationError> {
+    observe_go_native_workspace_version(project_root, selected, build_context, collector, launch, 8)
+}
+
 fn observe_go_native_workspace_version(
     project_root: &Path,
     selected: GoWorkspaceSelection<'_>,
@@ -244,6 +258,7 @@ fn observe_go_native_workspace_version(
             5 => admit_go_workspace_v5(source, selected, collector, build_context)?,
             6 => admit_go_workspace_v6(source, selected, collector, build_context)?,
             7 => admit_go_workspace_v7(source, selected, collector, build_context)?,
+            8 => admit_go_workspace_v8(source, selected, collector, build_context)?,
             _ => return Err(GoObservationError::UnsupportedContext),
         };
         let output = launch(admitted.request_bytes())?;
@@ -496,6 +511,23 @@ pub(crate) fn observe_go_workspace_snapshot_evidence_v7<'a>(
     )
 }
 
+pub(crate) fn observe_go_workspace_snapshot_evidence_v8<'a>(
+    project_root: &'a Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
+    observe_go_workspace_snapshot_evidence_version(
+        project_root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        8,
+    )
+}
+
 fn observe_go_workspace_snapshot_evidence_version<'a>(
     project_root: &'a Path,
     selected: GoWorkspaceSelection<'_>,
@@ -533,6 +565,12 @@ fn observe_go_workspace_snapshot_evidence_version<'a>(
             build_context,
         )?,
         7 => admit_go_workspace_v7(
+            closed_package(&source, entry),
+            selected,
+            collector,
+            build_context,
+        )?,
+        8 => admit_go_workspace_v8(
             closed_package(&source, entry),
             selected,
             collector,

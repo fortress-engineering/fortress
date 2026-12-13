@@ -76,9 +76,16 @@ func baseGoWorkspaceResultVersion(requestSHA string, version int) goWorkspaceRes
 	if version == 6 {
 		result.Producer = "fortress.go-workspace-observations@0.3.0"
 	}
+	if version >= 7 {
+		result.Limitations[1] = "ALL_SELECTED_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED"
+	}
 	if version == 7 {
 		result.Producer = "fortress.go-workspace-observations@0.4.0"
-		result.Limitations[1] = "ALL_SELECTED_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED"
+	}
+	if version == 8 {
+		result.Producer = "fortress.go-workspace-observations@0.5.0"
+		result.Limitations = append(result.Limitations,
+			"TOP_LEVEL_TYPE_CONSTANT_AND_VARIABLE_DECLARATIONS_ARE_COMPILER_TYPED")
 	}
 	return result
 }
@@ -260,6 +267,7 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 	}
 	graph.callOwnership = version >= 5
 	graph.receiverIdentity = version >= 6
+	graph.sourceProfile = version >= 8
 	context := contextualIdentity{req.PackagePath, req.GoVersion, req.TargetOS, req.TargetArch,
 		make([]identity, 0, len(req.Files))}
 	for _, source := range req.Files {
@@ -280,7 +288,7 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 		Workspace     *goWorkspaceIdentity `json:"workspace"`
 	}{&context, req.BuildContext, &workspace})
 	result.ContextSHA = sha(contextBytes)
-	if version == 7 {
+	if version >= 7 {
 		for _, selected := range graph.packages {
 			if failure = graph.load(selected.ImportPath); failure != nil {
 				break
@@ -323,6 +331,10 @@ func executeGoWorkspaceV7() int {
 	return executeGoWorkspaceVersion(7)
 }
 
+func executeGoWorkspaceV8() int {
+	return executeGoWorkspaceVersion(8)
+}
+
 func executeGoWorkspaceVersion(version int) int {
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
 	var result goWorkspaceResponse
@@ -355,5 +367,6 @@ func registerGoWorkspaceMode() bool {
 	goWorkspaceV5Mode = executeGoWorkspaceV5
 	goWorkspaceV6Mode = executeGoWorkspaceV6
 	goWorkspaceV7Mode = executeGoWorkspaceV7
+	goWorkspaceV8Mode = executeGoWorkspaceV8
 	return true
 }

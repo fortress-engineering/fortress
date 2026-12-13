@@ -30,6 +30,7 @@ pub(crate) use callable::GoLinkedBodyEdition;
 pub use workspace::{GoNativeWorkspaceObservation, GoWorkspaceMember, GoWorkspaceSelection};
 pub(crate) use workspace::{
     admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6, admit_go_workspace_v7,
+    admit_go_workspace_v8,
 };
 
 const SCHEMA: &str = "urn:fortress:derived:v3:go-native-module-observation";
@@ -155,12 +156,26 @@ impl ModuleCall {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct SourceDeclaration {
+    name: String,
+    kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    type_form: String,
+    type_string: String,
+    exported: bool,
+    span: Span,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Facts {
     import_path: String,
     package_name: String,
     imports: Vec<Import>,
     declarations: Vec<Declaration>,
     calls: Vec<ModuleCall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_declarations: Option<Vec<SourceDeclaration>>,
 }
 
 #[derive(Deserialize, Serialize)]

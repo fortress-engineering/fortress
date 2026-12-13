@@ -473,6 +473,7 @@ var goWorkspaceMode func() int
 var goWorkspaceV5Mode func() int
 var goWorkspaceV6Mode func() int
 var goWorkspaceV7Mode func() int
+var goWorkspaceV8Mode func() int
 var goTestDeclarationsMode func() int
 
 // This file is linked only into trusted builds exposing the explicit v2 mode.
@@ -495,6 +496,9 @@ func init() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--observe-go-workspace-v7" && goWorkspaceV7Mode != nil {
 		os.Exit(goWorkspaceV7Mode())
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--observe-go-workspace-v8" && goWorkspaceV8Mode != nil {
+		os.Exit(goWorkspaceV8Mode())
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--observe-go-tests" && goTestDeclarationsMode != nil {
 		os.Exit(goTestDeclarationsMode())

@@ -74,12 +74,22 @@ type goModuleImport struct {
 	Span          sourceSpan `json:"span"`
 }
 
+type goSourceDeclaration struct {
+	Name       string     `json:"name"`
+	Kind       string     `json:"kind"`
+	TypeForm   string     `json:"type_form,omitempty"`
+	TypeString string     `json:"type_string"`
+	Exported   bool       `json:"exported"`
+	Span       sourceSpan `json:"span"`
+}
+
 type goModuleFacts struct {
-	ImportPath   string           `json:"import_path"`
-	PackageName  string           `json:"package_name"`
-	Imports      []goModuleImport `json:"imports"`
-	Declarations []declaration    `json:"declarations"`
-	Calls        []goModuleCall   `json:"calls"`
+	ImportPath         string                 `json:"import_path"`
+	PackageName        string                 `json:"package_name"`
+	Imports            []goModuleImport       `json:"imports"`
+	Declarations       []declaration          `json:"declarations"`
+	Calls              []goModuleCall         `json:"calls"`
+	SourceDeclarations *[]goSourceDeclaration `json:"source_declarations,omitempty"`
 }
 
 type goTypeComparisonResult struct {
@@ -253,6 +263,7 @@ type goModuleImporter struct {
 	workspace        bool
 	callOwnership    bool
 	receiverIdentity bool
+	sourceProfile    bool
 	packages         []goModulePackage
 	positions        *token.FileSet
 	members          map[string]*loadedGoModulePackage
@@ -449,6 +460,59 @@ func classifyGoModuleCall(expr *ast.CallExpr, info *types.Info, positions *token
 	return out
 }
 
+func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *token.FileSet) ([]goSourceDeclaration, *goModuleRefusal) {
+	group, ok := node.(*ast.GenDecl)
+	if !ok || (group.Tok != token.TYPE && group.Tok != token.CONST && group.Tok != token.VAR) {
+		return nil, nil
+	}
+	result := []goSourceDeclaration{}
+	for _, spec := range group.Specs {
+		var names []*ast.Ident
+		typeForm := ""
+		switch declaration := spec.(type) {
+		case *ast.TypeSpec:
+			names = []*ast.Ident{declaration.Name}
+			switch declaration.Type.(type) {
+			case *ast.StructType:
+				typeForm = "STRUCT"
+			case *ast.InterfaceType:
+				typeForm = "INTERFACE"
+			default:
+				typeForm = "DEFINED_OTHER"
+			}
+			if declaration.Assign.IsValid() {
+				typeForm = "ALIAS"
+			}
+		case *ast.ValueSpec:
+			names = declaration.Names
+		}
+		for _, name := range names {
+			if name.Name == "_" {
+				continue
+			}
+			object := info.Defs[name]
+			if object == nil || object.Type() == nil {
+				return nil, refuseGoModule("GO_UNRESOLVED_SOURCE_DECLARATION", "UNSUPPORTED", nil)
+			}
+			kind := "TYPE"
+			if group.Tok == token.CONST {
+				kind = "CONSTANT"
+			} else if group.Tok == token.VAR {
+				kind = "VARIABLE"
+			}
+			typeName := types.TypeString(object.Type(), func(pkg *types.Package) string { return pkg.Path() })
+			if len(typeName) > maxTypeBytes {
+				return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)
+			}
+			result = append(result, goSourceDeclaration{
+				Name: name.Name, Kind: kind, TypeForm: typeForm, TypeString: typeName,
+				Exported: ast.IsExported(name.Name), Span: span(positions, name.Pos(), name.End()),
+			})
+		}
+	}
+	return result, nil
+}
+
 func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 	packages := []goModuleFacts{}
 	bindings := make(map[*types.Func]declaration)
@@ -461,6 +525,10 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 		}
 		facts := goModuleFacts{ImportPath: identity.ImportPath, PackageName: entry.pkg.Name(),
 			Imports: []goModuleImport{}, Declarations: []declaration{}, Calls: []goModuleCall{}}
+		if graph.sourceProfile {
+			empty := []goSourceDeclaration{}
+			facts.SourceDeclarations = &empty
+		}
 		for _, file := range entry.files {
 			sources[graph.positions.PositionFor(file.Pos(), false).Filename] = facts.ImportPath
 			for _, spec := range file.Imports {
@@ -475,6 +543,17 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 					Span: span(graph.positions, spec.Path.Pos(), spec.Path.End())})
 			}
 			for _, node := range file.Decls {
+				if graph.sourceProfile {
+					declarations, failure := goTopLevelSourceDeclarations(node, entry.info, graph.positions)
+					if failure != nil {
+						return nil, failure
+					}
+					total += len(declarations)
+					if total > maxRecords {
+						return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)
+					}
+					*facts.SourceDeclarations = append(*facts.SourceDeclarations, declarations...)
+				}
 				decl, isFunc := node.(*ast.FuncDecl)
 				if !isFunc || decl.Name.Name == "_" {
 					continue
@@ -491,6 +570,14 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				facts.Declarations = append(facts.Declarations, fact)
 				bindings[function.Origin()] = fact
 			}
+		}
+		if graph.sourceProfile {
+			slices.SortFunc(*facts.SourceDeclarations, func(left, right goSourceDeclaration) int {
+				if left.Span.Path != right.Span.Path {
+					return strings.Compare(left.Span.Path, right.Span.Path)
+				}
+				return left.Span.StartByte - right.Span.StartByte
+			})
 		}
 		packages = append(packages, facts)
 	}

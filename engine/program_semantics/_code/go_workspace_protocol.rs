@@ -20,6 +20,8 @@ const SCHEMA_V6: &str = "urn:fortress:derived:v6:go-native-workspace-observation
 const PRODUCER_V6: &str = "fortress.go-workspace-observations@0.3.0";
 const SCHEMA_V7: &str = "urn:fortress:derived:v7:go-native-workspace-observation";
 const PRODUCER_V7: &str = "fortress.go-workspace-observations@0.4.0";
+const SCHEMA_V8: &str = "urn:fortress:derived:v8:go-native-workspace-observation";
+const PRODUCER_V8: &str = "fortress.go-workspace-observations@0.5.0";
 const LIMITATIONS: [&str; 6] = [
     "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
     "ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
@@ -36,6 +38,16 @@ const LIMITATIONS_V5: [&str; 7] = [
     "NO_RUNTIME_EFFECT_REACHABILITY_OR_EXECUTION_PROOF",
     "INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
     "CALLER_BOUND_STATIC_SITES_DO_NOT_PROVE_EXECUTION_OR_DYNAMIC_DISPATCH",
+];
+const LIMITATIONS_V8: [&str; 8] = [
+    "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
+    "ALL_SELECTED_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
+    "NO_EXTERNAL_STANDARD_LIBRARY_CGO_GENERATED_OR_TEST_CONTEXT",
+    "BODYLESS_DECLARATIONS_DO_NOT_ESTABLISH_IMPLEMENTATION",
+    "NO_RUNTIME_EFFECT_REACHABILITY_OR_EXECUTION_PROOF",
+    "INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
+    "CALLER_BOUND_STATIC_SITES_DO_NOT_PROVE_EXECUTION_OR_DYNAMIC_DISPATCH",
+    "TOP_LEVEL_TYPE_CONSTANT_AND_VARIABLE_DECLARATIONS_ARE_COMPILER_TYPED",
 ];
 const LIMITATIONS_V7: [&str; 7] = [
     "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
@@ -365,6 +377,15 @@ pub(crate) fn admit_go_workspace_v7<'a>(
     admit_go_workspace_version(closed, selected, pin, build_context, 7)
 }
 
+pub(crate) fn admit_go_workspace_v8<'a>(
+    closed: ExactClosedPackage<'a>,
+    selected: GoWorkspaceSelection<'a>,
+    pin: &'a GoCollectorPin<'a>,
+    build_context: GoBuildContext,
+) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+    admit_go_workspace_version(closed, selected, pin, build_context, 8)
+}
+
 fn admit_go_workspace_version<'a>(
     closed: ExactClosedPackage<'a>,
     selected: GoWorkspaceSelection<'a>,
@@ -625,6 +646,7 @@ fn admit_go_workspace_version<'a>(
             5 => "fortress-go-workspace-observation-input-v5",
             6 => "fortress-go-workspace-observation-input-v6",
             7 => "fortress-go-workspace-observation-input-v7",
+            8 => "fortress-go-workspace-observation-input-v8",
             _ => return Err(GoObservationError::UnsupportedContext),
         },
     )?;
@@ -663,13 +685,63 @@ impl GoWorkspaceRequest<'_> {
         for package in &answer.observed_packages {
             for declaration in &package.declarations {
                 match (self.version, &declaration.kind, &declaration.receiver_type) {
-                    (6 | 7, DeclarationKind::Method, Some(receiver))
+                    (6 | 7 | 8, DeclarationKind::Method, Some(receiver))
                         if receiver.len() <= 2048
                             && receiver
                                 .trim_start_matches('*')
                                 .starts_with(&format!("{}.", package.import_path))
                             && !receiver.chars().any(char::is_control) => {}
-                    (6 | 7, DeclarationKind::Function, None) | (4 | 5, _, None) => {}
+                    (6 | 7 | 8, DeclarationKind::Function, None) | (4 | 5, _, None) => {}
+                    _ => return Err(GoObservationError::InvalidResponse),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_source_declarations(&self, answer: &Response) -> Result<(), GoObservationError> {
+        let mut total = 0usize;
+        for package in &answer.observed_packages {
+            if self.version < 8 {
+                if package.source_declarations.is_some() {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                continue;
+            }
+            let declarations = package
+                .source_declarations
+                .as_ref()
+                .ok_or(GoObservationError::InvalidResponse)?;
+            total = total.saturating_add(declarations.len());
+            if total > MAX_RECORDS {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            let mut seen = BTreeSet::new();
+            for fact in declarations {
+                if self
+                    .core
+                    .owners
+                    .get(fact.span.path.as_str())
+                    .map(String::as_str)
+                    != Some(package.import_path.as_str())
+                    || fact.name.is_empty()
+                    || fact.name == "_"
+                    || self.core.base.span(&fact.span)? != fact.name
+                    || !seen.insert((fact.span.path.as_str(), fact.span.start_byte))
+                    || fact.exported != fact.name.chars().next().is_some_and(char::is_uppercase)
+                    || fact.type_string.is_empty()
+                    || fact.type_string.len() > 2048
+                    || fact.type_string.chars().any(char::is_control)
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                match fact.kind.as_str() {
+                    "TYPE"
+                        if matches!(
+                            fact.type_form.as_str(),
+                            "STRUCT" | "INTERFACE" | "ALIAS" | "DEFINED_OTHER"
+                        ) => {}
+                    "CONSTANT" | "VARIABLE" if fact.type_form.is_empty() => {}
                     _ => return Err(GoObservationError::InvalidResponse),
                 }
             }
@@ -775,6 +847,7 @@ impl GoWorkspaceRequest<'_> {
             5 => (SCHEMA_V5, PRODUCER_V5, LIMITATIONS_V5.as_slice()),
             6 => (SCHEMA_V6, PRODUCER_V6, LIMITATIONS_V5.as_slice()),
             7 => (SCHEMA_V7, PRODUCER_V7, LIMITATIONS_V7.as_slice()),
+            8 => (SCHEMA_V8, PRODUCER_V8, LIMITATIONS_V8.as_slice()),
             _ => return Err(GoObservationError::UnsupportedContext),
         };
         if answer.schema_version != self.version
@@ -796,6 +869,7 @@ impl GoWorkspaceRequest<'_> {
         }
         self.verify_callers(&answer)?;
         self.verify_receivers(&answer)?;
+        self.verify_source_declarations(&answer)?;
         let observation =
             serde_json::to_value(&answer).map_err(|_| GoObservationError::WireEncoding)?;
         let module_answer = super::Response {
@@ -817,8 +891,8 @@ impl GoWorkspaceRequest<'_> {
         let selected = self.core.verify_selection(&module_answer.selection)?;
         if module_answer.status == Status::Observed {
             self.core
-                .verify_facts(&module_answer, &selected, self.version != 7)?;
-            if self.version == 7
+                .verify_facts(&module_answer, &selected, self.version < 7)?;
+            if self.version >= 7
                 && module_answer.observed_packages.len()
                     != self
                         .workspace
