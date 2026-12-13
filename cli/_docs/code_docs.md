@@ -1063,3 +1063,12 @@ fortress source-artifacts --observe-native-go-workspace-v5 PROJECT HOST_REGISTRA
 ~~~
 
 Its receipt binds static call sites to physical caller source. It does not produce the ordinary Program Semantic Model or certify the project.
+
+The pinned v5 registration also supports the ordinary PSM and Snapshot audit paths:
+
+~~~text
+fortress psm --compile-go-workspace-v5 PROJECT HOST_REGISTRATION go.work example.test/beta windows amd64
+fortress audit PROJECT --go-workspace-v5 HOST_REGISTRATION go.work example.test/beta windows amd64 --format json
+~~~
+
+The PSM command returns schema v7 with Go package, symbol, call, and shared topology facts. Both routes require the same exact-source host binding and refuse mismatched Module ownership or implementation edges.

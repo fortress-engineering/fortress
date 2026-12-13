@@ -68,8 +68,9 @@ use crate::finding_governance::{
     FindingGovernanceEvaluation, evaluate_finding_governance,
 };
 use crate::go_observation::{
-    GoBuildContext, GoCollectorPin, GoObservationError, GoWorkspaceSelection,
-    observe_go_workspace_snapshot_evidence,
+    GoBuildContext, GoCollectorPin, GoNativeWorkspaceObservation, GoObservationError,
+    GoWorkspaceSelection, observe_go_workspace_snapshot_evidence,
+    observe_go_workspace_snapshot_evidence_v5,
 };
 use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
@@ -652,6 +653,12 @@ pub fn audit_repository(root: impl AsRef<Path>) -> Result<AuditResult, AuditErro
     observation_only_audit(&prepared)
 }
 
+#[derive(Clone, Copy)]
+struct GoProgramSelection<'a> {
+    receipt: &'a GoNativeWorkspaceObservation,
+    ownerships: &'a [SourceOwnership],
+}
+
 /// Audits one exact repository state with an explicitly pinned Go workspace host.
 ///
 /// The selected workspace receipt contributes verified source profiles and
@@ -671,9 +678,51 @@ pub fn audit_repository_with_go_workspace(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<AuditResult, AuditError> {
-    let evidence =
+    audit_repository_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        false,
+    )
+}
+
+/// Audits one exact repository with verified Go v5 caller facts in PSM v7.
+///
+/// # Errors
+/// Refuses mismatched source, host, ownership, or worker facts.
+pub fn audit_repository_with_go_workspace_v5(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<AuditResult, AuditError> {
+    audit_repository_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        true,
+    )
+}
+
+fn audit_repository_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    caller_bound: bool,
+) -> Result<AuditResult, AuditError> {
+    let evidence = if caller_bound {
+        observe_go_workspace_snapshot_evidence_v5(root, selected, build_context, collector, launch)
+    } else {
         observe_go_workspace_snapshot_evidence(root, selected, build_context, collector, launch)
-            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    }
+    .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     let analysis = prepare_analysis(root)?;
     let authority = prepared_authority_binding(&analysis)?.digest();
     if analysis.observed_files.digest() != evidence.source.view.digest()
@@ -717,6 +766,10 @@ pub fn audit_repository_with_go_workspace(
         true,
         true,
         evidence.observed.as_ref(),
+        caller_bound.then_some(GoProgramSelection {
+            receipt: &evidence.receipt,
+            ownerships: &evidence.native_ownerships,
+        }),
         &native,
     )?
     .0;
@@ -1028,6 +1081,63 @@ pub fn compile_repository_reference_resolution(
 pub fn compile_repository_psm(root: impl AsRef<Path>) -> Result<ProgramSemanticModel, AuditError> {
     let prepared = prepare_analysis(root.as_ref())?;
     compile_prepared_rust_program(&prepared)
+}
+
+/// Compiles the ordinary PSM from one pinned Go v5 workspace and Rust source.
+///
+/// The source, host, ownership, and positive implementation edges must agree
+/// with the stabilized Snapshot. Native graph uncertainty remains explicit.
+///
+/// # Errors
+/// Refuses changed source, missing authority, unsupported worker context, or
+/// disagreement between semantic calls and Implementation Observation.
+pub fn compile_repository_psm_with_go_workspace_v5(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ProgramSemanticModel, AuditError> {
+    let evidence =
+        observe_go_workspace_snapshot_evidence_v5(root, selected, build_context, collector, launch)
+            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    let analysis = prepare_analysis(root)?;
+    let authority = prepared_authority_binding(&analysis)?.digest();
+    if analysis.observed_files.digest() != evidence.source.view.digest()
+        || analysis.source_manifest.entries_digest()
+            != evidence.source.binding.source_manifest_digest
+        || analysis.source_identity != evidence.source.binding.source_fingerprint
+        || authority != evidence.source.binding.authority_digest
+    {
+        return Err(AuditError::InputMismatch(
+            "Go workspace receipt and ordinary PSM Snapshot differ".into(),
+        ));
+    }
+    let prepared = prepare_audit_from_analysis(root, analysis.clone())?;
+    let observation_input = analysis_implementation_input(&analysis);
+    let rust = observe_rust_implementation(&observation_input)
+        .map_err(AuditError::ImplementationObservation)?;
+    let observed =
+        merge_implementation_observations(&prepared.snapshot, rust, evidence.observed.as_ref());
+    let psm = compile_analysis_psm(&analysis, observation_input, &observed)?;
+    let edges = observed
+        .module_dependencies()
+        .iter()
+        .map(|edge| {
+            (
+                edge.source_module().to_owned(),
+                edge.target_module().to_owned(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    let psm = psm
+        .with_go_workspace_graph(&evidence.receipt, &evidence.native_ownerships, &edges)
+        .map_err(AuditError::ProgramSemantics)?;
+    evidence
+        .source
+        .revalidate()
+        .map_err(native_program_capture_error)?;
+    Ok(psm)
 }
 
 fn compile_prepared_rust_program(
@@ -2923,7 +3033,7 @@ fn compile_semantic_conformance_from_analysis(
         .map_err(EvaluationError::Finding)
         .map_err(AuditError::Evaluation)?;
     let models =
-        compile_analysis_models_from_observed(&prepared, ccg, observation_input, &observed)?;
+        compile_analysis_models_from_observed(&prepared, ccg, observation_input, &observed, None)?;
     evaluate_semantic_conformance(
         ccg,
         &models.psm,
@@ -3529,6 +3639,7 @@ fn compile_transient_certification_stack(
         prepared,
         measurements,
         None,
+        None,
         &NativeArtifactProjection::default(),
     )
 }
@@ -3537,6 +3648,7 @@ fn compile_transient_certification_stack_selected(
     prepared: PreparedAudit,
     measurements: &mut EvaluationPhaseRecorder,
     go_implementation: Option<&ObservedImplementation>,
+    go_program: Option<GoProgramSelection<'_>>,
     native: &NativeArtifactProjection,
 ) -> Result<CertificationSemanticStack, AuditError> {
     compile_certification_stack_from_prepared(
@@ -3544,6 +3656,7 @@ fn compile_transient_certification_stack_selected(
         PreparationRequest::Transient,
         measurements,
         go_implementation,
+        go_program,
         native,
     )
     .map(|result| result.stack)
@@ -3555,6 +3668,7 @@ fn compile_certification_stack_from_prepared(
     preparation: PreparationRequest<'_>,
     measurements: &mut EvaluationPhaseRecorder,
     go_implementation: Option<&ObservedImplementation>,
+    go_program: Option<GoProgramSelection<'_>>,
     native: &NativeArtifactProjection,
 ) -> Result<PreparedCertificationStack, AuditError> {
     let initial_ccg = prepared
@@ -3581,6 +3695,7 @@ fn compile_certification_stack_from_prepared(
         &observed,
         preparation,
         measurements,
+        go_program,
     )?;
     let models = prepared_models.models;
     let documentation = evaluate_documentation_snapshot_files(
@@ -4758,6 +4873,7 @@ fn prepare_resident_analysis(
         PreparationRequest::Resident(previous),
         &mut measurements,
         None,
+        None,
         &NativeArtifactProjection::default(),
     )?;
     let evaluation_key = prepared_evaluation_key(&analysis, &stack.models.psm)?;
@@ -4845,7 +4961,7 @@ fn compile_analysis_models(
     )?;
     let observed = observe_rust_implementation(&observation_input)
         .map_err(AuditError::ImplementationObservation)?;
-    compile_analysis_models_from_observed(prepared, ccg, observation_input, &observed)
+    compile_analysis_models_from_observed(prepared, ccg, observation_input, &observed, None)
 }
 
 fn compile_analysis_models_from_observed(
@@ -4853,6 +4969,7 @@ fn compile_analysis_models_from_observed(
     ccg: &ContractCoherencyGraph,
     observation_input: ImplementationObservationInput,
     observed: &ObservedImplementation,
+    go_program: Option<GoProgramSelection<'_>>,
 ) -> Result<AnalysisModels, AuditError> {
     let mut measurements = EvaluationPhaseRecorder::new();
     compile_analysis_models_prepared_from_observed(
@@ -4862,6 +4979,7 @@ fn compile_analysis_models_from_observed(
         observed,
         PreparationRequest::Transient,
         &mut measurements,
+        go_program,
     )
     .map(|result| result.models)
 }
@@ -4874,6 +4992,7 @@ fn compile_analysis_models_prepared_from_observed(
     observed: &ObservedImplementation,
     preparation: PreparationRequest<'_>,
     measurements: &mut EvaluationPhaseRecorder,
+    go_program: Option<GoProgramSelection<'_>>,
 ) -> Result<PreparedAnalysisModels, AuditError> {
     let input = program_input_from_observed(prepared, ccg, observation_input, observed);
     let (psm, program_preparation, program_work, program_fallback, dependencies) = match preparation
@@ -4899,6 +5018,16 @@ fn compile_analysis_models_prepared_from_observed(
                 result.dependencies,
             )
         }
+    };
+    let psm = if let Some(go) = go_program {
+        psm.with_go_workspace_graph(
+            go.receipt,
+            go.ownerships,
+            input.observed_module_dependencies(),
+        )
+        .map_err(AuditError::ProgramSemantics)?
+    } else {
+        psm
     };
     measurements.record("program_semantics");
     let sources = function_contract_sources(ccg, &prepared.observed_files)?;
@@ -5154,6 +5283,7 @@ fn audit_repository_with_prepared(
         include_implementation_observation,
         false,
         None,
+        None,
         &NativeArtifactProjection::default(),
     )
 }
@@ -5165,6 +5295,7 @@ fn audit_repository_with_prepared_selected(
     include_implementation_observation: bool,
     go_selected: bool,
     go_implementation: Option<&ObservedImplementation>,
+    go_program: Option<GoProgramSelection<'_>>,
     native: &NativeArtifactProjection,
 ) -> Result<
     (
@@ -5184,6 +5315,7 @@ fn audit_repository_with_prepared_selected(
             prepared.clone(),
             &mut measurements,
             if go_selected { go_implementation } else { None },
+            if go_selected { go_program } else { None },
             native,
         )?;
         return Ok((stack.audit, stack.ccg, stack.intended_bfg));
@@ -5213,6 +5345,7 @@ fn audit_repository_with_prepared_selected(
             ccg,
             observation_input,
             &observed_implementation,
+            go_program,
         )?)
     } else {
         None

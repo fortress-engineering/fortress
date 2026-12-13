@@ -13,7 +13,7 @@ use crate::candidate::{
     inspect_hypothetical_native_integer_domain, native_error,
 };
 use crate::implementation_observation::{
-    NativeDependencyContext, ObservedImplementation, SourceOwnershipDiagnostic,
+    NativeDependencyContext, ObservedImplementation, SourceOwnership, SourceOwnershipDiagnostic,
 };
 use crate::information_flow::NativeScalarFlowObservation;
 use crate::migration_governance::MigrationError;
@@ -407,6 +407,7 @@ pub(crate) struct GoWorkspaceSnapshotEvidence<'a> {
     pub(crate) receipt: GoNativeWorkspaceObservation,
     pub(crate) dependencies: Option<serde_json::Value>,
     pub(crate) observed: Option<ObservedImplementation>,
+    pub(crate) native_ownerships: Vec<SourceOwnership>,
     pub(crate) ownership_diagnostics: Vec<SourceOwnershipDiagnostic>,
 }
 
@@ -417,6 +418,41 @@ pub(crate) fn observe_go_workspace_snapshot_evidence<'a>(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
+    observe_go_workspace_snapshot_evidence_version(
+        project_root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        false,
+    )
+}
+
+pub(crate) fn observe_go_workspace_snapshot_evidence_v5<'a>(
+    project_root: &'a Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
+    observe_go_workspace_snapshot_evidence_version(
+        project_root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        true,
+    )
+}
+
+fn observe_go_workspace_snapshot_evidence_version<'a>(
+    project_root: &'a Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    caller_bound: bool,
+) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
     let source = NativeSource::capture_with(project_root, "Go", NativeAuthorityScope::Dependencies)
         .map_err(source_failure)?;
     let entry = GoPackageSelection {
@@ -426,12 +462,21 @@ pub(crate) fn observe_go_workspace_snapshot_evidence<'a>(
         target_os: selected.target_os,
         target_arch: selected.target_arch,
     };
-    let admitted = admit_go_workspace(
-        closed_package(&source, entry),
-        selected,
-        collector,
-        build_context,
-    )?;
+    let admitted = if caller_bound {
+        admit_go_workspace_v5(
+            closed_package(&source, entry),
+            selected,
+            collector,
+            build_context,
+        )?
+    } else {
+        admit_go_workspace(
+            closed_package(&source, entry),
+            selected,
+            collector,
+            build_context,
+        )?
+    };
     let output = launch(admitted.request_bytes())?;
     let receipt = admitted.verify(collector, &output)?;
     let (input, diagnostics) = source
@@ -449,12 +494,14 @@ pub(crate) fn observe_go_workspace_snapshot_evidence<'a>(
         Ok(())
     })?;
     let ownership_diagnostics = diagnostics.to_vec();
+    let native_ownerships = input.ownerships().to_vec();
     drop(admitted);
     let evidence = GoWorkspaceSnapshotEvidence {
         source,
         receipt,
         dependencies,
         observed,
+        native_ownerships,
         ownership_diagnostics,
     };
     evidence.source.revalidate().map_err(source_failure)?;

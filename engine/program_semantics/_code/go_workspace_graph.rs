@@ -1,0 +1,257 @@
+//! Lowers an admitted Go workspace receipt into the shared executable graph.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::implementation_observation::{SourceOwnership, SourceOwnershipAuthority};
+use crate::program_semantics::native_graph::{
+    NativeGraphCall, NativeGraphPackage, NativeGraphSpan, NativeGraphSymbol, NativeLanguageGraph,
+};
+
+use sha2::{Digest, Sha256};
+
+use super::*;
+
+fn graph_span(span: &Span) -> NativeGraphSpan {
+    NativeGraphSpan {
+        path: span.path.clone(),
+        start_byte: span.start_byte,
+        end_byte: span.end_byte,
+        start_line: span.start_line,
+        start_byte_column: span.start_byte_column,
+    }
+}
+
+fn fact_id(parts: &[&str]) -> String {
+    format!(
+        "sha256:{:x}",
+        Sha256::digest(parts.join("\u{0}").as_bytes())
+    )
+}
+
+fn label(value: &impl Serialize) -> Result<String, GoObservationError> {
+    let encoded = serde_json::to_value(value).map_err(|_| GoObservationError::WireEncoding)?;
+    encoded
+        .as_str()
+        .map(str::to_owned)
+        .ok_or(GoObservationError::WireEncoding)
+}
+
+impl GoNativeWorkspaceObservation {
+    /// Lowers verified caller and callee facts to one language-neutral graph.
+    ///
+    /// The exact snapshot's declared source ownership is required for every
+    /// executable occurrence; missing or ambiguous ownership refuses lowering.
+    pub(crate) fn native_program_graph(
+        &self,
+        ownerships: &[SourceOwnership],
+    ) -> Result<NativeLanguageGraph, GoObservationError> {
+        if self.schema_version != 5 || !self.is_observed() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let workspace = self
+            .observation
+            .workspace
+            .as_ref()
+            .ok_or(GoObservationError::InvalidResponse)?;
+        let owners = ownerships
+            .iter()
+            .filter(|owner| owner.authority() == SourceOwnershipAuthority::DeclaredModule)
+            .map(|owner| (owner.source_path(), owner.owner()))
+            .collect::<BTreeMap<_, _>>();
+        let selected = self.selected_source_paths().collect::<BTreeSet<_>>();
+        let mut packages = Vec::new();
+        for module in &workspace.modules {
+            for package in &module.packages {
+                let directory = if package.directory == "." {
+                    module.root_directory.clone()
+                } else {
+                    format!("{}/{}", module.root_directory, package.directory)
+                };
+                let mut source_files = selected
+                    .iter()
+                    .copied()
+                    .filter(|path| {
+                        path.rsplit_once('/')
+                            .is_some_and(|(parent, _)| parent == directory)
+                    })
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                source_files.sort();
+                if source_files.is_empty() {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                packages.push(NativeGraphPackage {
+                    import_path: package.import_path.clone(),
+                    native_module: module.path.clone(),
+                    source_files,
+                });
+            }
+        }
+        packages.sort_by(|left, right| left.import_path.cmp(&right.import_path));
+        let mut symbols = Vec::<NativeGraphSymbol>::new();
+        let mut declarations = BTreeMap::<(String, Span), String>::new();
+        for package in &self.observation.observed_packages {
+            for declaration in &package.declarations {
+                let owner = owners
+                    .get(declaration.span.path.as_str())
+                    .ok_or(GoObservationError::UnsupportedContext)?;
+                let kind = label(&declaration.kind)?;
+                let id = fact_id(&[
+                    "go-exact-snapshot-symbol-v1",
+                    &self.binding_sha256,
+                    &package.import_path,
+                    &kind,
+                    &declaration.name,
+                    &declaration.span.path,
+                    &declaration.span.start_byte.to_string(),
+                ]);
+                if declarations
+                    .insert(
+                        (package.import_path.clone(), declaration.span.clone()),
+                        id.clone(),
+                    )
+                    .is_some()
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                symbols.push(NativeGraphSymbol {
+                    id,
+                    package: package.import_path.clone(),
+                    fortress_module: (*owner).to_owned(),
+                    name: declaration.name.clone(),
+                    kind,
+                    signature: Some(declaration.declared_signature.clone()),
+                    declaration: graph_span(&declaration.span),
+                    has_body: declaration.implementation == Implementation::SourceBody,
+                });
+            }
+        }
+        let mut synthetic = BTreeMap::<(String, String, usize), String>::new();
+        let mut calls = Vec::new();
+        for package in &self.observation.observed_packages {
+            for call in &package.calls {
+                let caller_kind = call
+                    .caller_kind
+                    .ok_or(GoObservationError::InvalidResponse)?;
+                let caller = match caller_kind {
+                    CallerKind::Function => {
+                        let span = call
+                            .caller_declaration
+                            .as_ref()
+                            .ok_or(GoObservationError::InvalidResponse)?;
+                        declarations
+                            .get(&(package.import_path.clone(), span.clone()))
+                            .cloned()
+                            .ok_or(GoObservationError::InvalidResponse)?
+                    }
+                    CallerKind::FunctionLiteral | CallerKind::PackageInitializer => {
+                        let (kind, anchor, name) = if caller_kind == CallerKind::FunctionLiteral {
+                            (
+                                "FUNCTION_LITERAL",
+                                call.caller_declaration
+                                    .as_ref()
+                                    .ok_or(GoObservationError::InvalidResponse)?,
+                                "<function literal>",
+                            )
+                        } else {
+                            ("PACKAGE_INITIALIZER", &call.span, "<package initializer>")
+                        };
+                        let key = (
+                            package.import_path.clone(),
+                            call.span.path.clone(),
+                            if caller_kind == CallerKind::PackageInitializer {
+                                0
+                            } else {
+                                anchor.start_byte
+                            },
+                        );
+                        if let Some(id) = synthetic.get(&key) {
+                            id.clone()
+                        } else {
+                            let owner = owners
+                                .get(call.span.path.as_str())
+                                .ok_or(GoObservationError::UnsupportedContext)?;
+                            let id = fact_id(&[
+                                "go-exact-snapshot-scope-v1",
+                                &self.binding_sha256,
+                                &package.import_path,
+                                kind,
+                                &call.span.path,
+                                &key.2.to_string(),
+                            ]);
+                            symbols.push(NativeGraphSymbol {
+                                id: id.clone(),
+                                package: package.import_path.clone(),
+                                fortress_module: (*owner).to_owned(),
+                                name: name.into(),
+                                kind: kind.into(),
+                                signature: None,
+                                declaration: graph_span(anchor),
+                                has_body: true,
+                            });
+                            synthetic.insert(key, id.clone());
+                            id
+                        }
+                    }
+                };
+                let resolution = label(&call.resolution)?;
+                let callee = if matches!(
+                    call.resolution,
+                    Resolution::DirectFunction | Resolution::DirectMethod
+                ) {
+                    let target_package = call
+                        .declaration_package
+                        .as_ref()
+                        .ok_or(GoObservationError::InvalidResponse)?;
+                    let target = call
+                        .declaration
+                        .as_ref()
+                        .ok_or(GoObservationError::InvalidResponse)?;
+                    Some(
+                        declarations
+                            .get(&(target_package.clone(), target.clone()))
+                            .cloned()
+                            .ok_or(GoObservationError::InvalidResponse)?,
+                    )
+                } else {
+                    None
+                };
+                let id = fact_id(&[
+                    "go-exact-snapshot-call-v1",
+                    &self.binding_sha256,
+                    &package.import_path,
+                    &call.span.path,
+                    &call.span.start_byte.to_string(),
+                ]);
+                calls.push(NativeGraphCall {
+                    id,
+                    caller,
+                    callee,
+                    resolution,
+                    activation: label(&call.activation)?,
+                    site: graph_span(&call.span),
+                });
+            }
+        }
+        symbols.sort_by(|left, right| left.id.cmp(&right.id));
+        calls.sort_by(|left, right| left.id.cmp(&right.id));
+        if symbols.windows(2).any(|pair| pair[0].id == pair[1].id)
+            || calls.windows(2).any(|pair| pair[0].id == pair[1].id)
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        let call_topology =
+            crate::program_semantics::graph::compile_native_language_topology(&symbols, &calls);
+        Ok(NativeLanguageGraph {
+            language: "go".into(),
+            receipt_binding_sha256: self.binding_sha256.clone(),
+            response_sha256: self.response_sha256.clone(),
+            toolchain: self.observation.go_toolchain.clone(),
+            packages,
+            symbols,
+            calls,
+            call_topology,
+            limitations: self.observation.limitations.clone(),
+        })
+    }
+}

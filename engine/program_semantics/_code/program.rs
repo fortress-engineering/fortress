@@ -14,6 +14,8 @@ mod model_digest;
 /// Exact native scalar bodies awaiting integration into a versioned model.
 #[path = "native_body.rs"]
 pub mod native_body;
+#[path = "native_graph.rs"]
+pub mod native_graph;
 
 /// Scoped native callable declaration and exact body links.
 #[path = "native_callable.rs"]
@@ -56,6 +58,8 @@ use crate::implementation_observation::{
 pub const PROGRAM_SEMANTIC_MODEL_SCHEMA: &str = "urn:fortress:schema:v6:program-semantic-model";
 /// Canonical PSM document schema version.
 pub const PROGRAM_SEMANTIC_MODEL_SCHEMA_VERSION: u16 = 6;
+/// Registered multilingual PSM schema, retaining the v6 Rust projection.
+pub const PROGRAM_SEMANTIC_MODEL_V7_SCHEMA: &str = "urn:fortress:schema:v7:program-semantic-model";
 /// Semantic version of the language-neutral PSM compiler.
 pub const PROGRAM_SEMANTIC_MODEL_VERSION: &str = "6.2.0";
 /// Stable Rust analyzer identity.
@@ -2416,6 +2420,8 @@ pub struct ProgramSemanticModel {
     analyzers: Vec<AnalyzerDescriptor>,
     languages: Vec<String>,
     packages: Vec<ProgramPackage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_graphs: Option<Vec<native_graph::NativeLanguageGraph>>,
     nominal_types: Vec<NominalType>,
     impls: Vec<ProgramImpl>,
     symbols: Vec<ExecutableSymbol>,
@@ -2460,6 +2466,81 @@ impl ProgramSemanticModel {
     #[must_use]
     pub const fn program_context(&self) -> &ProgramContext {
         &self.program_context
+    }
+
+    /// Returns additional qualified native executable graphs, when selected.
+    #[must_use]
+    pub fn native_graphs(&self) -> Option<&[native_graph::NativeLanguageGraph]> {
+        self.native_graphs.as_deref()
+    }
+
+    /// Attaches a verified Go workspace graph to this exact-snapshot model.
+    ///
+    /// The v6 Rust projection remains intact; the v7 envelope adds a typed
+    /// language-neutral graph produced by the same shared topology engine.
+    ///
+    /// # Errors
+    /// Refuses a non-v5 receipt or missing declared source ownership.
+    pub fn with_go_workspace_graph(
+        mut self,
+        receipt: &self::go_observation::GoNativeWorkspaceObservation,
+        ownerships: &[crate::implementation_observation::SourceOwnership],
+        observed_module_dependencies: &BTreeSet<(String, String)>,
+    ) -> Result<Self, ProgramSemanticError> {
+        let graph = receipt
+            .native_program_graph(ownerships)
+            .map_err(|error| ProgramSemanticError::NativeGraph(error.to_string()))?;
+        let modules = graph
+            .symbols
+            .iter()
+            .map(|symbol| (symbol.id.as_str(), symbol.fortress_module.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        let mut checked = 0usize;
+        let mut missing = Vec::new();
+        for call in &graph.calls {
+            let Some(callee) = &call.callee else { continue };
+            let (Some(caller_module), Some(callee_module)) = (
+                modules.get(call.caller.as_str()),
+                modules.get(callee.as_str()),
+            ) else {
+                return Err(ProgramSemanticError::NativeGraph(
+                    "Go graph contains a call outside its symbol inventory".into(),
+                ));
+            };
+            if caller_module != callee_module {
+                checked += 1;
+                if !observed_module_dependencies
+                    .contains(&(caller_module.to_string(), callee_module.to_string()))
+                {
+                    missing.push(format!(
+                        "{caller_module} -> {callee_module} via {}",
+                        call.id
+                    ));
+                }
+            }
+        }
+        if !missing.is_empty() {
+            return Err(ProgramSemanticError::AnalyzerDisagreement(missing));
+        }
+        self.analyzer_coherency.checked_cross_module_calls += checked;
+        self.schema = PROGRAM_SEMANTIC_MODEL_V7_SCHEMA.into();
+        self.schema_version = 7;
+        self.semantic_version = "7.0.0".into();
+        self.languages.push("go".into());
+        self.languages.sort();
+        self.languages.dedup();
+        self.analyzers.push(AnalyzerDescriptor {
+            id: "fortress-go-program-semantics".into(),
+            semantic_version: "1.0.0".into(),
+            language: "go".into(),
+            package_authority: "pinned-go-workspace-v5".into(),
+            declaration_authority: "go-types-source-bound-v5".into(),
+            call_resolution_authority: "go-types-static-direct-v5".into(),
+        });
+        self.analyzers.sort();
+        self.native_graphs = Some(vec![graph]);
+        self.digest_memo = ModelDigestMemo::default();
+        Ok(self)
     }
 
     /// Returns all executable symbols in canonical order.
@@ -3089,6 +3170,7 @@ fn assemble_program_semantic_model(
         analyzers: vec![facts.analyzer],
         languages: vec![language],
         packages: facts.packages,
+        native_graphs: None,
         nominal_types: facts.nominal_types,
         impls: facts.impls,
         symbols: facts.symbols,
@@ -3325,6 +3407,8 @@ pub enum ProgramSemanticError {
     ControlNamespaceApplicationSource(String),
     /// PSM cross-Module calls lacked the broader observation edge they imply.
     AnalyzerDisagreement(Vec<String>),
+    /// Verified native facts could not lower to a coherent executable graph.
+    NativeGraph(String),
 }
 
 impl Display for ProgramSemanticError {
@@ -3365,6 +3449,9 @@ impl Display for ProgramSemanticError {
                 "PSM cross-Module call projection disagrees with Implementation Observation: {}",
                 edges.join("; ")
             ),
+            Self::NativeGraph(reason) => {
+                write!(formatter, "native graph lowering failed: {reason}")
+            }
         }
     }
 }
@@ -3380,7 +3467,8 @@ impl Error for ProgramSemanticError {
             | Self::MissingTargetSource(_)
             | Self::UnknownTargetContext(_)
             | Self::ControlNamespaceApplicationSource(_)
-            | Self::AnalyzerDisagreement(_) => None,
+            | Self::AnalyzerDisagreement(_)
+            | Self::NativeGraph(_) => None,
         }
     }
 }

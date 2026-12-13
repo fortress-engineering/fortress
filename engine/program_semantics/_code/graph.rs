@@ -218,6 +218,43 @@ fn assemble_call_topology<'a>(
     }
 }
 
+/// Reuses the canonical PSM graph engine for verified native frontend edges.
+pub(crate) fn compile_native_language_topology(
+    symbols: &[super::native_graph::NativeGraphSymbol],
+    calls: &[super::native_graph::NativeGraphCall],
+) -> CallTopology {
+    let ids = symbols
+        .iter()
+        .map(|symbol| symbol.id.clone())
+        .collect::<BTreeSet<_>>();
+    let packages = symbols
+        .iter()
+        .map(|symbol| (symbol.id.as_str(), symbol.package.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    let mut edges = ids
+        .iter()
+        .cloned()
+        .map(|id| (id, BTreeSet::new()))
+        .collect::<BTreeMap<_, _>>();
+    let mut cross_package_calls = Vec::new();
+    for call in calls {
+        if let Some(callee) = &call.callee {
+            edges
+                .entry(call.caller.clone())
+                .or_default()
+                .insert(callee.clone());
+            if packages.get(call.caller.as_str()) != packages.get(callee.as_str()) {
+                cross_package_calls.push(call.id.clone());
+            }
+        }
+    }
+    let bodies = symbols
+        .iter()
+        .filter(|symbol| symbol.has_body)
+        .map(|symbol| symbol.id.as_str());
+    assemble_call_topology(&ids, edges, bodies, cross_package_calls, None).topology
+}
+
 pub(super) fn compile_native_body_topology(
     ids: &BTreeSet<String>,
     edges: BTreeMap<String, BTreeSet<String>>,

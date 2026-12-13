@@ -132,6 +132,7 @@
     "engine/program_semantics/_data/program_model_schema_v4.json",
     "engine/program_semantics/_data/program_model_schema_v5.json",
     "engine/program_semantics/_data/program_model_schema_v6.json",
+    "engine/program_semantics/_data/program_model_schema_v7.json",
     "engine/program_semantics/_data/rust_signature_schema_v1.json",
     "engine/semantic_analysis/_data/function_contract_schema_v3.json",
     "engine/semantic_analysis/_data/function_contract_schema_v4.json",

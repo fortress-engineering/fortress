@@ -307,3 +307,11 @@ selected declarations. Complete topology and cross-language relationships
 require additional observations.
 
 The separate `--observe-go-workspace-v5` mode extends the v4 worker with source-bound caller identity for each static call site. It records enclosing function or function literal declaration and body spans; package initializer calls have their own caller kind. The v4 response remains unchanged. Rust admission verifies the new caller spans and declaration association against captured source. This is prerequisite evidence for a multilingual PSM, which is not produced by this mode.
+
+### [`native_graph.rs`](../_code/native_graph.rs)
+
+Defines the language-neutral package, executable, call, source span, and topology fields used by additional native frontends in PSM v7. The Go graph is exact-snapshot bound and does not claim runtime execution or unobserved dynamic dispatch.
+
+### [`go_workspace_graph.rs`](../_code/go_workspace_graph.rs)
+
+Lowers a verified v5 workspace receipt into the shared graph representation. It requires declared source ownership for every executable, retains unresolved call states, assigns deterministic exact-snapshot identities, and sends proven static edges to the same topology engine used by Rust. PSM assembly checks every cross-Module static call against Implementation Observation before reporting analyzer coherence.

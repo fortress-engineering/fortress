@@ -4220,6 +4220,7 @@ mod workspace_v4 {
     use super::*;
     use fortress_core::audit::{
         NativeSourceArtifactInput, audit_repository, audit_repository_with_go_workspace,
+        compile_repository_psm_with_go_workspace_v5,
         compile_repository_source_artifact_model_with_native,
     };
     use fortress_core::go_observation::{
@@ -4252,6 +4253,51 @@ mod workspace_v4 {
     };
 
     const CALLER_CASES_V5: &[u8] = include_bytes!("../_data/go_callers_v5.json");
+
+    /// `T-GO-WORKSPACE-V7-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn verified_go_call_enters_multilingual_psm_and_shared_topology() {
+        let fixture = project_named("workspace-v7-psm");
+        declare_owners(&fixture);
+        let psm = compile_repository_psm_with_go_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("verified Go graph in ordinary PSM");
+        let value = serde_json::to_value(&psm).unwrap();
+        assert_eq!(value["schema_version"], 7);
+        assert!(
+            value["languages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry == "go")
+        );
+        let graph = &value["native_graphs"][0];
+        assert_eq!(graph["language"], "go");
+        assert_eq!(graph["packages"].as_array().unwrap().len(), 2);
+        assert_eq!(graph["symbols"].as_array().unwrap().len(), 2);
+        assert_eq!(graph["calls"].as_array().unwrap().len(), 1);
+        let call = &graph["calls"][0];
+        assert_eq!(call["resolution"], "DIRECT_FUNCTION");
+        assert_eq!(call["site"]["path"], "beta/beta.go");
+        assert_eq!(graph["call_topology"]["cross_package_calls"][0], call["id"]);
+        assert_eq!(value["analyzer_coherency"]["checked_cross_module_calls"], 1);
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v7.json"),
+            &value
+        ));
+    }
 
     /// `T-GO-WORKSPACE-V5-002`
     /// Fortress classification: infrastructure

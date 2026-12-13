@@ -92,3 +92,7 @@ The report references first-order identities without changing their schema.
 ### [`go_observation_schema_v5.json`](../_data/go_observation_schema_v5.json)
 
 Defines the separate pinned Go workspace receipt with caller-bound static call sites. Each call identifies a function, function literal, or package initializer; function callers include declaration and body source spans. The receipt remains a bounded native source observation, without ordinary PSM or execution claims.
+
+### [`program_model_schema_v7.json`](../_data/program_model_schema_v7.json)
+
+Adds typed, source-bound native language graphs to the canonical PSM. The retained v6 Rust projection and its historical schema remain unchanged. The initial v7 producer lowers a verified Go workspace v5 receipt into package, executable symbol, call, and shared topology facts; unresolved calls and frontend limitations remain explicit.

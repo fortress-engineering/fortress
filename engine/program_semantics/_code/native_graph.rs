@@ -1,0 +1,92 @@
+//! Language-neutral executable graph facts from verified native frontends.
+
+use serde::Serialize;
+
+use super::CallTopology;
+
+/// One physical source occurrence in a native executable graph.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct NativeGraphSpan {
+    /// Repository-relative source file.
+    pub path: String,
+    /// First byte of the occurrence.
+    pub start_byte: usize,
+    /// Exclusive final byte.
+    pub end_byte: usize,
+    /// One-based physical source line.
+    pub start_line: usize,
+    /// One-based byte column.
+    pub start_byte_column: usize,
+}
+
+/// One native package observed in the exact selected build context.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeGraphPackage {
+    /// Compiler package identity.
+    pub import_path: String,
+    /// Native module identity owning the package.
+    pub native_module: String,
+    /// Selected physical source files.
+    pub source_files: Vec<String>,
+}
+
+/// One function, method, closure, or initializer in a verified native graph.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeGraphSymbol {
+    /// Exact-snapshot deterministic symbol identity.
+    pub id: String,
+    /// Compiler package identity.
+    pub package: String,
+    /// Governing Fortress Module identity.
+    pub fortress_module: String,
+    /// Native declaration name, or a synthetic scope name.
+    pub name: String,
+    /// Native executable category.
+    pub kind: String,
+    /// Native declared signature when available.
+    pub signature: Option<String>,
+    /// Physical declaration or synthetic scope source.
+    pub declaration: NativeGraphSpan,
+    /// True only for observed source bodies or syntactic initialization scopes.
+    pub has_body: bool,
+}
+
+/// One exact native call site with explicit resolution state.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeGraphCall {
+    /// Exact-snapshot deterministic call identity.
+    pub id: String,
+    /// Enclosing executable identity.
+    pub caller: String,
+    /// Statically resolved local declaration, if proven.
+    pub callee: Option<String>,
+    /// Native resolution classification.
+    pub resolution: String,
+    /// Invocation mode such as ordinary, deferred, or concurrent.
+    pub activation: String,
+    /// Physical call occurrence.
+    pub site: NativeGraphSpan,
+}
+
+/// Exact source-bound graph from one qualified language frontend.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeLanguageGraph {
+    /// Language identifier.
+    pub language: String,
+    /// Exact native receipt binding.
+    pub receipt_binding_sha256: String,
+    /// Exact native response identity.
+    pub response_sha256: String,
+    /// Native compiler toolchain identifier.
+    pub toolchain: String,
+    /// Compiler package inventory.
+    pub packages: Vec<NativeGraphPackage>,
+    /// Executable declaration and scope inventory.
+    pub symbols: Vec<NativeGraphSymbol>,
+    /// Complete observed call inventory, including unresolved sites.
+    pub calls: Vec<NativeGraphCall>,
+    /// Shared deterministic topology over proven static edges.
+    pub call_topology: CallTopology,
+    /// Scope limits that the frontend cannot establish.
+    pub limitations: Vec<String>,
+}

@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+#[path = "go_workspace_graph.rs"]
+mod semantic_graph;
+
 const SCHEMA: &str = "urn:fortress:derived:v4:go-native-workspace-observation";
 const PRODUCER: &str = "fortress.go-workspace-observations@0.1.0";
 const SCHEMA_V5: &str = "urn:fortress:derived:v5:go-native-workspace-observation";
