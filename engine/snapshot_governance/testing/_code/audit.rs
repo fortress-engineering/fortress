@@ -414,6 +414,7 @@ fn a_go_edit_invalidates_the_artifact_projection_without_entering_rust_inputs() 
     assert!(
         dependencies("projection:source-artifacts").contains(&"source:left/guard.go".to_owned())
     );
+    assert!(dependencies("module:AF-NATIVE-0001").contains(&"source:left/guard.go".to_owned()));
     assert!(!dependencies("projection:psm").contains(&"source:left/guard.go".to_owned()));
     assert!(
         dependencies("source:left/guard.go").contains(&"authority:__fortress/.fsconfig".to_owned())
@@ -424,6 +425,51 @@ fn a_go_edit_invalidates_the_artifact_projection_without_entering_rust_inputs() 
     );
     assert_ne!(key(ProjectionKind::SourceArtifacts), artifact_key);
     assert_eq!(key(ProjectionKind::Psm), psm_key);
+    let changed = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+        .expect("changed Go snapshot");
+    let analysis = fortress_core::affected_analysis::analyze_affected(&affected, &changed);
+    assert!(
+        analysis
+            .affected_modules()
+            .contains(&"AF-NATIVE-0001".to_owned())
+    );
+    assert!(analysis.affected_projections().contains(&"ccg".to_owned()));
+    assert!(
+        analysis
+            .affected_projections()
+            .contains(&"audit".to_owned())
+    );
+}
+
+/// `T-NATIVE-GO-MANIFEST-AFFECTED-001`
+/// Fortress classification: infrastructure
+#[test]
+fn a_go_module_manifest_edit_invalidates_its_declared_module() {
+    let repository = mixed_native_artifact_repository(false);
+    repository.write("go.mod", "module example.test/fixture\n\ngo 1.22\n");
+    repository.write("go.work", "go 1.22\n\nuse .\n");
+    let before = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+        .expect("original Go module snapshot");
+    let root = before
+        .units()
+        .iter()
+        .find(|unit| unit.id() == "module:PF-FIXTURE")
+        .unwrap();
+    assert!(root.dependencies().contains(&"authority:go.mod".to_owned()));
+    assert!(
+        root.dependencies()
+            .contains(&"authority:go.work".to_owned())
+    );
+    repository.write("go.mod", "module example.test/fixture\n\ngo 1.23\n");
+    let changed = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+        .expect("changed Go module snapshot");
+    let analysis = fortress_core::affected_analysis::analyze_affected(&before, &changed);
+    assert!(
+        analysis
+            .affected_modules()
+            .contains(&"PF-FIXTURE".to_owned())
+    );
+    assert!(analysis.affected_projections().contains(&"ccg".to_owned()));
 }
 
 /// `T-NATIVE-PHYSICAL-OWNERSHIP-001`

@@ -5465,6 +5465,24 @@ fn build_affected_snapshot(
                     .map(|ownership| format!("source:{}", ownership.source_path())),
             );
             dependencies.extend(
+                prepared
+                    .native_source_ownerships
+                    .iter()
+                    .filter(|ownership| ownership.owner() == module_id)
+                    .map(|ownership| format!("source:{}", ownership.source_path())),
+            );
+            let native_manifest = if module.path().is_empty() {
+                "go.mod".to_owned()
+            } else {
+                format!("{}/go.mod", module.path())
+            };
+            if prepared.observed_files.contains_key(&native_manifest) {
+                dependencies.push(format!("authority:{native_manifest}"));
+            }
+            if prepared.observed_files.contains_key("go.work") {
+                dependencies.push("authority:go.work".into());
+            }
+            dependencies.extend(
                 psm.symbols()
                     .iter()
                     .filter(|symbol| symbol.fortress_module() == module_id)
