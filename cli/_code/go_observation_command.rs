@@ -14,7 +14,8 @@ use fortress_core::go_observation::{
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
     observe_go_native_workspace, observe_go_native_workspace_v5, observe_go_native_workspace_v6,
-    observe_go_native_workspace_v7, observe_go_workspace_dependencies,
+    observe_go_native_workspace_v7, observe_go_native_workspace_v8,
+    observe_go_workspace_dependencies,
 };
 use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::observation::is_canonical_relative_path;
@@ -31,6 +32,7 @@ const WORKSPACE_SCHEMA: &str = "urn:fortress:host:v4:go-workspace-collector-regi
 const WORKSPACE_V5_SCHEMA: &str = "urn:fortress:host:v5:go-workspace-collector-registration";
 const WORKSPACE_V6_SCHEMA: &str = "urn:fortress:host:v6:go-workspace-collector-registration";
 const WORKSPACE_V7_SCHEMA: &str = "urn:fortress:host:v7:go-workspace-collector-registration";
+const WORKSPACE_V8_SCHEMA: &str = "urn:fortress:host:v8:go-workspace-collector-registration";
 const BUILD_SCHEMA: &str = "urn:fortress:host:v2:go-build-collector-registration";
 const TEST_SCHEMA: &str = "urn:fortress:host:v1:go-test-registration";
 const REGISTRATION_LIMIT: usize = 16 * 1024;
@@ -73,6 +75,7 @@ enum Mode {
     WorkspaceV5,
     WorkspaceV6,
     WorkspaceV7,
+    WorkspaceV8,
     Tests,
 }
 
@@ -103,6 +106,9 @@ impl Mode {
             Self::WorkspaceV7 => {
                 "--observe-go-workspace-v7 project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path]"
             }
+            Self::WorkspaceV8 => {
+                "--observe-go-workspace-v8 project host-registration go.work entry-package target-os target-arch [--source-regions source-path | --source-model source-path]"
+            }
         }
     }
 
@@ -116,6 +122,7 @@ impl Mode {
             Self::WorkspaceV5 => "pinned-go-workspace-collector-host-v5",
             Self::WorkspaceV6 => "pinned-go-workspace-collector-host-v6",
             Self::WorkspaceV7 => "pinned-go-workspace-collector-host-v7",
+            Self::WorkspaceV8 => "pinned-go-workspace-collector-host-v8",
         }
     }
 }
@@ -182,6 +189,14 @@ pub(super) fn run_workspace_v7<O: Write, E: Write>(
     error: &mut E,
 ) -> io::Result<u8> {
     run_workspace_mode(arguments, output, error, Mode::WorkspaceV7)
+}
+
+pub(super) fn run_workspace_v8<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    run_workspace_mode(arguments, output, error, Mode::WorkspaceV8)
 }
 
 fn run_workspace_mode<O: Write, E: Write>(
@@ -605,7 +620,7 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
     if dependencies
         && matches!(
             mode,
-            Mode::WorkspaceV5 | Mode::WorkspaceV6 | Mode::WorkspaceV7
+            Mode::WorkspaceV5 | Mode::WorkspaceV6 | Mode::WorkspaceV7 | Mode::WorkspaceV8
         )
     {
         return Err("UNSUPPORTED_GO_WORKSPACE_V5_PROJECTION".into());
@@ -661,7 +676,11 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
                 )
                 .map_err(|error| error.to_string());
             }
-            let result = if mode == Mode::WorkspaceV7 {
+            let result = if mode == Mode::WorkspaceV8 {
+                observe_go_native_workspace_v8(&root, selection, context, pin, |bytes| {
+                    run_collector(command, bytes, pin.executable_sha256)
+                })
+            } else if mode == Mode::WorkspaceV7 {
                 observe_go_native_workspace_v7(&root, selection, context, pin, |bytes| {
                     run_collector(command, bytes, pin.executable_sha256)
                 })
@@ -1080,6 +1099,7 @@ fn prepare_command(
         | Mode::WorkspaceV5
         | Mode::WorkspaceV6
         | Mode::WorkspaceV7
+        | Mode::WorkspaceV8
         | Mode::Tests => {
             if !matches!(
                 (
@@ -1091,9 +1111,11 @@ fn prepare_command(
             ) {
                 return Err(match mode {
                     Mode::Module => "UNSUPPORTED_GO_MODULE_HOST_TOOLCHAIN",
-                    Mode::Workspace | Mode::WorkspaceV5 | Mode::WorkspaceV6 | Mode::WorkspaceV7 => {
-                        "UNSUPPORTED_GO_WORKSPACE_HOST_TOOLCHAIN"
-                    }
+                    Mode::Workspace
+                    | Mode::WorkspaceV5
+                    | Mode::WorkspaceV6
+                    | Mode::WorkspaceV7
+                    | Mode::WorkspaceV8 => "UNSUPPORTED_GO_WORKSPACE_HOST_TOOLCHAIN",
                     Mode::Tests => "UNSUPPORTED_GO_TEST_HOST_TOOLCHAIN",
                     Mode::Legacy | Mode::Build => unreachable!(),
                 }
@@ -1105,6 +1127,7 @@ fn prepare_command(
                 Mode::WorkspaceV5 => "--observe-go-workspace-v5",
                 Mode::WorkspaceV6 => "--observe-go-workspace-v6",
                 Mode::WorkspaceV7 => "--observe-go-workspace-v7",
+                Mode::WorkspaceV8 => "--observe-go-workspace-v8",
                 Mode::Tests => "--observe-go-tests",
                 Mode::Legacy | Mode::Build => unreachable!(),
             });
@@ -1164,6 +1187,7 @@ fn parse_registration(
         Mode::WorkspaceV5 => (WORKSPACE_V5_SCHEMA, 5),
         Mode::WorkspaceV6 => (WORKSPACE_V6_SCHEMA, 6),
         Mode::WorkspaceV7 => (WORKSPACE_V7_SCHEMA, 7),
+        Mode::WorkspaceV8 => (WORKSPACE_V8_SCHEMA, 8),
         Mode::Tests => (TEST_SCHEMA, 1),
         Mode::Build | Mode::Legacy => (BUILD_SCHEMA, 2),
     };

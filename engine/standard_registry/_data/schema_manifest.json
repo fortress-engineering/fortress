@@ -86,6 +86,7 @@
     "cli/_data/go_collector_schema_v5.json",
     "cli/_data/go_collector_schema_v6.json",
     "cli/_data/go_collector_schema_v7.json",
+    "cli/_data/go_collector_schema_v8.json",
     "cli/_data/go_body_registration_v1.json",
     "engine/program_semantics/_data/go_body_schema_v1.json",
     "engine/program_semantics/_data/go_body_schema_v2.json",
