@@ -4220,7 +4220,7 @@ mod workspace_v4 {
     use super::*;
     use fortress_core::audit::{
         NativeSourceArtifactInput, audit_repository, audit_repository_with_go_workspace,
-        compile_repository_psm_with_go_workspace_v5,
+        audit_repository_with_go_workspace_v5, compile_repository_psm_with_go_workspace_v5,
         compile_repository_source_artifact_model_with_native,
     };
     use fortress_core::go_observation::{
@@ -4253,6 +4253,36 @@ mod workspace_v4 {
     };
 
     const CALLER_CASES_V5: &[u8] = include_bytes!("../_data/go_callers_v5.json");
+
+    /// `T-GO-WORKSPACE-V7-002`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn selected_v5_snapshot_keeps_call_graph_finding_and_semantic_uncertainty() {
+        let fixture = project_named("workspace-v7-audit");
+        declare_owners(&fixture);
+        let audit = audit_repository_with_go_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("verified v5 graph enters selected Snapshot");
+        let value = serde_json::to_value(audit).unwrap();
+        assert!(value["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+        }));
+        assert!(value["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["rule_id"] == "PROGRAM-DOMAIN-001" && rule["state"] == "UNSUPPORTED"
+        }));
+    }
 
     /// `T-GO-WORKSPACE-V7-001`
     /// Fortress classification: infrastructure
