@@ -5447,11 +5447,6 @@ fn build_affected_snapshot(
     }
 
     if let Some(ccg) = prepared.ccg() {
-        let go_manifests = prepared
-            .observed_files
-            .keys()
-            .filter(|path| path.as_str() == "go.mod" || path.ends_with("/go.mod"))
-            .collect::<Vec<_>>();
         for (module_id, module) in ccg.modules() {
             let contract_path = module.contract_path();
             let mut dependencies = Vec::new();
@@ -5479,6 +5474,10 @@ fn build_affected_snapshot(
                 native_manifest.filter(|manifest| prepared.observed_files.contains_key(manifest))
             {
                 dependencies.push(format!("authority:{manifest}"));
+                let sum = format!("{}go.sum", manifest.strip_suffix("go.mod").unwrap());
+                if prepared.observed_files.contains_key(&sum) {
+                    dependencies.push(format!("authority:{sum}"));
+                }
             }
             for ownership in prepared
                 .native_source_ownerships
@@ -5486,20 +5485,10 @@ fn build_affected_snapshot(
                 .filter(|ownership| ownership.owner() == module_id)
                 .filter(|ownership| ownership.source_path().ends_with(".go"))
             {
-                let physical_manifest = go_manifests
-                    .iter()
-                    .filter(|manifest| {
-                        let directory = manifest.strip_suffix("/go.mod").unwrap_or_default();
-                        directory.is_empty()
-                            || ownership
-                                .source_path()
-                                .strip_prefix(directory)
-                                .is_some_and(|suffix| suffix.starts_with('/'))
-                    })
-                    .max_by_key(|manifest| manifest.len());
-                if let Some(manifest) = physical_manifest {
-                    dependencies.push(format!("authority:{manifest}"));
-                }
+                dependencies.extend(go_source_manifest_dependencies(
+                    ownership.source_path(),
+                    &prepared.observed_files,
+                ));
             }
             if prepared.observed_files.contains_key("go.work") {
                 dependencies.push("authority:go.work".into());
@@ -5689,6 +5678,12 @@ fn build_affected_snapshot(
             format!("authority:{path}"),
             format!("authority:{PROJECT_CONFIGURATION_PATH}"),
         ];
+        if path.ends_with(".go") {
+            dependencies.extend(go_source_manifest_dependencies(
+                path,
+                &prepared.observed_files,
+            ));
+        }
         if let Some(module) = prepared
             .ccg()
             .and_then(|ccg| ccg.modules().get(ownership.owner()))
@@ -6058,6 +6053,37 @@ fn native_dependency_ownership(prepared: &PreparedAnalysis) -> SourceOwnershipRe
         logical,
         &known,
     )
+}
+
+fn go_source_manifest_dependencies(
+    source_path: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Vec<String> {
+    let nearest_module = files
+        .keys()
+        .filter(|path| path.as_str() == "go.mod" || path.ends_with("/go.mod"))
+        .filter(|path| source_path.starts_with(path.strip_suffix("go.mod").unwrap()))
+        .max_by_key(|path| path.len());
+    let mut dependencies = Vec::new();
+    if let Some(module) = nearest_module {
+        dependencies.push(format!("authority:{module}"));
+        let sum = format!("{}go.sum", module.strip_suffix("go.mod").unwrap());
+        if files.contains_key(&sum) {
+            dependencies.push(format!("authority:{sum}"));
+        }
+    }
+    for workspace in files
+        .keys()
+        .filter(|path| path.as_str() == "go.work" || path.ends_with("/go.work"))
+        .filter(|path| source_path.starts_with(path.strip_suffix("go.work").unwrap()))
+    {
+        dependencies.push(format!("authority:{workspace}"));
+        let sum = format!("{}go.work.sum", workspace.strip_suffix("go.work").unwrap());
+        if files.contains_key(&sum) {
+            dependencies.push(format!("authority:{sum}"));
+        }
+    }
+    dependencies
 }
 
 fn affected_unit(

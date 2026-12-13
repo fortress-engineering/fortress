@@ -483,6 +483,82 @@ fn a_go_module_manifest_edit_invalidates_its_declared_module() {
     assert!(analysis.affected_projections().contains(&"ccg".to_owned()));
 }
 
+/// `T-NATIVE-GO-WORKSPACE-CHECKSUM-AFFECTED-001`
+/// Fortress classification: infrastructure
+#[test]
+fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module() {
+    let repository = mixed_native_artifact_repository(false);
+    repository.write("go.mod", "module example.test/root\n\ngo 1.22\n");
+    repository.write("go.sum", "root checksum\n");
+    repository.write("left/go.mod", "module example.test/left\n\ngo 1.22\n");
+    repository.write("left/go.sum", "left checksum\n");
+    repository.write("go.work", "go 1.22\nuse ./left\n");
+    repository.write("go.work.sum", "root workspace checksum\n");
+    repository.write("left/go.work", "go 1.22\nuse .\n");
+    repository.write("left/go.work.sum", "left workspace checksum\n");
+    repository.write("outside/go.work", "go 1.22\nuse .\n");
+
+    let before = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+        .expect("original Go dependency snapshot");
+    let dependencies = |id| {
+        before
+            .units()
+            .iter()
+            .find(|unit| unit.id() == id)
+            .unwrap()
+            .dependencies()
+    };
+    let source = dependencies("source:left/guard.go");
+    for path in [
+        "left/go.mod",
+        "left/go.sum",
+        "go.work",
+        "go.work.sum",
+        "left/go.work",
+        "left/go.work.sum",
+    ] {
+        assert!(source.contains(&format!("authority:{path}")), "{path}");
+    }
+    assert!(!source.contains(&"authority:go.mod".to_owned()));
+    assert!(!source.contains(&"authority:go.sum".to_owned()));
+    assert!(!source.contains(&"authority:outside/go.work".to_owned()));
+    let module = dependencies("module:AF-NATIVE-0001");
+    assert!(module.contains(&"authority:left/go.sum".to_owned()));
+    assert!(module.contains(&"authority:left/go.work.sum".to_owned()));
+    assert!(!module.contains(&"authority:outside/go.work".to_owned()));
+
+    repository.write("left/go.sum", "changed checksum\n");
+    let changed = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+        .expect("changed Go checksum snapshot");
+    let analysis = fortress_core::affected_analysis::analyze_affected(&before, &changed);
+    assert!(
+        analysis
+            .affected_modules()
+            .contains(&"AF-NATIVE-0001".to_owned())
+    );
+    assert!(
+        analysis
+            .affected_projections()
+            .contains(&"source-artifacts".to_owned())
+    );
+
+    repository.write("left/go.work.sum", "changed workspace checksum\n");
+    let changed_again =
+        fortress_core::audit::compile_repository_affected_snapshot(repository.path())
+            .expect("changed Go workspace checksum snapshot");
+    let analysis = fortress_core::affected_analysis::analyze_affected(&changed, &changed_again);
+    assert!(
+        analysis
+            .affected_modules()
+            .contains(&"AF-NATIVE-0001".to_owned())
+    );
+    assert!(
+        analysis
+            .affected_projections()
+            .contains(&"source-artifacts".to_owned())
+    );
+}
+
 /// `T-NATIVE-GO-PHYSICAL-MANIFEST-AFFECTED-001`
 /// Fortress classification: infrastructure
 #[test]
