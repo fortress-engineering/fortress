@@ -266,3 +266,11 @@ unresolved globals. CPython executes only the independent fixture oracle.
 Retains two actual isolated worker exchanges captured on Windows x64 and Linux
 x64. The selected cases exercise a Unicode comment with CRLF coordinates and a
 module-level rebinding. The test uses separately frozen source expectations.
+
+### [`go_workspace_observed_v4.json`](../_data/go_workspace_observed_v4.json)
+
+Retains the native Go 1.22.12 worker response for a cross-module workspace call, checked against independently compiled Go source.
+
+### [`go_workspace_invalid_v4.json`](../_data/go_workspace_invalid_v4.json)
+
+Retains the native Go 1.22.12 worker refusal for a cross-module type error, checked against a failing native Go compilation.

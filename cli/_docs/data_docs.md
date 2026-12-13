@@ -279,3 +279,7 @@ existing registered subject and a content-addressed import scope.
 Binds the selected native reports and ordinary Rust effect projection to
 one original source and authority. The nested receipts retain their own
 platform identities, policy decisions and scope limitations.
+
+### [`go_collector_schema_v4.json`](../_data/go_collector_schema_v4.json)
+
+Defines the pinned host registration for the bounded Go workspace worker, including the exact executable digest, Go toolchain and target context.

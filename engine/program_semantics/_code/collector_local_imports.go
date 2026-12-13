@@ -247,6 +247,8 @@ type loadedGoModulePackage struct {
 
 type goModuleImporter struct {
 	request   goModuleRequest
+	workspace bool
+	packages  []goModulePackage
 	positions *token.FileSet
 	members   map[string]*loadedGoModulePackage
 	selection map[string]goFileSelection
@@ -257,7 +259,7 @@ type goModuleImporter struct {
 
 func newGoModuleImporter(req goModuleRequest) (*goModuleImporter, *goModuleRefusal) {
 	graph := &goModuleImporter{
-		request: req, positions: token.NewFileSet(),
+		request: req, packages: req.Module.Packages, positions: token.NewFileSet(),
 		members:   make(map[string]*loadedGoModulePackage, len(req.Module.Packages)),
 		selection: make(map[string]goFileSelection, len(req.Files)),
 	}
@@ -289,6 +291,12 @@ func (graph *goModuleImporter) resolve(name string, location *sourceSpan) *goMod
 	}
 	if name == "." || name == ".." || strings.HasPrefix(name, "./") || strings.HasPrefix(name, "../") {
 		return refuseGoModule("RELATIVE_IMPORT_UNSUPPORTED", "UNSUPPORTED", location)
+	}
+	if graph.workspace {
+		if graph.members[name] == nil {
+			return refuseGoModule("EXTERNAL_IMPORT_UNSUPPORTED", "UNSUPPORTED", location)
+		}
+		return nil
 	}
 	root := graph.request.Module.Path
 	if name != root && !strings.HasPrefix(name, root+"/") {
@@ -434,7 +442,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 	bindings := make(map[*types.Func]declaration)
 	sources := make(map[string]string)
 	total := 0
-	for _, identity := range graph.request.Module.Packages {
+	for _, identity := range graph.packages {
 		entry := graph.members[identity.ImportPath]
 		if entry.pkg == nil {
 			continue

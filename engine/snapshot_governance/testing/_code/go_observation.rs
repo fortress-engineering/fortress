@@ -4215,3 +4215,153 @@ mod filesystem_policy {
         assert!(!fixture.root.join("file").exists());
     }
 }
+
+mod workspace_v4 {
+    use super::*;
+    use fortress_core::go_observation::{
+        GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
+    };
+
+    const WORKER: &[u8] = include_bytes!("../_data/go_workspace_observed_v4.json");
+    const INVALID: &[u8] = include_bytes!("../_data/go_workspace_invalid_v4.json");
+    const MEMBERS: [GoWorkspaceMember<'static>; 2] = [
+        GoWorkspaceMember {
+            directory: "alpha",
+            module_path: "example.test/alpha",
+        },
+        GoWorkspaceMember {
+            directory: "beta",
+            module_path: "example.test/beta",
+        },
+    ];
+    const PIN: GoCollectorPin<'static> = GoCollectorPin {
+        executable_sha256: "sha256:5ff159da598bcd73af567325206000537b00899902c60fb3566f477dab946a62",
+        supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000004",
+        go_toolchain: "go1.22.12",
+    };
+
+    fn project() -> Fixture {
+        let fixture = Fixture::new("workspace-v4");
+        fs::remove_file(fixture.root.join("src/api.go")).unwrap();
+        fs::remove_file(fixture.root.join("src/target.go")).unwrap();
+        for directory in ["alpha", "beta"] {
+            fs::create_dir(fixture.root.join(directory)).unwrap();
+        }
+        fs::write(
+            fixture.root.join("go.work"),
+            b"go 1.22\n\nuse (\n ./alpha\n ./beta\n)\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("alpha/go.mod"),
+            b"module example.test/alpha\n\ngo 1.22\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("beta/go.mod"),
+            b"module example.test/beta\n\ngo 1.22\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            b"package alpha\nfunc Twice(v int) int { return v * 2 }\n",
+        )
+        .unwrap();
+        fs::write(fixture.root.join("beta/beta.go"), b"package beta\nimport \"example.test/alpha\"\nfunc Use(v int) int { return alpha.Twice(v) }\n").unwrap();
+        fixture
+    }
+
+    fn selection() -> GoWorkspaceSelection<'static> {
+        GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &MEMBERS,
+            entry_path: "example.test/beta",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        }
+    }
+
+    fn context() -> GoBuildContext {
+        GoBuildContext {
+            compiler: "gc".into(),
+            release_minor: 22,
+            cgo_enabled: false,
+            test_mode: GoBuildTestMode::ProductionOnly,
+            custom_tags: vec![],
+            tool_tags: vec!["amd64.v1".into()],
+        }
+    }
+
+    fn frozen(request: &[u8]) -> Vec<u8> {
+        assert_eq!(
+            fortress_core::portable::digest(request),
+            serde_json::from_slice::<Value>(WORKER).unwrap()["request_sha256"]
+                .as_str()
+                .unwrap(),
+        );
+        WORKER.to_vec()
+    }
+
+    /// `T-GO-WORKSPACE-V4-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn verified_workspace_resolves_cross_module_call_and_rejects_forgery() {
+        let fixture = project();
+        let actual =
+            observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |request| {
+                Ok(frozen(request))
+            })
+            .expect("frozen native worker response");
+        assert!(actual.is_observed());
+        let report = serde_json::to_value(&actual).unwrap();
+        assert_eq!(
+            report["observation"]["observed_packages"][1]["calls"][0]["declaration_package"],
+            "example.test/alpha"
+        );
+        assert_eq!(
+            report["observation"]["workspace"]["modules"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let forged =
+            observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |request| {
+                let mut value: Value = serde_json::from_slice(&frozen(request)).unwrap();
+                value["observed_packages"][1]["calls"][0]["declaration_package"] =
+                    json!("example.test/forged");
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            });
+        assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
+
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            b"package alpha\nfunc Twice(v string) int { return len(v) * 2 }\n",
+        )
+        .unwrap();
+        let invalid =
+            observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |request| {
+                let response: Value = serde_json::from_slice(INVALID).unwrap();
+                assert_eq!(
+                    fortress_core::portable::digest(request),
+                    response["request_sha256"].as_str().unwrap()
+                );
+                Ok(INVALID.to_vec())
+            })
+            .expect("typed native type-checking failure");
+        assert!(!invalid.is_observed());
+        assert_eq!(
+            serde_json::to_value(&invalid).unwrap()["observation"]["status"],
+            "INVALID_SOURCE"
+        );
+        let stale =
+            observe_go_native_workspace(&fixture.root, selection(), context(), &PIN, |_| {
+                Ok(WORKER.to_vec())
+            });
+        assert!(matches!(stale, Err(GoObservationError::InvalidResponse)));
+    }
+}

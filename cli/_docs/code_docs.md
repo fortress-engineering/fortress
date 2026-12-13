@@ -182,6 +182,16 @@ The module directory is relative to the project. A dot selects the project root.
 
 Optionally append four arguments giving the left package, left type name, right package and right type name. Both declarations must be in the reachable package graph. The receipt distinguishes lexical imports, static declaration associations and unresolved dispatch. It carries exact actual-source, governing authority, build context and worker identities, separately from PSM analysis and certification.
 
+**Closed Go workspace observations**
+
+Build the worker from `collector.go`, `collector_build_context.go`, `collector_local_imports.go` and `collector_workspace.go`. Select a separately pinned v4 [host registration](../_data/go_collector_schema_v4.json), a project-root `go.work`, entry package and target:
+
+~~~text
+fortress psm --observe-go-workspace PROJECT HOST_REGISTRATION go.work example.test/beta windows amd64
+~~~
+
+The host enumerates the workspace's explicit member manifests; Rust admission rechecks their exact source bytes, module paths and package mapping before sending a bounded request. The v4 worker checks local imports across the member modules. The source and host are revalidated before publishing the typed receipt. This command is an explicit observation path; ordinary audit, affected analysis and certification do not yet consume the receipt. The current context accepts a simple Go 1.22 workspace with pure-Go library packages and does not claim standard library, external dependencies, tests, cgo, generated code or runtime semantics.
+
 **Inspect original Go Module dependencies**
 
 Use the existing pinned Go v3 collector with the trailing `--dependencies`

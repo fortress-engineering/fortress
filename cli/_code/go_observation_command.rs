@@ -1,5 +1,6 @@
 //! Explicit, read-only host admission for bounded Go compiler observations.
 
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,10 +9,11 @@ use std::time::Duration;
 use fortress_core::audit::NativeProgramCapture;
 use fortress_core::go_observation::{
     GoBuildContext, GoCallableHost, GoCallableSelection, GoCollectorPin, GoModuleSelection,
-    GoObservationError, GoPackageSelection, GoTypeComparison, GoTypeSelector,
-    observe_go_authored_call_return, observe_go_authored_native_return,
+    GoObservationError, GoPackageSelection, GoTypeComparison, GoTypeSelector, GoWorkspaceMember,
+    GoWorkspaceSelection, observe_go_authored_call_return, observe_go_authored_native_return,
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
+    observe_go_native_workspace,
 };
 use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::observation::is_canonical_relative_path;
@@ -24,6 +26,7 @@ use super::NativeSourceProjection;
 
 const SCHEMA: &str = "urn:fortress:host:v1:go-collector-registration";
 const MODULE_SCHEMA: &str = "urn:fortress:host:v3:go-module-collector-registration";
+const WORKSPACE_SCHEMA: &str = "urn:fortress:host:v4:go-workspace-collector-registration";
 const BUILD_SCHEMA: &str = "urn:fortress:host:v2:go-build-collector-registration";
 const TEST_SCHEMA: &str = "urn:fortress:host:v1:go-test-registration";
 const REGISTRATION_LIMIT: usize = 16 * 1024;
@@ -62,6 +65,7 @@ enum Mode {
     Legacy,
     Build,
     Module,
+    Workspace,
     Tests,
 }
 
@@ -80,6 +84,9 @@ impl Mode {
             Self::Module => {
                 "--observe-go-module project host-registration module-directory module-path entry-path target-os target-arch [--source-regions source-path | --source-model source-path | --dependencies | --dependency-intent | --authored-return function body-registration | --authored-call-return function body-registration | left-package left-type right-package right-type]"
             }
+            Self::Workspace => {
+                "--observe-go-workspace project host-registration go.work entry-package target-os target-arch"
+            }
         }
     }
 
@@ -89,6 +96,7 @@ impl Mode {
             Self::Build => "pinned-go-build-collector-host-v2",
             Self::Tests => "pinned-go-test-declaration-host-v1",
             Self::Module => "pinned-go-module-collector-host-v3",
+            Self::Workspace => "pinned-go-workspace-collector-host-v4",
         }
     }
 }
@@ -123,6 +131,114 @@ pub(super) fn run_tests<O: Write, E: Write>(
     error: &mut E,
 ) -> io::Result<u8> {
     run_mode(arguments, output, error, Mode::Tests)
+}
+
+pub(super) fn run_workspace<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    match collect_workspace(arguments) {
+        Ok(bytes) => {
+            super::write_projection(None, output, &bytes)?;
+            Ok(super::EXIT_SUCCESS)
+        }
+        Err(failure) => {
+            writeln!(
+                error,
+                "Go workspace observation failed: {}\nusage: fortress psm {}",
+                readable_text(&failure),
+                Mode::Workspace.cli_usage()
+            )?;
+            Ok(super::EXIT_USAGE)
+        }
+    }
+}
+
+fn collect_workspace(arguments: &[String]) -> Result<Vec<u8>, String> {
+    let [root, registration, workspace, entry, target_os, target_arch] = arguments else {
+        return Err(
+            "An exact workspace, entry package and trusted host registration are required.".into(),
+        );
+    };
+    if workspace != "go.work" {
+        return Err("The selected v4 workspace must be the project root go.work.".into());
+    }
+    let root = Path::new(root)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let members = selected_workspace_members(&root)?;
+    let selected = members
+        .iter()
+        .map(|(directory, module_path)| GoWorkspaceMember {
+            directory,
+            module_path,
+        })
+        .collect::<Vec<_>>();
+    with_registered_collector(
+        &root,
+        Path::new(registration),
+        Mode::Workspace,
+        |context, pin, command| {
+            let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
+            let selection = GoWorkspaceSelection {
+                workspace_path: workspace,
+                members: &selected,
+                entry_path: entry,
+                target_os,
+                target_arch,
+                comparison: None,
+            };
+            let result = observe_go_native_workspace(&root, selection, context, pin, |bytes| {
+                run_collector(command, bytes, pin.executable_sha256)
+            })
+            .map_err(|error| error.to_string())?;
+            encode_observation(result)
+        },
+    )
+}
+
+fn selected_workspace_members(root: &Path) -> Result<Vec<(String, String)>, String> {
+    let text = fs::read_to_string(root.join("go.work")).map_err(|error| error.to_string())?;
+    let lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    if lines.len() < 4 || lines[0] != "go 1.22" || lines[1] != "use (" || lines.last() != Some(&")")
+    {
+        return Err("UNSUPPORTED_GO_WORKSPACE_DECLARATIONS".into());
+    }
+    let mut members = Vec::new();
+    for line in &lines[2..lines.len() - 1] {
+        let directory = line
+            .strip_prefix("./")
+            .ok_or("UNSUPPORTED_GO_WORKSPACE_MEMBER")?;
+        if !is_canonical_relative_path(directory) || directory.split('/').any(|part| part == "..") {
+            return Err("UNSUPPORTED_GO_WORKSPACE_MEMBER".into());
+        }
+        let mod_text = fs::read_to_string(root.join(directory).join("go.mod"))
+            .map_err(|error| error.to_string())?;
+        let mod_lines = mod_text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        let [module, version] = mod_lines.as_slice() else {
+            return Err("UNSUPPORTED_GO_MODULE_DECLARATIONS".into());
+        };
+        let module_path = module
+            .strip_prefix("module ")
+            .ok_or("UNSUPPORTED_GO_MODULE_DECLARATIONS")?;
+        if *version != "go 1.22" || module_path.is_empty() {
+            return Err("UNSUPPORTED_GO_MODULE_DECLARATIONS".into());
+        }
+        members.push((directory.to_owned(), module_path.to_owned()));
+    }
+    if members.len() > 8 || members.is_empty() {
+        return Err("GO_WORKSPACE_MEMBER_LIMIT".into());
+    }
+    Ok(members)
 }
 
 fn run_mode<O: Write, E: Write>(
@@ -468,7 +584,7 @@ fn prepare_command(
         Mode::Build => {
             command.arg("--select-build-go");
         }
-        Mode::Module | Mode::Tests => {
+        Mode::Module | Mode::Workspace | Mode::Tests => {
             if !matches!(
                 (
                     std::env::consts::OS,
@@ -477,16 +593,19 @@ fn prepare_command(
                 ),
                 ("windows", "x86_64", "go1.22.12") | ("linux", "x86_64", "go1.22.2")
             ) {
-                return Err(if mode == Mode::Module {
-                    "UNSUPPORTED_GO_MODULE_HOST_TOOLCHAIN".into()
-                } else {
-                    "UNSUPPORTED_GO_TEST_HOST_TOOLCHAIN".into()
-                });
+                return Err(match mode {
+                    Mode::Module => "UNSUPPORTED_GO_MODULE_HOST_TOOLCHAIN",
+                    Mode::Workspace => "UNSUPPORTED_GO_WORKSPACE_HOST_TOOLCHAIN",
+                    Mode::Tests => "UNSUPPORTED_GO_TEST_HOST_TOOLCHAIN",
+                    Mode::Legacy | Mode::Build => unreachable!(),
+                }
+                .into());
             }
-            command.arg(if mode == Mode::Module {
-                "--observe-go-module"
-            } else {
-                "--observe-go-tests"
+            command.arg(match mode {
+                Mode::Module => "--observe-go-module",
+                Mode::Workspace => "--observe-go-workspace",
+                Mode::Tests => "--observe-go-tests",
+                Mode::Legacy | Mode::Build => unreachable!(),
             });
         }
     }
@@ -540,6 +659,7 @@ fn parse_registration(
     let declared: BuildRegistration = parse_public_json(json).map_err(|error| error.to_string())?;
     let (schema, version) = match mode {
         Mode::Module => (MODULE_SCHEMA, 3),
+        Mode::Workspace => (WORKSPACE_SCHEMA, 4),
         Mode::Tests => (TEST_SCHEMA, 1),
         Mode::Build | Mode::Legacy => (BUILD_SCHEMA, 2),
     };

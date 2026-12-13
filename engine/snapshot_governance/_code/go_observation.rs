@@ -22,7 +22,7 @@ use crate::native_observation::{
 use crate::observation::SourceView;
 use crate::program_semantics::go_observation::{
     ExactClosedPackage, GoNativeBodyObservation, admit_go, admit_go_build, admit_go_module,
-    admit_go_tests,
+    admit_go_tests, admit_go_workspace,
 };
 use crate::program_semantics::native_body::{
     NativeCallTopology, NativeScalarBody, inspect_native_call_topology,
@@ -56,8 +56,9 @@ pub(crate) use callable::{
 pub use crate::program_semantics::go_observation::GoFilesystemLibraryPin;
 pub use crate::program_semantics::go_observation::{
     GoBuildContext, GoBuildTestMode, GoCollectorPin, GoModuleSelection, GoNativeBuildObservation,
-    GoNativeModuleObservation, GoNativeObservation, GoNativeTestObservation, GoObservationError,
-    GoTypeComparison, GoTypeSelector,
+    GoNativeModuleObservation, GoNativeObservation, GoNativeTestObservation,
+    GoNativeWorkspaceObservation, GoObservationError, GoTypeComparison, GoTypeSelector,
+    GoWorkspaceMember, GoWorkspaceSelection,
 };
 
 /// Independently selected observation context for a closed Go source directory.
@@ -156,6 +157,32 @@ pub fn observe_go_native_module(
 ) -> Result<GoNativeModuleObservation, GoObservationError> {
     observe_exact(project_root, module_entry(selected), |source| {
         let admitted = admit_go_module(source, selected, collector, build_context)?;
+        let output = launch(admitted.request_bytes())?;
+        admitted.verify(collector, &output)
+    })
+}
+
+/// Observes one exact Go workspace with cross-module local package resolution.
+///
+/// # Errors
+/// Refuses unsupported source, workspace, host or build context; malformed or
+/// stale worker output; and source drift during execution.
+pub fn observe_go_native_workspace(
+    project_root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoNativeWorkspaceObservation, GoObservationError> {
+    let entry = GoPackageSelection {
+        directory: "",
+        package_path: selected.entry_path,
+        go_version: "go1.22",
+        target_os: selected.target_os,
+        target_arch: selected.target_arch,
+    };
+    observe_exact(project_root, entry, |source| {
+        let admitted = admit_go_workspace(source, selected, collector, build_context)?;
         let output = launch(admitted.request_bytes())?;
         admitted.verify(collector, &output)
     })

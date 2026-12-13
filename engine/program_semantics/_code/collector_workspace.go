@@ -1,0 +1,308 @@
+// Explicit, bounded Go workspace package graph from pinned exact source bytes.
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"go/token"
+	"io"
+	"os"
+	"path"
+	"runtime"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+const maxGoWorkspaceModules = 8
+
+type goWorkspaceInput struct {
+	Definition sourceFile      `json:"definition"`
+	Modules    []goModuleInput `json:"modules"`
+}
+
+type goWorkspaceRequest struct {
+	goBuildRequest
+	Workspace      *goWorkspaceInput `json:"workspace"`
+	TypeComparison *goTypeComparison `json:"type_comparison,omitempty"`
+}
+
+type goWorkspaceIdentity struct {
+	Definition identity           `json:"definition"`
+	Modules    []goModuleIdentity `json:"modules"`
+}
+
+type goWorkspaceResponse struct {
+	Version        int                     `json:"schema_version"`
+	Producer       string                  `json:"producer"`
+	GoToolchain    string                  `json:"go_toolchain"`
+	RequestSHA     string                  `json:"request_sha256,omitempty"`
+	ContextSHA     string                  `json:"context_sha256,omitempty"`
+	Context        *contextualIdentity     `json:"context,omitempty"`
+	BuildContext   *goBuildContext         `json:"build_context,omitempty"`
+	Workspace      *goWorkspaceIdentity    `json:"workspace,omitempty"`
+	Status         string                  `json:"status"`
+	Diagnostic     *diagnostic             `json:"diagnostic,omitempty"`
+	Selection      []goFileSelection       `json:"selection"`
+	Packages       []goModuleFacts         `json:"observed_packages"`
+	TypeComparison *goTypeComparisonResult `json:"type_comparison,omitempty"`
+	Limitations    []string                `json:"limitations"`
+}
+
+func baseGoWorkspaceResult(requestSHA string) goWorkspaceResponse {
+	return goWorkspaceResponse{
+		Version: 4, Producer: "fortress.go-workspace-observations@0.1.0",
+		GoToolchain: runtime.Version(), RequestSHA: requestSHA,
+		Selection: []goFileSelection{}, Packages: []goModuleFacts{},
+		Limitations: []string{
+			"HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
+			"ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
+			"NO_EXTERNAL_STANDARD_LIBRARY_CGO_GENERATED_OR_TEST_CONTEXT",
+			"BODYLESS_DECLARATIONS_DO_NOT_ESTABLISH_IMPLEMENTATION",
+			"NO_RUNTIME_EFFECT_REACHABILITY_OR_EXECUTION_PROOF",
+			"INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
+		},
+	}
+}
+
+func (result goWorkspaceResponse) refused(failure *goModuleRefusal) goWorkspaceResponse {
+	result.Status, result.Diagnostic = failure.Status, &failure.Diagnostic
+	return result
+}
+
+func workspaceDefinition(file *sourceFile, modules []goModuleInput) *goModuleRefusal {
+	if file.Path != "go.work" || !hostSHA.MatchString(file.SHA256) {
+		return refuseGoModule("INVALID_WORKSPACE_DEFINITION_IDENTITY", "INVALID_REQUEST", nil)
+	}
+	if len(file.Base64) > base64.StdEncoding.EncodedLen(maxGoModuleBytes) {
+		return refuseGoModule("WORKSPACE_DEFINITION_BYTE_LIMIT", "RESOURCE_LIMIT", nil)
+	}
+	decoded, err := base64.StdEncoding.Strict().DecodeString(file.Base64)
+	if err != nil || base64.StdEncoding.EncodeToString(decoded) != file.Base64 ||
+		len(decoded) > maxGoModuleBytes || sha(decoded) != file.SHA256 {
+		return refuseGoModule("INVALID_WORKSPACE_DEFINITION", "INVALID_REQUEST", nil)
+	}
+	if !utf8.Valid(decoded) || strings.Contains(string(decoded), "\r") {
+		return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
+	}
+	lines := make([]string, 0, len(modules)+3)
+	for _, line := range strings.Split(string(decoded), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != len(modules)+3 || lines[0] != "go 1.22" || lines[1] != "use (" ||
+		lines[len(lines)-1] != ")" {
+		return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
+	}
+	declared := make(map[string]bool, len(modules))
+	for _, line := range lines[2 : len(lines)-1] {
+		if !strings.HasPrefix(line, "./") || len(strings.Fields(line)) != 1 || declared[line[2:]] {
+			return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
+		}
+		declared[line[2:]] = true
+	}
+	for _, module := range modules {
+		if !declared[module.RootDirectory] {
+			return refuseGoModule("WORKSPACE_MEMBER_MISMATCH", "INVALID_REQUEST", nil)
+		}
+	}
+	return nil
+}
+
+func validateGoWorkspace(req *goWorkspaceRequest) *goModuleRefusal {
+	context := req.goBuildRequest
+	context.Version = 2
+	if code := validateGoBuildContext(&context); code != "" {
+		status := "UNSUPPORTED"
+		if code == "INVALID_REQUEST_CONTEXT" {
+			status = "INVALID_REQUEST"
+		}
+		if code == "BUILD_TAG_LIMIT" {
+			status = "RESOURCE_LIMIT"
+		}
+		return refuseGoModule(code, status, nil)
+	}
+	workspace := req.Workspace
+	if req.Version != 4 || workspace == nil || len(workspace.Modules) == 0 ||
+		len(workspace.Modules) > maxGoWorkspaceModules {
+		return refuseGoModule("INVALID_WORKSPACE_REQUEST_CONTEXT", "INVALID_REQUEST", nil)
+	}
+	if req.GoVersion != "go1.22" || req.TargetArch != "amd64" || runtime.GOARCH != "amd64" ||
+		(runtime.GOOS != "windows" && runtime.GOOS != "linux") ||
+		(runtime.Version() != "go1.22.12" && runtime.Version() != "go1.22.2") ||
+		os.Getenv("GODEBUG") != "gotypesalias=0" {
+		return refuseGoModule("WORKSPACE_TOOLCHAIN_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
+	}
+	if failure := workspaceDefinition(&workspace.Definition, workspace.Modules); failure != nil {
+		return failure
+	}
+	seenRoots := make(map[string]bool, len(workspace.Modules))
+	seenPaths := make(map[string]bool, len(workspace.Modules))
+	seenPackages := make(map[string]bool)
+	packageCount := 0
+	for _, module := range workspace.Modules {
+		if !validSlashPath(module.RootDirectory) || specialGoPackageDirectory(module.RootDirectory) ||
+			!validSlashPath(module.Path) || !goModulePathPattern.MatchString(module.Path) ||
+			seenRoots[strings.ToLower(module.RootDirectory)] || seenPaths[module.Path] || len(module.Packages) == 0 {
+			return refuseGoModule("INVALID_WORKSPACE_MODULE_MAPPING", "INVALID_REQUEST", nil)
+		}
+		seenRoots[strings.ToLower(module.RootDirectory)] = true
+		seenPaths[module.Path] = true
+		if failure := validateGoModuleDefinition(&module); failure != nil {
+			return failure
+		}
+		seenDirs := make(map[string]bool, len(module.Packages))
+		for _, entry := range module.Packages {
+			if entry.Directory != "." && (!goSimpleDirectory.MatchString(entry.Directory) ||
+				!validSlashPath(entry.Directory) || specialGoPackageDirectory(entry.Directory)) {
+				return refuseGoModule("PACKAGE_DIRECTORY_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
+			}
+			if entry.ImportPath != module.importPath(entry.Directory) ||
+				seenDirs[entry.Directory] || seenPackages[entry.ImportPath] {
+				return refuseGoModule("INVALID_WORKSPACE_PACKAGE_MAPPING", "INVALID_REQUEST", nil)
+			}
+			seenDirs[entry.Directory] = true
+			seenPackages[entry.ImportPath] = true
+			packageCount++
+		}
+	}
+	if packageCount > maxGoModulePackages {
+		return refuseGoModule("WORKSPACE_PACKAGE_COUNT_LIMIT", "RESOURCE_LIMIT", nil)
+	}
+	if !seenPackages[req.PackagePath] {
+		return refuseGoModule("WORKSPACE_ENTRY_PACKAGE_MISSING", "INVALID_REQUEST", nil)
+	}
+	for _, left := range workspace.Modules {
+		for _, right := range workspace.Modules {
+			if left.RootDirectory != right.RootDirectory &&
+				strings.HasPrefix(right.RootDirectory, left.RootDirectory+"/") {
+				return refuseGoModule("NESTED_WORKSPACE_MODULE_UNSUPPORTED", "UNSUPPORTED", nil)
+			}
+		}
+	}
+	return nil
+}
+
+func newGoWorkspaceImporter(req goWorkspaceRequest) (*goModuleImporter, *goModuleRefusal) {
+	graph := &goModuleImporter{
+		request:   goModuleRequest{goBuildRequest: req.goBuildRequest, TypeComparison: req.TypeComparison},
+		workspace: true, positions: token.NewFileSet(), members: make(map[string]*loadedGoModulePackage),
+		selection: make(map[string]goFileSelection, len(req.Files)),
+	}
+	directories := make(map[string]*loadedGoModulePackage)
+	for _, module := range req.Workspace.Modules {
+		for _, entry := range module.Packages {
+			member := &loadedGoModulePackage{}
+			graph.members[entry.ImportPath] = member
+			graph.packages = append(graph.packages, entry)
+			directories[path.Join(module.RootDirectory, entry.Directory)] = member
+		}
+	}
+	slices.SortFunc(graph.packages, func(left, right goModulePackage) int {
+		return strings.Compare(left.ImportPath, right.ImportPath)
+	})
+	for _, source := range req.Files {
+		member := directories[path.Dir(source.Path)]
+		if member == nil {
+			return nil, refuseGoModule("SOURCE_OUTSIDE_WORKSPACE_PACKAGE_MAPPING", "INVALID_REQUEST", nil)
+		}
+		member.source = append(member.source, source)
+		graph.selection[source.Path] = goFileSelection{
+			Path: source.Path, SHA256: source.SHA256, Disposition: "UNVISITED_MODULE_PACKAGE",
+		}
+	}
+	return graph, nil
+}
+
+func observeGoWorkspace(raw []byte) goWorkspaceResponse {
+	result := baseGoWorkspaceResult(sha(raw))
+	var req goWorkspaceRequest
+	if code := decodeGoBuildWire(raw, &req); code != "" {
+		return result.refused(refuseGoModule(code, "INVALID_REQUEST", nil))
+	}
+	if failure := validateGoWorkspace(&req); failure != nil {
+		return result.refused(failure)
+	}
+	if code := decodeGoBuildFiles(req.Files, false); code != "" {
+		status := "INVALID_REQUEST"
+		if strings.HasSuffix(code, "_LIMIT") {
+			status = "RESOURCE_LIMIT"
+		}
+		return result.refused(refuseGoModule(code, status, nil))
+	}
+	graph, failure := newGoWorkspaceImporter(req)
+	if failure != nil {
+		return result.refused(failure)
+	}
+	context := contextualIdentity{req.PackagePath, req.GoVersion, req.TargetOS, req.TargetArch,
+		make([]identity, 0, len(req.Files))}
+	for _, source := range req.Files {
+		context.Files = append(context.Files, identity{source.Path, source.SHA256})
+	}
+	workspace := goWorkspaceIdentity{Definition: identity{req.Workspace.Definition.Path, req.Workspace.Definition.SHA256},
+		Modules: make([]goModuleIdentity, 0, len(req.Workspace.Modules))}
+	for _, module := range req.Workspace.Modules {
+		workspace.Modules = append(workspace.Modules, goModuleIdentity{
+			module.RootDirectory, module.Path,
+			identity{module.Definition.Path, module.Definition.SHA256}, module.Packages,
+		})
+	}
+	result.Context, result.BuildContext, result.Workspace = &context, req.BuildContext, &workspace
+	contextBytes, _ := json.Marshal(struct {
+		SourceContext *contextualIdentity  `json:"source_context"`
+		BuildContext  *goBuildContext      `json:"build_context"`
+		Workspace     *goWorkspaceIdentity `json:"workspace"`
+	}{&context, req.BuildContext, &workspace})
+	result.ContextSHA = sha(contextBytes)
+	failure = graph.load(req.PackagePath)
+	for _, source := range req.Files {
+		result.Selection = append(result.Selection, graph.selection[source.Path])
+	}
+	if failure != nil {
+		return result.refused(failure)
+	}
+	comparison, failure := graph.compare(req.TypeComparison)
+	if failure != nil {
+		return result.refused(failure)
+	}
+	facts, failure := graph.facts()
+	if failure != nil {
+		return result.refused(failure)
+	}
+	result.Status, result.Packages, result.TypeComparison = "OBSERVED", facts, comparison
+	return result
+}
+
+func executeGoWorkspace() int {
+	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
+	var result goWorkspaceResponse
+	switch {
+	case err != nil:
+		result = baseGoWorkspaceResult("").refused(refuseGoModule("STDIN_READ_FAILURE", "INVALID_REQUEST", nil))
+	case len(raw) > maxWireBytes:
+		result = baseGoWorkspaceResult("").refused(refuseGoModule("REQUEST_BYTE_LIMIT", "RESOURCE_LIMIT", nil))
+	default:
+		result = observeGoWorkspace(raw)
+	}
+	wire, err := json.Marshal(result)
+	if err != nil {
+		return 2
+	}
+	if len(wire)+1 > maxWireBytes {
+		limited := baseGoWorkspaceResult(result.RequestSHA).refused(refuseGoModule("RESPONSE_BYTE_LIMIT", "RESOURCE_LIMIT", nil))
+		wire, _ = json.Marshal(limited)
+	}
+	if _, err := os.Stdout.Write(append(wire, '\n')); err != nil {
+		return 2
+	}
+	return 0
+}
+
+var _ = registerGoWorkspaceMode()
+
+func registerGoWorkspaceMode() bool {
+	goWorkspaceMode = executeGoWorkspace
+	return true
+}

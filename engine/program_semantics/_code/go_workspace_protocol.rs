@@ -1,0 +1,498 @@
+//! Exact-source Go workspace request and verified cross-module package facts.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::path::Path;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+
+use super::*;
+
+const SCHEMA: &str = "urn:fortress:derived:v4:go-native-workspace-observation";
+const PRODUCER: &str = "fortress.go-workspace-observations@0.1.0";
+const LIMITATIONS: [&str; 6] = [
+    "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
+    "ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
+    "NO_EXTERNAL_STANDARD_LIBRARY_CGO_GENERATED_OR_TEST_CONTEXT",
+    "BODYLESS_DECLARATIONS_DO_NOT_ESTABLISH_IMPLEMENTATION",
+    "NO_RUNTIME_EFFECT_REACHABILITY_OR_EXECUTION_PROOF",
+    "INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
+];
+
+/// One explicitly selected member of the exact Go workspace.
+#[derive(Clone, Copy)]
+pub struct GoWorkspaceMember<'a> {
+    /// Repository-relative module root.
+    pub directory: &'a str,
+    /// Native module identity checked against its exact `go.mod` bytes.
+    pub module_path: &'a str,
+}
+
+/// One exact workspace and entry package selected by an authorized host.
+#[derive(Clone, Copy)]
+pub struct GoWorkspaceSelection<'a> {
+    /// Repository-relative workspace path, currently the project root `go.work`.
+    pub workspace_path: &'a str,
+    /// Complete members established from an independently pinned workspace reader.
+    pub members: &'a [GoWorkspaceMember<'a>],
+    /// Exact entry package within the selected workspace.
+    pub entry_path: &'a str,
+    /// Target operating system.
+    pub target_os: &'a str,
+    /// Target architecture.
+    pub target_arch: &'a str,
+    /// Optional exact native type comparison.
+    pub comparison: Option<&'a GoTypeComparison>,
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceIdentity {
+    definition: SourceIdentity,
+    modules: Vec<ModuleIdentity>,
+}
+
+#[derive(Serialize)]
+struct WireWorkspace<'a> {
+    definition: RequestFile<'a>,
+    modules: Vec<WireModule<'a>>,
+}
+
+#[derive(Serialize)]
+struct WireRequest<'a, 'source> {
+    #[serde(flatten)]
+    request: Request<'source>,
+    build_context: &'a GoBuildContext,
+    workspace: WireWorkspace<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    type_comparison: Option<&'a GoTypeComparison>,
+}
+
+#[derive(Serialize)]
+struct WireContext<'a> {
+    source_context: &'a Context,
+    build_context: &'a GoBuildContext,
+    workspace: &'a WorkspaceIdentity,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Response {
+    schema_version: u16,
+    producer: String,
+    go_toolchain: String,
+    request_sha256: String,
+    context_sha256: Option<String>,
+    context: Option<Context>,
+    build_context: Option<GoBuildContext>,
+    workspace: Option<WorkspaceIdentity>,
+    status: Status,
+    diagnostic: Option<Diagnostic>,
+    selection: Vec<Selection>,
+    observed_packages: Vec<Facts>,
+    type_comparison: Option<Comparison>,
+    limitations: Vec<String>,
+}
+
+/// Pinned worker response admitted against one exact workspace snapshot.
+#[derive(Serialize)]
+pub struct GoNativeWorkspaceObservation {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    schema_version: u16,
+    binding_sha256: String,
+    response_sha256: String,
+    provenance: serde_json::Value,
+    observation: serde_json::Value,
+}
+
+impl GoNativeWorkspaceObservation {
+    /// True when the selected package closure was observed successfully.
+    #[must_use]
+    pub fn is_observed(&self) -> bool {
+        self.observation["status"] == "OBSERVED"
+    }
+}
+
+/// Admitted workspace request with an exact-source and pinned-host binding.
+pub(crate) struct GoWorkspaceRequest<'a> {
+    core: GoModuleRequest<'a>,
+    workspace: WorkspaceIdentity,
+}
+
+fn workspace_definition(
+    bytes: &[u8],
+    members: &[GoWorkspaceMember<'_>],
+) -> Result<(), GoObservationError> {
+    if bytes.len() > MAX_MOD {
+        return Err(GoObservationError::ResourceLimit);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| GoObservationError::UnsupportedContext)?;
+    if text.contains('\r') {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    let lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    if lines.len() != members.len() + 3
+        || lines.first() != Some(&"go 1.22")
+        || lines.get(1) != Some(&"use (")
+        || lines.last() != Some(&")")
+    {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    let declared = lines[2..lines.len() - 1]
+        .iter()
+        .map(|line| {
+            line.strip_prefix("./")
+                .filter(|rest| !rest.contains(char::is_whitespace))
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(GoObservationError::UnsupportedContext)?;
+    let expected = members
+        .iter()
+        .map(|member| member.directory)
+        .collect::<BTreeSet<_>>();
+    if declared.iter().copied().collect::<BTreeSet<_>>() != expected
+        || declared.len() != expected.len()
+    {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    Ok(())
+}
+
+/// Creates a closed request for the selected workspace and entry package.
+///
+/// # Errors
+/// Refuses unclosed source, nonportable/ambiguous members, unsupported native
+/// context, excessive inventory, or a changed original source binding.
+pub(crate) fn admit_go_workspace<'a>(
+    closed: ExactClosedPackage<'a>,
+    selected: GoWorkspaceSelection<'a>,
+    pin: &'a GoCollectorPin<'a>,
+    mut build_context: GoBuildContext,
+) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+    let first = selected
+        .members
+        .first()
+        .ok_or(GoObservationError::UnsupportedContext)?;
+    if selected.workspace_path != "go.work" || selected.members.len() > MAX_PACKAGES {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    validate_setup(
+        closed,
+        GoModuleSelection {
+            directory: first.directory,
+            module_path: first.module_path,
+            entry_path: selected.entry_path,
+            target_os: selected.target_os,
+            target_arch: selected.target_arch,
+            comparison: selected.comparison,
+        },
+        pin,
+        &mut build_context,
+    )?;
+    let definition = closed
+        .source
+        .bytes(selected.workspace_path)
+        .ok_or(GoObservationError::UnsupportedContext)?;
+    workspace_definition(definition, selected.members)?;
+    let mut members = selected.members.to_vec();
+    members.sort_by(|left, right| left.directory.cmp(right.directory));
+    let mut seen_directories = BTreeSet::new();
+    let mut seen_paths = BTreeSet::new();
+    let mut modules = Vec::new();
+    let mut module_packages = vec![BTreeMap::<String, String>::new(); members.len()];
+    for member in &members {
+        if !portable_ascii_path(member.directory)
+            || member.directory.split('/').any(reserved)
+            || !exact_module_path(member.module_path)
+            || !seen_directories.insert(member.directory.to_ascii_lowercase())
+            || !seen_paths.insert(member.module_path)
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let path = format!("{}/go.mod", member.directory);
+        let bytes = closed
+            .source
+            .bytes(&path)
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        module_definition(bytes, member.module_path)?;
+        modules.push(ModuleIdentity {
+            root_directory: member.directory.to_owned(),
+            path: member.module_path.to_owned(),
+            definition: SourceIdentity {
+                path,
+                sha256: sha256(bytes),
+            },
+            packages: Vec::new(),
+        });
+    }
+    for left in &members {
+        if members
+            .iter()
+            .any(|right| right.directory.starts_with(&format!("{}/", left.directory)))
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+    }
+    let mut inventory = Inventory {
+        files: BTreeMap::new(),
+        owners: BTreeMap::new(),
+        wire: Vec::new(),
+        identities: Vec::new(),
+        packages: BTreeMap::new(),
+    };
+    let mut total = 0usize;
+    let mut folded = BTreeSet::new();
+    for (path, bytes) in closed.source.files() {
+        let located = members.iter().enumerate().find_map(|(index, member)| {
+            path.strip_prefix(&format!("{}/", member.directory))
+                .map(|relative| (index, relative))
+        });
+        let Some((index, relative)) = located else {
+            continue;
+        };
+        if path == &modules[index].definition.path || relative == "go.sum" {
+            continue;
+        }
+        if path.starts_with("__fortress/") || closed.logical_contracts.contains(path) {
+            continue;
+        }
+        let (relative_dir, filename) = relative.rsplit_once('/').unwrap_or(("", relative));
+        if matches!(
+            filename,
+            "README.md" | "LICENSE" | "LICENSE.txt" | "LICENSE.md" | "contract.json"
+        ) {
+            continue;
+        }
+        let (dir, _) = path.rsplit_once('/').unwrap_or(("", path));
+        if has_case_alias(path, members[index].directory)
+            || !relative_directory(relative_dir)
+            || !valid_source_path(path, dir, filename)
+            || Path::new(filename).extension() != Some(OsStr::new("go"))
+            || !folded.insert(path.to_ascii_lowercase())
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        total = total.saturating_add(bytes.len());
+        if bytes.len() > MAX_FILE || total > MAX_SOURCE || inventory.files.len() >= MAX_FILES {
+            return Err(GoObservationError::ResourceLimit);
+        }
+        let package = if relative_dir.is_empty() {
+            members[index].module_path.to_owned()
+        } else {
+            format!("{}/{relative_dir}", members[index].module_path)
+        };
+        module_packages[index]
+            .entry(package.clone())
+            .or_insert_with(|| {
+                if relative_dir.is_empty() {
+                    ".".into()
+                } else {
+                    relative_dir.into()
+                }
+            });
+        if module_packages.iter().map(BTreeMap::len).sum::<usize>() > MAX_PACKAGES {
+            return Err(GoObservationError::ResourceLimit);
+        }
+        let digest = sha256(bytes);
+        inventory
+            .files
+            .insert(path.as_str(), SourceText::new(bytes)?);
+        inventory.owners.insert(path.as_str(), package);
+        inventory.identities.push(SourceIdentity {
+            path: path.clone(),
+            sha256: digest.clone(),
+        });
+        inventory.wire.push(RequestFile {
+            path,
+            sha256: digest,
+            source_base64: STANDARD.encode(bytes),
+        });
+    }
+    for (index, packages) in module_packages.into_iter().enumerate() {
+        if packages.is_empty() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        modules[index].packages = packages
+            .into_iter()
+            .map(|(import_path, directory)| Package {
+                import_path,
+                directory,
+            })
+            .collect();
+    }
+    let flattened = modules
+        .iter()
+        .flat_map(|module| module.packages.iter())
+        .map(|package| package.import_path.as_str())
+        .collect::<BTreeSet<_>>();
+    if !flattened.contains(selected.entry_path) {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    let workspace = WorkspaceIdentity {
+        definition: SourceIdentity {
+            path: selected.workspace_path.into(),
+            sha256: sha256(definition),
+        },
+        modules,
+    };
+    let context = Context {
+        package_path: selected.entry_path.into(),
+        go_version: "go1.22".into(),
+        target_os: selected.target_os.into(),
+        target_arch: selected.target_arch.into(),
+        source_inventory: inventory.identities,
+    };
+    let wire_modules = workspace
+        .modules
+        .iter()
+        .map(|module| {
+            let bytes = closed
+                .source
+                .bytes(&module.definition.path)
+                .ok_or(GoObservationError::UnsupportedContext)?;
+            Ok(WireModule {
+                root_directory: &module.root_directory,
+                path: &module.path,
+                definition: RequestFile {
+                    path: &module.definition.path,
+                    sha256: module.definition.sha256.clone(),
+                    source_base64: STANDARD.encode(bytes),
+                },
+                packages: &module.packages,
+            })
+        })
+        .collect::<Result<Vec<_>, GoObservationError>>()?;
+    let wire = serde_json::to_vec(&WireRequest {
+        request: Request {
+            schema_version: 4,
+            package_path: selected.entry_path,
+            go_version: "go1.22",
+            target_os: selected.target_os,
+            target_arch: selected.target_arch,
+            files: inventory.wire,
+        },
+        build_context: &build_context,
+        workspace: WireWorkspace {
+            definition: RequestFile {
+                path: selected.workspace_path,
+                sha256: workspace.definition.sha256.clone(),
+                source_base64: STANDARD.encode(definition),
+            },
+            modules: wire_modules,
+        },
+        type_comparison: selected.comparison,
+    })
+    .map_err(|_| GoObservationError::WireEncoding)?;
+    if wire.len() > MAX_WIRE {
+        return Err(GoObservationError::ResourceLimit);
+    }
+    let context_bytes = serde_json::to_vec(&WireContext {
+        source_context: &context,
+        build_context: &build_context,
+        workspace: &workspace,
+    })
+    .map_err(|_| GoObservationError::WireEncoding)?;
+    let base = seal_go_request(
+        closed,
+        pin,
+        inventory.files,
+        context,
+        (wire, context_bytes),
+        "fortress-go-workspace-observation-input-v4",
+    )?;
+    let core = GoModuleRequest {
+        base,
+        build_context,
+        module: ModuleIdentity {
+            root_directory: ".".into(),
+            path: String::new(),
+            definition: SourceIdentity {
+                path: selected.workspace_path.into(),
+                sha256: workspace.definition.sha256.clone(),
+            },
+            packages: workspace
+                .modules
+                .iter()
+                .flat_map(|module| module.packages.iter())
+                .map(|package| Package {
+                    import_path: package.import_path.clone(),
+                    directory: package.directory.clone(),
+                })
+                .collect(),
+        },
+        comparison: selected.comparison,
+        owners: inventory.owners,
+    };
+    Ok(GoWorkspaceRequest { core, workspace })
+}
+
+impl GoWorkspaceRequest<'_> {
+    pub(crate) fn request_bytes(&self) -> &[u8] {
+        self.core.base.request_bytes()
+    }
+
+    pub(crate) fn verify(
+        &self,
+        launched: &GoCollectorPin<'_>,
+        stdout: &[u8],
+    ) -> Result<GoNativeWorkspaceObservation, GoObservationError> {
+        let line = self.core.base.verify_transport(launched, stdout)?;
+        let answer: Response =
+            parse_strict_json_bytes(line).map_err(|_| GoObservationError::InvalidResponse)?;
+        if answer.schema_version != 4
+            || answer.producer != PRODUCER
+            || answer.go_toolchain != self.core.base.pin.go_toolchain
+            || answer.request_sha256 != self.core.base.request_sha256
+            || !answer
+                .limitations
+                .iter()
+                .map(String::as_str)
+                .eq(LIMITATIONS)
+            || answer.context.as_ref() != Some(&self.core.base.context)
+            || answer.context_sha256.as_deref() != Some(self.core.base.context_sha256.as_str())
+            || answer.build_context.as_ref() != Some(&self.core.build_context)
+            || answer.workspace.as_ref() != Some(&self.workspace)
+            || answer.status == Status::InvalidRequest
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        let observation =
+            serde_json::to_value(&answer).map_err(|_| GoObservationError::WireEncoding)?;
+        let module_answer = super::Response {
+            schema_version: 3,
+            producer: String::new(),
+            go_toolchain: answer.go_toolchain,
+            request_sha256: answer.request_sha256,
+            context_sha256: answer.context_sha256,
+            context: answer.context,
+            build_context: answer.build_context,
+            module: None,
+            status: answer.status,
+            diagnostic: answer.diagnostic,
+            selection: answer.selection,
+            observed_packages: answer.observed_packages,
+            type_comparison: answer.type_comparison,
+            limitations: Vec::new(),
+        };
+        let selected = self.core.verify_selection(&module_answer.selection)?;
+        if module_answer.status == Status::Observed {
+            self.core.verify_facts(&module_answer, &selected)?;
+        } else {
+            self.core.verify_refusal(&module_answer, &selected)?;
+        }
+        Ok(GoNativeWorkspaceObservation {
+            schema: SCHEMA,
+            schema_version: 4,
+            binding_sha256: self.core.base.binding_sha256.clone(),
+            response_sha256: sha256(stdout),
+            provenance: self.core.base.provenance.clone(),
+            observation,
+        })
+    }
+}

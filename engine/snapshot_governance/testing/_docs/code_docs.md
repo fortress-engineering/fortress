@@ -192,6 +192,8 @@ Exercises exact physical capture, native output verification, original authority
 
 Checks exact retained Python source and the current canonical manifest, scoped context, and original absent or selected authority. Independently specified syntax-only replies are admitted without executing source. Controls reject ancillary or authority drift, same-byte directory replacement, unavailable original authority or authored exclusions, and candidate-bound replies. Source and unrelated files remain unchanged by the observation entry point.
 
+The v4 Go workspace regression in [go_observation.rs](../_code/go_observation.rs) uses a retained native Go 1.22.12 response for a two-module cross-import fixture. It checks the exact request digest, package and call association, forged declaration package rejection, and stale response rejection after source mutation. The live pinned-host positive and invalid-source cases were separately compared with native `go test`; the frozen regression remains independent of an installed Go toolchain.
+
 The v3 Go module controls in [go_observation.rs](../_code/go_observation.rs) use retained exact replies from the independent native package reference. They assert the same input digest, verify supported import and unavailable dependency outcomes against the registered schema, and reject source drift, incomplete ordinary module context, unknown status, inconsistent spans and incomplete package evidence.
 
 The scalar boundary controls independently check the expected Boolean output

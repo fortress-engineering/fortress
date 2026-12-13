@@ -24,7 +24,11 @@ use crate::wire::parse_strict_json_bytes;
 
 #[path = "go_callable.rs"]
 mod callable;
+#[path = "go_workspace_protocol.rs"]
+mod workspace;
 pub(crate) use callable::GoLinkedBodyEdition;
+pub(crate) use workspace::admit_go_workspace;
+pub use workspace::{GoNativeWorkspaceObservation, GoWorkspaceMember, GoWorkspaceSelection};
 
 const SCHEMA: &str = "urn:fortress:derived:v3:go-native-module-observation";
 const PRODUCER: &str = "fortress.go-module-observations@0.1.0";

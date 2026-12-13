@@ -158,6 +158,10 @@ The Go file matcher reads only admitted virtual bytes. A single `go/types` packa
 
 A successful result gives per-package lexical import occurrences, aliases, declaration and call positions, and any requested native nominal-type identity comparison. Static qualified function and method associations include the exact declaring package and source site. Function values, interface calls and unsupported call forms retain unresolved states. An unavailable import, unsupported input, cycle, resource limit or type checking error yields a typed refusal with no projected package facts. This protocol exposes source observations only. It establishes neither runtime behavior nor semantic or certification authority. The explicit CLI and Snapshot Governance admission bind actual source and an independently registered worker.
 
+### [`collector_workspace.go`](../_code/collector_workspace.go)
+
+Adds the separately selected v4 workspace worker mode to the pinned Go collector. It accepts exact `go.work` and member `go.mod` bytes, a complete bounded package map, immutable source bytes and an explicit build context. The shared `go/types` package loader resolves imports across observed member modules and records exact package, declaration, import and call facts. Invalid source and forged or unsupported inputs remain distinct. This initial worker requires Go 1.22 library packages under a simple `use` block; standard library/external imports, cgo, generated source, tests and full runtime semantics still require additional evidence.
+
 ### [`go_build_selection.rs`](../_code/go_build_selection.rs)
 
 Shares legacy native response admission and verifies the explicit Go build-context receipt. Every returned source path and digest must match the complete admitted inventory in order. Physical declaration, call and diagnostic spans can reference only selected files.
@@ -165,6 +169,10 @@ Shares legacy native response admission and verifies the explicit Go build-conte
 ### [`go_module_observation.rs`](../_code/go_module_observation.rs)
 
 Admits the exact current Go module and package map from independently captured ordinary source. It checks the separately selected build context, source and module digests, known worker and request identity, package reachability, returned file dispositions and bounded declaration, call, import and type-comparison coordinates. Unsupported paths and contexts fail closed. A public projection contains only these actual native observations and their provenance.
+
+### [`go_workspace_protocol.rs`](../_code/go_workspace_protocol.rs)
+
+Builds a v4 request from the exact captured workspace and selected member manifests, with physical source digests, module/package identities, build context and pinned worker provenance. It verifies every selected file, reachable package, cross-module import and call declaration against the admitted bytes. A retained response cannot be reused after a source or workspace change. The protocol is a bounded native observation; ordinary PSM, policy and certification still require integration.
 
 ### [`native_body.rs`](../_code/native_body.rs)
 
