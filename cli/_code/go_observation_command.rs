@@ -247,6 +247,15 @@ pub(super) fn run_workspace_model_v7<O: Write, E: Write>(
     run_workspace_model_version(arguments, output, error, Mode::WorkspaceV7)
 }
 
+/// Compiles the ordinary v10 PSM with one pinned Go v8 workspace host.
+pub(super) fn run_workspace_model_v8<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    run_workspace_model_version(arguments, output, error, Mode::WorkspaceV8)
+}
+
 fn run_workspace_model_version<O: Write, E: Write>(
     arguments: &[String],
     output: &mut O,
@@ -264,6 +273,7 @@ fn run_workspace_model_version<O: Write, E: Write>(
                 "Go PSM compilation failed: {}\nusage: fortress psm --compile-go-workspace-v{} project host-registration go.work entry-package target-os target-arch",
                 readable_text(&failure),
                 match mode {
+                    Mode::WorkspaceV8 => 8,
                     Mode::WorkspaceV7 => 7,
                     Mode::WorkspaceV6 => 6,
                     _ => 5,
@@ -306,7 +316,15 @@ fn collect_workspace_model_version(arguments: &[String], mode: Mode) -> Result<V
                 target_arch,
                 comparison: None,
             };
-            let model = if mode == Mode::WorkspaceV7 {
+            let model = if mode == Mode::WorkspaceV8 {
+                fortress_core::audit::compile_repository_psm_with_go_workspace_v8(
+                    &root,
+                    selection,
+                    context,
+                    pin,
+                    |bytes| run_collector(command, bytes, pin.executable_sha256),
+                )
+            } else if mode == Mode::WorkspaceV7 {
                 fortress_core::audit::compile_repository_psm_with_go_workspace_v7(
                     &root,
                     selection,

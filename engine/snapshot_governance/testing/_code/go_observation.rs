@@ -5441,6 +5441,32 @@ ROOT_ECOSYSTEM  "provides": [],
         for module in request["workspace"]["modules"].as_array().unwrap() {
             write(&module["definition"]);
         }
+        // The third workspace member requires the same declared Fortress owner
+        // used by the complete-package v7 PSM fixture.
+        let contract = fs::read_to_string(
+            fixture
+                .root
+                .join("_data/logical_modules/beta/contract.json"),
+        )
+        .unwrap()
+        .replace("AF-GO-BETA-0001", "AF-GO-GAMMA-0001");
+        let gamma_contract = fixture
+            .root
+            .join("_data/logical_modules/gamma/contract.json");
+        fs::create_dir_all(gamma_contract.parent().unwrap()).unwrap();
+        fs::write(gamma_contract, contract).unwrap();
+        let config = fixture.root.join("__fortress/.fsconfig");
+        let mut declaration: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        declaration["logical_modules"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "module": "AF-GO-GAMMA-0001",
+                "contract": "_data/logical_modules/gamma/contract.json",
+                "parent": "PF-GO-WORKSPACE",
+                "bindings": [{"path": "gamma", "kind": "directory"}],
+            }));
+        fs::write(config, serde_json::to_vec(&declaration).unwrap()).unwrap();
         let selection = || GoWorkspaceSelection {
             workspace_path: "go.work",
             members: &MEMBERS_V7,
@@ -5492,6 +5518,31 @@ ROOT_ECOSYSTEM  "provides": [],
                     && fact["name"] == "hiddenVariable"
                     && fact["visibility"] == "PACKAGE_PRIVATE")
         );
+        let psm = fortress_core::audit::compile_repository_psm_with_go_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| answer(request, false),
+        )
+        .expect("v8 declaration facts reach the shared PSM");
+        let psm = serde_json::to_value(psm).unwrap();
+        assert_eq!(psm["schema_version"], 10);
+        let declarations = psm["native_graphs"][0]["source_declarations"]
+            .as_array()
+            .unwrap();
+        assert_eq!(declarations.len(), 7);
+        assert!(declarations.iter().any(|fact| fact["kind"] == "TYPE"
+            && fact["name"] == "Alias"
+            && fact["type_form"] == "ALIAS"
+            && fact["exported"] == true));
+        assert!(declarations.iter().any(|fact| fact["kind"] == "VARIABLE"
+            && fact["name"] == "hiddenVariable"
+            && fact["exported"] == false));
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v10.json"),
+            &psm
+        ));
         let value = serde_json::to_value(observed).unwrap();
         assert!(jsonschema::is_valid(
             &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v8.json"),

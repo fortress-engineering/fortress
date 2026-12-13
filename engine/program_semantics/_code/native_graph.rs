@@ -54,6 +54,30 @@ pub struct NativeGraphSymbol {
     pub has_body: bool,
 }
 
+/// One compiler-bound top-level source declaration in a native package.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeGraphDeclaration {
+    /// Exact-snapshot declaration identity.
+    pub id: String,
+    /// Compiler package identity.
+    pub package: String,
+    /// Governing Fortress Module identity.
+    pub fortress_module: String,
+    /// Authored declaration name.
+    pub name: String,
+    /// Type, constant, or variable category.
+    pub kind: String,
+    /// Type alias, struct, interface, or other type form when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_form: Option<String>,
+    /// Compiler-qualified Go type string.
+    pub type_string: String,
+    /// Go package export status reported by the pinned native frontend.
+    pub exported: bool,
+    /// Exact identifier occurrence.
+    pub declaration: NativeGraphSpan,
+}
+
 /// One exact native call site with explicit resolution state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphCall {
@@ -86,6 +110,9 @@ pub struct NativeLanguageGraph {
     pub packages: Vec<NativeGraphPackage>,
     /// Executable declaration and scope inventory.
     pub symbols: Vec<NativeGraphSymbol>,
+    /// Compiler-bound top-level noncallable declarations in v8 and later Go receipts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_declarations: Option<Vec<NativeGraphDeclaration>>,
     /// Complete observed call inventory, including unresolved sites.
     pub calls: Vec<NativeGraphCall>,
     /// Shared deterministic topology over proven static edges.

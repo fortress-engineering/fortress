@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::implementation_observation::{SourceOwnership, SourceOwnershipAuthority};
 use crate::program_semantics::native_graph::{
-    NativeGraphCall, NativeGraphPackage, NativeGraphSpan, NativeGraphSymbol, NativeLanguageGraph,
+    NativeGraphCall, NativeGraphDeclaration, NativeGraphPackage, NativeGraphSpan,
+    NativeGraphSymbol, NativeLanguageGraph,
 };
 
 use sha2::{Digest, Sha256};
@@ -45,7 +46,7 @@ impl GoNativeWorkspaceObservation {
         &self,
         ownerships: &[SourceOwnership],
     ) -> Result<NativeLanguageGraph, GoObservationError> {
-        if !matches!(self.schema_version, 5 | 6 | 7) || !self.is_observed() {
+        if !matches!(self.schema_version, 5 | 6 | 7 | 8) || !self.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
         }
         let workspace = self
@@ -88,6 +89,46 @@ impl GoNativeWorkspaceObservation {
             }
         }
         packages.sort_by(|left, right| left.import_path.cmp(&right.import_path));
+        let mut source_declarations = Vec::<NativeGraphDeclaration>::new();
+        if self.schema_version == 8 {
+            for package in &self.observation.observed_packages {
+                let facts = package
+                    .source_declarations
+                    .as_ref()
+                    .ok_or(GoObservationError::InvalidResponse)?;
+                for fact in facts {
+                    let owner = owners
+                        .get(fact.span.path.as_str())
+                        .ok_or(GoObservationError::UnsupportedContext)?;
+                    source_declarations.push(NativeGraphDeclaration {
+                        id: fact_id(&[
+                            "go-exact-snapshot-source-declaration-v1",
+                            &self.binding_sha256,
+                            &package.import_path,
+                            &fact.kind,
+                            &fact.name,
+                            &fact.span.path,
+                            &fact.span.start_byte.to_string(),
+                        ]),
+                        package: package.import_path.clone(),
+                        fortress_module: (*owner).to_owned(),
+                        name: fact.name.clone(),
+                        kind: fact.kind.clone(),
+                        type_form: (!fact.type_form.is_empty()).then(|| fact.type_form.clone()),
+                        type_string: fact.type_string.clone(),
+                        exported: fact.exported,
+                        declaration: graph_span(&fact.span),
+                    });
+                }
+            }
+            source_declarations.sort_by(|left, right| left.id.cmp(&right.id));
+            if source_declarations
+                .windows(2)
+                .any(|pair| pair[0].id == pair[1].id)
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
         let mut symbols = Vec::<NativeGraphSymbol>::new();
         let mut declarations = BTreeMap::<(String, Span), String>::new();
         for package in &self.observation.observed_packages {
@@ -251,6 +292,7 @@ impl GoNativeWorkspaceObservation {
             toolchain: self.observation.go_toolchain.clone(),
             packages,
             symbols,
+            source_declarations: (self.schema_version == 8).then_some(source_declarations),
             calls,
             call_topology,
             limitations: self.observation.limitations.clone(),

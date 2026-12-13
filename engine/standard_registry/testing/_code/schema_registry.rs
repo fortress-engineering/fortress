@@ -105,6 +105,7 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "engine/program_semantics/_data/go_observation_schema_v8.json",
     "engine/program_semantics/_data/program_model_schema_v8.json",
     "engine/program_semantics/_data/program_model_schema_v9.json",
+    "engine/program_semantics/_data/program_model_schema_v10.json",
 ];
 
 /// Returns the checked-out repository root.

@@ -64,6 +64,9 @@ pub const PROGRAM_SEMANTIC_MODEL_V7_SCHEMA: &str = "urn:fortress:schema:v7:progr
 pub const PROGRAM_SEMANTIC_MODEL_V8_SCHEMA: &str = "urn:fortress:schema:v8:program-semantic-model";
 /// Whole-workspace, receiver-qualified multilingual PSM schema.
 pub const PROGRAM_SEMANTIC_MODEL_V9_SCHEMA: &str = "urn:fortress:schema:v9:program-semantic-model";
+/// Compiler-bound noncallable Go declarations in the shared multilingual PSM.
+pub const PROGRAM_SEMANTIC_MODEL_V10_SCHEMA: &str =
+    "urn:fortress:schema:v10:program-semantic-model";
 /// Semantic version of the language-neutral PSM compiler.
 pub const PROGRAM_SEMANTIC_MODEL_VERSION: &str = "6.2.0";
 /// Stable Rust analyzer identity.
@@ -2533,6 +2536,7 @@ impl ProgramSemanticModel {
                 5 => (PROGRAM_SEMANTIC_MODEL_V7_SCHEMA, 7, "7.0.0", "1.0.0"),
                 6 => (PROGRAM_SEMANTIC_MODEL_V8_SCHEMA, 8, "8.0.0", "2.0.0"),
                 7 => (PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, 9, "9.0.0", "3.0.0"),
+                8 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.0.0", "4.0.0"),
                 _ => {
                     return Err(ProgramSemanticError::NativeGraph(
                         "unsupported Go receipt version".into(),

@@ -1917,6 +1917,11 @@ fn run_psm<O: Write, E: Write>(
         return go_observation_command::run_workspace_model_v7(rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
+        && first == "--compile-go-workspace-v8"
+    {
+        return go_observation_command::run_workspace_model_v8(rest, output, error);
+    }
+    if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-workspace-v5"
     {
         return go_observation_command::run_workspace_v5(rest, output, error);

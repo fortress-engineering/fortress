@@ -724,6 +724,20 @@ pub fn audit_repository_with_go_workspace_v7(
     audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 7)
 }
 
+/// Audits every selected Go library package in one pinned v8 workspace.
+///
+/// # Errors
+/// Refuses incomplete package coverage, mismatched source, host, or worker facts.
+pub fn audit_repository_with_go_workspace_v8(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<AuditResult, AuditError> {
+    audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 8)
+}
+
 fn audit_repository_with_go_workspace_version(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
@@ -1196,6 +1210,27 @@ pub fn compile_repository_psm_with_go_workspace_v7(
         collector,
         launch,
         7,
+    )
+}
+
+/// Compiles a v10 PSM with compiler-bound Go source declarations.
+///
+/// # Errors
+/// Refuses incomplete source or package coverage, invalid host, or graph disagreement.
+pub fn compile_repository_psm_with_go_workspace_v8(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ProgramSemanticModel, AuditError> {
+    compile_repository_psm_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        8,
     )
 }
 
