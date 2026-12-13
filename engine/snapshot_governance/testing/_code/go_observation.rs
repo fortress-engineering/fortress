@@ -4251,6 +4251,47 @@ mod workspace_v4 {
         go_toolchain: "go1.22.12",
     };
 
+    const CALLER_CASES_V5: &[u8] = include_bytes!("../_data/go_callers_v5.json");
+
+    /// `T-GO-WORKSPACE-V5-002`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn verified_v5_distinguishes_initializer_literal_and_function_value() {
+        let fixture = project_named("workspace-v5-caller-cases");
+        declare_owners(&fixture);
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            b"package beta\nimport \"example.test/alpha\"\nvar Init = alpha.Twice(1)\nfunc Use(v int) int {\n apply := func(x int) int { return alpha.Twice(x) }\n return apply(v)\n}\n",
+        )
+        .unwrap();
+        let result = observe_go_native_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(CALLER_CASES_V5).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("native caller categories remain distinct");
+        let result = serde_json::to_value(result).unwrap();
+        let calls = result["observation"]["observed_packages"][1]["calls"]
+            .as_array()
+            .unwrap();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0]["caller_kind"], "PACKAGE_INITIALIZER");
+        assert!(calls[0]["caller_declaration"].is_null());
+        assert_eq!(calls[0]["resolution"], "DIRECT_FUNCTION");
+        assert_eq!(calls[1]["caller_kind"], "FUNCTION_LITERAL");
+        assert_eq!(calls[1]["resolution"], "DIRECT_FUNCTION");
+        assert_eq!(calls[2]["caller_kind"], "FUNCTION");
+        assert_eq!(calls[2]["resolution"], "UNRESOLVED_FUNCTION_VALUE");
+    }
+
     /// `T-GO-WORKSPACE-V5-001`
     /// Fortress classification: infrastructure
     #[test]

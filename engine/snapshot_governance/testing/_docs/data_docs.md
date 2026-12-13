@@ -278,3 +278,7 @@ Retains the native Go 1.22.12 worker refusal for a cross-module type error, chec
 ### [`go_workspace_caller_v5.json`](../_data/go_workspace_caller_v5.json)
 
 Retains the native Go 1.22.12 response for a cross-module `Use` to `Twice` call with physical caller declaration and body spans. The admission test checks a forged caller against original source.
+
+### [`go_callers_v5.json`](../_data/go_callers_v5.json)
+
+Retains the native-tested workspace response for an initializer call, a nested function literal call, and an unresolved function value call.
