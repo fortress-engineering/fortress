@@ -4221,13 +4221,14 @@ mod workspace_v4 {
     use fortress_core::audit::{
         NativeSourceArtifactInput, audit_repository, audit_repository_with_go_workspace,
         audit_repository_with_go_workspace_v5, audit_repository_with_go_workspace_v6,
-        compile_repository_psm_with_go_workspace_v5, compile_repository_psm_with_go_workspace_v6,
+        audit_repository_with_go_workspace_v7, compile_repository_psm_with_go_workspace_v5,
+        compile_repository_psm_with_go_workspace_v6, compile_repository_psm_with_go_workspace_v7,
         compile_repository_source_artifact_model_with_native,
     };
     use fortress_core::go_observation::{
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
         observe_go_native_workspace_v5, observe_go_native_workspace_v6,
-        observe_go_workspace_dependencies,
+        observe_go_native_workspace_v7, observe_go_workspace_dependencies,
     };
 
     const WORKER: &[u8] = include_bytes!("../_data/go_workspace_observed_v4.json");
@@ -4259,6 +4260,21 @@ mod workspace_v4 {
     const PIN_V6: GoCollectorPin<'static> = GoCollectorPin {
         executable_sha256: "sha256:55c98e6b5894a0b740f2877989e216e64c770d2fa7e2d2e7b7d2331aad50695f",
         supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000006",
+        go_toolchain: "go1.22.12",
+    };
+
+    const ALL_PACKAGES_V7: &[u8] = include_bytes!("../_data/go_all_packages_v7.json");
+    const MEMBERS_V7: [GoWorkspaceMember<'static>; 3] = [
+        MEMBERS[0],
+        MEMBERS[1],
+        GoWorkspaceMember {
+            directory: "gamma",
+            module_path: "example.test/gamma",
+        },
+    ];
+    const PIN_V7: GoCollectorPin<'static> = GoCollectorPin {
+        executable_sha256: "sha256:83b4b6addb4b23521d065075d2a44b4bf09348095bc3e39ed7025c26b9f841ff",
+        supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000007",
         go_toolchain: "go1.22.12",
     };
 
@@ -4748,6 +4764,135 @@ mod workspace_v4 {
             },
         );
         assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
+    }
+
+    /// `T-GO-WORKSPACE-V9-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn v7_workspace_includes_disconnected_package_and_refuses_omission() {
+        let fixture = project_named("workspace-v9-all-packages");
+        declare_owners(&fixture);
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            b"package alpha\ntype Counter struct { Base int }\nfunc (c Counter) Twice(v int) int { return c.Base + v*2 }\ntype Twicer interface { Twice(int) int }\nfunc ViaInterface(t Twicer, v int) int { return t.Twice(v) }\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            b"package beta\nimport \"example.test/alpha\"\nfunc Use(v int) int { c := alpha.Counter{Base: 1}; return c.Twice(v) + alpha.ViaInterface(c, v) }\n",
+        )
+        .unwrap();
+        fs::create_dir(fixture.root.join("gamma")).unwrap();
+        fs::write(
+            fixture.root.join("gamma/go.mod"),
+            b"module example.test/gamma\n\ngo 1.22\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("gamma/gamma.go"),
+            b"package gamma\nfunc Isolated(v int) int { return v + 7 }\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("go.work"),
+            b"go 1.22\n\nuse (\n ./alpha\n ./beta\n ./gamma\n)\n",
+        )
+        .unwrap();
+        let contract = fs::read_to_string(
+            fixture
+                .root
+                .join("_data/logical_modules/beta/contract.json"),
+        )
+        .unwrap()
+        .replace("AF-GO-BETA-0001", "AF-GO-GAMMA-0001");
+        let gamma_contract = fixture
+            .root
+            .join("_data/logical_modules/gamma/contract.json");
+        fs::create_dir_all(gamma_contract.parent().unwrap()).unwrap();
+        fs::write(gamma_contract, contract).unwrap();
+        let config = fixture.root.join("__fortress/.fsconfig");
+        let mut declaration: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        declaration["logical_modules"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "module": "AF-GO-GAMMA-0001",
+                "contract": "_data/logical_modules/gamma/contract.json",
+                "parent": "PF-GO-WORKSPACE",
+                "bindings": [{"path": "gamma", "kind": "directory"}],
+            }));
+        fs::write(config, serde_json::to_vec(&declaration).unwrap()).unwrap();
+        let selected = || GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &MEMBERS_V7,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        };
+        let answer = |request: &[u8]| {
+            let mut value: Value = serde_json::from_slice(ALL_PACKAGES_V7).unwrap();
+            value["request_sha256"] = json!(fortress_core::portable::digest(request));
+            let mut bytes = serde_json::to_vec(&value).unwrap();
+            bytes.push(b'\n');
+            Ok(bytes)
+        };
+        let receipt =
+            observe_go_native_workspace_v7(&fixture.root, selected(), context(), &PIN_V7, answer)
+                .expect("all selected packages admitted");
+        let receipt = serde_json::to_value(receipt).unwrap();
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v7.json"),
+            &receipt
+        ));
+        let psm = compile_repository_psm_with_go_workspace_v7(
+            &fixture.root,
+            selected(),
+            context(),
+            &PIN_V7,
+            answer,
+        )
+        .expect("disconnected package enters shared PSM");
+        let psm = serde_json::to_value(psm).unwrap();
+        assert_eq!(psm["schema_version"], 9);
+        let graph = &psm["native_graphs"][0];
+        assert_eq!(graph["packages"].as_array().unwrap().len(), 3);
+        assert!(graph["symbols"].as_array().unwrap().iter().any(|symbol| {
+            symbol["package"] == "example.test/gamma" && symbol["name"] == "Isolated"
+        }));
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v9.json"),
+            &psm
+        ));
+        let audit = audit_repository_with_go_workspace_v7(
+            &fixture.root,
+            selected(),
+            context(),
+            &PIN_V7,
+            answer,
+        )
+        .expect("complete selected Snapshot");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+        }));
+        let omitted = observe_go_native_workspace_v7(
+            &fixture.root,
+            selected(),
+            context(),
+            &PIN_V7,
+            |request| {
+                let mut value: Value = serde_json::from_slice(ALL_PACKAGES_V7).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                value["observed_packages"].as_array_mut().unwrap().pop();
+                value["selection"][2]["disposition"] = json!("UNVISITED_MODULE_PACKAGE");
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        );
+        assert!(matches!(omitted, Err(GoObservationError::InvalidResponse)));
     }
 
     fn project() -> Fixture {

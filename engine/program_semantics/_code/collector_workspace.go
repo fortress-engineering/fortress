@@ -76,6 +76,10 @@ func baseGoWorkspaceResultVersion(requestSHA string, version int) goWorkspaceRes
 	if version == 6 {
 		result.Producer = "fortress.go-workspace-observations@0.3.0"
 	}
+	if version == 7 {
+		result.Producer = "fortress.go-workspace-observations@0.4.0"
+		result.Limitations[1] = "ALL_SELECTED_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED"
+	}
 	return result
 }
 
@@ -276,7 +280,15 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 		Workspace     *goWorkspaceIdentity `json:"workspace"`
 	}{&context, req.BuildContext, &workspace})
 	result.ContextSHA = sha(contextBytes)
-	failure = graph.load(req.PackagePath)
+	if version == 7 {
+		for _, selected := range graph.packages {
+			if failure = graph.load(selected.ImportPath); failure != nil {
+				break
+			}
+		}
+	} else {
+		failure = graph.load(req.PackagePath)
+	}
 	for _, source := range req.Files {
 		result.Selection = append(result.Selection, graph.selection[source.Path])
 	}
@@ -305,6 +317,10 @@ func executeGoWorkspaceV5() int {
 
 func executeGoWorkspaceV6() int {
 	return executeGoWorkspaceVersion(6)
+}
+
+func executeGoWorkspaceV7() int {
+	return executeGoWorkspaceVersion(7)
 }
 
 func executeGoWorkspaceVersion(version int) int {
@@ -338,5 +354,6 @@ func registerGoWorkspaceMode() bool {
 	goWorkspaceMode = executeGoWorkspace
 	goWorkspaceV5Mode = executeGoWorkspaceV5
 	goWorkspaceV6Mode = executeGoWorkspaceV6
+	goWorkspaceV7Mode = executeGoWorkspaceV7
 	return true
 }

@@ -1609,6 +1609,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:derived:v7:go-native-workspace-observation",
+      "schema_path": "engine/program_semantics/_data/go_observation_schema_v7.json",
+      "version": 7,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/program_semantics/_code/go_workspace_protocol.rs"
+      },
+      "reader": {
+        "status": "UNSUPPORTED",
+        "source": null
+      },
+      "migration": "NOT_APPLICABLE",
+      "identity_algorithm": {
+        "id": "sha256-owner-exact-go-observation-binding",
+        "source": "engine/program_semantics/_code/go_workspace_protocol.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "engine/program_semantics/_code/go_workspace_protocol.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:host:v3:go-module-collector-registration",
       "schema_path": "cli/_data/go_collector_schema_v3.json",
       "version": 3,
@@ -1678,6 +1700,28 @@
       "schema_id": "urn:fortress:host:v6:go-workspace-collector-registration",
       "schema_path": "cli/_data/go_collector_schema_v6.json",
       "version": 6,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "cli/_code/go_observation_command.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "cli/_code/go_observation_command.rs"
+      }
+    },
+    {
+      "schema_id": "urn:fortress:host:v7:go-workspace-collector-registration",
+      "schema_path": "cli/_data/go_collector_schema_v7.json",
+      "version": 7,
       "writer": {
         "status": "AUTHORED",
         "source": null
@@ -2888,6 +2932,28 @@
       "schema_id": "urn:fortress:schema:v8:program-semantic-model",
       "schema_path": "engine/program_semantics/_data/program_model_schema_v8.json",
       "version": 8,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/program_semantics/_code/program.rs"
+      },
+      "reader": {
+        "status": "UNSUPPORTED",
+        "source": null
+      },
+      "migration": "NOT_APPLICABLE",
+      "identity_algorithm": {
+        "id": "rust-semantic-identity-v2-sha256-owner-material",
+        "source": "engine/program_semantics/_code/semantic_identity.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-json-bytes",
+        "source": "engine/program_semantics/_code/program.rs"
+      }
+    },
+    {
+      "schema_id": "urn:fortress:schema:v9:program-semantic-model",
+      "schema_path": "engine/program_semantics/_data/program_model_schema_v9.json",
+      "version": 9,
       "writer": {
         "status": "ACTIVE",
         "source": "engine/program_semantics/_code/program.rs"

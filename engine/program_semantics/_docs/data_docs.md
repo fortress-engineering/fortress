@@ -104,3 +104,11 @@ Defines the receiver-qualified Go workspace receipt. Compiler-verified method de
 ### [`program_model_schema_v8.json`](../_data/program_model_schema_v8.json)
 
 Adds receiver-qualified native method symbols to the shared PSM graph. The v6 Rust and v7 Go projections remain versioned separately; interface dispatch without a proven target remains unresolved.
+
+### [`go_observation_schema_v7.json`](../_data/go_observation_schema_v7.json)
+
+Defines the independently pinned whole-workspace Go receipt. Every declared pure Go library package must appear in the verified response, including packages disconnected from the canonical entry; method receivers retain compiler-qualified identity.
+
+### [`program_model_schema_v9.json`](../_data/program_model_schema_v9.json)
+
+Defines the shared PSM envelope for a verified whole-workspace Go v7 receipt. The native graph includes every selected package and retains direct, unresolved, ownership, and topology facts without changing historical Rust or Go model versions.

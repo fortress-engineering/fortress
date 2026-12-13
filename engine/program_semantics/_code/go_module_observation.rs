@@ -28,7 +28,9 @@ mod callable;
 mod workspace;
 pub(crate) use callable::GoLinkedBodyEdition;
 pub use workspace::{GoNativeWorkspaceObservation, GoWorkspaceMember, GoWorkspaceSelection};
-pub(crate) use workspace::{admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6};
+pub(crate) use workspace::{
+    admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6, admit_go_workspace_v7,
+};
 
 const SCHEMA: &str = "urn:fortress:derived:v3:go-native-module-observation";
 const PRODUCER: &str = "fortress.go-module-observations@0.1.0";
@@ -888,7 +890,7 @@ impl GoModuleRequest<'_> {
         }
         let selected = self.verify_selection(&answer.selection)?;
         if answer.status == Status::Observed {
-            self.verify_facts(&answer, &selected)?;
+            self.verify_facts(&answer, &selected, true)?;
         } else {
             self.verify_refusal(&answer, &selected)?;
         }
@@ -940,6 +942,7 @@ impl GoModuleRequest<'_> {
         &self,
         answer: &Response,
         selected: &BTreeSet<&str>,
+        require_entry_reachability: bool,
     ) -> Result<(), GoObservationError> {
         let packages = &answer.observed_packages;
         let entry_path = self.base.context.package_path.as_str();
@@ -982,10 +985,12 @@ impl GoModuleRequest<'_> {
             self.verify_package(package, &observed, selected)?;
         }
         let mut reachable = BTreeSet::new();
-        if !walk_package_graph(entry_path, &observed, &mut BTreeSet::new(), &mut reachable)
-            || reachable.len() != observed.len()
-        {
-            return Err(GoObservationError::InvalidResponse);
+        if require_entry_reachability {
+            if !walk_package_graph(entry_path, &observed, &mut BTreeSet::new(), &mut reachable)
+                || reachable.len() != observed.len()
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
         }
         let calls: Vec<_> = packages
             .iter()

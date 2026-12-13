@@ -71,6 +71,7 @@ use crate::go_observation::{
     GoBuildContext, GoCollectorPin, GoNativeWorkspaceObservation, GoObservationError,
     GoWorkspaceSelection, observe_go_workspace_snapshot_evidence,
     observe_go_workspace_snapshot_evidence_v5, observe_go_workspace_snapshot_evidence_v6,
+    observe_go_workspace_snapshot_evidence_v7,
 };
 use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
@@ -709,6 +710,20 @@ pub fn audit_repository_with_go_workspace_v6(
     audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 6)
 }
 
+/// Audits every selected Go library package in one pinned v7 workspace.
+///
+/// # Errors
+/// Refuses incomplete package coverage, mismatched source, host, or worker facts.
+pub fn audit_repository_with_go_workspace_v7(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<AuditResult, AuditError> {
+    audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 7)
+}
+
 fn audit_repository_with_go_workspace_version(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
@@ -729,6 +744,13 @@ fn audit_repository_with_go_workspace_version(
             launch,
         ),
         6 => observe_go_workspace_snapshot_evidence_v6(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
+        7 => observe_go_workspace_snapshot_evidence_v7(
             root,
             selected,
             build_context,
@@ -1149,6 +1171,27 @@ pub fn compile_repository_psm_with_go_workspace_v6(
     )
 }
 
+/// Compiles a v9 PSM with every selected Go library package in one workspace.
+///
+/// # Errors
+/// Refuses incomplete source or package coverage, invalid host, or graph disagreement.
+pub fn compile_repository_psm_with_go_workspace_v7(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ProgramSemanticModel, AuditError> {
+    compile_repository_psm_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        7,
+    )
+}
+
 fn compile_repository_psm_with_go_workspace_version(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
@@ -1166,6 +1209,13 @@ fn compile_repository_psm_with_go_workspace_version(
             launch,
         ),
         6 => observe_go_workspace_snapshot_evidence_v6(
+            root,
+            selected,
+            build_context,
+            collector,
+            launch,
+        ),
+        7 => observe_go_workspace_snapshot_evidence_v7(
             root,
             selected,
             build_context,

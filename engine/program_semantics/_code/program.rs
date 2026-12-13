@@ -62,6 +62,8 @@ pub const PROGRAM_SEMANTIC_MODEL_SCHEMA_VERSION: u16 = 6;
 pub const PROGRAM_SEMANTIC_MODEL_V7_SCHEMA: &str = "urn:fortress:schema:v7:program-semantic-model";
 /// Receiver-qualified multilingual PSM schema.
 pub const PROGRAM_SEMANTIC_MODEL_V8_SCHEMA: &str = "urn:fortress:schema:v8:program-semantic-model";
+/// Whole-workspace, receiver-qualified multilingual PSM schema.
+pub const PROGRAM_SEMANTIC_MODEL_V9_SCHEMA: &str = "urn:fortress:schema:v9:program-semantic-model";
 /// Semantic version of the language-neutral PSM compiler.
 pub const PROGRAM_SEMANTIC_MODEL_VERSION: &str = "6.2.0";
 /// Stable Rust analyzer identity.
@@ -2479,7 +2481,8 @@ impl ProgramSemanticModel {
     /// Attaches a verified Go workspace graph to this exact-snapshot model.
     ///
     /// The v6 Rust projection remains intact. A selected v5 receipt uses the
-    /// v7 graph envelope; a receiver-qualified v6 receipt uses v8.
+    /// v7 graph envelope; a receiver-qualified v6 receipt uses v8, and a
+    /// complete selected v7 workspace receipt uses v9.
     ///
     /// # Errors
     /// Refuses an unsupported receipt or missing declared source ownership.
@@ -2525,21 +2528,26 @@ impl ProgramSemanticModel {
             return Err(ProgramSemanticError::AnalyzerDisagreement(missing));
         }
         self.analyzer_coherency.checked_cross_module_calls += checked;
-        let receiver_qualified = receipt.schema_version() == 6;
-        self.schema = if receiver_qualified {
-            PROGRAM_SEMANTIC_MODEL_V8_SCHEMA
-        } else {
-            PROGRAM_SEMANTIC_MODEL_V7_SCHEMA
-        }
-        .into();
-        self.schema_version = if receiver_qualified { 8 } else { 7 };
-        self.semantic_version = if receiver_qualified { "8.0.0" } else { "7.0.0" }.into();
+        let (schema, schema_version, semantic_version, analyzer_version) =
+            match receipt.schema_version() {
+                5 => (PROGRAM_SEMANTIC_MODEL_V7_SCHEMA, 7, "7.0.0", "1.0.0"),
+                6 => (PROGRAM_SEMANTIC_MODEL_V8_SCHEMA, 8, "8.0.0", "2.0.0"),
+                7 => (PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, 9, "9.0.0", "3.0.0"),
+                _ => {
+                    return Err(ProgramSemanticError::NativeGraph(
+                        "unsupported Go receipt version".into(),
+                    ));
+                }
+            };
+        self.schema = schema.into();
+        self.schema_version = schema_version;
+        self.semantic_version = semantic_version.into();
         self.languages.push("go".into());
         self.languages.sort();
         self.languages.dedup();
         self.analyzers.push(AnalyzerDescriptor {
             id: "fortress-go-program-semantics".into(),
-            semantic_version: if receiver_qualified { "2.0.0" } else { "1.0.0" }.into(),
+            semantic_version: analyzer_version.into(),
             language: "go".into(),
             package_authority: format!("pinned-go-workspace-v{}", receipt.schema_version()),
             declaration_authority: format!("go-types-source-bound-v{}", receipt.schema_version()),

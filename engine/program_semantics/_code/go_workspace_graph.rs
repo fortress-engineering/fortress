@@ -45,7 +45,7 @@ impl GoNativeWorkspaceObservation {
         &self,
         ownerships: &[SourceOwnership],
     ) -> Result<NativeLanguageGraph, GoObservationError> {
-        if !matches!(self.schema_version, 5 | 6) || !self.is_observed() {
+        if !matches!(self.schema_version, 5 | 6 | 7) || !self.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
         }
         let workspace = self

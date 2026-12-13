@@ -290,3 +290,7 @@ Retains the native Go 1.22.12 workspace response for a concrete cross-Module met
 ### [`go_receivers_v6.json`](../_data/go_receivers_v6.json)
 
 Retains the pinned Go 1.22.12 workspace response with a compiler-qualified `Counter` receiver and an unresolved interface call. The v8 PSM regression checks receiver ownership, static call topology and Snapshot findings; a forged foreign receiver is refused.
+
+### [`go_all_packages_v7.json`](../_data/go_all_packages_v7.json)
+
+Retains the pinned Go 1.22.12 response for three native-tested modules. `gamma` is disconnected from the canonical `alpha` entry, yet all three packages enter the v9 PSM and selected Snapshot. A response that marks `gamma` unvisited is refused.
