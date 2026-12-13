@@ -1390,6 +1390,71 @@ pub fn compile_repository_affected_analysis(
     Ok(analyze_affected(&previous, &current))
 }
 
+/// Compiles affected-analysis dependencies from a verified complete Go
+/// workspace and the coexisting Rust projection for one exact source state.
+///
+/// Go source, symbols and calls participate in invalidation. Native effect
+/// summaries and semantic conformance remain absent until qualified.
+///
+/// # Errors
+/// Refuses changed source, incomplete Go observation or invalid semantic input.
+pub fn compile_repository_affected_snapshot_with_go_workspace_v7(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<AffectedSnapshot, AuditError> {
+    let before = prepare_analysis(root)?;
+    let psm = compile_repository_psm_with_go_workspace_v7(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+    )?;
+    let prepared = prepare_analysis(root)?;
+    if before.source_identity != prepared.source_identity {
+        return Err(AuditError::InputMismatch(
+            "Go PSM and affected snapshot differ".into(),
+        ));
+    }
+    let state_effect = analyze_observation_state_effect(&prepared, &psm)?;
+    build_affected_snapshot(&prepared, &psm, &state_effect, None)
+}
+
+/// Compiles and compares two complete, pinned Go workspace snapshots.
+///
+/// # Errors
+/// Refuses either snapshot when its source or worker evidence is incomplete.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_repository_affected_analysis_with_go_workspace_v7(
+    current_root: &Path,
+    current_selected: GoWorkspaceSelection<'_>,
+    previous_root: &Path,
+    previous_selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch_current: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    launch_previous: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<AffectedAnalysis, AuditError> {
+    let previous = compile_repository_affected_snapshot_with_go_workspace_v7(
+        previous_root,
+        previous_selected,
+        build_context.clone(),
+        collector,
+        launch_previous,
+    )?;
+    let current = compile_repository_affected_snapshot_with_go_workspace_v7(
+        current_root,
+        current_selected,
+        build_context,
+        collector,
+        launch_current,
+    )?;
+    Ok(analyze_affected(&previous, &current))
+}
+
 /// Compiles the canonical language-neutral Source Artifact Model v1.
 ///
 /// The compiler reuses Snapshot Governance's canonical source ownership and
@@ -5822,6 +5887,85 @@ fn build_affected_snapshot(
             serialized_digest(&calls)?,
             dependencies,
         )?);
+    }
+    // Affected-unit identity must survive unrelated exact-source changes.
+    // Native PSM IDs remain exact-snapshot identities; translate only this
+    // dependency graph to stable source-location keys and semantic digests.
+    if let Some(graphs) = psm.native_graphs() {
+        let native_owned_paths = prepared
+            .native_source_ownerships
+            .iter()
+            .map(SourceOwnership::source_path)
+            .collect::<BTreeSet<_>>();
+        for graph in graphs {
+            let mut stable_symbols = BTreeMap::<&str, String>::new();
+            for symbol in &graph.symbols {
+                if !native_owned_paths.contains(symbol.declaration.path.as_str()) {
+                    continue;
+                }
+                let identity = serialized_digest(&(
+                    graph.language.as_str(),
+                    symbol.package.as_str(),
+                    symbol.kind.as_str(),
+                    symbol.name.as_str(),
+                    symbol.receiver_type.as_deref(),
+                    symbol.declaration.path.as_str(),
+                    symbol.declaration.start_byte,
+                ))?;
+                stable_symbols.insert(symbol.id.as_str(), format!("symbol:native:{identity}"));
+            }
+            for symbol in &graph.symbols {
+                let Some(stable_id) = stable_symbols.get(symbol.id.as_str()) else {
+                    continue;
+                };
+                units.push(affected_unit(
+                    stable_id,
+                    AffectedUnitKind::Symbol,
+                    serialized_digest(&(
+                        &symbol.package,
+                        &symbol.fortress_module,
+                        &symbol.name,
+                        &symbol.kind,
+                        &symbol.signature,
+                        &symbol.receiver_type,
+                        &symbol.declaration,
+                        symbol.has_body,
+                    ))?,
+                    vec![format!("source:{}", symbol.declaration.path)],
+                )?);
+            }
+            for call in &graph.calls {
+                let Some(caller_key) = stable_symbols.get(call.caller.as_str()) else {
+                    continue;
+                };
+                let callee_key = call
+                    .callee
+                    .as_deref()
+                    .and_then(|callee| stable_symbols.get(callee));
+                let mut dependencies = vec![caller_key.clone()];
+                if let Some(callee) = callee_key {
+                    dependencies.push(callee.clone());
+                }
+                let identity = serialized_digest(&(
+                    graph.language.as_str(),
+                    call.site.path.as_str(),
+                    call.site.start_byte,
+                ))?;
+                let target = callee_key.map(String::as_str).or(call.callee.as_deref());
+                units.push(affected_unit(
+                    format!("call:native:{identity}"),
+                    AffectedUnitKind::CallRelationship,
+                    serialized_digest(&(
+                        caller_key,
+                        target,
+                        &call.resolution,
+                        &call.activation,
+                        &call.site,
+                    ))?,
+                    dependencies,
+                )?);
+            }
+        }
     }
     let calls_by_caller = psm.calls().iter().fold(
         BTreeMap::<&str, Vec<&crate::program_semantics::ProgramCall>>::new(),

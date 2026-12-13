@@ -354,6 +354,56 @@ pub(super) fn run_workspace_audit_v7<O: Write, E: Write>(
     run_workspace_audit_mode(arguments, output, error, Mode::WorkspaceV7)
 }
 
+/// Captures one exact affected snapshot using the pinned v7 workspace host.
+pub(super) fn collect_workspace_affected_snapshot_v7(
+    root: &Path,
+    registration: &Path,
+) -> Result<fortress_core::affected_analysis::AffectedSnapshot, String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let members = selected_workspace_members(&root)?;
+    let entry = members
+        .iter()
+        .map(|(_, module_path)| module_path.as_str())
+        .min()
+        .ok_or("No supported root go.work members")?;
+    let selected_members = members
+        .iter()
+        .map(|(directory, module_path)| GoWorkspaceMember {
+            directory,
+            module_path,
+        })
+        .collect::<Vec<_>>();
+    let target_arch = if std::env::consts::ARCH == "x86_64" {
+        "amd64"
+    } else {
+        "unsupported"
+    };
+    with_registered_collector(
+        &root,
+        registration,
+        Mode::WorkspaceV7,
+        |context, pin, command| {
+            let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
+            let selection = GoWorkspaceSelection {
+                workspace_path: "go.work",
+                members: &selected_members,
+                entry_path: entry,
+                target_os: std::env::consts::OS,
+                target_arch,
+                comparison: None,
+            };
+            fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_v7(
+                &root,
+                selection,
+                context,
+                pin,
+                |bytes| run_collector(command, bytes, pin.executable_sha256),
+            )
+            .map_err(|error| error.to_string())
+        },
+    )
+}
+
 /// Uses an explicitly authorized host while selecting the complete root workspace.
 pub(super) fn run_workspace_audit_auto_v7<O: Write, E: Write>(
     arguments: &[String],

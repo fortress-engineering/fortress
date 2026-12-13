@@ -294,3 +294,7 @@ Retains the pinned Go 1.22.12 workspace response with a compiler-qualified `Coun
 ### [`go_all_packages_v7.json`](../_data/go_all_packages_v7.json)
 
 Retains the pinned Go 1.22.12 response for three native-tested modules. `gamma` is disconnected from the canonical `alpha` entry, yet all three packages enter the v9 PSM and selected Snapshot. A response that marks `gamma` unvisited is refused.
+
+### [`go_affected_after_v7.json`](../_data/go_affected_after_v7.json)
+
+Retains an independently generated Go 1.22.12 response after only the disconnected gamma function body changes. Affected analysis requires gamma recomputation and reuses unchanged alpha/beta symbol and call units.

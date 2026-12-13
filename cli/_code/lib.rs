@@ -358,9 +358,10 @@ fn run_affected<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    const USAGE: &str = "usage: fortress affected [path] --from snapshot-path [--format human|json] [--output path]";
+    const USAGE: &str = "usage: fortress affected [path] --from snapshot-path [--go-host host-registration] [--format human|json] [--output path]";
     let mut root = None;
     let mut previous = None;
+    let mut go_host = None;
     let mut destination = None;
     let mut format = "human";
     let mut index = 0;
@@ -373,6 +374,17 @@ fn run_affected<O: Write, E: Write>(
                     return Ok(EXIT_USAGE);
                 };
                 if previous.replace(PathBuf::from(value)).is_some() {
+                    writeln!(error, "{USAGE}")?;
+                    return Ok(EXIT_USAGE);
+                }
+            }
+            "--go-host" => {
+                index += 1;
+                let Some(value) = arguments.get(index) else {
+                    writeln!(error, "{USAGE}")?;
+                    return Ok(EXIT_USAGE);
+                };
+                if go_host.replace(PathBuf::from(value)).is_some() {
                     writeln!(error, "{USAGE}")?;
                     return Ok(EXIT_USAGE);
                 }
@@ -424,7 +436,24 @@ fn run_affected<O: Write, E: Write>(
         return Ok(EXIT_USAGE);
     };
     let root = root.unwrap_or_else(|| PathBuf::from("."));
-    let analysis = match compile_repository_affected_analysis(&root, previous) {
+    let analysis = if let Some(registration) = go_host {
+        (|| {
+            let before = go_observation_command::collect_workspace_affected_snapshot_v7(
+                &previous,
+                &registration,
+            )?;
+            let after = go_observation_command::collect_workspace_affected_snapshot_v7(
+                &root,
+                &registration,
+            )?;
+            Ok::<_, String>(fortress_core::affected_analysis::analyze_affected(
+                &before, &after,
+            ))
+        })()
+    } else {
+        compile_repository_affected_analysis(&root, previous).map_err(|error| error.to_string())
+    };
+    let analysis = match analysis {
         Ok(value) => value,
         Err(analysis_error) => {
             writeln!(error, "affected analysis failed: {analysis_error}")?;

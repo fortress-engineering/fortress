@@ -4221,8 +4221,10 @@ mod workspace_v4 {
     use fortress_core::audit::{
         NativeSourceArtifactInput, audit_repository, audit_repository_with_go_workspace,
         audit_repository_with_go_workspace_v5, audit_repository_with_go_workspace_v6,
-        audit_repository_with_go_workspace_v7, compile_repository_psm_with_go_workspace_v5,
-        compile_repository_psm_with_go_workspace_v6, compile_repository_psm_with_go_workspace_v7,
+        audit_repository_with_go_workspace_v7, compile_repository_affected_snapshot,
+        compile_repository_affected_snapshot_with_go_workspace_v7,
+        compile_repository_psm_with_go_workspace_v5, compile_repository_psm_with_go_workspace_v6,
+        compile_repository_psm_with_go_workspace_v7,
         compile_repository_source_artifact_model_with_native,
     };
     use fortress_core::go_observation::{
@@ -4264,6 +4266,7 @@ mod workspace_v4 {
     };
 
     const ALL_PACKAGES_V7: &[u8] = include_bytes!("../_data/go_all_packages_v7.json");
+    const AFFECTED_AFTER_V7: &[u8] = include_bytes!("../_data/go_affected_after_v7.json");
     const MEMBERS_V7: [GoWorkspaceMember<'static>; 3] = [
         MEMBERS[0],
         MEMBERS[1],
@@ -4864,6 +4867,46 @@ mod workspace_v4 {
             &registered_schema_path("engine/program_semantics/_data/program_model_schema_v9.json"),
             &psm
         ));
+        let affected = compile_repository_affected_snapshot_with_go_workspace_v7(
+            &fixture.root,
+            selected(),
+            context(),
+            &PIN_V7,
+            answer,
+        )
+        .expect("selected Go graph participates in affected analysis");
+        let rust_only_affected = compile_repository_affected_snapshot(&fixture.root).unwrap();
+        let native_symbols = affected
+            .units()
+            .iter()
+            .filter(|unit| unit.id().starts_with("symbol:native:"))
+            .collect::<Vec<_>>();
+        let native_calls = affected
+            .units()
+            .iter()
+            .filter(|unit| unit.id().starts_with("call:native:"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            native_symbols.len(),
+            graph["symbols"].as_array().unwrap().len()
+        );
+        assert_eq!(native_calls.len(), graph["calls"].as_array().unwrap().len());
+        assert!(
+            rust_only_affected
+                .units()
+                .iter()
+                .all(|unit| !unit.id().starts_with("symbol:native:"))
+        );
+        assert_eq!(
+            native_symbols
+                .iter()
+                .filter(|unit| unit
+                    .dependencies()
+                    .iter()
+                    .any(|dependency| dependency == "source:gamma/gamma.go"))
+                .count(),
+            1
+        );
         let audit = audit_repository_with_go_workspace_v7(
             &fixture.root,
             selected(),
@@ -4893,6 +4936,56 @@ mod workspace_v4 {
             },
         );
         assert!(matches!(omitted, Err(GoObservationError::InvalidResponse)));
+        fs::write(
+            fixture.root.join("gamma/gamma.go"),
+            b"package gamma\nfunc Isolated(v int) int { return v + 8 }\n",
+        )
+        .unwrap();
+        let changed = compile_repository_affected_snapshot_with_go_workspace_v7(
+            &fixture.root,
+            selected(),
+            context(),
+            &PIN_V7,
+            |request| {
+                let mut value: Value = serde_json::from_slice(AFFECTED_AFTER_V7).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("changed native-tested gamma body enters affected analysis");
+        let delta = fortress_core::affected_analysis::analyze_affected(&affected, &changed);
+        let delta = serde_json::to_value(delta).unwrap();
+        assert_eq!(delta["input_changes"].as_array().unwrap().len(), 1);
+        assert_eq!(delta["input_changes"][0]["current_path"], "gamma/gamma.go");
+        let gamma_symbol = native_symbols
+            .iter()
+            .find(|unit| {
+                unit.dependencies()
+                    .iter()
+                    .any(|dependency| dependency == "source:gamma/gamma.go")
+            })
+            .unwrap()
+            .id();
+        assert!(
+            delta["affected"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|unit| { unit["id"] == gamma_symbol && unit["state"] == "RECOMPUTE" })
+        );
+        let reusable = delta["reusable"].as_array().unwrap();
+        for unit in native_symbols
+            .iter()
+            .filter(|unit| unit.id() != gamma_symbol)
+        {
+            assert!(reusable.iter().any(|id| id == unit.id()));
+        }
+        for unit in &native_calls {
+            assert!(reusable.iter().any(|id| id == unit.id()));
+        }
+        assert_eq!(delta["summary"]["removed_units"], 0);
     }
 
     fn project() -> Fixture {
