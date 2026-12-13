@@ -182,7 +182,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "baseline",
         aliases: &[],
         description: "Preview anchored baseline adoption, comparable retirement and reviewed governance admission.",
-        usage: "fortress baseline capture|create|review|prune|admission [path] [--from state --to state | --operations file] [--finding ID] [--format human|json]",
+        usage: "fortress baseline capture|create [path] [--go-host host-registration] [--format human|json]; fortress baseline review|prune|admission [path] [--from state --to state | --operations file] [--finding ID] [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-FINDING-EXCEPTION",

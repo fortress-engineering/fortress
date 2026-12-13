@@ -5585,6 +5585,38 @@ ROOT_ECOSYSTEM  "provides": [],
         assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
             rule["rule_id"] == "ARCH-REALIZATION-001" && rule["state"] == "FAILED"
         }));
+        let captured = fortress_core::audit::capture_finding_adoption_with_go_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| answer(request, false),
+        )
+        .expect("selected Go findings enter lifecycle capture");
+        assert!(captured.findings.iter().any(|finding| {
+            finding.rule_id() == "ARCH-REALIZATION-001"
+                && audit["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|reported| reported["finding_id"] == finding.finding_id())
+        }));
+        let baseline = fortress_core::lifecycle_load::propose_baseline(
+            &fortress_core::finding_governance::FindingGovernanceDocument::empty_current(),
+            &captured.state,
+            &captured.findings,
+            &captured.standard_id,
+            &captured.standard_edition,
+        )
+        .expect("directional Go finding has an ordered lifecycle subject set");
+        let baseline = serde_json::to_value(baseline).unwrap();
+        assert!(
+            baseline["proposed_governance"]["baseline"]["active_entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| { entry["finding_id"] == audit["findings"][0]["finding_id"] })
+        );
         let alpha_contract = fixture
             .root
             .join("_data/logical_modules/alpha/contract.json");
@@ -5641,6 +5673,21 @@ ROOT_ECOSYSTEM  "provides": [],
                 .unwrap()
                 .iter()
                 .all(|finding| finding["rule_id"] != "ARCH-REALIZATION-001")
+        );
+        let captured_authorized =
+            fortress_core::audit::capture_finding_adoption_with_go_workspace_v8(
+                &fixture.root,
+                selection(),
+                context(),
+                &PIN_V8,
+                |request| answer(request, false),
+            )
+            .expect("authorized Go state enters lifecycle capture");
+        assert!(
+            captured_authorized
+                .findings
+                .iter()
+                .all(|finding| finding.rule_id() != "ARCH-REALIZATION-001")
         );
         fs::write(alpha_contract, alpha_bytes).unwrap();
         fs::write(beta_contract, beta_bytes).unwrap();

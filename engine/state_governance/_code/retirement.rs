@@ -298,6 +298,9 @@ pub(super) fn collect_finding_anchors(
                 "complete original authority is required",
             ));
         };
+        let mut subject_refs = f.entities().to_vec();
+        subject_refs.sort_unstable();
+        subject_refs.dedup();
         let a = FindingAnchor {
             finding_id: f.finding_id().into(),
             rule_id: f.rule_id().into(),
@@ -307,7 +310,7 @@ pub(super) fn collect_finding_anchors(
             meaning_ref,
             claim_scope_ref: slot(c).into(),
             identity_ref: finding_semantic_ref(f).map_err(error)?,
-            subject_refs: f.entities().to_vec(),
+            subject_refs,
         };
         a.validate().map_err(error)?;
         if result.get(&a.finding_id).is_some_and(|old| old != &a) {

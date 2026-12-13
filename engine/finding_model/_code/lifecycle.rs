@@ -94,6 +94,17 @@ pub struct FindingAnchor {
     /// Original governed subjects; no occurrence paths or line numbers.
     pub subject_refs: Vec<String>,
 }
+fn canonical_subject_values(values: &[String]) -> Vec<String> {
+    let mut subjects = values.to_vec();
+    subjects.sort_unstable();
+    subjects.dedup();
+    subjects
+}
+
+fn canonical_subject_refs(finding: &CanonicalFinding) -> Vec<String> {
+    canonical_subject_values(finding.entities())
+}
+
 impl FindingAnchor {
     /// Checks exact identity grammar and bounded ordered scope.
     /// # Errors
@@ -451,7 +462,7 @@ impl LifecycleContext {
         self.anchors.get(finding.finding_id()).is_some_and(|a| {
             finding_semantic_ref(finding).is_ok_and(|id| id == a.identity_ref)
                 && a.rule_id == finding.rule_id()
-                && a.subject_refs == finding.entities()
+                && a.subject_refs == canonical_subject_refs(finding)
         })
     }
     /// Used only by the composition-root adapter after checking opaque AUTHORITY grants.
@@ -638,7 +649,7 @@ impl FindingGovernanceDocument {
             if id != &a.finding_id
                 || a.rule_id != f.rule_id()
                 || a.identity_ref != finding_semantic_ref(f)?
-                || a.subject_refs != f.entities()
+                || a.subject_refs != canonical_subject_refs(f)
             {
                 return Err(lifecycle_error(
                     "IDENTITY_AMBIGUOUS",
@@ -774,7 +785,7 @@ impl FindingGovernanceDocument {
             .ok_or_else(|| FindingGovernanceError::UnknownFinding(finding_id.into()))?;
         if anchor.identity_ref != finding_semantic_ref(f)?
             || anchor.rule_id != f.rule_id()
-            || anchor.subject_refs != f.entities()
+            || anchor.subject_refs != canonical_subject_refs(f)
         {
             return Err(lifecycle_error(
                 "IDENTITY_AMBIGUOUS",
@@ -879,9 +890,10 @@ impl FindingGovernanceDocument {
             a.validate()?;
             if id != &a.finding_id
                 || (!active.contains_key(id.as_str()) && !retired.contains(id.as_str()))
-                || active
-                    .get(id.as_str())
-                    .is_some_and(|e| e.rule_id != a.rule_id || e.subjects != a.subject_refs)
+                || active.get(id.as_str()).is_some_and(|e| {
+                    e.rule_id != a.rule_id
+                        || canonical_subject_values(&e.subjects) != a.subject_refs
+                })
             {
                 return Err(lifecycle_error(
                     "INVALID_INPUT",
@@ -904,7 +916,7 @@ impl FindingGovernanceDocument {
                 || h.evidence.from_subject.as_ref() != Some(&h.anchor.subject_ref)
                 || h.evidence.claim_scope_ref.as_ref() != Some(&h.anchor.claim_scope_ref)
                 || h.original_entry.rule_id != h.anchor.rule_id
-                || h.original_entry.subjects != h.anchor.subject_refs
+                || canonical_subject_values(&h.original_entry.subjects) != h.anchor.subject_refs
                 || !matches!(
                     h.evidence.outcome,
                     RetirementOutcome::Resolved | RetirementOutcome::SubjectRemoved

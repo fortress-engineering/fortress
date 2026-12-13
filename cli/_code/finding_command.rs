@@ -48,6 +48,7 @@ fn parse(args: &[String]) -> Result<Options, TransitionError> {
         "--review",
         "--base-selection",
         "--projection",
+        "--go-host",
     ];
     let mut i = 1;
     while i < args.len() {
@@ -164,19 +165,37 @@ fn baseline_execute(args: &[String], output: &mut impl Write) -> Result<(), Tran
     match o.operation.as_str() {
         "admission" => admission_preview(&o, &root, output),
         "capture" => {
-            reject_unused(&o, &[])?;
-            let (state, _) = fortress_core::audit::capture_finding_inputs(&root)
-                .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
+            reject_unused(&o, &["--go-host"])?;
+            let state = if let Some(registration) = o.values.get("--go-host") {
+                super::go_observation_command::collect_workspace_finding_adoption(
+                    &root,
+                    std::path::Path::new(registration),
+                )
+                .map_err(|e| fail("INVALID_INPUT", e))?
+                .state
+            } else {
+                fortress_core::audit::capture_finding_inputs(&root)
+                    .map_err(|e| fail("INVALID_INPUT", e.to_string()))?
+                    .0
+            };
             output
                 .write_all(&state.to_canonical_bytes()?)
                 .map_err(|e| fail("UNAVAILABLE", e.to_string()))?;
             writeln!(output).map_err(|e| fail("UNAVAILABLE", e.to_string()))
         }
         "create" => {
-            reject_unused(&o, &[])?;
+            reject_unused(&o, &["--go-host"])?;
             let authority = load_finding_authority(&root)?;
-            let captured = fortress_core::audit::capture_finding_adoption(&root)
-                .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
+            let captured = if let Some(registration) = o.values.get("--go-host") {
+                super::go_observation_command::collect_workspace_finding_adoption(
+                    &root,
+                    std::path::Path::new(registration),
+                )
+                .map_err(|e| fail("INVALID_INPUT", e))?
+            } else {
+                fortress_core::audit::capture_finding_adoption(&root)
+                    .map_err(|e| fail("INVALID_INPUT", e.to_string()))?
+            };
             let p = propose_baseline(
                 &authority,
                 &captured.state,
@@ -222,7 +241,7 @@ fn baseline_execute(args: &[String], output: &mut impl Write) -> Result<(), Tran
         }
         _ => Err(fail(
             "INVALID_INPUT",
-            "usage: fortress baseline capture|create|review|prune|admission [path] [--format human|json]",
+            "usage: fortress baseline capture|create [path] [--go-host host-registration] [--format human|json]; fortress baseline review|prune|admission [path] [--format human|json]",
         )),
     }
 }

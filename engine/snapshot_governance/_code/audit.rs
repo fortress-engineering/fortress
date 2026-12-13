@@ -738,14 +738,21 @@ pub fn audit_repository_with_go_workspace_v8(
     audit_repository_with_go_workspace_version(root, selected, build_context, collector, launch, 8)
 }
 
-fn audit_repository_with_go_workspace_version(
-    root: &Path,
+fn prepare_selected_go_workspace_audit<'a>(
+    root: &'a Path,
     selected: GoWorkspaceSelection<'_>,
     build_context: GoBuildContext,
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
-) -> Result<AuditResult, AuditError> {
+) -> Result<
+    (
+        crate::go_observation::GoWorkspaceSnapshotEvidence<'a>,
+        PreparedAudit,
+        NativeArtifactProjection,
+    ),
+    AuditError,
+> {
     let evidence = match version {
         4 => {
             observe_go_workspace_snapshot_evidence(root, selected, build_context, collector, launch)
@@ -822,6 +829,25 @@ fn audit_repository_with_go_workspace_version(
     let native = selected_native_source_observations(&binding, &selected_files)
         .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     let prepared = prepare_audit_from_analysis(root, analysis)?;
+    Ok((evidence, prepared, native))
+}
+
+fn audit_repository_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<AuditResult, AuditError> {
+    let (evidence, prepared, native) = prepare_selected_go_workspace_audit(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )?;
     let result = audit_repository_with_prepared_selected(
         root,
         &prepared,
@@ -8746,6 +8772,44 @@ pub fn capture_finding_adoption(root: &Path) -> Result<FindingCapture, AuditErro
         standard_edition: stack.standard.edition().into(),
     })
 }
+/// Captures a selected complete Go v8 workspace for shared finding lifecycle review.
+///
+/// # Errors
+/// Refuses unverified host evidence, source drift, invalid governance, and resource limits.
+pub fn capture_finding_adoption_with_go_workspace_v8(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<FindingCapture, AuditError> {
+    let (evidence, prepared, native) =
+        prepare_selected_go_workspace_audit(root, selected, build_context, collector, launch, 8)?;
+    let ownerships = prepared.ownerships.clone();
+    let mut measurements = EvaluationPhaseRecorder::new();
+    let stack = compile_transient_certification_stack_selected(
+        prepared,
+        &mut measurements,
+        evidence.observed.as_ref(),
+        Some(GoProgramSelection {
+            receipt: &evidence.receipt,
+            ownerships: &evidence.native_ownerships,
+        }),
+        &native,
+    )?;
+    let state = lifecycle_comparison(&stack, &ownerships)?;
+    evidence
+        .source
+        .revalidate()
+        .map_err(native_program_capture_error)?;
+    Ok(FindingCapture {
+        state,
+        findings: stack.evaluation.findings().to_vec(),
+        standard_id: stack.standard.id().into(),
+        standard_edition: stack.standard.edition().into(),
+    })
+}
+
 /// Captures exact comparison assets from the same source bound by a supplied endpoint.
 pub(crate) fn prepare_comparison_assets(
     root: &Path,
