@@ -4246,7 +4246,11 @@ mod workspace_v4 {
     };
 
     fn project() -> Fixture {
-        let fixture = Fixture::new("workspace-v4");
+        project_named("workspace-v4")
+    }
+
+    fn project_named(name: &str) -> Fixture {
+        let fixture = Fixture::new(name);
         fs::remove_file(fixture.root.join("src/api.go")).unwrap();
         fs::remove_file(fixture.root.join("src/target.go")).unwrap();
         for directory in ["alpha", "beta"] {
@@ -4367,6 +4371,59 @@ ROOT_ECOSYSTEM  "provides": [],
                 .unwrap(),
         );
         WORKER.to_vec()
+    }
+
+    /// `T-GO-WORKSPACE-V4-002`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn selected_go_dependency_reaches_lifecycle_audit_stack() {
+        let fixture = project_named("workspace-v4-lifecycle");
+        declare_owners(&fixture);
+        let governance = fixture.root.join("__fortress/governance");
+        fs::create_dir_all(&governance).unwrap();
+        fs::write(
+            governance.join("finding_governance.json"),
+            serde_json::to_vec(&json!({
+                "$schema": "urn:fortress:schema:v2:finding-governance",
+                "schema_version": 2,
+                "baseline": null,
+                "exceptions": [],
+                "lifecycle": {
+                    "anchors": {},
+                    "retirements": {},
+                    "exception_reviews": {}
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let audit = audit_repository_with_go_workspace(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN,
+            |request| {
+                let mut response: Value = serde_json::from_slice(WORKER).unwrap();
+                response["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&response).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("selected Go dependency enters lifecycle audit stack");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+                && finding["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Observed direct Go dependency")
+        }));
+        assert_eq!(
+            audit["finding_governance"]["findings"][0]["lifecycle"],
+            "NEW"
+        );
     }
 
     /// `T-GO-WORKSPACE-V4-001`

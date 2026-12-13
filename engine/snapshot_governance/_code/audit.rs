@@ -656,13 +656,14 @@ pub fn audit_repository(root: impl AsRef<Path>) -> Result<AuditResult, AuditErro
 ///
 /// The selected workspace receipt contributes verified source profiles and
 /// positive Implementation Observation edges to the same ordinary Snapshot
-/// evaluation as Rust. Go-dependent semantic rules remain unsupported until
-/// the complete Go PSM and rule inputs are available. Finding-lifecycle audits
-/// require the separate certification-stack integration and are refused here.
+/// evaluation as Rust. A selected finding-lifecycle audit uses the same
+/// verified facts through the shared certification semantic stack. Go-dependent
+/// semantic rules remain unsupported until the complete Go PSM and rule inputs
+/// are available. This entry point does not issue a Go certificate.
 ///
 /// # Errors
 /// Refuses absent or invalid authority, stale source, unsupported Go context,
-/// an incompatible worker response, and an unavailable certification path.
+/// and an incompatible worker response.
 pub fn audit_repository_with_go_workspace(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
@@ -2324,19 +2325,6 @@ pub fn inspect_repository_modules(root: impl AsRef<Path>) -> Result<ModuleInspec
     })
 }
 
-fn compile_source_architecture_from(
-    prepared: &PreparedAudit,
-    ccg: &ContractCoherencyGraph,
-    psm: Option<&ProgramSemanticModel>,
-) -> Result<SourceArchitectureEvaluation, AuditError> {
-    compile_source_architecture_from_native(
-        prepared,
-        ccg,
-        psm,
-        &NativeArtifactProjection::default(),
-    )
-}
-
 fn compile_source_architecture_from_native(
     prepared: &PreparedAudit,
     ccg: &ContractCoherencyGraph,
@@ -3537,8 +3525,28 @@ fn compile_transient_certification_stack(
     prepared: PreparedAudit,
     measurements: &mut EvaluationPhaseRecorder,
 ) -> Result<CertificationSemanticStack, AuditError> {
-    compile_certification_stack_from_prepared(prepared, PreparationRequest::Transient, measurements)
-        .map(|result| result.stack)
+    compile_transient_certification_stack_selected(
+        prepared,
+        measurements,
+        None,
+        &NativeArtifactProjection::default(),
+    )
+}
+
+fn compile_transient_certification_stack_selected(
+    prepared: PreparedAudit,
+    measurements: &mut EvaluationPhaseRecorder,
+    go_implementation: Option<&ObservedImplementation>,
+    native: &NativeArtifactProjection,
+) -> Result<CertificationSemanticStack, AuditError> {
+    compile_certification_stack_from_prepared(
+        prepared,
+        PreparationRequest::Transient,
+        measurements,
+        go_implementation,
+        native,
+    )
+    .map(|result| result.stack)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -3546,6 +3554,8 @@ fn compile_certification_stack_from_prepared(
     prepared: PreparedAudit,
     preparation: PreparationRequest<'_>,
     measurements: &mut EvaluationPhaseRecorder,
+    go_implementation: Option<&ObservedImplementation>,
+    native: &NativeArtifactProjection,
 ) -> Result<PreparedCertificationStack, AuditError> {
     let initial_ccg = prepared
         .ccg_compilation
@@ -3556,8 +3566,9 @@ fn compile_certification_stack_from_prepared(
         &prepared.observed_files,
         &prepared.ownerships,
     )?;
-    let observed = observe_rust_implementation(&observation_input)
+    let rust = observe_rust_implementation(&observation_input)
         .map_err(AuditError::ImplementationObservation)?;
+    let observed = merge_implementation_observations(&prepared.snapshot, rust, go_implementation);
     let architecture_realization =
         reconcile_implementation(initial_ccg, &observed, prepared.standard.bundle.edition())
             .map_err(EvaluationError::Finding)
@@ -3611,7 +3622,8 @@ fn compile_certification_stack_from_prepared(
     )
     .map_err(AuditError::ReferenceResolution)?;
     measurements.record("reference_resolution");
-    let source_architecture = compile_source_architecture_from(&prepared, &ccg, Some(&models.psm))?;
+    let source_architecture =
+        compile_source_architecture_from_native(&prepared, &ccg, Some(&models.psm), native)?;
     measurements.record("source_architecture");
     let semantic_conformance = evaluate_semantic_conformance(
         &ccg,
@@ -4745,6 +4757,8 @@ fn prepare_resident_analysis(
         audit_inputs,
         PreparationRequest::Resident(previous),
         &mut measurements,
+        None,
+        &NativeArtifactProjection::default(),
     )?;
     let evaluation_key = prepared_evaluation_key(&analysis, &stack.models.psm)?;
     let affected_snapshot = build_affected_snapshot(
@@ -5165,14 +5179,13 @@ fn audit_repository_with_prepared_selected(
         .as_ref()
         .is_some_and(|d| d.lifecycle().is_some())
     {
-        if go_selected {
-            return Err(AuditError::InputMismatch(
-                "Go workspace evidence is not yet admitted by the certification-backed audit path"
-                    .into(),
-            ));
-        }
         let mut measurements = EvaluationPhaseRecorder::new();
-        let stack = compile_transient_certification_stack(prepared.clone(), &mut measurements)?;
+        let stack = compile_transient_certification_stack_selected(
+            prepared.clone(),
+            &mut measurements,
+            if go_selected { go_implementation } else { None },
+            native,
+        )?;
         return Ok((stack.audit, stack.ccg, stack.intended_bfg));
     }
     let standard = &prepared.standard.bundle;
@@ -7416,31 +7429,35 @@ fn reconcile_repository_implementation(
             Vec::new(),
         )
     };
-    let observed = if let Some(go) = go_implementation {
-        if !include_observation {
-            return Err(AuditError::InputMismatch(
-                "Go implementation observation requires complete ordinary implementation input"
-                    .into(),
-            ));
-        }
-        let mut facts = rust.observations().to_vec();
-        facts.extend_from_slice(go.observations());
-        let mut issues = rust.issues().to_vec();
-        issues.extend_from_slice(go.issues());
-        ObservedImplementation::from_facts(
-            snapshot.snapshot_fingerprint(),
-            "fortress-rust-go-implementation-observer",
-            "0.1.0",
-            facts,
-            issues,
-        )
-    } else {
-        rust
-    };
+    if go_implementation.is_some() && !include_observation {
+        return Err(AuditError::InputMismatch(
+            "Go implementation observation requires complete ordinary implementation input".into(),
+        ));
+    }
+    let observed = merge_implementation_observations(snapshot, rust, go_implementation);
     let realization = reconcile_implementation(ccg, &observed, standard_edition)
         .map_err(EvaluationError::Finding)
         .map_err(AuditError::Evaluation)?;
     Ok((observed, realization))
+}
+
+fn merge_implementation_observations(
+    snapshot: &RepositorySnapshot,
+    rust: ObservedImplementation,
+    go: Option<&ObservedImplementation>,
+) -> ObservedImplementation {
+    let Some(go) = go else { return rust };
+    let mut facts = rust.observations().to_vec();
+    facts.extend_from_slice(go.observations());
+    let mut issues = rust.issues().to_vec();
+    issues.extend_from_slice(go.issues());
+    ObservedImplementation::from_facts(
+        snapshot.snapshot_fingerprint(),
+        "fortress-rust-go-implementation-observer",
+        "0.1.0",
+        facts,
+        issues,
+    )
 }
 
 fn source_ownership_counts(
