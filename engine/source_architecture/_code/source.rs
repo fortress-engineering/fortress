@@ -792,6 +792,18 @@ pub struct SourceProfileEvaluation {
 }
 
 impl SourceProfileEvaluation {
+    /// Returns the registered profile identity, when one was selected.
+    #[must_use]
+    pub fn profile_id(&self) -> Option<&str> {
+        self.profile_id.as_deref()
+    }
+
+    /// Returns the registered profile version, when one was selected.
+    #[must_use]
+    pub fn profile_version(&self) -> Option<&str> {
+        self.profile_version.as_deref()
+    }
+
     /// Returns the profile/archetype resolution state.
     #[must_use]
     pub const fn status(&self) -> ArchetypeResolution {

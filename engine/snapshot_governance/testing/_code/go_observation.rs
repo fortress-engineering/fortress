@@ -5574,6 +5574,14 @@ ROOT_ECOSYSTEM  "provides": [],
         .expect("v8 facts enter ordinary Snapshot audit");
         let audit = serde_json::to_value(audit).unwrap();
         assert!(audit["findings"].is_array());
+        assert!(
+            audit["rules"].as_array().unwrap().iter().any(|rule| {
+                rule["rule_id"] == "SOURCE-PROFILE-001" && rule["state"] == "PASSED"
+            })
+        );
+        assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["rule_id"] == "SOURCE-ARTIFACT-001" && rule["state"] == "UNSUPPORTED"
+        }));
         let value = serde_json::to_value(observed).unwrap();
         assert!(jsonschema::is_valid(
             &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v8.json"),

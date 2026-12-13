@@ -32,7 +32,8 @@ use crate::semantic_analysis::{PROGRAM_DOMAIN_RULE_ID, SemanticAnalysisEvaluatio
 use crate::semantic_conformance::{ARCH_SEMANTIC_RULE_ID, SemanticConformanceEvaluation};
 use crate::snapshot::RepositorySnapshot;
 use crate::source_architecture::{
-    SOURCE_ARTIFACT_RULE_ID, SOURCE_PROFILE_RULE_ID, SourceArchitectureEvaluation,
+    ArchetypeResolution, GO_SOURCE_PROFILE_ID, SOURCE_ARTIFACT_RULE_ID, SOURCE_PROFILE_RULE_ID,
+    SourceArchitectureEvaluation,
 };
 use crate::standard::StandardBundle;
 use crate::state_effect_analysis::{
@@ -44,6 +45,7 @@ use crate::traceability::{
 };
 
 const STABLE_ID_RULE_ID: &str = "STD-ID-001";
+const QUALIFIED_GO_SOURCE_PROFILE_VERSION: &str = "0.2.0";
 
 /// Truthful execution result for one applicable standard rule.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -221,6 +223,7 @@ pub struct CompleteEvaluationInputs<'a> {
     environmental_analysis: Option<&'a EnvironmentalAnalysisEvaluation>,
     reference_resolution: &'a ReferenceResolutionEvaluation,
     source_architecture: &'a SourceArchitectureEvaluation,
+    go_profile_receipt_v8: bool,
 }
 
 /// Program-analysis evidence grouped as one semantic layer for rule evaluation.
@@ -312,7 +315,15 @@ impl<'a> CompleteEvaluationInputs<'a> {
             environmental_analysis: program_analysis.environmental,
             reference_resolution: repository.reference_resolution,
             source_architecture: repository.source_architecture,
+            go_profile_receipt_v8: false,
         }
+    }
+
+    /// Adds verified Go v8 profile authority to this evaluation.
+    #[must_use]
+    pub const fn with_go_profile_receipt_v8(mut self, admitted: bool) -> Self {
+        self.go_profile_receipt_v8 = admitted;
+        self
     }
 
     /// Adds the complete observed test inventory, including missing governance identities.
@@ -342,6 +353,7 @@ struct EvaluationInputs<'a> {
     environmental_analysis: Option<&'a EnvironmentalAnalysisEvaluation>,
     reference_resolution: Option<&'a ReferenceResolutionEvaluation>,
     source_architecture: Option<&'a SourceArchitectureEvaluation>,
+    go_profile_receipt_v8: bool,
 }
 
 impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
@@ -361,6 +373,7 @@ impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
             environmental_analysis: inputs.environmental_analysis,
             reference_resolution: Some(inputs.reference_resolution),
             source_architecture: Some(inputs.source_architecture),
+            go_profile_receipt_v8: inputs.go_profile_receipt_v8,
         }
     }
 }
@@ -476,6 +489,8 @@ impl SnapshotRuleEngine {
                 };
             if go_source_present
                 && go_semantic_rule(rule.id())
+                && !(rule.id() == SOURCE_PROFILE_RULE_ID
+                    && go_profile_coverage_admitted(snapshot, inputs))
                 && execution.state == RuleExecutionState::Passed
             {
                 execution.state = RuleExecutionState::Unsupported;
@@ -497,6 +512,31 @@ impl SnapshotRuleEngine {
             findings,
         })
     }
+}
+
+fn go_profile_coverage_admitted(
+    snapshot: &RepositorySnapshot,
+    inputs: EvaluationInputs<'_>,
+) -> bool {
+    if !inputs.go_profile_receipt_v8 {
+        return false;
+    }
+    let Some(source) = inputs.source_architecture else {
+        return false;
+    };
+    snapshot
+        .files()
+        .iter()
+        .filter(|file| file.path().ends_with(".go"))
+        .all(|file| {
+            source.model().artifacts().iter().any(|artifact| {
+                artifact.path() == file.path()
+                    && artifact.profile().profile_id() == Some(GO_SOURCE_PROFILE_ID)
+                    && artifact.profile().profile_version()
+                        == Some(QUALIFIED_GO_SOURCE_PROFILE_VERSION)
+                    && artifact.profile().status() == ArchetypeResolution::Resolved
+            })
+        })
 }
 
 fn go_semantic_rule(rule_id: &str) -> bool {

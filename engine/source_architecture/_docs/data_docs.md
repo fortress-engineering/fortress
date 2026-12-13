@@ -48,7 +48,7 @@ Defines the language-independent Source Profile registry and profile-owned arche
 
 ### [`source_profiles.json`](../_data/source_profiles.json)
 
-Registers `FORTRESS-SOURCE-RUST@1.0.0`, its mechanical source-role archetypes, native visibility mapping, universal region mapping, and truthful coverage limitations.
+Registers the Rust Source Profile and FORTRESS-SOURCE-GO@0.2.0, including native visibility and universal region mappings, archetypes, and truthful coverage limitations. A complete pinned Go v8 workspace may satisfy SOURCE-PROFILE-001 only when every Go source resolves this exact profile. Other Go file content and program semantics remain outside this profile's observed coverage.
 
 ### [`native_region_schema_v2.json`](../_data/native_region_schema_v2.json)
 
