@@ -5712,6 +5712,7 @@ fn build_affected_snapshot(
     let cargo_authority_units =
         authority_units(crate::affected_analysis::AuthorityInputKind::CargoAuthority);
     let mut native_source_units = Vec::new();
+    let mut go_native_source_units = Vec::new();
     for ownership in &prepared.native_source_ownerships {
         let path = ownership.source_path();
         let mut dependencies = vec![
@@ -5737,6 +5738,9 @@ fn build_affected_snapshot(
             serialized_digest(ownership)?,
             dependencies,
         )?);
+        if path.ends_with(".go") {
+            go_native_source_units.push(id.clone());
+        }
         native_source_units.push(id);
     }
     let mut projection_ids = Vec::new();
@@ -5764,6 +5768,7 @@ fn build_affected_snapshot(
             ProjectionKind::Psm => {
                 let mut value = source_units.clone();
                 value.extend(symbol_call_units.clone());
+                value.extend(go_native_source_units.clone());
                 value.extend(cargo_authority_units.clone());
                 value
             }
@@ -6262,11 +6267,32 @@ fn projection_dependencies_from_files(
     Ok(dependencies)
 }
 
+fn go_semantic_input_path(path: &str) -> bool {
+    path.ends_with(".go")
+        || ["go.mod", "go.sum", "go.work", "go.work.sum"]
+            .iter()
+            .any(|name| path == *name || path.ends_with(&format!("/{name}")))
+}
+
 fn projection_file_digest(
     kind: ProjectionKind,
     path: &str,
     bytes: &[u8],
 ) -> Result<Option<String>, AuditError> {
+    if go_semantic_input_path(path)
+        && matches!(
+            kind,
+            ProjectionKind::Psm
+                | ProjectionKind::Semantic
+                | ProjectionKind::StateEffect
+                | ProjectionKind::SemanticConformance
+                | ProjectionKind::InformationFlow
+                | ProjectionKind::Environmental
+                | ProjectionKind::RealizedBfg
+        )
+    {
+        return Ok(Some(format!("sha256:{:x}", Sha256::digest(bytes))));
+    }
     if kind == ProjectionKind::Psm {
         return crate::program_semantics::program_input_descriptor(path, bytes)
             .map(|descriptor| serialized_digest(&descriptor))

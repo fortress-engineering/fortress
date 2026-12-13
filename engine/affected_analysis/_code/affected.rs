@@ -25,7 +25,7 @@ pub const AFFECTED_ANALYSIS_SCHEMA: &str = "urn:fortress:schema:v1:affected-anal
 /// Canonical affected-analysis schema version.
 pub const AFFECTED_ANALYSIS_SCHEMA_VERSION: u16 = 1;
 /// Semantic implementation version for dependency and cache interpretation.
-pub const AFFECTED_ANALYSIS_VERSION: &str = "1.3.0";
+pub const AFFECTED_ANALYSIS_VERSION: &str = "1.4.0";
 /// Stable affected dependency resolver identity.
 pub const AFFECTED_ANALYZER_ID: &str = "fortress-affected-analysis";
 

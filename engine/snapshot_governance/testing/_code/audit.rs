@@ -405,7 +405,7 @@ fn conflicting_native_file_claims_have_no_artifact_owner() {
 /// `T-NATIVE-ARTIFACT-AFFECTED-001`
 /// Fortress classification: infrastructure
 #[test]
-fn a_go_edit_invalidates_the_artifact_projection_without_entering_rust_inputs() {
+fn a_go_edit_invalidates_semantic_projections_without_claiming_go_semantics() {
     let repository = mixed_native_artifact_repository(false);
     let key = |kind| {
         prepare_repository_projection_cache(repository.path(), kind)
@@ -430,7 +430,7 @@ fn a_go_edit_invalidates_the_artifact_projection_without_entering_rust_inputs() 
         dependencies("projection:source-artifacts").contains(&"source:left/guard.go".to_owned())
     );
     assert!(dependencies("module:AF-NATIVE-0001").contains(&"source:left/guard.go".to_owned()));
-    assert!(!dependencies("projection:psm").contains(&"source:left/guard.go".to_owned()));
+    assert!(dependencies("projection:psm").contains(&"source:left/guard.go".to_owned()));
     assert!(
         dependencies("source:left/guard.go").contains(&"authority:__fortress/.fsconfig".to_owned())
     );
@@ -439,7 +439,7 @@ fn a_go_edit_invalidates_the_artifact_projection_without_entering_rust_inputs() 
         "package left\nfunc Allow() bool { return false }\n",
     );
     assert_ne!(key(ProjectionKind::SourceArtifacts), artifact_key);
-    assert_eq!(key(ProjectionKind::Psm), psm_key);
+    assert_ne!(key(ProjectionKind::Psm), psm_key);
     let changed = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
         .expect("changed Go snapshot");
     let analysis = fortress_core::affected_analysis::analyze_affected(&affected, &changed);
@@ -449,11 +449,20 @@ fn a_go_edit_invalidates_the_artifact_projection_without_entering_rust_inputs() 
             .contains(&"AF-NATIVE-0001".to_owned())
     );
     assert!(analysis.affected_projections().contains(&"ccg".to_owned()));
-    assert!(
-        analysis
-            .affected_projections()
-            .contains(&"audit".to_owned())
-    );
+    for projection in [
+        "psm",
+        "semantic",
+        "state-effect",
+        "information-flow",
+        "audit",
+    ] {
+        assert!(
+            analysis
+                .affected_projections()
+                .contains(&projection.to_owned()),
+            "{projection}"
+        );
+    }
 }
 
 /// `T-NATIVE-GO-MANIFEST-AFFECTED-001`
@@ -502,6 +511,15 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
     repository.write("left/go.work.sum", "left workspace checksum\n");
     repository.write("outside/go.work", "go 1.22\nuse .\n");
 
+    let key = |kind| {
+        prepare_repository_projection_cache(repository.path(), kind)
+            .unwrap()
+            .key()
+            .digest()
+            .to_owned()
+    };
+    let psm_key = key(ProjectionKind::Psm);
+    let semantic_key = key(ProjectionKind::Semantic);
     let before = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
         .expect("original Go dependency snapshot");
     let dependencies = |id| {
@@ -532,6 +550,8 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
     assert!(!module.contains(&"authority:outside/go.work".to_owned()));
 
     repository.write("left/go.sum", "changed checksum\n");
+    assert_ne!(key(ProjectionKind::Psm), psm_key);
+    assert_ne!(key(ProjectionKind::Semantic), semantic_key);
     let changed = fortress_core::audit::compile_repository_affected_snapshot(repository.path())
         .expect("changed Go checksum snapshot");
     let analysis = fortress_core::affected_analysis::analyze_affected(&before, &changed);
@@ -540,11 +560,14 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
             .affected_modules()
             .contains(&"AF-NATIVE-0001".to_owned())
     );
-    assert!(
-        analysis
-            .affected_projections()
-            .contains(&"source-artifacts".to_owned())
-    );
+    for projection in ["source-artifacts", "psm", "semantic", "state-effect"] {
+        assert!(
+            analysis
+                .affected_projections()
+                .contains(&projection.to_owned()),
+            "{projection}"
+        );
+    }
 
     repository.write("left/go.work.sum", "changed workspace checksum\n");
     let changed_again =
@@ -556,11 +579,14 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
             .affected_modules()
             .contains(&"AF-NATIVE-0001".to_owned())
     );
-    assert!(
-        analysis
-            .affected_projections()
-            .contains(&"source-artifacts".to_owned())
-    );
+    for projection in ["source-artifacts", "psm", "semantic", "state-effect"] {
+        assert!(
+            analysis
+                .affected_projections()
+                .contains(&projection.to_owned()),
+            "{projection}"
+        );
+    }
 }
 
 /// `T-NATIVE-GO-PHYSICAL-MANIFEST-AFFECTED-001`
