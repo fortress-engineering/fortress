@@ -4055,7 +4055,7 @@ fn compile_certification_stack_from_prepared(
         ),
     )
     .with_rust_test_observations(&prepared.rust_test_observations)
-    .with_go_profile_receipt_v8(go_program.is_some_and(|go| go.receipt.schema_version() == 8));
+    .with_go_workspace_receipt_v8(go_program.is_some_and(|go| go.receipt.schema_version() == 8));
     let evaluation = evaluate_certification_rules(
         &prepared.standard.bundle,
         &prepared.snapshot,
@@ -5728,7 +5728,7 @@ fn audit_repository_with_prepared_selected(
         ),
     )
     .with_rust_test_observations(&prepared.rust_test_observations)
-    .with_go_profile_receipt_v8(go_program.is_some_and(|go| go.receipt.schema_version() == 8));
+    .with_go_workspace_receipt_v8(go_program.is_some_and(|go| go.receipt.schema_version() == 8));
     let evaluation = evaluate_snapshot_rules(
         standard,
         &prepared.snapshot,

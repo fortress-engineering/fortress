@@ -79,13 +79,14 @@
         },
         {
           "id": "AF-ARCHITECTURE-EVALUATION-0001-R03",
-          "statement": "ARCH-REALIZATION-001 deterministically reconciles independently observed direct Rust Module dependencies with CCG direct authorization, hard-fails undeclared and transitive-bypass access, and keeps declared-unobserved, external, unresolved, unsupported, and capability-realization states truthful.",
+          "statement": "ARCH-REALIZATION-001 deterministically reconciles independently observed direct Rust and selected complete Go v8 Module dependencies with CCG direct authorization, hard-fails undeclared and transitive-bypass access, and keeps declared-unobserved, external, unresolved, unsupported, and capability-realization states truthful.",
           "tests": [
             "T-AF-ARCHITECTURE-EVALUATION-0001-R03-001",
             "T-ARCH-REALIZATION-001-R01-001",
             "T-ARCH-REALIZATION-001-R01-002",
             "T-ARCH-REALIZATION-001-R01-003",
-            "T-ARCH-REALIZATION-001-R01-004"
+            "T-ARCH-REALIZATION-001-R01-004",
+            "T-ARCH-REALIZATION-001-R01-005"
           ]
         },
         {

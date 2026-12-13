@@ -223,7 +223,7 @@ pub struct CompleteEvaluationInputs<'a> {
     environmental_analysis: Option<&'a EnvironmentalAnalysisEvaluation>,
     reference_resolution: &'a ReferenceResolutionEvaluation,
     source_architecture: &'a SourceArchitectureEvaluation,
-    go_profile_receipt_v8: bool,
+    go_workspace_receipt_v8: bool,
 }
 
 /// Program-analysis evidence grouped as one semantic layer for rule evaluation.
@@ -315,14 +315,14 @@ impl<'a> CompleteEvaluationInputs<'a> {
             environmental_analysis: program_analysis.environmental,
             reference_resolution: repository.reference_resolution,
             source_architecture: repository.source_architecture,
-            go_profile_receipt_v8: false,
+            go_workspace_receipt_v8: false,
         }
     }
 
-    /// Adds verified Go v8 profile authority to this evaluation.
+    /// Adds verified Go v8 workspace authority for rule-specific coverage.
     #[must_use]
-    pub const fn with_go_profile_receipt_v8(mut self, admitted: bool) -> Self {
-        self.go_profile_receipt_v8 = admitted;
+    pub const fn with_go_workspace_receipt_v8(mut self, admitted: bool) -> Self {
+        self.go_workspace_receipt_v8 = admitted;
         self
     }
 
@@ -353,7 +353,7 @@ struct EvaluationInputs<'a> {
     environmental_analysis: Option<&'a EnvironmentalAnalysisEvaluation>,
     reference_resolution: Option<&'a ReferenceResolutionEvaluation>,
     source_architecture: Option<&'a SourceArchitectureEvaluation>,
-    go_profile_receipt_v8: bool,
+    go_workspace_receipt_v8: bool,
 }
 
 impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
@@ -373,7 +373,7 @@ impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
             environmental_analysis: inputs.environmental_analysis,
             reference_resolution: Some(inputs.reference_resolution),
             source_architecture: Some(inputs.source_architecture),
-            go_profile_receipt_v8: inputs.go_profile_receipt_v8,
+            go_workspace_receipt_v8: inputs.go_workspace_receipt_v8,
         }
     }
 }
@@ -489,8 +489,8 @@ impl SnapshotRuleEngine {
                 };
             if go_source_present
                 && go_semantic_rule(rule.id())
-                && !(rule.id() == SOURCE_PROFILE_RULE_ID
-                    && go_profile_coverage_admitted(snapshot, inputs))
+                && !(matches!(rule.id(), SOURCE_PROFILE_RULE_ID | ARCH_REALIZATION_RULE_ID)
+                    && go_v8_source_coverage_admitted(snapshot, inputs))
                 && execution.state == RuleExecutionState::Passed
             {
                 execution.state = RuleExecutionState::Unsupported;
@@ -514,11 +514,11 @@ impl SnapshotRuleEngine {
     }
 }
 
-fn go_profile_coverage_admitted(
+fn go_v8_source_coverage_admitted(
     snapshot: &RepositorySnapshot,
     inputs: EvaluationInputs<'_>,
 ) -> bool {
-    if !inputs.go_profile_receipt_v8 {
+    if !inputs.go_workspace_receipt_v8 {
         return false;
     }
     let Some(source) = inputs.source_architecture else {

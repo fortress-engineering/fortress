@@ -5582,6 +5582,68 @@ ROOT_ECOSYSTEM  "provides": [],
         assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
             rule["rule_id"] == "SOURCE-ARTIFACT-001" && rule["state"] == "UNSUPPORTED"
         }));
+        assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["rule_id"] == "ARCH-REALIZATION-001" && rule["state"] == "FAILED"
+        }));
+        let alpha_contract = fixture
+            .root
+            .join("_data/logical_modules/alpha/contract.json");
+        let alpha_bytes = fs::read_to_string(&alpha_contract).unwrap();
+        let provides = concat!(
+            "  \"provides\": [\n",
+            "    {\n",
+            "      \"id\": \"CAP-GO-ALPHA\",\n",
+            "      \"version\": \"0.1.0\",\n",
+            "      \"visibility\": \"project\"\n",
+            "    }\n",
+            "  ],"
+        );
+        assert!(alpha_bytes.contains("  \"provides\": [],"));
+        fs::write(
+            &alpha_contract,
+            alpha_bytes.replace("  \"provides\": [],", provides),
+        )
+        .unwrap();
+        let beta_contract = fixture
+            .root
+            .join("_data/logical_modules/beta/contract.json");
+        let beta_bytes = fs::read_to_string(&beta_contract).unwrap();
+        let requires = concat!(
+            "  \"requires\": [\n",
+            "    {\n",
+            "      \"provider\": \"AF-GO-ALPHA-0001\",\n",
+            "      \"capability\": \"CAP-GO-ALPHA\",\n",
+            "      \"version\": \"^0.1.0\"\n",
+            "    }\n",
+            "  ],"
+        );
+        assert!(beta_bytes.contains("  \"requires\": [],"));
+        fs::write(
+            &beta_contract,
+            beta_bytes.replace("  \"requires\": [],", requires),
+        )
+        .unwrap();
+        let authorized = fortress_core::audit::audit_repository_with_go_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| answer(request, false),
+        )
+        .expect("declared Go dependency enters ordinary Snapshot");
+        let authorized = serde_json::to_value(authorized).unwrap();
+        assert!(authorized["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["rule_id"] == "ARCH-REALIZATION-001" && rule["state"] == "PASSED"
+        }));
+        assert!(
+            authorized["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|finding| finding["rule_id"] != "ARCH-REALIZATION-001")
+        );
+        fs::write(alpha_contract, alpha_bytes).unwrap();
+        fs::write(beta_contract, beta_bytes).unwrap();
         let value = serde_json::to_value(observed).unwrap();
         assert!(jsonschema::is_valid(
             &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v8.json"),

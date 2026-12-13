@@ -163,6 +163,59 @@ fn reconciliation_distinguishes_every_supported_state_without_circular_observati
     );
 }
 
+/// `T-ARCH-REALIZATION-001-R01-005`
+/// Fortress requirement: AF-ARCHITECTURE-EVALUATION-0001-R03
+#[test]
+fn go_direct_imports_use_the_shared_ccg_reconciler() {
+    let direct = ObservationProvenance::new(
+        "a/a.go",
+        "AF-A-0001",
+        "example.test/b",
+        SourceLocation::new(2, 4),
+        Some("AF-B-0001".to_owned()),
+    );
+    let observed = ObservedImplementation::from_facts(
+        "sha256:fixture-go",
+        "fixture-go",
+        "1.0.0",
+        vec![ImplementationObservation::governed(
+            "AF-A-0001",
+            "a/a.go",
+            "AF-B-0001",
+            Conditionality::Unconditional,
+            direct,
+        )],
+        Vec::new(),
+    );
+    let result = reconcile_implementation(&declared_chain(), &observed, EDITION).unwrap();
+    assert_eq!(result.summary().declared_and_observed(), 1);
+    assert!(result.findings().is_empty());
+
+    let bypass = ObservationProvenance::new(
+        "a/a.go",
+        "AF-A-0001",
+        "example.test/c",
+        SourceLocation::new(3, 4),
+        Some("AF-C-0001".to_owned()),
+    );
+    let observed = ObservedImplementation::from_facts(
+        "sha256:fixture-go-bypass",
+        "fixture-go",
+        "1.0.0",
+        vec![ImplementationObservation::governed(
+            "AF-A-0001",
+            "a/a.go",
+            "AF-C-0001",
+            Conditionality::Unconditional,
+            bypass,
+        )],
+        Vec::new(),
+    );
+    let result = reconcile_implementation(&declared_chain(), &observed, EDITION).unwrap();
+    assert_eq!(result.summary().observed_transitive_bypass(), 1);
+    assert_eq!(result.findings().len(), 1);
+}
+
 /// `T-ARCH-REALIZATION-001-R01-001`
 /// Fortress requirement: AF-ARCHITECTURE-EVALUATION-0001-R03
 #[test]
