@@ -4254,6 +4254,116 @@ mod workspace_v4 {
 
     const CALLER_CASES_V5: &[u8] = include_bytes!("../_data/go_callers_v5.json");
 
+    /// `T-GO-WORKSPACE-V7-003`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn selected_v5_workspace_coexists_with_owned_rust_package() {
+        let fixture = project_named("workspace-v7-polyglot");
+        declare_owners(&fixture);
+        fs::create_dir(fixture.root.join("alpha/src")).unwrap();
+        fs::write(
+            fixture.root.join("alpha/Cargo.toml"),
+            b"[package]\nname = \"polyglot_alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("alpha/src/lib.rs"),
+            b"pub fn rust_twice(value: i64) -> i64 { value * 2 }\n",
+        )
+        .unwrap();
+        let psm = compile_repository_psm_with_go_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("Go workspace and Rust package share one declared snapshot");
+        let value = serde_json::to_value(&psm).unwrap();
+        assert_eq!(value["languages"], json!(["go", "rust"]));
+        assert!(psm.symbols().iter().any(|symbol| {
+            symbol.qualified_name().ends_with("::rust_twice")
+                && symbol.fortress_module() == "AF-GO-ALPHA-0001"
+        }));
+        assert!(
+            value["native_graphs"][0]["symbols"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|symbol| symbol["name"] == "Twice"
+                    && symbol["fortress_module"] == "AF-GO-ALPHA-0001")
+        );
+        assert_eq!(
+            value["native_graphs"][0]["call_topology"]["cross_package_calls"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let schema =
+            registered_schema_path("engine/program_semantics/_data/program_model_schema_v7.json");
+        let validator = jsonschema::draft202012::options().build(&schema).unwrap();
+        let errors = validator
+            .iter_errors(&value)
+            .map(|error| error.to_string())
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let audit = audit_repository_with_go_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("polyglot Snapshot shares Rust and Go implementation facts");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+        }));
+
+        fs::write(
+            fixture.root.join("alpha/native.c"),
+            b"int native(void) { return 1; }\n",
+        )
+        .unwrap();
+        let refused =
+            observe_go_native_workspace_v5(&fixture.root, selection(), context(), &PIN_V5, |_| {
+                panic!("Go-affecting native input must be refused before worker dispatch")
+            });
+        assert!(matches!(
+            refused,
+            Err(GoObservationError::UnsupportedContext)
+        ));
+        fs::remove_file(fixture.root.join("alpha/native.c")).unwrap();
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            b"package alpha\nimport _ \"embed\"\n//go:embed src/lib.rs\nvar Embedded string\nfunc Twice(v int) int { return v * 2 }\n",
+        )
+        .unwrap();
+        let refused_embed =
+            observe_go_native_workspace_v5(&fixture.root, selection(), context(), &PIN_V5, |_| {
+                panic!("embedded Rust source must be refused before worker dispatch")
+            });
+        assert!(matches!(
+            refused_embed,
+            Err(GoObservationError::UnsupportedContext)
+        ));
+    }
+
     /// `T-GO-WORKSPACE-V7-002`
     /// Fortress classification: infrastructure
     #[test]

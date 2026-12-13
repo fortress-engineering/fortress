@@ -436,9 +436,21 @@ fn admit_go_workspace_version<'a>(
         if has_case_alias(path, members[index].directory)
             || !relative_directory(relative_dir)
             || !valid_source_path(path, dir, filename)
-            || Path::new(filename).extension() != Some(OsStr::new("go"))
             || !folded.insert(path.to_ascii_lowercase())
         {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        // Rust files and Cargo manifests are independent inputs to the shared
+        // repository PSM.
+        // Keep every other non-Go file closed: C and assembly can change a
+        // Go package's build. Go embedding is refused below because it can
+        // read even these independent Rust files as runtime data.
+        if Path::new(filename).extension() == Some(OsStr::new("rs"))
+            || matches!(filename, "Cargo.toml" | "Cargo.lock")
+        {
+            continue;
+        }
+        if Path::new(filename).extension() != Some(OsStr::new("go")) {
             return Err(GoObservationError::UnsupportedContext);
         }
         total = total.saturating_add(bytes.len());
@@ -476,6 +488,13 @@ fn admit_go_workspace_version<'a>(
             sha256: digest,
             source_base64: STANDARD.encode(bytes),
         });
+    }
+    if inventory
+        .files
+        .values()
+        .any(|source| source.text.contains("go:embed"))
+    {
+        return Err(GoObservationError::UnsupportedContext);
     }
     for (index, packages) in module_packages.into_iter().enumerate() {
         if packages.is_empty() {
