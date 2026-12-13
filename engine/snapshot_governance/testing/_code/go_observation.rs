@@ -4253,6 +4253,105 @@ mod workspace_v4 {
     };
 
     const CALLER_CASES_V5: &[u8] = include_bytes!("../_data/go_callers_v5.json");
+    const METHODS_V5: &[u8] = include_bytes!("../_data/go_methods_v5.json");
+
+    /// `T-GO-WORKSPACE-V7-004`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn selected_v5_method_call_resolves_while_interface_dispatch_stays_open() {
+        let fixture = project_named("workspace-v7-methods");
+        declare_owners(&fixture);
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            b"package alpha\ntype Counter struct { Base int }\nfunc (c Counter) Twice(v int) int { return c.Base + v*2 }\ntype Twicer interface { Twice(int) int }\nfunc ViaInterface(t Twicer, v int) int { return t.Twice(v) }\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            b"package beta\nimport \"example.test/alpha\"\nfunc Use(v int) int { c := alpha.Counter{Base: 1}; return c.Twice(v) + alpha.ViaInterface(c, v) }\n",
+        )
+        .unwrap();
+        let psm = compile_repository_psm_with_go_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(METHODS_V5).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("verified methods enter the shared PSM");
+        let value = serde_json::to_value(&psm).unwrap();
+        let graph = &value["native_graphs"][0];
+        assert_eq!(graph["symbols"].as_array().unwrap().len(), 3);
+        assert_eq!(graph["calls"].as_array().unwrap().len(), 3);
+        let symbols = graph["symbols"].as_array().unwrap();
+        let method = symbols
+            .iter()
+            .find(|symbol| symbol["name"] == "Twice")
+            .unwrap();
+        assert_eq!(method["kind"], "METHOD");
+        assert_eq!(method["fortress_module"], "AF-GO-ALPHA-0001");
+        let use_symbol = symbols
+            .iter()
+            .find(|symbol| symbol["name"] == "Use")
+            .unwrap();
+        let interface_symbol = symbols
+            .iter()
+            .find(|symbol| symbol["name"] == "ViaInterface")
+            .unwrap();
+        let calls = graph["calls"].as_array().unwrap();
+        assert!(calls.iter().any(|call| {
+            call["resolution"] == "DIRECT_METHOD"
+                && call["caller"] == use_symbol["id"]
+                && call["callee"] == method["id"]
+                && call["site"]["path"] == "beta/beta.go"
+        }));
+        assert!(calls.iter().any(|call| {
+            call["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH"
+                && call["caller"] == interface_symbol["id"]
+                && call["callee"].is_null()
+        }));
+        assert_eq!(
+            graph["call_topology"]["cross_package_calls"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(value["analyzer_coherency"]["checked_cross_module_calls"], 2);
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v7.json"),
+            &value
+        ));
+
+        let audit = audit_repository_with_go_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V5,
+            |request| {
+                let mut value: Value = serde_json::from_slice(METHODS_V5).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("method evidence reaches selected Snapshot");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+        }));
+        assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
+            rule["rule_id"] == "PROGRAM-DOMAIN-001" && rule["state"] == "UNSUPPORTED"
+        }));
+    }
 
     /// `T-GO-WORKSPACE-V7-003`
     /// Fortress classification: infrastructure

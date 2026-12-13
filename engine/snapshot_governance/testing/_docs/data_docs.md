@@ -282,3 +282,7 @@ Retains the native Go 1.22.12 response for a cross-module `Use` to `Twice` call 
 ### [`go_callers_v5.json`](../_data/go_callers_v5.json)
 
 Retains the native-tested workspace response for an initializer call, a nested function literal call, and an unresolved function value call.
+
+### [`go_methods_v5.json`](../_data/go_methods_v5.json)
+
+Retains the native Go 1.22.12 workspace response for a concrete cross-Module method call and an interface call whose implementation target is unresolved. A separate native Go test checks the runtime result; the governed PSM and Snapshot regression checks the source-bound call classifications and architecture finding.
