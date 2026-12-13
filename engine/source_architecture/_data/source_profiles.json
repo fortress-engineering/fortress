@@ -295,7 +295,7 @@
     {
       "id": "FORTRESS-SOURCE-GO",
       "language": "go",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "extensions": [
         "go"
       ],
@@ -342,11 +342,14 @@
           "region": "IMPLEMENTATION"
         }
       ],
-      "visibility_mapping": [],
+      "visibility_mapping": [
+        {"native": "EXPORTED", "public": true},
+        {"native": "PACKAGE_PRIVATE", "public": false}
+      ],
       "responsibility_required": false,
       "coverage_limitations": [
         "Only source files selected by a verified Go module collector receive this profile adapter.",
-        "Package clauses, imports, and callable declarations are observed; type, variable, constant, and other file content is not yet classified.",
+        "Package clauses, imports, and callable declarations are observed; v8 workspace receipts additionally classify compiler-bound top-level types, constants, and variables. Other file content remains unclassified.",
         "Function bodies establish syntactic presence only; type, call, effect, and runtime semantics require separate analysis.",
         "Test files, generated source, cgo, unsupported build contexts, and unresolved external imports require separate evidence."
       ]

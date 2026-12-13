@@ -242,6 +242,36 @@ impl GoNativeWorkspaceObservation {
             })
     }
 
+    pub(crate) fn profile_source_declarations<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Iterator<Item = (usize, usize, &'a str, &'a str, &'a str, usize, bool)> + 'a {
+        self.observation
+            .observed_packages
+            .iter()
+            .enumerate()
+            .flat_map(move |(package, facts)| {
+                facts
+                    .source_declarations
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, declaration)| declaration.span.path == path)
+                    .map(move |(index, declaration)| {
+                        (
+                            package,
+                            index,
+                            declaration.name.as_str(),
+                            declaration.kind.as_str(),
+                            declaration.type_form.as_str(),
+                            declaration.span.start_line,
+                            declaration.exported,
+                        )
+                    })
+            })
+    }
+
     pub(crate) fn profile_imports<'a>(
         &'a self,
         path: &'a str,

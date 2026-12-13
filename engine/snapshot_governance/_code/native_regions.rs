@@ -292,6 +292,30 @@ impl NativeRegionContext<'_> {
                 u32::try_from(line).ok(),
             ));
         }
+        if let NativeRegionInput::GoWorkspace(workspace) = input {
+            for (package, index, name, kind, form, line, exported) in
+                workspace.profile_source_declarations(path)
+            {
+                let profile_kind = match (kind, form) {
+                    ("TYPE", "ALIAS") => "TYPE_ALIAS",
+                    ("TYPE", "STRUCT") => "TYPE_STRUCT",
+                    ("TYPE", "INTERFACE") => "TYPE_INTERFACE",
+                    ("TYPE", _) => "TYPE_DEFINED_OTHER",
+                    ("CONSTANT", _) => "CONSTANT_DECLARATION",
+                    ("VARIABLE", _) => "VARIABLE_DECLARATION",
+                    _ => unreachable!("verified source declaration kind"),
+                };
+                facts.push(SourceProfileFact::new(
+                    GO_SOURCE_PROFILE_ID,
+                    profile_kind,
+                    Some(name.to_owned()),
+                    Some(if exported { "EXPORTED" } else { "PACKAGE_PRIVATE" }.to_owned()),
+                    RegionCoverage::Observed,
+                    format!("{receipt}#/observation/observed_packages/{package}/source_declarations/{index}"),
+                    u32::try_from(line).ok(),
+                ));
+            }
+        }
         facts.sort();
         facts.dedup();
         Ok(NativeProfileObservation {

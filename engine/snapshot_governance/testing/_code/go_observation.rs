@@ -5467,6 +5467,31 @@ ROOT_ECOSYSTEM  "provides": [],
             |request| answer(request, false),
         )
         .expect("v8 source facts admitted");
+        let model = compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[NativeSourceArtifactInput {
+                path: "alpha/alpha.go",
+                receipt: NativeRegionInput::GoWorkspace(&observed),
+            }],
+        )
+        .expect("v8 source facts reach the shared Source Artifact model");
+        let alpha = model
+            .artifacts()
+            .iter()
+            .find(|artifact| artifact.path() == "alpha/alpha.go")
+            .unwrap();
+        let alpha = serde_json::to_value(alpha).unwrap();
+        let facts = alpha["profile"]["structural_facts"].as_array().unwrap();
+        assert!(facts.iter().any(|fact| fact["kind"] == "TYPE_ALIAS"
+            && fact["name"] == "Alias"
+            && fact["visibility"] == "EXPORTED"));
+        assert!(
+            facts
+                .iter()
+                .any(|fact| fact["kind"] == "VARIABLE_DECLARATION"
+                    && fact["name"] == "hiddenVariable"
+                    && fact["visibility"] == "PACKAGE_PRIVATE")
+        );
         let value = serde_json::to_value(observed).unwrap();
         assert!(jsonschema::is_valid(
             &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v8.json"),
