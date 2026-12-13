@@ -1,8 +1,10 @@
 //! Reviewed native adoption and strict canonical adoption conformance.
+use fortress_core::audit::audit_repository;
 use fortress_core::bootstrap::{
     OnboardingMode, OnboardingOptions, OnboardingProposal, apply_repository_onboarding,
     discover_repository_onboarding, review_onboarding_baseline,
 };
+use fortress_core::evaluation::RuleExecutionState;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -230,7 +232,7 @@ fn native_discovery_is_exact_read_only_and_has_no_inferred_permissions() {
     );
 }
 
-/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-029`
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-025`
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
 #[test]
 fn native_go_workspace_suggests_reviewable_module_boundaries_without_semantic_overclaim() {
@@ -291,9 +293,24 @@ fn native_go_workspace_suggests_reviewable_module_boundaries_without_semantic_ov
     }
     assert!(fixture.root.join("alpha/contract.json").is_file());
     assert!(fixture.root.join("beta/contract.json").is_file());
+    let audit = audit_repository(&fixture.root).unwrap();
+    for rule_id in [
+        "ARCH-REALIZATION-001",
+        "PROGRAM-DOMAIN-001",
+        "PROGRAM-EFFECT-001",
+    ] {
+        let rule = audit
+            .rules()
+            .iter()
+            .find(|rule| rule.rule_id() == rule_id)
+            .unwrap();
+        assert_eq!(rule.state(), RuleExecutionState::Unsupported, "{rule_id}");
+        assert!(rule.detail().contains("no admitted Go semantic evidence"));
+    }
+    assert!(!audit.enforcement_success());
 }
 
-/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030`
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-026`
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
 #[test]
 fn mixed_cargo_and_go_directory_proposes_one_reviewable_module() {

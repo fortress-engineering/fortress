@@ -455,10 +455,18 @@ impl SnapshotRuleEngine {
     ) -> Result<SnapshotEvaluation, EvaluationError> {
         validate_standard_edition(standard, snapshot)?;
 
+        let go_module_source = snapshot
+            .files()
+            .iter()
+            .any(|file| file.path().ends_with(".go"))
+            && snapshot
+                .files()
+                .iter()
+                .any(|file| file.path() == "go.mod" || file.path().ends_with("/go.mod"));
         let mut rules = Vec::with_capacity(standard.rules().len());
         let mut findings = Vec::new();
         for rule in standard.rules() {
-            let (execution, mut rule_findings) =
+            let (mut execution, mut rule_findings) =
                 if profiles.is_some_and(|profiles| !profiles.rule_applicable(rule.id())) {
                     unselected_profile_execution(rule.id(), profiles.expect("checked profile"))
                 } else {
@@ -470,6 +478,16 @@ impl SnapshotRuleEngine {
                         inputs,
                     )?
                 };
+            if go_module_source
+                && go_semantic_rule(rule.id())
+                && execution.state == RuleExecutionState::Passed
+            {
+                execution.state = RuleExecutionState::Unsupported;
+                execution.detail = format!(
+                    "Go module source is present, but ordinary Snapshot evaluation has no admitted Go semantic evidence. {}",
+                    execution.detail
+                );
+            }
             rules.push(execution);
             findings.append(&mut rule_findings);
         }
@@ -483,6 +501,27 @@ impl SnapshotRuleEngine {
             findings,
         })
     }
+}
+
+fn go_semantic_rule(rule_id: &str) -> bool {
+    matches!(
+        rule_id,
+        ARCH_REALIZATION_RULE_ID
+            | ARCH_SEMANTIC_RULE_ID
+            | BEHAVIOR_REALIZATION_RULE_ID
+            | BEHAVIOR_BYPASS_RULE_ID
+            | PROGRAM_DOMAIN_RULE_ID
+            | PROGRAM_STATE_RULE_ID
+            | PROGRAM_EFFECT_RULE_ID
+            | PROGRAM_INFOFLOW_RULE_ID
+            | PROGRAM_ENVIRONMENT_RULE_ID
+            | PROGRAM_RETRY_RULE_ID
+            | PROGRAM_RECOVERY_RULE_ID
+            | SOURCE_PROFILE_RULE_ID
+            | SOURCE_ARTIFACT_RULE_ID
+            | TEST_TRACEABILITY_RULE_ID
+            | TEST_BOUNDARY_RULE_ID
+    )
 }
 
 fn unselected_profile_execution(
