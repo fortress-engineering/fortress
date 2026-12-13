@@ -189,7 +189,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "exceptions",
         aliases: &[],
         description: "Inspect or propose exact finding-specific exception review and retirement.",
-        usage: "fortress exceptions list|review|create|retire [exact IDs and review policy] [path] [--format human|json]",
+        usage: "fortress exceptions create|retire [exact IDs and review policy] [path] [--go-host host-registration] [--format human|json]; fortress exceptions list|review [path] [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-REPOSITORY-INIT",

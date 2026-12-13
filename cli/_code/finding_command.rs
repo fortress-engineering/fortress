@@ -458,7 +458,13 @@ fn exception_execute(args: &[String], output: &mut impl Write) -> Result<(), Tra
         "create" => {
             reject_unused(
                 &o,
-                &["--authority", "--rationale", "--review-at", "--expires-at"],
+                &[
+                    "--authority",
+                    "--rationale",
+                    "--review-at",
+                    "--expires-at",
+                    "--go-host",
+                ],
             )?;
             if o.positionals.len() < 2 {
                 return Err(fail(
@@ -468,12 +474,20 @@ fn exception_execute(args: &[String], output: &mut impl Write) -> Result<(), Tra
             }
             let root = root(&o, 2)?;
             let authority = load_finding_authority(&root)?;
-            let (state, findings) = fortress_core::audit::capture_finding_inputs(&root)
-                .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
+            let captured = if let Some(registration) = o.values.get("--go-host") {
+                super::go_observation_command::collect_workspace_finding_adoption(
+                    &root,
+                    std::path::Path::new(registration),
+                )
+                .map_err(|e| fail("INVALID_INPUT", e))?
+            } else {
+                fortress_core::audit::capture_finding_adoption(&root)
+                    .map_err(|e| fail("INVALID_INPUT", e.to_string()))?
+            };
             let p = propose_exception(
                 &authority,
-                &state,
-                &findings,
+                &captured.state,
+                &captured.findings,
                 &o.positionals[0],
                 &o.positionals[1],
                 required(&o, "--authority")?,
@@ -486,7 +500,7 @@ fn exception_execute(args: &[String], output: &mut impl Write) -> Result<(), Tra
             print_proposal(output, &p, o.json)
         }
         "retire" => {
-            reject_unused(&o, &["--rationale"])?;
+            reject_unused(&o, &["--rationale", "--go-host"])?;
             let id = o.positionals.first().ok_or_else(|| {
                 fail(
                     "INVALID_INPUT",
@@ -495,15 +509,25 @@ fn exception_execute(args: &[String], output: &mut impl Write) -> Result<(), Tra
             })?;
             let root = root(&o, 1)?;
             let authority = load_finding_authority(&root)?;
-            let (state, _) = fortress_core::audit::capture_finding_inputs(&root)
-                .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
+            let state = if let Some(registration) = o.values.get("--go-host") {
+                super::go_observation_command::collect_workspace_finding_adoption(
+                    &root,
+                    std::path::Path::new(registration),
+                )
+                .map_err(|e| fail("INVALID_INPUT", e))?
+                .state
+            } else {
+                fortress_core::audit::capture_finding_inputs(&root)
+                    .map_err(|e| fail("INVALID_INPUT", e.to_string()))?
+                    .0
+            };
             let p =
                 propose_exception_retirement(&authority, &state, id, required(&o, "--rationale")?)?;
             print_proposal(output, &p, o.json)
         }
         _ => Err(fail(
             "INVALID_INPUT",
-            "usage: fortress exceptions list|review|create|retire [exact IDs and review policy] [path] [--format human|json]",
+            "usage: fortress exceptions create|retire [exact IDs and review policy] [path] [--go-host host-registration] [--format human|json]; fortress exceptions list|review [path] [--format human|json]",
         )),
     }
 }
