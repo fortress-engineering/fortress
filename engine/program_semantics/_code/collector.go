@@ -436,17 +436,26 @@ func classify(expr *ast.CallExpr, info *types.Info, positions *token.FileSet, ac
 }
 
 func goCalleeExpression(calleeExpr ast.Expr, info *types.Info) ast.Expr {
-	switch indexed := calleeExpr.(type) {
-	case *ast.IndexExpr:
-		if instantiatedGoCallee(indexed.X, info) {
-			return indexed.X
-		}
-	case *ast.IndexListExpr:
-		if instantiatedGoCallee(indexed.X, info) {
-			return indexed.X
+	for {
+		switch node := calleeExpr.(type) {
+		case *ast.ParenExpr:
+			calleeExpr = node.X
+		case *ast.IndexExpr:
+			base := goCalleeExpression(node.X, info)
+			if !instantiatedGoCallee(base, info) {
+				return calleeExpr
+			}
+			calleeExpr = base
+		case *ast.IndexListExpr:
+			base := goCalleeExpression(node.X, info)
+			if !instantiatedGoCallee(base, info) {
+				return calleeExpr
+			}
+			calleeExpr = base
+		default:
+			return calleeExpr
 		}
 	}
-	return calleeExpr
 }
 
 func instantiatedGoCallee(expr ast.Expr, info *types.Info) bool {
