@@ -21,6 +21,7 @@ pub struct GoTestGovernanceFact {
     name: String,
     path: String,
     source_digest: String,
+    signature_start_byte: usize,
     id: Option<String>,
     classification: Option<CcgTestClassification>,
     declared_requirement: Option<String>,
@@ -49,6 +50,25 @@ impl GoTestGovernanceFact {
     #[must_use]
     pub fn source_digest(&self) -> &str {
         &self.source_digest
+    }
+
+    /// Verified function signature byte position.
+    #[must_use]
+    pub const fn signature_start_byte(&self) -> usize {
+        self.signature_start_byte
+    }
+
+    /// Source-bound mapping for the shared native suite reconciler.
+    #[must_use]
+    pub fn governed_binding(&self) -> Option<crate::go_suite::GoGovernedTestBinding> {
+        Some(crate::go_suite::GoGovernedTestBinding::from_source(
+            self.id.clone()?,
+            self.package.clone(),
+            self.name.clone(),
+            self.path.clone(),
+            self.source_digest.clone(),
+            self.signature_start_byte,
+        ))
     }
 
     /// Authored Fortress Test ID, if present beside this declaration.
@@ -166,6 +186,7 @@ pub fn observe_go_test_governance(
                 name: test.name().into(),
                 path: test.path().into(),
                 source_digest: test.source_digest().into(),
+                signature_start_byte: test.signature_start_byte(),
                 id,
                 classification,
                 declared_requirement,
@@ -359,6 +380,92 @@ func TestB(t *testing.T) {}
     assert!(facts[0].governed_fact().is_some());
     assert_eq!(facts[1].id(), Some("T-AF-CERTIFICATION-0001-R01-002"));
     assert_eq!(facts[1].declared_requirement(), None);
+
+    let package = "fixture.local/sample";
+    let mut events = vec![
+        format!(r#"{{"Time":"2026-12-16T00:00:00Z","Action":"start","Package":"{package}"}}"#),
+        format!(
+            r#"{{"Time":"2026-12-16T00:00:01Z","Action":"run","Package":"{package}","Test":"TestA"}}"#
+        ),
+        format!(
+            r#"{{"Time":"2026-12-16T00:00:02Z","Action":"pass","Package":"{package}","Test":"TestA"}}"#
+        ),
+        format!(
+            r#"{{"Time":"2026-12-16T00:00:03Z","Action":"run","Package":"{package}","Test":"TestB"}}"#
+        ),
+        format!(
+            r#"{{"Time":"2026-12-16T00:00:04Z","Action":"pass","Package":"{package}","Test":"TestB"}}"#
+        ),
+        format!(r#"{{"Time":"2026-12-16T00:00:05Z","Action":"pass","Package":"{package}"}}"#),
+    ];
+    let report = events.join("\n") + "\n";
+    let selected = crate::go_suite::observe_go_test_json_from_selected_sources(
+        report.as_bytes(),
+        &[inventory.clone()],
+        0,
+    )
+    .unwrap();
+    let bindings = facts
+        .iter()
+        .filter_map(GoTestGovernanceFact::governed_binding)
+        .collect::<Vec<_>>();
+    let mapped = selected.reconcile_governed(&bindings).unwrap();
+    assert!(mapped.complete() && mapped.fresh() && mapped.passed());
+    assert_eq!(mapped.tests().len(), 2);
+    assert!(
+        mapped
+            .tests()
+            .iter()
+            .all(|test| test.outcome() == crate::go_suite::GoTestOutcome::Pass)
+    );
+    assert_eq!(mapped.selection_digest(), selected.selection_digest());
+    let forged_path = crate::go_suite::GoGovernedTestBinding::from_source(
+        facts[0].id().unwrap().into(),
+        facts[0].package().into(),
+        facts[0].name().into(),
+        "foreign_test.go".into(),
+        facts[0].source_digest().into(),
+        facts[0].signature_start_byte(),
+    );
+    assert!(selected.reconcile_governed(&[forged_path]).is_err());
+    let forged_position = crate::go_suite::GoGovernedTestBinding::from_source(
+        facts[0].id().unwrap().into(),
+        facts[0].package().into(),
+        facts[0].name().into(),
+        facts[0].path().into(),
+        facts[0].source_digest().into(),
+        facts[0].signature_start_byte() + 1,
+    );
+    assert!(selected.reconcile_governed(&[forged_position]).is_err());
+    assert!(
+        selected
+            .reconcile_governed(&[bindings[0].clone(), bindings[0].clone()])
+            .is_err()
+    );
+    let reversed = bindings.into_iter().rev().collect::<Vec<_>>();
+    assert_eq!(
+        mapped.mapping_digest(),
+        selected
+            .reconcile_governed(&reversed)
+            .unwrap()
+            .mapping_digest()
+    );
+    events[4] = format!(
+        r#"{{"Time":"2026-12-16T00:00:04Z","Action":"skip","Package":"{package}","Test":"TestB"}}"#
+    );
+    let skipped = crate::go_suite::observe_go_test_json_from_selected_sources(
+        (events.join("\n") + "\n").as_bytes(),
+        &[inventory.clone()],
+        0,
+    )
+    .unwrap()
+    .reconcile_governed(&reversed)
+    .unwrap();
+    assert!(!skipped.passed());
+    assert_eq!(
+        skipped.tests()[1].outcome(),
+        crate::go_suite::GoTestOutcome::Skip
+    );
 
     files.get_mut(path).unwrap().push(b' ');
     assert!(matches!(

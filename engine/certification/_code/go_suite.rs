@@ -1,10 +1,10 @@
 //! Bounded normalization of pinned Go 1.22 `go test -json` execution output.
 //!
 //! This reader checks report structure against an independently selected package
-//! and top-level test inventory. It does not authenticate a process or map native
-//! names to governed Test IDs; the caller's execution boundary must do both.
+//! and top-level test inventory. Governed source bindings can be reconciled
+//! with native results, but this reader does not authenticate the Go process.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
@@ -377,12 +377,141 @@ pub fn observe_go_test_json(
     })
 }
 
+/// Source fact retained beside the selected native test result.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct GoSelectedSource {
+    identity: GoTestIdentity,
+    path: String,
+    source_digest: String,
+    signature_start_byte: usize,
+}
+
+/// One governed ID proven adjacent to an independently selected Go Test.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoGovernedTestBinding {
+    id: String,
+    identity: GoTestIdentity,
+    path: String,
+    source_digest: String,
+    signature_start_byte: usize,
+}
+
+impl GoGovernedTestBinding {
+    /// Constructs a binding only for an already source-verified governance fact.
+    pub(crate) fn from_source(
+        id: String,
+        package: String,
+        name: String,
+        path: String,
+        source_digest: String,
+        signature_start_byte: usize,
+    ) -> Self {
+        Self {
+            id,
+            identity: GoTestIdentity::new(package, name),
+            path,
+            source_digest,
+            signature_start_byte,
+        }
+    }
+
+    /// Authored Fortress Test ID.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// One governed Test ID and its structurally observed native outcome.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoGovernedTestResult {
+    binding: GoGovernedTestBinding,
+    outcome: GoTestOutcome,
+}
+
+impl GoGovernedTestResult {
+    /// Authored Fortress Test ID.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.binding.id()
+    }
+
+    /// Native package and Test name.
+    #[must_use]
+    pub fn native_identity(&self) -> &GoTestIdentity {
+        &self.binding.identity
+    }
+
+    /// Native reported outcome; only Pass can later support execution proof.
+    #[must_use]
+    pub const fn outcome(&self) -> GoTestOutcome {
+        self.outcome
+    }
+}
+
+/// Selected source, governed ID mapping and native report kept distinct.
+#[derive(Clone, Debug)]
+pub struct GoMappedSuiteObservation {
+    mapping_digest: String,
+    selection_digest: String,
+    report_digest: String,
+    tests: Vec<GoGovernedTestResult>,
+    complete: bool,
+    fresh: bool,
+    passed: bool,
+}
+
+impl GoMappedSuiteObservation {
+    /// Digest of selected source and every governed ID association.
+    #[must_use]
+    pub fn mapping_digest(&self) -> &str {
+        &self.mapping_digest
+    }
+
+    /// Existing selected-file identity, retained with its original recipe.
+    #[must_use]
+    pub fn selection_digest(&self) -> &str {
+        &self.selection_digest
+    }
+
+    /// Raw Go JSON report identity.
+    #[must_use]
+    pub fn report_digest(&self) -> &str {
+        &self.report_digest
+    }
+
+    /// Sorted governed IDs and their native reported outcomes.
+    #[must_use]
+    pub fn tests(&self) -> &[GoGovernedTestResult] {
+        &self.tests
+    }
+
+    /// Every selected native package and Test had a terminal outcome.
+    #[must_use]
+    pub const fn complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Every native control event carried a timestamp.
+    #[must_use]
+    pub const fn fresh(&self) -> bool {
+        self.fresh
+    }
+
+    /// Complete fresh structural report passed; process custody is not proven here.
+    #[must_use]
+    pub const fn passed(&self) -> bool {
+        self.passed
+    }
+}
+
 /// Structural native report paired with source-bound selected-file inventories.
 /// Process custody, compilation, source bracketing and Test ID mapping remain
 /// separate obligations at the host and Certification boundaries.
 #[derive(Clone, Debug)]
 pub struct GoSelectedSuiteObservation {
     selection_digest: String,
+    selected_sources: Vec<GoSelectedSource>,
     report: GoSuiteObservation,
 }
 
@@ -400,6 +529,105 @@ impl GoSelectedSuiteObservation {
     }
 }
 
+impl GoSelectedSuiteObservation {
+    /// Reconciles authored Test IDs with exact selected Go source and JSON outcomes.
+    ///
+    /// This is a structural association. A host must still authenticate native
+    /// list, compilation and execution processes and bracket unchanged source.
+    ///
+    /// # Errors
+    /// Refuses absent, duplicate or altered source-to-native Test associations.
+    pub fn reconcile_governed(
+        &self,
+        bindings: &[GoGovernedTestBinding],
+    ) -> Result<GoMappedSuiteObservation, GoSuiteError> {
+        if bindings.is_empty() || bindings.len() > MAX_EVENTS {
+            return Err(GoSuiteError::Invalid(
+                "empty or oversized governed Test mapping",
+            ));
+        }
+        let selected = self
+            .selected_sources
+            .iter()
+            .map(|source| (source.identity.clone(), source))
+            .collect::<BTreeMap<_, _>>();
+        let outcomes = self
+            .report
+            .tests()
+            .iter()
+            .map(|result| (result.identity().clone(), result.outcome()))
+            .collect::<BTreeMap<_, _>>();
+        let mut seen_native = BTreeSet::new();
+        let mut by_id = BTreeMap::new();
+        for binding in bindings {
+            if !binding.id.starts_with("T-")
+                || crate::identity::StableId::parse(&binding.id).is_err()
+            {
+                return Err(GoSuiteError::Invalid("invalid governed Test ID"));
+            }
+            let source = selected
+                .get(&binding.identity)
+                .ok_or(GoSuiteError::Invalid("governed Test absent from selection"))?;
+            if binding.path != source.path
+                || binding.source_digest != source.source_digest
+                || binding.signature_start_byte != source.signature_start_byte
+            {
+                return Err(GoSuiteError::Invalid("governed Test source differs"));
+            }
+            if !seen_native.insert(binding.identity.clone()) {
+                return Err(GoSuiteError::Invalid(
+                    "native Test has multiple governed IDs",
+                ));
+            }
+            let outcome = *outcomes
+                .get(&binding.identity)
+                .ok_or(GoSuiteError::Invalid("governed Test result absent"))?;
+            if by_id
+                .insert(
+                    binding.id.clone(),
+                    GoGovernedTestResult {
+                        binding: binding.clone(),
+                        outcome,
+                    },
+                )
+                .is_some()
+            {
+                return Err(GoSuiteError::Invalid("duplicate governed Test ID"));
+            }
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(b"fortress-go-governed-suite-v1");
+        hash_selection_text(&mut hasher, &self.selection_digest)?;
+        let count = u64::try_from(by_id.len()).map_err(|_| GoSuiteError::ResourceLimit)?;
+        hasher.update(count.to_be_bytes());
+        for (id, result) in &by_id {
+            let binding = &result.binding;
+            for value in [
+                id.as_str(),
+                binding.identity.package(),
+                binding.identity.name(),
+                binding.path.as_str(),
+                binding.source_digest.as_str(),
+            ] {
+                hash_selection_text(&mut hasher, value)?;
+            }
+            let offset = u64::try_from(binding.signature_start_byte)
+                .map_err(|_| GoSuiteError::ResourceLimit)?;
+            hasher.update(offset.to_be_bytes());
+        }
+        let digest = hasher.finalize();
+        Ok(GoMappedSuiteObservation {
+            mapping_digest: format!("sha256:{digest:x}"),
+            selection_digest: self.selection_digest.clone(),
+            report_digest: self.report.payload_digest().into(),
+            tests: by_id.into_values().collect(),
+            complete: self.report.complete(),
+            fresh: self.report.fresh(),
+            passed: self.report.passed(),
+        })
+    }
+}
+
 fn hash_selection_text(hasher: &mut Sha256, text: &str) -> Result<(), GoSuiteError> {
     let length = u64::try_from(text.len()).map_err(|_| GoSuiteError::ResourceLimit)?;
     hasher.update(length.to_be_bytes());
@@ -412,8 +640,8 @@ fn hash_selection_text(hasher: &mut Sha256, text: &str) -> Result<(), GoSuiteErr
 /// Every package inventory must come from the separately verified exact source
 /// observer and native selected-file reconciliation. The caller must establish
 /// complete workspace package selection, authenticate the actual Go processes,
-/// prove test compilation, bracket unchanged source, and map native names to
-/// governed Test IDs before these facts can support Certification.
+/// prove test compilation, bracket unchanged source, and reconcile governed
+/// source bindings before these facts can support Certification.
 ///
 /// # Errors
 /// Refuses duplicate, unsorted, oversized, or report-inconsistent inventories.
@@ -435,6 +663,7 @@ pub fn observe_go_test_json_from_selected_sources(
         return Err(GoSuiteError::Invalid("selected package order or identity"));
     }
     let mut tests = Vec::new();
+    let mut selected_sources = Vec::new();
     let mut hasher = Sha256::new();
     hasher.update(b"fortress-go-selected-suite-v1");
     for inventory in inventories {
@@ -448,7 +677,14 @@ pub fn observe_go_test_json_from_selected_sources(
             hash_selection_text(&mut hasher, test.name())?;
             hash_selection_text(&mut hasher, test.path())?;
             hash_selection_text(&mut hasher, test.source_digest())?;
-            tests.push(GoTestIdentity::new(inventory.package_path(), test.name()));
+            let identity = GoTestIdentity::new(inventory.package_path(), test.name());
+            selected_sources.push(GoSelectedSource {
+                identity: identity.clone(),
+                path: test.path().into(),
+                source_digest: test.source_digest().into(),
+                signature_start_byte: test.signature_start_byte(),
+            });
+            tests.push(identity);
             if tests.len() > MAX_EVENTS {
                 return Err(GoSuiteError::ResourceLimit);
             }
@@ -466,6 +702,7 @@ pub fn observe_go_test_json_from_selected_sources(
     let digest = hasher.finalize();
     Ok(GoSelectedSuiteObservation {
         selection_digest: format!("sha256:{digest:x}"),
+        selected_sources,
         report,
     })
 }
