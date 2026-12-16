@@ -14,7 +14,9 @@ use fortress_core::go_observation::{
 use fortress_core::go_suite::GoTestOutcome;
 use fortress_core::portable::{digest, digest_reader};
 
-use super::{GoSuiteHost, execute_observed_governed_workspace_suite};
+use super::{
+    GoSuiteHost, execute_observed_governed_workspace_suite, observe_native_go_workspace_packages,
+};
 
 struct Fixture(PathBuf);
 
@@ -588,4 +590,78 @@ fn test_only_internal_and_external_packages_match_native_selection() {
         refusal["observation"]["diagnostic"],
         "CONFLICTING_TEST_ONLY_PACKAGES"
     );
+}
+
+/// `T-GO-CONTROLLED-SUITE-004`
+/// Fortress classification: infrastructure
+#[test]
+fn pinned_module_patterns_discover_complete_native_package_set() {
+    let go = PathBuf::from(r"C:\Program Files\Go\bin\go.exe");
+    if !go.is_file() {
+        return;
+    }
+    let version = Command::new(&go).arg("version").output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        "go version go1.22.12 windows/amd64"
+    );
+    let fixture = Fixture::new();
+    let project = fixture.project();
+    let host = fixture.host();
+    for (path, source) in [
+        (
+            "alpha/only/only_test.go",
+            "package only\nimport \"testing\"\nfunc TestOnly(t *testing.T) {}\n",
+        ),
+        (
+            "beta/external/external_test.go",
+            "package external_test\nimport \"testing\"\nfunc TestExternal(t *testing.T) {}\n",
+        ),
+    ] {
+        let file = project.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+    }
+    let go_sha = file_digest(&go);
+    let run = |modules: &[String]| {
+        observe_native_go_workspace_packages(
+            GoSuiteHost {
+                project_root: &project,
+                go_executable: &go,
+                go_sha256: &go_sha,
+                scratch_parent: &host,
+            },
+            modules,
+        )
+    };
+    let modules = ["example.test/alpha".into(), "example.test/beta".into()];
+    let closure = run(&modules).unwrap();
+    assert_eq!(closure.toolchain(), "go version go1.22.12 windows/amd64");
+    assert_eq!(closure.tool_digest(), go_sha);
+    assert_eq!(closure.modules().len(), 2);
+    for module in closure.modules() {
+        assert_eq!(module.digest(), digest(module.raw_json()));
+    }
+    assert_eq!(
+        closure
+            .packages()
+            .iter()
+            .map(|package| (package.package(), package.test_only()))
+            .collect::<Vec<_>>(),
+        [
+            ("example.test/alpha", false),
+            ("example.test/alpha/only", true),
+            ("example.test/beta", false),
+            ("example.test/beta/external", true),
+        ]
+    );
+    assert_eq!(
+        closure.packages()[1].internal_test_files(),
+        ["only_test.go"]
+    );
+    assert_eq!(
+        closure.packages()[3].external_test_files(),
+        ["external_test.go"]
+    );
+    assert!(run(&["example.test/alpha/../beta".into()]).is_err());
 }

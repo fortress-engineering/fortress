@@ -76,7 +76,11 @@ outcomes for later shared Certification admission. The bound run also retains
 the recursion-free Certification subject digest computed from selected Snapshot
 bytes only after verifying the ordinary preparer selects those same bytes.
 Reconciliation repeats that check. A raw caller-selected run
-has no Snapshot binding. Test-only packages remain outside v8 selection.
+has no Snapshot binding. A separate pinned module-pattern listing observes
+production and test-only package closure under the same offline process and
+whole-repository source bracket, retaining raw native outputs. Its caller-supplied
+module paths still require authored workspace and Snapshot reconciliation before
+use by the governed suite. Test-only packages remain outside v8 selection.
 
 ### [`go_suite_join.rs`](../_code/go_suite_join.rs)
 
@@ -86,6 +90,8 @@ the live workspace-to-native-outcome route plus stale receipt refusal. A
 separate closed-directory regression checks internal and external test-only
 packages against pinned native selected-file listings and rejects a substituted
 native package name; complete workspace suite selection remains a later step.
+A live two-module listing regression proves native module patterns discover
+production and test-only packages together.
 
 ### [`go_observation_command.rs`](../_code/go_observation_command.rs)
 

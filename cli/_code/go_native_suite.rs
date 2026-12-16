@@ -18,6 +18,7 @@ use fortress_core::observation::{
     ObservationLimits, ObservationPolicy, observe_repository_bounded, physical,
 };
 use fortress_core::portable::{canonical, digest, digest_reader};
+use serde::Deserialize;
 
 const PROCESS_DEADLINE: Duration = Duration::from_secs(180);
 const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
@@ -60,6 +61,330 @@ impl GoNativeListRun {
     pub fn digest(&self) -> &str {
         &self.digest
     }
+}
+
+/// One local package discovered by an authenticated native module pattern.
+pub struct GoNativeWorkspacePackage {
+    package: String,
+    module: String,
+    package_name: String,
+    production_files: Vec<String>,
+    internal_test_files: Vec<String>,
+    external_test_files: Vec<String>,
+}
+
+impl GoNativeWorkspacePackage {
+    /// Native import path.
+    #[must_use]
+    pub fn package(&self) -> &str {
+        &self.package
+    }
+    /// Native module path supplied to the pattern.
+    #[must_use]
+    pub fn module(&self) -> &str {
+        &self.module
+    }
+    /// Native package declaration name.
+    #[must_use]
+    pub fn package_name(&self) -> &str {
+        &self.package_name
+    }
+    /// True when native Go selected no production Go files.
+    #[must_use]
+    pub fn test_only(&self) -> bool {
+        self.production_files.is_empty()
+    }
+    /// Native production source basenames.
+    #[must_use]
+    pub fn production_files(&self) -> &[String] {
+        &self.production_files
+    }
+    /// Native internal test source basenames.
+    #[must_use]
+    pub fn internal_test_files(&self) -> &[String] {
+        &self.internal_test_files
+    }
+    /// Native external test source basenames.
+    #[must_use]
+    pub fn external_test_files(&self) -> &[String] {
+        &self.external_test_files
+    }
+}
+
+/// Raw pinned module-pattern output retained for later source reconciliation.
+pub struct GoNativeModulePackageList {
+    module: String,
+    raw_json: Vec<u8>,
+    digest: String,
+}
+
+impl GoNativeModulePackageList {
+    /// Native module path supplied to the pattern.
+    #[must_use]
+    pub fn module(&self) -> &str {
+        &self.module
+    }
+    /// Exact pinned module-pattern output.
+    #[must_use]
+    pub fn raw_json(&self) -> &[u8] {
+        &self.raw_json
+    }
+    /// Digest of the raw module-pattern output.
+    #[must_use]
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+}
+
+/// Native package closure from pinned Go, bracketed by complete repository bytes.
+///
+/// The module paths are explicit host input. This record does not yet prove
+/// authored module authority, Snapshot package completeness, or Certification.
+pub struct GoNativeWorkspacePackageList {
+    source_digest: String,
+    toolchain: String,
+    tool_digest: String,
+    modules: Vec<GoNativeModulePackageList>,
+    packages: Vec<GoNativeWorkspacePackage>,
+}
+
+impl GoNativeWorkspacePackageList {
+    /// Complete observed repository identity before and after listing.
+    #[must_use]
+    pub fn source_digest(&self) -> &str {
+        &self.source_digest
+    }
+    /// Pinned native Go version and target platform.
+    #[must_use]
+    pub fn toolchain(&self) -> &str {
+        &self.toolchain
+    }
+    /// Exact native Go executable identity.
+    #[must_use]
+    pub fn tool_digest(&self) -> &str {
+        &self.tool_digest
+    }
+    /// Module-pattern outputs in supplied module order.
+    #[must_use]
+    pub fn modules(&self) -> &[GoNativeModulePackageList] {
+        &self.modules
+    }
+    /// Sorted native package inventory.
+    #[must_use]
+    pub fn packages(&self) -> &[GoNativeWorkspacePackage] {
+        &self.packages
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ListedGoModule {
+    path: String,
+    dir: PathBuf,
+    main: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ListedGoPackage {
+    import_path: String,
+    name: String,
+    dir: PathBuf,
+    module: Option<ListedGoModule>,
+    #[serde(default)]
+    go_files: Vec<String>,
+    #[serde(default)]
+    test_go_files: Vec<String>,
+    #[serde(default)]
+    x_test_go_files: Vec<String>,
+    #[serde(default)]
+    cgo_files: Vec<String>,
+    #[serde(default)]
+    c_files: Vec<String>,
+    #[serde(default)]
+    s_files: Vec<String>,
+    #[serde(default)]
+    syso_files: Vec<String>,
+    #[serde(default)]
+    embed_files: Vec<String>,
+    #[serde(default)]
+    incomplete: bool,
+    error: Option<serde_json::Value>,
+    #[serde(default)]
+    deps_errors: Vec<serde_json::Value>,
+}
+
+fn native_list_filenames_valid(groups: [&[String]; 3]) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    groups.into_iter().all(|group| {
+        group.len() <= 4096
+            && group.windows(2).all(|pair| pair[0] < pair[1])
+            && group.iter().all(|name| {
+                name.ends_with(".go")
+                    && name.len() <= 240
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_'))
+                    && seen.insert(name.as_str())
+            })
+    })
+}
+
+/// Discovers every native package matched by the selected local module patterns.
+///
+/// The same pinned Go executable, offline environment, external scratch and
+/// complete repository byte bracket used by the suite runner apply here. A
+/// later Snapshot join must prove that the supplied modules and all returned
+/// package paths match authored workspace source before Certification use.
+///
+/// # Errors
+/// Refuses unsafe paths, wrong Go version, malformed or incomplete native
+/// metadata, foreign packages, unsupported files, or source drift.
+pub fn observe_native_go_workspace_packages(
+    host: GoSuiteHost<'_>,
+    module_paths: &[String],
+) -> Result<GoNativeWorkspacePackageList, String> {
+    if module_paths.len() > 8 || !package_names_valid(module_paths) {
+        return Err("native Go module paths must be sorted and canonical".into());
+    }
+    let root = host
+        .project_root
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !root.join("go.work").is_file() {
+        return Err("selected Go workspace lacks root go.work".into());
+    }
+    super::verifier_process::require_external_asset(host.go_executable, &root)?;
+    super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
+    let scratch_parent = host
+        .scratch_parent
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let scratch = ScratchSession::create(&scratch_parent)?;
+    let before = source_digest(&root)?;
+    let mut version_command = go_command(host.go_executable, &root, &scratch.path);
+    version_command.arg("version");
+    let (version_bytes, status) = run_go(version_command, host.go_sha256, 4096, false)?;
+    let version = std::str::from_utf8(&version_bytes)
+        .map_err(|error| error.to_string())?
+        .trim();
+    let expected = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "go version go1.22.12 windows/amd64",
+        ("linux", "x86_64") => "go version go1.22.2 linux/amd64",
+        _ => return Err("native Go package discovery is unsupported on this host".into()),
+    };
+    if status != 0 || version != expected {
+        return Err("native Go toolchain differs from the qualified pin".into());
+    }
+    let mut modules = Vec::new();
+    let mut packages = Vec::new();
+    for module_path in module_paths {
+        let pattern = format!("{module_path}/...");
+        let mut command = go_command(host.go_executable, &root, &scratch.path);
+        command.args(["list", "-json", &pattern]);
+        let (raw_json, status) = run_go(command, host.go_sha256, REPORT_LIMIT, false)?;
+        if status != 0 {
+            return Err(format!(
+                "native Go module package listing failed for {module_path}"
+            ));
+        }
+        let mut count = 0usize;
+        for item in serde_json::Deserializer::from_slice(&raw_json).into_iter::<ListedGoPackage>() {
+            let item = item.map_err(|error| error.to_string())?;
+            let module = item
+                .module
+                .ok_or("native Go package lacks local module identity")?;
+            let module_dir = module
+                .dir
+                .canonicalize()
+                .map_err(|error| error.to_string())?;
+            let package_dir = item.dir.canonicalize().map_err(|error| error.to_string())?;
+            let relative = package_dir
+                .strip_prefix(&module_dir)
+                .map_err(|_| "native Go package escapes its module")?;
+            let relative = relative
+                .iter()
+                .map(|part| part.to_str().ok_or("native Go package path is not UTF-8"))
+                .collect::<Result<Vec<_>, _>>()?;
+            let derived = if relative.is_empty() {
+                module_path.clone()
+            } else {
+                format!("{module_path}/{}", relative.join("/"))
+            };
+            if !module.main
+                || module.path != *module_path
+                || !module_dir.starts_with(&root)
+                || !package_dir.starts_with(&root)
+                || item.import_path != derived
+                || !package_names_valid(std::slice::from_ref(&item.import_path))
+                || item.name.is_empty()
+                || item.name.len() > 256
+                || item.name.chars().any(char::is_control)
+                || item.incomplete
+                || item.error.is_some()
+                || !item.deps_errors.is_empty()
+                || !item.cgo_files.is_empty()
+                || !item.c_files.is_empty()
+                || !item.s_files.is_empty()
+                || !item.syso_files.is_empty()
+                || !item.embed_files.is_empty()
+                || !native_list_filenames_valid([
+                    &item.go_files,
+                    &item.test_go_files,
+                    &item.x_test_go_files,
+                ])
+                || item.go_files.is_empty()
+                    && item.test_go_files.is_empty()
+                    && item.x_test_go_files.is_empty()
+            {
+                return Err(format!(
+                    "native Go package metadata is unsupported: {}",
+                    item.import_path
+                ));
+            }
+            packages.push(GoNativeWorkspacePackage {
+                package: item.import_path,
+                module: module_path.clone(),
+                package_name: item.name,
+                production_files: item.go_files,
+                internal_test_files: item.test_go_files,
+                external_test_files: item.x_test_go_files,
+            });
+            count += 1;
+            if packages.len() > 4096 {
+                return Err("native Go workspace package count limit".into());
+            }
+        }
+        if count == 0 || source_digest(&root)? != before {
+            return Err(format!(
+                "native Go module package listing incomplete: {module_path}"
+            ));
+        }
+        modules.push(GoNativeModulePackageList {
+            module: module_path.clone(),
+            digest: digest(&raw_json),
+            raw_json,
+        });
+    }
+    packages.sort_by(|left, right| left.package.cmp(&right.package));
+    if packages
+        .windows(2)
+        .any(|pair| pair[0].package == pair[1].package)
+    {
+        return Err("native Go workspace package identity is duplicated".into());
+    }
+    if source_digest(&root)? != before {
+        return Err("Go source changed during native package discovery".into());
+    }
+    super::verifier_process::require_external_asset(host.go_executable, &root)?;
+    super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
+    Ok(GoNativeWorkspacePackageList {
+        source_digest: before,
+        toolchain: version.into(),
+        tool_digest: host.go_sha256.into(),
+        modules,
+        packages,
+    })
 }
 
 /// One successfully compiled native Go test binary.
