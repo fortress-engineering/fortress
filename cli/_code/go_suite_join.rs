@@ -330,7 +330,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         workspace.selected_library_package_paths().unwrap(),
         ["example.test/alpha", "example.test/beta"]
     );
-    let mut test_context = context;
+    let mut test_context = context.clone();
     test_context.test_mode = GoBuildTestMode::RequireSeparateTestContext;
     let registration = fixture.host().join("test_registration.json");
     fs::write(
@@ -342,6 +342,20 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             "executable_sha256": worker_sha,
             "toolchain": "go1.22.12",
             "build_context": test_context,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let analysis_registration = fixture.host().join("analysis_registration.json");
+    fs::write(
+        &analysis_registration,
+        serde_json::to_vec(&serde_json::json!({
+            "$schema": "urn:fortress:host:v8:go-workspace-collector-registration",
+            "schema_version": 8,
+            "executable": worker,
+            "executable_sha256": worker_sha,
+            "toolchain": "go1.22.12",
+            "build_context": context,
         }))
         .unwrap(),
     )
@@ -602,39 +616,92 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .unwrap()
             .contains("go_workspace_suite_execution")
     );
-    let incomplete_host = vec![
-        project.to_string_lossy().into_owned(),
-        "--go-host".into(),
-        registration.to_string_lossy().into_owned(),
-    ];
-    assert!(crate::parse_certification_arguments(&incomplete_host).is_err());
-    let mut cli_output = Vec::new();
-    let mut cli_error = Vec::new();
-    let cli_args = vec![
-        "certify".into(),
-        project.to_string_lossy().into_owned(),
-        "--go-host".into(),
-        registration.to_string_lossy().into_owned(),
-        "--go-tool".into(),
-        go.to_string_lossy().into_owned(),
-        "--go-tool-sha".into(),
-        go_sha.clone(),
-        "--go-scratch".into(),
-        fixture.host().to_string_lossy().into_owned(),
-        "--format".into(),
-        "json".into(),
-    ];
-    assert_eq!(
-        crate::run(cli_args, &mut cli_output, &mut cli_error).unwrap(),
-        crate::EXIT_VIOLATION,
-        "{}",
-        String::from_utf8_lossy(&cli_error),
+    let mut mismatched_build = context.clone();
+    mismatched_build.custom_tags = vec!["enterprise".into()];
+    assert!(
+        fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_v8(
+            &project,
+            &go_ccg,
+            execution.clone(),
+            GoWorkspaceSelection {
+                workspace_path: "go.work",
+                members: &members,
+                entry_path: "example.test/alpha",
+                target_os: "windows",
+                target_arch: "amd64",
+                comparison: None,
+            },
+            mismatched_build,
+            &pin,
+            |_| panic!("mismatched build context must fail before native observation"),
+        )
+        .is_err()
     );
-    let cli_certificate: serde_json::Value = serde_json::from_slice(&cli_output).unwrap();
-    assert_eq!(cli_certificate["status"], "MISSING");
-    let phases = String::from_utf8_lossy(&cli_error);
-    assert!(phases.contains("canonical_unfiltered_go_suite"));
-    assert!(!phases.contains("canonical_unfiltered_rust_suite"));
+    let observed_certified =
+        fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_v8(
+            &project,
+            &go_ccg,
+            execution.clone(),
+            GoWorkspaceSelection {
+                workspace_path: "go.work",
+                members: &members,
+                entry_path: "example.test/alpha",
+                target_os: "windows",
+                target_arch: "amd64",
+                comparison: None,
+            },
+            context.clone(),
+            &pin,
+            |bytes| {
+                let (answer, status) = crate::verifier_process::run_pinned_input(
+                    worker_command(&worker, &fixture.host()),
+                    bytes.to_vec(),
+                    Duration::from_secs(10),
+                    &worker_sha,
+                )
+                .map_err(|error| GoObservationError::Execution(error.code))?;
+                if status != 0 {
+                    return Err(GoObservationError::Execution("worker failed".into()));
+                }
+                Ok(answer)
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        observed_certified.products().certification.status(),
+        fortress_core::certification::CertificationStatus::Fail,
+        "native Go dependency observation must expose the undeclared cross-Module import"
+    );
+    let observed_audit: serde_json::Value =
+        serde_json::from_str(observed_certified.audit_json()).unwrap();
+    assert_eq!(
+        observed_audit["findings"][0]["rule_id"],
+        "ARCH-REALIZATION-001"
+    );
+    assert_eq!(
+        observed_audit["findings"][0]["enforcement_eligibility"],
+        "BLOCK_SUPPORTED"
+    );
+    assert_eq!(
+        observed_audit["findings"][0]["location"]["path"],
+        "beta/beta.go"
+    );
+    assert!(
+        observed_audit["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("AF-GO-BETA-0001 -> AF-GO-ALPHA-0001")
+    );
+    let static_psm = certified
+        .projections()
+        .get("_info/program_semantic_model.json")
+        .unwrap();
+    let observed_psm = observed_certified
+        .projections()
+        .get("_info/program_semantic_model.json")
+        .unwrap();
+    assert_ne!(observed_psm, static_psm);
+    assert!(observed_psm.contains("example.test/alpha"));
     assert_eq!(full.controlled().exit_code(), 0);
     assert_eq!(full.controlled().compiled_tests().len(), 4);
     let only_inventory = only
@@ -695,6 +762,99 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         .is_some_and(|error| error
             .contains("v8 workspace selection does not cover native Go package closure"))
     );
+    let alpha_contract = project.join("_data/logical_modules/alpha/contract.json");
+    let alpha_bytes = fs::read_to_string(&alpha_contract).unwrap();
+    let provides = concat!(
+        "  \"provides\": [\n",
+        "    {\n",
+        "      \"id\": \"CAP-GO-ALPHA\",\n",
+        "      \"version\": \"0.1.0\",\n",
+        "      \"visibility\": \"project\"\n",
+        "    }\n",
+        "  ],"
+    );
+    assert!(alpha_bytes.contains("  \"provides\": [],"));
+    fs::write(
+        &alpha_contract,
+        alpha_bytes.replace("  \"provides\": [],", provides),
+    )
+    .unwrap();
+    let beta_contract = project.join("_data/logical_modules/beta/contract.json");
+    let beta_bytes = fs::read_to_string(&beta_contract).unwrap();
+    let requires = concat!(
+        "  \"requires\": [\n",
+        "    {\n",
+        "      \"provider\": \"AF-GO-ALPHA-0001\",\n",
+        "      \"capability\": \"CAP-GO-ALPHA\",\n",
+        "      \"version\": \"^0.1.0\"\n",
+        "    }\n",
+        "  ],"
+    );
+    assert!(beta_bytes.contains("  \"requires\": [],"));
+    fs::write(
+        &beta_contract,
+        beta_bytes.replace("  \"requires\": [],", requires),
+    )
+    .unwrap();
+    assert!(
+        fortress_core::audit::compile_repository_go_projection_bundle(&project, &go_ccg).is_err()
+    );
+    let incomplete_host = vec![
+        project.to_string_lossy().into_owned(),
+        "--go-host".into(),
+        registration.to_string_lossy().into_owned(),
+    ];
+    assert!(crate::parse_certification_arguments(&incomplete_host).is_err());
+    let analysis_only = vec![
+        project.to_string_lossy().into_owned(),
+        "--go-analysis-host".into(),
+        analysis_registration.to_string_lossy().into_owned(),
+    ];
+    assert!(crate::parse_certification_arguments(&analysis_only).is_err());
+    let mut cli_output = Vec::new();
+    let mut cli_error = Vec::new();
+    let cli_audit_path = fixture.host().join("certification_audit.json");
+    let cli_args = vec![
+        "certify".into(),
+        project.to_string_lossy().into_owned(),
+        "--go-host".into(),
+        registration.to_string_lossy().into_owned(),
+        "--go-tool".into(),
+        go.to_string_lossy().into_owned(),
+        "--go-tool-sha".into(),
+        go_sha.clone(),
+        "--go-scratch".into(),
+        fixture.host().to_string_lossy().into_owned(),
+        "--go-analysis-host".into(),
+        analysis_registration.to_string_lossy().into_owned(),
+        "--audit-output".into(),
+        cli_audit_path.to_string_lossy().into_owned(),
+        "--format".into(),
+        "json".into(),
+    ];
+    assert_eq!(
+        crate::run(cli_args, &mut cli_output, &mut cli_error).unwrap(),
+        crate::EXIT_VIOLATION,
+        "{}",
+        String::from_utf8_lossy(&cli_error),
+    );
+    let cli_certificate: serde_json::Value = serde_json::from_slice(&cli_output).unwrap();
+    assert_eq!(cli_certificate["status"], "MISSING");
+    let cli_audit: serde_json::Value =
+        serde_json::from_slice(&fs::read(cli_audit_path).unwrap()).unwrap();
+    assert!(cli_audit["rules"].as_array().unwrap().iter().any(|rule| {
+        rule["rule_id"] == "ARCH-REALIZATION-001" && rule["state"] == "UNSUPPORTED"
+    }));
+    assert!(
+        cli_audit["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| { finding["rule_id"] != "ARCH-REALIZATION-001" })
+    );
+    let phases = String::from_utf8_lossy(&cli_error);
+    assert!(phases.contains("canonical_unfiltered_go_suite"));
+    assert!(!phases.contains("canonical_unfiltered_rust_suite"));
     fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
     assert!(
         authored_tests

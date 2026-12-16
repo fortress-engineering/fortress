@@ -69,10 +69,11 @@ use crate::finding_governance::{
     FindingGovernanceEvaluation, evaluate_finding_governance,
 };
 use crate::go_observation::{
-    GoBuildContext, GoCollectorPin, GoNativeWorkspaceObservation, GoObservationError,
-    GoWorkspaceSelection, observe_go_workspace_snapshot_evidence,
-    observe_go_workspace_snapshot_evidence_v5, observe_go_workspace_snapshot_evidence_v6,
-    observe_go_workspace_snapshot_evidence_v7, observe_go_workspace_snapshot_evidence_v8,
+    GoBuildContext, GoBuildTestMode, GoCollectorPin, GoNativeWorkspaceObservation,
+    GoObservationError, GoWorkspaceSelection, GoWorkspaceSnapshotEvidence,
+    observe_go_workspace_snapshot_evidence, observe_go_workspace_snapshot_evidence_v5,
+    observe_go_workspace_snapshot_evidence_v6, observe_go_workspace_snapshot_evidence_v7,
+    observe_go_workspace_snapshot_evidence_v8,
 };
 use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
@@ -3946,6 +3947,92 @@ pub fn compile_repository_go_certification_bundle(
     go_ccg: &RepositoryGoCcgPreparation,
     suite_execution: GoSuiteExecution,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    compile_repository_go_certification_bundle_selected(
+        root.as_ref(),
+        go_ccg,
+        suite_execution,
+        None,
+    )
+}
+
+/// Compiles shared Certification with both complete native Go Tests and pinned
+/// v8 compiler-derived implementation facts from the same physical Snapshot.
+/// The workspace observer covers production packages; the suite covers every
+/// authored package, including packages containing only Tests.
+///
+/// # Errors
+/// Refuses source, authority, Go toolchain or package closure substitution,
+/// stale Test evidence, invalid observation, or failed shared evaluation.
+pub fn compile_repository_go_certification_bundle_with_workspace_v8(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    suite_execution: GoSuiteExecution,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<RepositoryCertificationBundle, AuditError> {
+    suite_execution
+        .validate()
+        .map_err(AuditError::Certification)?;
+    // The controlled suite runs native Go with the default gc/amd64 v1
+    // production context, no user tags, and cgo disabled. A separately
+    // registered collector must select those same implementation files.
+    if build_context.compiler != "gc"
+        || build_context.release_minor != 22
+        || build_context.cgo_enabled
+        || build_context.test_mode != GoBuildTestMode::ProductionOnly
+        || !build_context.custom_tags.is_empty()
+        || build_context.tool_tags.len() != 1
+        || build_context.tool_tags[0] != "amd64.v1"
+    {
+        return Err(AuditError::InputMismatch(
+            "Go analysis build context differs from the native suite context".into(),
+        ));
+    }
+    let evidence =
+        observe_go_workspace_snapshot_evidence_v8(root, selected, build_context, collector, launch)
+            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    if evidence.observed.is_none()
+        || !evidence
+            .receipt
+            .matches_native_toolchain(&suite_execution.toolchain)
+        || evidence
+            .receipt
+            .selected_library_package_paths()
+            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?
+            .iter()
+            .any(|package| {
+                suite_execution
+                    .package_paths
+                    .binary_search(package)
+                    .is_err()
+            })
+    {
+        return Err(AuditError::InputMismatch(
+            "Go implementation observation differs from the native suite toolchain or packages"
+                .into(),
+        ));
+    }
+    let bundle = compile_repository_go_certification_bundle_selected(
+        root,
+        go_ccg,
+        suite_execution,
+        Some(&evidence),
+    )?;
+    evidence
+        .source
+        .revalidate()
+        .map_err(native_program_capture_error)?;
+    Ok(bundle)
+}
+
+fn compile_repository_go_certification_bundle_selected(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    suite_execution: GoSuiteExecution,
+    observation: Option<&GoWorkspaceSnapshotEvidence<'_>>,
+) -> Result<RepositoryCertificationBundle, AuditError> {
     if suite_execution.certification_source_digest != go_ccg.source().digest
         || suite_execution.test_inventory_digest != go_ccg.source().test_inventory_digest
         || suite_execution.eligible_test_ids != go_ccg.source().eligible_test_ids
@@ -3959,7 +4046,7 @@ pub fn compile_repository_go_certification_bundle(
     }
     let mut measurements = EvaluationPhaseRecorder::new();
     let (stack, physical) =
-        compile_source_bound_go_stack(root.as_ref(), go_ccg, &mut measurements)?;
+        compile_source_bound_go_stack_selected(root, go_ccg, &mut measurements, observation)?;
     let mut bundle = certification_bundle_from_stack_go(
         &stack,
         suite_execution,
@@ -3977,6 +4064,15 @@ fn compile_source_bound_go_stack<'a>(
     go_ccg: &RepositoryGoCcgPreparation,
     measurements: &mut EvaluationPhaseRecorder,
 ) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
+    compile_source_bound_go_stack_selected(root, go_ccg, measurements, None)
+}
+
+fn compile_source_bound_go_stack_selected<'a>(
+    root: &'a Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    measurements: &mut EvaluationPhaseRecorder,
+    observation: Option<&GoWorkspaceSnapshotEvidence<'_>>,
+) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
     let physical = GoWorkspaceAuthoredSource::capture(root)?;
     if physical.source_view_digest() != go_ccg.source_view_digest()
         || physical.authority_digest() != go_ccg.authority_digest()
@@ -3992,6 +4088,8 @@ fn compile_source_bound_go_stack<'a>(
             "Go CCG no longer matches ordinary Certification source".into(),
         ));
     }
+    let source_manifest_digest = analysis.source_manifest.entries_digest().to_owned();
+    let source_identity = analysis.source_identity.clone();
     let selected_tests = go_ccg
         .ccg()
         .observed_tests()
@@ -4013,7 +4111,52 @@ fn compile_source_bound_go_stack<'a>(
         ));
     }
     measurements.record("source_preparation");
-    let stack = compile_transient_certification_stack(prepared, measurements)?;
+    let stack = if let Some(evidence) = observation {
+        if evidence.source.view.digest() != physical.source_view_digest()
+            || evidence.source.binding.authority_digest != physical.authority_digest()
+            || !evidence.receipt.matches_actual_source(
+                evidence.source.view.digest(),
+                &evidence.source.binding.authority_digest,
+            )
+            || evidence.source.binding.source_manifest_digest != source_manifest_digest
+            || evidence.source.binding.source_fingerprint != source_identity
+            || evidence
+                .observed
+                .as_ref()
+                .is_some_and(|observed| observed.snapshot_fingerprint() != source_identity)
+        {
+            return Err(AuditError::InputMismatch(
+                "Go implementation observation differs from the source-bound CCG".into(),
+            ));
+        }
+        let binding = NativeRegionContext {
+            view: &prepared.observed_files,
+            manifest_ref: &source_manifest_digest,
+            authority_ref: physical.authority_digest(),
+        };
+        let files = evidence
+            .receipt
+            .selected_source_paths()
+            .map(|path| NativeSourceArtifactInput {
+                path,
+                receipt: NativeRegionInput::GoWorkspace(&evidence.receipt),
+            })
+            .collect::<Vec<_>>();
+        let native = selected_native_source_observations(&binding, &files)
+            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+        compile_transient_certification_stack_selected(
+            prepared,
+            measurements,
+            evidence.observed.as_ref(),
+            Some(GoProgramSelection {
+                receipt: &evidence.receipt,
+                ownerships: &evidence.native_ownerships,
+            }),
+            &native,
+        )?
+    } else {
+        compile_transient_certification_stack(prepared, measurements)?
+    };
     Ok((stack, physical))
 }
 

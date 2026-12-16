@@ -1050,6 +1050,7 @@ enum CertificationOutputFormat {
 
 struct GoCertificationHost {
     registration: PathBuf,
+    analysis_registration: Option<PathBuf>,
     tool: PathBuf,
     tool_sha: String,
     scratch: PathBuf,
@@ -1271,8 +1272,17 @@ fn compile_go_certification_request<E: Write>(
     )
     .map_err(|error| error.to_string())?;
     let execution = run.certification_suite_execution()?;
-    compile_repository_go_certification_bundle(&root, &go_ccg, execution)
-        .map_err(|error| error.to_string())
+    if let Some(registration) = &host.analysis_registration {
+        go_observation_command::compile_certification_with_go_workspace_v8(
+            &root,
+            &go_ccg,
+            execution,
+            registration,
+        )
+    } else {
+        compile_repository_go_certification_bundle(&root, &go_ccg, execution)
+            .map_err(|error| error.to_string())
+    }
 }
 
 fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::Result<bool> {
@@ -1333,7 +1343,7 @@ fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::
 fn parse_certification_arguments(
     arguments: &[String],
 ) -> Result<CertificationArguments, &'static str> {
-    const USAGE: &str = "usage: fortress certify [path] [--format human|json] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory]";
+    const USAGE: &str = "usage: fortress certify [path] [--format human|json] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory [--go-analysis-host v8-registration]]";
     let mut root = None;
     let mut format = CertificationOutputFormat::Human;
     let mut evidence_output = None;
@@ -1342,6 +1352,7 @@ fn parse_certification_arguments(
     let mut projection_output_dir = None;
     let mut audit_output = None;
     let mut go_registration = None;
+    let mut go_analysis_registration = None;
     let mut go_tool = None;
     let mut go_tool_sha = None;
     let mut go_scratch = None;
@@ -1384,8 +1395,14 @@ fn parse_certification_arguments(
             if slot.replace(path).is_some() {
                 return Err(USAGE);
             }
-        } else if ["--go-host", "--go-tool", "--go-tool-sha", "--go-scratch"]
-            .contains(&argument.as_str())
+        } else if [
+            "--go-host",
+            "--go-tool",
+            "--go-tool-sha",
+            "--go-scratch",
+            "--go-analysis-host",
+        ]
+        .contains(&argument.as_str())
         {
             index += 1;
             let Some(value) = arguments.get(index) else {
@@ -1395,6 +1412,9 @@ fn parse_certification_arguments(
                 "--go-host" => go_registration.replace(PathBuf::from(value)).is_none(),
                 "--go-tool" => go_tool.replace(PathBuf::from(value)).is_none(),
                 "--go-tool-sha" => go_tool_sha.replace(value.clone()).is_none(),
+                "--go-analysis-host" => go_analysis_registration
+                    .replace(PathBuf::from(value))
+                    .is_none(),
                 _ => go_scratch.replace(PathBuf::from(value)).is_none(),
             };
             if !inserted {
@@ -1408,10 +1428,11 @@ fn parse_certification_arguments(
         index += 1;
     }
     let go_host = match (go_registration, go_tool, go_tool_sha, go_scratch) {
-        (None, None, None, None) => None,
+        (None, None, None, None) if go_analysis_registration.is_none() => None,
         (Some(registration), Some(tool), Some(tool_sha), Some(scratch)) => {
             Some(GoCertificationHost {
                 registration,
+                analysis_registration: go_analysis_registration,
                 tool,
                 tool_sha,
                 scratch,

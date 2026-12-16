@@ -516,7 +516,7 @@ impl SnapshotRuleEngine {
             {
                 execution.state = RuleExecutionState::Unsupported;
                 execution.detail = format!(
-                    "Go source is present, but ordinary Snapshot evaluation has no admitted Go semantic evidence. {}",
+                    "Go source is present, but this rule lacks complete admitted Go semantic coverage. {}",
                     execution.detail
                 );
             }

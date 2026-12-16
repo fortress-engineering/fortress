@@ -305,7 +305,10 @@ fn native_go_workspace_suggests_reviewable_module_boundaries_without_semantic_ov
             .find(|rule| rule.rule_id() == rule_id)
             .unwrap();
         assert_eq!(rule.state(), RuleExecutionState::Unsupported, "{rule_id}");
-        assert!(rule.detail().contains("no admitted Go semantic evidence"));
+        assert!(
+            rule.detail()
+                .contains("lacks complete admitted Go semantic coverage")
+        );
     }
     assert!(!audit.enforcement_success());
 }

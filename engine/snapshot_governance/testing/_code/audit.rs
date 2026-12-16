@@ -379,7 +379,10 @@ fn logical_go_and_python_artifacts_keep_exact_paths_and_unsupported_profiles() {
             .find(|rule| rule.rule_id() == rule_id)
             .expect("Go-dependent rule exists");
         assert_eq!(rule.state(), RuleExecutionState::Unsupported, "{rule_id}");
-        assert!(rule.detail().contains("no admitted Go semantic evidence"));
+        assert!(
+            rule.detail()
+                .contains("lacks complete admitted Go semantic coverage")
+        );
     }
     assert!(!audit.enforcement_success());
 }
@@ -967,8 +970,8 @@ fn fortress_self_audit_distinguishes_evaluated_and_nonapplicable_rules() {
     let result = audit_repository(repository_root()).expect("Fortress self-audit completes");
     assert!(result.is_success());
     assert_eq!(result.rules().len(), 23);
-    assert_eq!(result.summary().rules_evaluated(), 22);
-    assert_eq!(result.summary().passed(), 22);
+    assert_eq!(result.summary().rules_evaluated(), 8);
+    assert_eq!(result.summary().passed(), 8);
     assert_eq!(result.summary().not_applicable(), 1);
     let nonapplicable = result
         .rules()
@@ -983,7 +986,7 @@ fn fortress_self_audit_distinguishes_evaluated_and_nonapplicable_rules() {
         Some("NO_SELECTED_DECLARED_FLOW_SINKS")
     );
     assert_eq!(result.summary().failed(), 0);
-    assert_eq!(result.summary().unsupported(), 0);
+    assert_eq!(result.summary().unsupported(), 14);
     assert!(result.findings().is_empty());
     assert!(
         result

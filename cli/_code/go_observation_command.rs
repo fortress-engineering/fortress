@@ -525,6 +525,62 @@ pub(super) fn collect_workspace_finding_adoption(
     )
 }
 
+/// Admits pinned v8 compiler-derived Go facts to ordinary Certification.
+pub(super) fn compile_certification_with_go_workspace_v8(
+    root: &Path,
+    go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
+    suite: fortress_core::certification::GoSuiteExecution,
+    registration: &Path,
+) -> Result<fortress_core::audit::RepositoryCertificationBundle, String> {
+    let source = fortress_core::audit::GoWorkspaceAuthoredSource::capture(root)
+        .map_err(|error| error.to_string())?;
+    let members = source
+        .modules()
+        .iter()
+        .map(|module| GoWorkspaceMember {
+            directory: module.directory(),
+            module_path: module.module_path(),
+        })
+        .collect::<Vec<_>>();
+    let entry = members
+        .first()
+        .ok_or("Go workspace has no supported module")?
+        .module_path;
+    let target_os = std::env::consts::OS;
+    let target_arch = if std::env::consts::ARCH == "x86_64" {
+        "amd64"
+    } else {
+        "unsupported"
+    };
+    let bundle = with_registered_collector(
+        root,
+        registration,
+        Mode::WorkspaceV8,
+        |context, pin, command| {
+            let context = context.ok_or("registered Go v8 build context required")?;
+            fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_v8(
+                root,
+                go_ccg,
+                suite,
+                GoWorkspaceSelection {
+                    workspace_path: "go.work",
+                    members: &members,
+                    entry_path: entry,
+                    target_os,
+                    target_arch,
+                    comparison: None,
+                },
+                context,
+                pin,
+                |bytes| run_collector(command, bytes, pin.executable_sha256),
+            )
+            .map_err(|error| error.to_string())
+        },
+    )?;
+    source.revalidate().map_err(|error| error.to_string())?;
+    Ok(bundle)
+}
+
 /// Uses an explicitly authorized host while selecting the complete root workspace.
 pub(super) fn run_workspace_audit_auto<O: Write, E: Write>(
     arguments: &[String],
