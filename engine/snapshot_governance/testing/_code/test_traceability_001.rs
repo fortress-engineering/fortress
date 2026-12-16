@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use fortress_core::audit::certification_verification_bindings;
 use fortress_core::contract_coherency::{
-    CcgObservedTestFact, ContractStandardIndex, ModuleContract, compile_contract_coherency_graph,
+    CcgObservedTestFact, CcgTestClassification, ContractStandardIndex, ModuleContract,
+    compile_contract_coherency_graph,
 };
 use fortress_core::rust_test_analyzer::{RustTestClassification, RustTestFact};
 use fortress_core::traceability::evaluate_ccg_test_traceability;
@@ -208,4 +210,98 @@ fn explicit_infrastructure_test_is_a_legitimate_unmapped_boundary() {
         .expect("evaluation completes");
     assert!(result.findings().is_empty());
     assert_eq!(result.observed_behavior_test_count(), 1);
+}
+
+/// `T-GO-CERTIFICATION-BINDING-001`
+/// Fortress classification: infrastructure
+#[test]
+fn certification_binding_uses_go_tests_observed_in_its_ccg() {
+    let id = "T-AF-SAMPLE-0001-R01-001";
+    let requirement = "AF-SAMPLE-0001-R01";
+    let mut feature = empty_contract("AF-SAMPLE-MODULE-0001", "Sample", false);
+    feature["features"] = json!([{
+        "id": "AF-SAMPLE-0001",
+        "version": "0.1.0",
+        "requirements": [{
+            "id": requirement,
+            "statement": "The behavior is covered.",
+            "tests": [id]
+        }]
+    }]);
+    let mut testing = empty_contract("AF-SAMPLE-TESTING-0001", "Sample Testing", false);
+    testing["relationships"] = json!([{
+        "type": "verifies",
+        "target": "AF-SAMPLE-MODULE-0001",
+        "subjects": ["AF-SAMPLE-0001"]
+    }]);
+    let contract_files = BTreeMap::from([
+        (
+            "contract.json".to_owned(),
+            canonical(empty_contract("AF-SAMPLE-ROOT-0001", "Sample Root", true)),
+        ),
+        ("feature/contract.json".to_owned(), canonical(feature)),
+        (
+            "feature/testing/contract.json".to_owned(),
+            canonical(testing),
+        ),
+    ]);
+    let observed = [CcgObservedTestFact::new(
+        id,
+        "feature/testing/_code/behavior_test.go",
+        "TestBehavior",
+        CcgTestClassification::Behavioral,
+        Some(requirement.into()),
+    )];
+    let compilation = compile_contract_coherency_graph(
+        &contract_files,
+        &ContractStandardIndex::new(
+            "STD-FORTRESS-ENGINEERING",
+            "1.0.0-draft.1",
+            [
+                "CONTRACT-COHERENCY-001",
+                "TEST-BOUNDARY-001",
+                "TEST-TRACEABILITY-001",
+            ],
+        ),
+        Some(&observed),
+    );
+    let ccg = compilation
+        .graph()
+        .unwrap_or_else(|| panic!("{:?}", compilation.violations()));
+    assert_eq!(ccg.observed_tests(), Some(observed.as_slice()));
+    let binding_path = "feature/testing/_data/verification_bindings.json";
+    let binding_bytes = serde_json::to_vec(&json!({"bindings": [{
+        "obligation": "generated:behavior",
+        "tests": [id]
+    }]}))
+    .unwrap();
+    let bindings = certification_verification_bindings(
+        ccg,
+        &BTreeMap::from([(binding_path.into(), binding_bytes.clone())]),
+    )
+    .unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].testing_module, "AF-SAMPLE-TESTING-0001");
+    assert_eq!(bindings[0].tests, [id]);
+    let wrong_test = serde_json::to_vec(&json!({"bindings": [{
+        "obligation": "generated:behavior", "tests": ["T-AF-SAMPLE-0001-R01-999"]
+    }]}))
+    .unwrap();
+    assert!(
+        certification_verification_bindings(
+            ccg,
+            &BTreeMap::from([(binding_path.into(), wrong_test)]),
+        )
+        .is_err()
+    );
+    assert!(
+        certification_verification_bindings(
+            ccg,
+            &BTreeMap::from([(
+                "feature/_data/verification_bindings.json".into(),
+                binding_bytes
+            )]),
+        )
+        .is_err()
+    );
 }

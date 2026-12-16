@@ -1600,6 +1600,13 @@ impl ContractCoherencyGraph {
         &self.module_paths
     }
 
+    /// Exact source-observed Tests supplied when this CCG was compiled.
+    /// Absence remains distinct from a complete empty observation.
+    #[must_use]
+    pub fn observed_tests(&self) -> Option<&[CcgObservedTestFact]> {
+        self.observed_tests.as_deref()
+    }
+
     /// Returns the canonical distributed-contract ownership resolver.
     #[must_use]
     pub const fn governance_territories(&self) -> &GovernanceTerritoryResolver {

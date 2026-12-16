@@ -30,3 +30,5 @@ The native `module_contract_schema` metadata accessor exposes the current owned
 schema for readable authoring guidance. Clients consume that API rather than
 including a cross-Module physical schema path; canonical validation remains owned
 by `ModuleContract`.
+
+The CCG exposes the exact source-observed Test facts supplied at compilation, preserving the distinction between absent observation and a complete empty set. Certification verification binding resolution consumes these CCG facts so the graph and Test ownership cannot diverge by consulting a separate language-specific list.

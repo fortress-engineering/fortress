@@ -3853,7 +3853,7 @@ fn certification_bundle_from_stack(
     let (generated_verification, behavioral_projection, behavioral_realizations) =
         certification_behavior_inputs(stack)?;
     let verification_bindings =
-        certification_verification_bindings(&stack.ccg, &stack.observed_files, &stack.rust_tests)?;
+        certification_verification_bindings(&stack.ccg, &stack.observed_files)?;
     let trusted_assertions = certification_trusted_assertions(stack)?;
     let profile_bytes = stack
         .observed_files
@@ -4927,11 +4927,20 @@ struct VerificationBindingRecord {
     tests: Vec<String>,
 }
 
-fn certification_verification_bindings(
+/// Derives generated-verification bindings from the exact Tests in this CCG.
+///
+/// The CCG must have been compiled from source-bound language-specific Test
+/// facts. An absent Test observation never becomes an empty successful map.
+///
+/// # Errors
+/// Refuses unknown Test IDs, wrong Testing Module ownership and invalid files.
+pub fn certification_verification_bindings(
     ccg: &ContractCoherencyGraph,
     files: &BTreeMap<String, Vec<u8>>,
-    rust_tests: &[crate::rust_test_analyzer::RustTestFact],
 ) -> Result<Vec<VerificationBinding>, AuditError> {
+    let observed_tests = ccg.observed_tests().ok_or_else(|| {
+        AuditError::ContractState("CCG lacks source-observed Tests for certification".into())
+    })?;
     let mut bindings = Vec::new();
     for (path, bytes) in files.iter().filter(|(path, _)| {
         path.as_str() == "_data/verification_bindings.json"
@@ -4961,7 +4970,7 @@ fn certification_verification_bindings(
             .map_err(AuditError::Certification)?;
         for record in document.bindings {
             for test in &record.tests {
-                let fact = rust_tests
+                let fact = observed_tests
                     .iter()
                     .find(|fact| fact.id() == test)
                     .ok_or_else(|| {
