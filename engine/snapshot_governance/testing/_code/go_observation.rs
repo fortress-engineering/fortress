@@ -74,6 +74,9 @@ mod test_declarations {
         assert_eq!(inventory.tests().len(), 7);
         assert_eq!(inventory.tests()[0].name(), "Test");
         assert_eq!(inventory.tests()[0].path(), "internal_test.go");
+        let declaration = &inventory.tests()[0];
+        let selected_source = fs::read(fixture.root.join(declaration.path())).unwrap();
+        assert!(selected_source[declaration.signature_start_byte()..].starts_with(b"func Test("));
         assert!(inventory.test_main_hook().is_none());
         assert_eq!(
             inventory.native_list_digest(),

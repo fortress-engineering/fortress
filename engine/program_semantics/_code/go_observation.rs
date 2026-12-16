@@ -24,6 +24,8 @@ pub(crate) use filesystem_observation::{
 #[path = "go_test_observation.rs"]
 mod test_observation;
 pub(crate) use test_observation::admit_go_tests;
+#[cfg(test)]
+pub(crate) use test_observation::test_selected_inventory;
 pub use test_observation::{GoNativeTestObservation, GoSelectedTest, GoSelectedTestInventory};
 #[path = "go_module_observation.rs"]
 mod module_observation;

@@ -252,6 +252,10 @@ Provides the installed Rust runtime with the same machine-local resource-policy,
 
 An explicit exact-journal reconciliation port can record an interrupted validating or published run as failed while retaining markerless empty directories. It requires both existing leases, a reviewed journal digest, stable ordinary directory identities and exactly empty residue. An immutable bounded record preserves original bytes and publication intent before the failed/released journal postimage is committed. It removes no resources, creates no historical ownership markers or admission registration, and makes no claim that the interrupted publication or process cleanup completed. Normal acquisition and marked-resource cleanup remain separate operations.
 
+### [`go_test_analyzer.rs`](../_code/go_test_analyzer.rs)
+
+Reads adjacent authored Fortress Test and Requirement markers only at verified native Go declaration positions and from exact source bytes matching the selected-file observer. It retains ungoverned tests, rejects stale source, forged positions, duplicate IDs and ambiguous markers, and can project governed facts into the shared CCG test vocabulary. It does not prove native compilation or execution, complete workspace test discovery, or certification.
+
 ### [`rust_test_analyzer.rs`](../_code/rust_test_analyzer.rs)
 
 Uses structured Rust syntax parsing to emit deterministic snapshot-bound behavioral test facts.

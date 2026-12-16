@@ -111,6 +111,7 @@ pub struct GoSelectedTest {
     name: String,
     path: String,
     source_digest: String,
+    signature_start_byte: usize,
 }
 
 impl GoSelectedTest {
@@ -130,6 +131,12 @@ impl GoSelectedTest {
     #[must_use]
     pub fn source_digest(&self) -> &str {
         &self.source_digest
+    }
+
+    /// Verified byte position of the native top-level declaration.
+    #[must_use]
+    pub const fn signature_start_byte(&self) -> usize {
+        self.signature_start_byte
     }
 }
 
@@ -299,6 +306,7 @@ impl GoNativeTestObservation {
                     .get(declaration.span.path.as_str())
                     .ok_or(GoObservationError::InvalidResponse)?
                     .to_string(),
+                signature_start_byte: declaration.signature_span.start_byte,
             };
             match declaration.kind {
                 TestKind::Test => tests.push(fact),
@@ -578,4 +586,26 @@ fn valid_package_diagnostic(status: TestStatus, code: Option<&str>) -> bool {
             Some("GO_TEST_DECLARATION_LIMIT" | "GO_AST_LIMIT")
         )
     )
+}
+
+#[cfg(test)]
+pub(crate) fn test_selected_inventory(
+    package: &str,
+    selected: &[(&str, &str, &[u8], usize)],
+) -> GoSelectedTestInventory {
+    GoSelectedTestInventory {
+        package_path: package.into(),
+        source_binding: "sha256:test-source-binding".into(),
+        native_list_digest: "sha256:test-native-list".into(),
+        tests: selected
+            .iter()
+            .map(|(name, path, bytes, start)| GoSelectedTest {
+                name: (*name).into(),
+                path: (*path).into(),
+                source_digest: sha256(bytes),
+                signature_start_byte: *start,
+            })
+            .collect(),
+        test_main_hook: None,
+    }
 }

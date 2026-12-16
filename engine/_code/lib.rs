@@ -60,6 +60,8 @@ pub mod finding_governance;
 pub mod go_observation;
 #[path = "../certification/_code/go_suite.rs"]
 pub mod go_suite;
+#[path = "../snapshot_governance/_code/go_test_analyzer.rs"]
+pub mod go_test_analyzer;
 /// Exact read-only Go workspace source inspection.
 #[path = "../snapshot_governance/_code/go_workspace_observation.rs"]
 pub mod go_workspace_observation;

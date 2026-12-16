@@ -59,7 +59,7 @@ build input. Checks the exact selected and excluded files, native matching,
 source-proven package and declaration occurrences, source-bound import and
 type locations, context and worker identity. It can reconcile one pinned
 `go list -json` package's production, internal-test and external-test file sets
-with those source facts and expose direct test declarations with file digests.
+with those source facts and expose direct test declarations with file digests and verified declaration byte positions.
 The caller still authenticates native execution and proves compilation. The
 derived report supplies no test execution, coverage, verification or canonical
 PSM facts.
