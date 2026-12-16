@@ -165,6 +165,16 @@ go 1.22
             fs::create_dir_all(destination.parent().unwrap()).unwrap();
             fs::write(destination, bytes).unwrap();
         }
+        let profile = "engine/standard_registry/_data/cert_full_snapshot_v1.json";
+        let destination = root.join("project").join(profile);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(profile),
+            destination,
+        )
+        .unwrap();
         Self(root)
     }
 
@@ -573,6 +583,25 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .unwrap()
     );
     assert!(execution.canonical_unfiltered && execution.passed);
+    let certified = fortress_core::audit::compile_repository_go_certification_bundle(
+        &project,
+        &go_ccg,
+        execution.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        certified.products().certification.status(),
+        fortress_core::certification::CertificationStatus::Missing,
+        "unsupported Go semantics must remain a missing certification obligation"
+    );
+    assert!(
+        certified
+            .products()
+            .evidence_graph
+            .to_json_pretty()
+            .unwrap()
+            .contains("go_workspace_suite_execution")
+    );
     assert_eq!(full.controlled().exit_code(), 0);
     assert_eq!(full.controlled().compiled_tests().len(), 4);
     let only_inventory = only

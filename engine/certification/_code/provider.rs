@@ -1698,6 +1698,42 @@ pub fn normalize_controlled_go(
             && binding.authority_ref == suite.authority_digest,
         "Go source, authority or Test inventory differs from independent identity",
     )?;
+    normalize_controlled_go_payload(suite, expected, binding)
+}
+
+/// Normalizes a Go suite under independently verified authored and application
+/// authorities. The existing shared-authority normalizer retains its check.
+///
+/// # Errors
+/// Refuses either authority substitution, stale source or invalid suite facts.
+pub fn normalize_controlled_go_reconciled(
+    suite: &crate::certification::GoSuiteExecution,
+    expected: &crate::certification::CertificationSourceIdentity,
+    binding: &DeclarationBinding,
+    expected_authored_authority: &str,
+    expected_application_authority: &str,
+) -> Result<(EvidenceEnvelope, Vec<u8>), ProviderError> {
+    suite
+        .validate()
+        .map_err(|error| ProviderError::Invalid(error.to_string()))?;
+    ensure(
+        suite.certification_source_digest == expected.digest
+            && suite.test_inventory_digest == expected.test_inventory_digest
+            && suite.eligible_test_ids == expected.eligible_test_ids
+            && suite.ignored_test_ids == expected.ignored_test_ids
+            && binding.subject_ref == expected.digest
+            && suite.authority_digest == expected_authored_authority
+            && binding.authority_ref == expected_application_authority,
+        "Go source, authored authority, application authority or Test inventory differs",
+    )?;
+    normalize_controlled_go_payload(suite, expected, binding)
+}
+
+fn normalize_controlled_go_payload(
+    suite: &crate::certification::GoSuiteExecution,
+    expected: &crate::certification::CertificationSourceIdentity,
+    binding: &DeclarationBinding,
+) -> Result<(EvidenceEnvelope, Vec<u8>), ProviderError> {
     let payload = canonical(suite).map_err(|e| ProviderError::Invalid(e.to_string()))?;
     preflight(&payload)?;
     let mut budget = NormalizedBudget::default();

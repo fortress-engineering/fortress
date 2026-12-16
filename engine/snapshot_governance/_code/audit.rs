@@ -38,8 +38,9 @@ use crate::certification::{
     ArtifactEvidenceInput, BehavioralProjectionInput, BehavioralRealizationEvidenceInput,
     CertificationError, CertificationInput, CertificationProducts, CertificationProfile,
     CertificationSourceIdentity, EvidenceClass, EvidenceResult, GeneratedVerificationInput,
-    GeneratedVerificationKind, RequirementEvidenceInput, RuleEvidenceInput, RustSuiteExecution,
-    StandardIdentity, VerificationBinding, certification_source_digest, test_inventory_digest,
+    GeneratedVerificationKind, GoSuiteExecution, RequirementEvidenceInput, RuleEvidenceInput,
+    RustSuiteExecution, StandardIdentity, VerificationBinding, certification_source_digest,
+    test_inventory_digest,
 };
 use crate::contract::evaluate_contract_coherency;
 use crate::contract_coherency::{
@@ -3915,7 +3916,67 @@ pub fn compile_repository_go_projection_bundle(
     root: impl AsRef<Path>,
     go_ccg: &RepositoryGoCcgPreparation,
 ) -> Result<RepositoryProjectionBundle, AuditError> {
-    let root = root.as_ref();
+    let mut measurements = EvaluationPhaseRecorder::new();
+    let (stack, physical) =
+        compile_source_bound_go_stack(root.as_ref(), go_ccg, &mut measurements)?;
+    let projections = certification_artifacts(&stack)?.1;
+    let audit_json = stack
+        .audit
+        .to_json_pretty()
+        .map_err(CertificationError::Json)?;
+    physical.revalidate()?;
+    measurements.record("canonical_serialization");
+    Ok(RepositoryProjectionBundle {
+        source_ref: go_ccg.source().digest.clone(),
+        projections,
+        audit_json,
+        phase_measurements: measurements.finish(),
+    })
+}
+
+/// Compiles shared repository Certification with complete governed Go execution.
+///
+/// The Go suite is admitted under the same exact Snapshot and authored authority
+/// as the independent Go CCG. Unsupported Go semantic obligations remain Missing.
+///
+/// # Errors
+/// Refuses stale source, substituted suite identities or invalid shared evidence.
+pub fn compile_repository_go_certification_bundle(
+    root: impl AsRef<Path>,
+    go_ccg: &RepositoryGoCcgPreparation,
+    suite_execution: GoSuiteExecution,
+) -> Result<RepositoryCertificationBundle, AuditError> {
+    if suite_execution.certification_source_digest != go_ccg.source().digest
+        || suite_execution.test_inventory_digest != go_ccg.source().test_inventory_digest
+        || suite_execution.eligible_test_ids != go_ccg.source().eligible_test_ids
+        || suite_execution.ignored_test_ids != go_ccg.source().ignored_test_ids
+        || suite_execution.source_view_digest != go_ccg.source_view_digest()
+        || suite_execution.authority_digest != go_ccg.authority_digest()
+    {
+        return Err(AuditError::InputMismatch(
+            "Go suite differs from the source-bound CCG inventory".into(),
+        ));
+    }
+    let mut measurements = EvaluationPhaseRecorder::new();
+    let (stack, physical) =
+        compile_source_bound_go_stack(root.as_ref(), go_ccg, &mut measurements)?;
+    let mut bundle = certification_bundle_from_stack_go(
+        &stack,
+        suite_execution,
+        go_ccg.source().clone(),
+        go_ccg.authority_digest().to_owned(),
+    )?;
+    physical.revalidate()?;
+    measurements.record("certification_products_and_serialization");
+    bundle.phase_measurements = measurements.finish();
+    Ok(bundle)
+}
+
+fn compile_source_bound_go_stack<'a>(
+    root: &'a Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    measurements: &mut EvaluationPhaseRecorder,
+) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
     let physical = GoWorkspaceAuthoredSource::capture(root)?;
     if physical.source_view_digest() != go_ccg.source_view_digest()
         || physical.authority_digest() != go_ccg.authority_digest()
@@ -3925,7 +3986,6 @@ pub fn compile_repository_go_projection_bundle(
             "Go CCG no longer matches the physical Snapshot".into(),
         ));
     }
-    let mut measurements = EvaluationPhaseRecorder::new();
     let analysis = prepare_analysis(root)?;
     if certification_source_digest(&analysis.observed_files) != go_ccg.source().digest {
         return Err(AuditError::InputMismatch(
@@ -3953,26 +4013,116 @@ pub fn compile_repository_go_projection_bundle(
         ));
     }
     measurements.record("source_preparation");
-    let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
-    let projections = certification_artifacts(&stack)?.1;
-    let audit_json = stack
-        .audit
-        .to_json_pretty()
-        .map_err(CertificationError::Json)?;
-    physical.revalidate()?;
-    measurements.record("canonical_serialization");
-    Ok(RepositoryProjectionBundle {
-        source_ref: go_ccg.source().digest.clone(),
-        projections,
-        audit_json,
-        phase_measurements: measurements.finish(),
-    })
+    let stack = compile_transient_certification_stack(prepared, measurements)?;
+    Ok((stack, physical))
 }
 
-#[allow(clippy::too_many_lines)]
 fn certification_bundle_from_stack(
     stack: &CertificationSemanticStack,
     suite_execution: RustSuiteExecution,
+) -> Result<RepositoryCertificationBundle, AuditError> {
+    let provider_source =
+        certification_identity_from_tests(&stack.observed_files, &stack.rust_tests);
+    certification_bundle_from_stack_with_suite(
+        stack,
+        suite_execution,
+        provider_source,
+        |input, source, binding, pending| {
+            let common = if input.suite_execution.certification_source_digest == source.digest
+                && input.suite_execution.test_inventory_digest == source.test_inventory_digest
+                && input.suite_execution.eligible_test_ids == source.eligible_test_ids
+                && input.suite_execution.ignored_test_ids == source.ignored_test_ids
+            {
+                Some(
+                    crate::provider::normalize_controlled_cargo(
+                        &input.suite_execution,
+                        source,
+                        binding,
+                    )
+                    .map_err(|error| AuditError::ContractState(error.to_string().into()))?
+                    .0,
+                )
+            } else {
+                None
+            };
+            crate::certification::compile_certification_with_pending_native(
+                input,
+                pending,
+                common.as_ref().map(|envelope| (source, binding, envelope)),
+            )
+            .map_err(AuditError::Certification)
+        },
+    )
+}
+
+fn certification_bundle_from_stack_go(
+    stack: &CertificationSemanticStack,
+    suite_execution: GoSuiteExecution,
+    provider_source: CertificationSourceIdentity,
+    expected_authored_authority: String,
+) -> Result<RepositoryCertificationBundle, AuditError> {
+    let expected_application_authority = format!(
+        "sha256:{:x}",
+        Sha256::digest(
+            crate::declaration::canonical(&application_authority_preimage(stack)?)
+                .map_err(|error| AuditError::ContractState(error.to_string().into()))?
+        )
+    );
+    certification_bundle_from_stack_with_suite(
+        stack,
+        suite_execution,
+        provider_source,
+        |input, source, binding, pending| {
+            let common = if input.suite_execution.certification_source_digest == source.digest
+                && input.suite_execution.test_inventory_digest == source.test_inventory_digest
+                && input.suite_execution.eligible_test_ids == source.eligible_test_ids
+                && input.suite_execution.ignored_test_ids == source.ignored_test_ids
+            {
+                Some(
+                    crate::provider::normalize_controlled_go_reconciled(
+                        &input.suite_execution,
+                        source,
+                        binding,
+                        &expected_authored_authority,
+                        &expected_application_authority,
+                    )
+                    .map_err(|error| AuditError::ContractState(error.to_string().into()))?
+                    .0,
+                )
+            } else {
+                None
+            };
+            if let Some(envelope) = common.as_ref() {
+                crate::certification::compile_certification_go_with_reconciled_provider(
+                    input,
+                    pending,
+                    source,
+                    binding,
+                    &expected_authored_authority,
+                    &expected_application_authority,
+                    envelope,
+                )
+            } else {
+                crate::certification::compile_certification_go_with_pending_native(
+                    input, pending, None,
+                )
+            }
+            .map_err(AuditError::Certification)
+        },
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn certification_bundle_from_stack_with_suite<S: Serialize>(
+    stack: &CertificationSemanticStack,
+    suite_execution: S,
+    provider_source: CertificationSourceIdentity,
+    compile: impl FnOnce(
+        &CertificationInput<S>,
+        &CertificationSourceIdentity,
+        &crate::declaration::DeclarationBinding,
+        &BTreeSet<String>,
+    ) -> Result<CertificationProducts, AuditError>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     let source_digest = certification_source_digest(&stack.observed_files);
     let (artifacts, mut projections) = certification_artifacts(stack)?;
@@ -4083,25 +4233,6 @@ fn certification_bundle_from_stack(
     } else {
         BTreeSet::new()
     };
-    let provider_source =
-        certification_identity_from_tests(&stack.observed_files, &stack.rust_tests);
-    let common_provider = if suite_execution.certification_source_digest == provider_source.digest
-        && suite_execution.test_inventory_digest == provider_source.test_inventory_digest
-        && suite_execution.eligible_test_ids == provider_source.eligible_test_ids
-        && suite_execution.ignored_test_ids == provider_source.ignored_test_ids
-    {
-        Some(
-            crate::provider::normalize_controlled_cargo(
-                &suite_execution,
-                &provider_source,
-                &application.declaration.binding,
-            )
-            .map_err(|e| AuditError::ContractState(e.to_string().into()))?
-            .0,
-        )
-    } else {
-        None
-    };
     let certification_input = CertificationInput {
         project_id: stack.snapshot.project_id().to_owned(),
         source_digest,
@@ -4132,14 +4263,12 @@ fn certification_bundle_from_stack(
         .filter(|(_, r)| r.external_verification().is_some())
         .map(|(id, _)| id.clone())
         .collect::<BTreeSet<_>>();
-    let mut products = crate::certification::compile_certification_with_pending_native(
+    let mut products = compile(
         &certification_input,
+        &provider_source,
+        &application.declaration.binding,
         &pending_native,
-        common_provider
-            .as_ref()
-            .map(|envelope| (&provider_source, &application.declaration.binding, envelope)),
-    )
-    .map_err(AuditError::Certification)?;
+    )?;
     products
         .retain_assessment_replay(
             &application,

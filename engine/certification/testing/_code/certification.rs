@@ -295,6 +295,37 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         fortress_core::provider::ProviderFormat::GoSuite
     );
     assert!(envelope.full_success());
+    let mut distinct_application = binding.clone();
+    distinct_application.authority_ref = format!("sha256:{}", "b".repeat(64));
+    let (reconciled, _) = fortress_core::provider::normalize_controlled_go_reconciled(
+        &input.suite_execution,
+        &source,
+        &distinct_application,
+        &input.suite_execution.authority_digest,
+        &distinct_application.authority_ref,
+    )
+    .unwrap();
+    assert!(reconciled.full_success());
+    assert!(
+        fortress_core::provider::normalize_controlled_go_reconciled(
+            &input.suite_execution,
+            &source,
+            &distinct_application,
+            "sha256:forged-authored-authority",
+            &distinct_application.authority_ref,
+        )
+        .is_err()
+    );
+    assert!(
+        fortress_core::provider::normalize_controlled_go_reconciled(
+            &input.suite_execution,
+            &source,
+            &distinct_application,
+            &input.suite_execution.authority_digest,
+            "sha256:forged-application-authority",
+        )
+        .is_err()
+    );
     let with_provider = fortress_core::certification::compile_certification_go_with_provider(
         &input, &source, &binding, &envelope,
     )

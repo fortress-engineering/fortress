@@ -1214,14 +1214,74 @@ pub fn compile_certification_go_with_provider(
     binding: &crate::declaration::DeclarationBinding,
     envelope: &crate::provider::EvidenceEnvelope,
 ) -> Result<CertificationProducts, CertificationError> {
+    compile_certification_go_with_pending_native(
+        input,
+        &BTreeSet::new(),
+        Some((source, binding, envelope)),
+    )
+}
+
+// The repository compiler retains externally verified obligations as Missing
+// until an independent native provider for each obligation is admitted.
+pub(crate) fn compile_certification_go_with_pending_native(
+    input: &CertificationInput<GoSuiteExecution>,
+    pending: &BTreeSet<String>,
+    provider: Option<(
+        &CertificationSourceIdentity,
+        &crate::declaration::DeclarationBinding,
+        &crate::provider::EvidenceEnvelope,
+    )>,
+) -> Result<CertificationProducts, CertificationError> {
+    if let Some((source, binding, envelope)) = provider {
+        if source.digest != input.source_digest || binding.subject_ref != input.source_digest {
+            return Err(CertificationError::Provider(
+                crate::provider::ProviderError::Invalid("current source differs".into()),
+            ));
+        }
+        let (expected, _) =
+            crate::provider::normalize_controlled_go(&input.suite_execution, source, binding)
+                .map_err(CertificationError::Provider)?;
+        if &expected != envelope {
+            return Err(CertificationError::Provider(
+                crate::provider::ProviderError::Invalid(
+                    "common envelope differs from controlled Go execution".into(),
+                ),
+            ));
+        }
+    }
+    input.suite_execution.validate()?;
+    compile_certification_internal(
+        input,
+        provider.map(|(_, _, envelope)| envelope),
+        pending,
+        NativeSuiteFacts::from_go(&input.suite_execution),
+    )
+}
+
+// Repository Certification verifies both authority domains before admitting
+// the controlled Go envelope to the common Evidence DAG.
+pub(crate) fn compile_certification_go_with_reconciled_provider(
+    input: &CertificationInput<GoSuiteExecution>,
+    pending: &BTreeSet<String>,
+    source: &CertificationSourceIdentity,
+    binding: &crate::declaration::DeclarationBinding,
+    expected_authored_authority: &str,
+    expected_application_authority: &str,
+    envelope: &crate::provider::EvidenceEnvelope,
+) -> Result<CertificationProducts, CertificationError> {
     if source.digest != input.source_digest || binding.subject_ref != input.source_digest {
         return Err(CertificationError::Provider(
             crate::provider::ProviderError::Invalid("current source differs".into()),
         ));
     }
-    let (expected, _) =
-        crate::provider::normalize_controlled_go(&input.suite_execution, source, binding)
-            .map_err(CertificationError::Provider)?;
+    let (expected, _) = crate::provider::normalize_controlled_go_reconciled(
+        &input.suite_execution,
+        source,
+        binding,
+        expected_authored_authority,
+        expected_application_authority,
+    )
+    .map_err(CertificationError::Provider)?;
     if &expected != envelope {
         return Err(CertificationError::Provider(
             crate::provider::ProviderError::Invalid(
@@ -1229,10 +1289,11 @@ pub fn compile_certification_go_with_provider(
             ),
         ));
     }
+    input.suite_execution.validate()?;
     compile_certification_internal(
         input,
         Some(envelope),
-        &BTreeSet::new(),
+        pending,
         NativeSuiteFacts::from_go(&input.suite_execution),
     )
 }
