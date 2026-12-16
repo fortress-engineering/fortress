@@ -202,6 +202,79 @@ pub fn observe_go_workspace_native_tests(
     Ok(observation)
 }
 
+/// Observes native tests in one authored Go workspace package, including test-only packages.
+///
+/// The strict root workspace and member definitions derive the package directory
+/// from exact captured source. This does not by itself establish the complete
+/// native package set; a pinned native listing must be reconciled separately.
+///
+/// # Errors
+/// Refuses changed source, unsupported authored workspace or package context,
+/// missing package source, invalid test selection and malformed worker output.
+pub fn observe_go_authored_workspace_native_tests(
+    project_root: &Path,
+    module_path: &str,
+    package_path: &str,
+    target_os: &str,
+    target_arch: &str,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoNativeTestObservation, GoObservationError> {
+    let source = NativeSource::capture(project_root, "Go").map_err(source_failure)?;
+    let modules =
+        crate::program_semantics::go_observation::authored_workspace_modules(&source.view)?;
+    let member = modules
+        .iter()
+        .find(|member| member.module_path() == module_path)
+        .ok_or(GoObservationError::UnsupportedContext)?;
+    let suffix = if package_path == module_path {
+        ""
+    } else {
+        package_path
+            .strip_prefix(module_path)
+            .and_then(|remaining| remaining.strip_prefix('/'))
+            .filter(|remaining| !remaining.is_empty())
+            .ok_or(GoObservationError::UnsupportedContext)?
+    };
+    let directory = if suffix.is_empty() {
+        member.directory().to_owned()
+    } else {
+        format!("{}/{}", member.directory(), suffix)
+    };
+    let definition = format!("{}/go.mod", member.directory());
+    let package_view = SourceView::from_bytes(
+        source
+            .view
+            .files()
+            .iter()
+            .filter(|(path, _)| {
+                path.as_str() != definition
+                    && path
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| parent == directory)
+            })
+            .map(|(path, bytes)| (path.clone(), bytes.clone())),
+    )
+    .map_err(|_| GoObservationError::UnsupportedContext)?;
+    let selection = GoPackageSelection {
+        directory: &directory,
+        package_path,
+        go_version: "go1.22",
+        target_os,
+        target_arch,
+    };
+    let admitted = admit_go_tests(
+        scoped_package(&package_view, &source.binding, selection, true),
+        collector,
+        build_context,
+    )?;
+    let output = launch(admitted.request_bytes())?;
+    let observation = admitted.verify_tests(collector, &output)?;
+    source.revalidate().map_err(source_failure)?;
+    Ok(observation)
+}
+
 /// Observes an exact module and reachable ordinary local libraries through a pinned worker.
 ///
 /// # Errors

@@ -284,6 +284,78 @@ pub fn observe_authored_go_workspace_packages(
     })
 }
 
+/// Authenticated native package set with source-bound test declarations.
+///
+/// Native per-package selected files, compiled binaries and results remain
+/// separate evidence for the later governed suite reconciliation.
+pub struct GoAuthoredWorkspaceTestObservations {
+    closure: GoAuthoredWorkspacePackageList,
+    observations: Vec<GoNativeTestObservation>,
+}
+
+impl GoAuthoredWorkspaceTestObservations {
+    /// Authored-source-joined native package closure.
+    #[must_use]
+    pub fn closure(&self) -> &GoAuthoredWorkspacePackageList {
+        &self.closure
+    }
+    /// Test declarations in native package order.
+    #[must_use]
+    pub fn observations(&self) -> &[GoNativeTestObservation] {
+        &self.observations
+    }
+}
+
+/// Observes tests for every pinned native package in an authored Go workspace.
+///
+/// # Errors
+/// Refuses incomplete or changing source, wrong toolchain/context, missing
+/// registered collector or any package's invalid test declaration response.
+pub fn observe_authored_go_workspace_test_declarations(
+    host: GoSuiteHost<'_>,
+    test_registration: &Path,
+) -> Result<GoAuthoredWorkspaceTestObservations, String> {
+    let closure = observe_authored_go_workspace_packages(host)?;
+    let source =
+        GoWorkspaceAuthoredSource::capture(host.project_root).map_err(|error| error.to_string())?;
+    if source.source_view_digest() != closure.source_view_digest()
+        || source.authority_digest() != closure.authority_digest()
+    {
+        return Err("Go test declarations differ from native package source".into());
+    }
+    let (target_os, target_arch) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => ("windows", "amd64"),
+        ("linux", "x86_64") => ("linux", "amd64"),
+        _ => return Err("native Go test observation is unsupported on this host".into()),
+    };
+    let mut observations = Vec::with_capacity(closure.native().packages().len());
+    for package in closure.native().packages() {
+        let observation =
+            super::go_observation_command::observe_registered_authored_workspace_tests(
+                host.project_root,
+                test_registration,
+                package.module(),
+                package.package(),
+                target_os,
+                target_arch,
+            )?;
+        if !observation.matches_native_toolchain(closure.native().toolchain())
+            || !observation.matches_source_files(source.source_files())
+        {
+            return Err(format!(
+                "Go test declaration source differs: {}",
+                package.package()
+            ));
+        }
+        observations.push(observation);
+        source.revalidate().map_err(|error| error.to_string())?;
+    }
+    Ok(GoAuthoredWorkspaceTestObservations {
+        closure,
+        observations,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ListedGoModule {

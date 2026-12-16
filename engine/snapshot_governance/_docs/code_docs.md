@@ -804,3 +804,5 @@ member from another source state. Each receipt retains its supported
 scope and whole-native-operation effects remain unestablished.
 
 The selected v5 Go workspace audit and PSM compiler use the same stabilized original source, pinned host, native ownership resolution, and positive implementation edges. The v7 PSM adds the verified Go graph before downstream analysis. Existing Rust-only semantic analyzers still treat Go effects, contracts, information flow, and behavior as unsupported; this graph alone does not authorize Go certification.
+
+An authored-workspace Go test observer derives one package directory from strict captured `go.work`/`go.mod` membership and admits the package's exact files to the pinned test declaration worker. It supports test-only directories while revalidating complete physical source. A separate pinned native listing must prove package closure and selected test files before execution evidence can be governed.

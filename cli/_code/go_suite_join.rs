@@ -17,7 +17,7 @@ use fortress_core::portable::{digest, digest_reader};
 
 use super::{
     GoSuiteHost, execute_observed_governed_workspace_suite, observe_authored_go_workspace_packages,
-    observe_native_go_workspace_packages,
+    observe_authored_go_workspace_test_declarations, observe_native_go_workspace_packages,
 };
 
 struct Fixture(PathBuf);
@@ -455,6 +455,61 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         with_test_only.selected_library_package_paths().unwrap(),
         ["example.test/alpha", "example.test/beta"]
     );
+    let authored_tests = observe_authored_go_workspace_test_declarations(
+        GoSuiteHost {
+            project_root: &project,
+            go_executable: &go,
+            go_sha256: &go_sha,
+            scratch_parent: &fixture.host(),
+        },
+        &registration,
+    )
+    .unwrap();
+    assert_eq!(authored_tests.observations().len(), 4);
+    let only = &authored_tests.observations()[1];
+    let external = &authored_tests.observations()[3];
+    let complete_packages = [
+        "example.test/alpha".into(),
+        "example.test/alpha/only".into(),
+        "example.test/beta".into(),
+        "example.test/beta/external".into(),
+    ];
+    let full = super::execute_selected_go_suite(
+        GoSuiteHost {
+            project_root: &project,
+            go_executable: &go,
+            go_sha256: &go_sha,
+            scratch_parent: &fixture.host(),
+        },
+        &complete_packages,
+    )
+    .unwrap();
+    assert_eq!(full.exit_code(), 0);
+    assert_eq!(full.compiled_tests().len(), 4);
+    let only_inventory = only
+        .reconcile_native_selected_files(full.native_lists()[1].raw_json(), 0)
+        .unwrap();
+    let external_inventory = external
+        .reconcile_native_selected_files(full.native_lists()[3].raw_json(), 0)
+        .unwrap();
+    assert_eq!(
+        only_inventory
+            .tests()
+            .iter()
+            .map(|test| test.name())
+            .collect::<Vec<_>>(),
+        ["TestOnly"]
+    );
+    assert_eq!(
+        external_inventory
+            .tests()
+            .iter()
+            .map(|test| test.name())
+            .collect::<Vec<_>>(),
+        ["TestExternal"]
+    );
+    let report = String::from_utf8_lossy(full.report());
+    assert!(report.contains("TestOnly") && report.contains("TestExternal"));
     assert!(
         super::execute_observed_go_workspace_suite(
             GoSuiteHost {
