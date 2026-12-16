@@ -698,3 +698,97 @@ fn duplicate_keys_inexact_counts_and_normalized_amplification_are_refused() {
         Err(ProviderError::ResourceLimit(_))
     ));
 }
+
+/// `T-AF-CERTIFICATION-0001-R06-018`
+/// Fortress requirement: AF-CERTIFICATION-0001-R06
+#[test]
+fn native_go_json_requires_complete_fresh_selected_execution() {
+    use fortress_core::go_suite::{GoTestIdentity, GoTestOutcome, observe_go_test_json};
+
+    let packages = vec!["example.test/alpha".into(), "example.test/beta".into()];
+    let tests = vec![
+        GoTestIdentity::new("example.test/alpha", "TestOther"),
+        GoTestIdentity::new("example.test/alpha", "TestTwice"),
+        GoTestIdentity::new("example.test/beta", "TestIdentity"),
+    ];
+    let positive = include_bytes!("../_data/go_test_positive_v1.jsonl");
+    let observed = observe_go_test_json(positive, &packages, &tests, 0).unwrap();
+    assert!(observed.complete() && observed.fresh() && observed.passed());
+    assert!(
+        observed
+            .tests()
+            .iter()
+            .all(|test| test.outcome() == GoTestOutcome::Pass)
+    );
+    assert!(
+        observed
+            .packages()
+            .iter()
+            .all(|(_, outcome)| *outcome == GoTestOutcome::Pass)
+    );
+    assert_eq!(
+        observed.payload_digest(),
+        format!("sha256:{:x}", Sha256::digest(positive))
+    );
+
+    let failed_process = observe_go_test_json(positive, &packages, &tests, 1).unwrap();
+    assert!(failed_process.complete() && !failed_process.passed());
+
+    let without_last_package = positive
+        .split_inclusive(|byte| *byte == b'\n')
+        .take(positive.iter().filter(|byte| **byte == b'\n').count() - 1)
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+    let partial = observe_go_test_json(&without_last_package, &packages, &tests, 0).unwrap();
+    assert!(!partial.complete() && !partial.passed());
+
+    let mut truncated = positive.to_vec();
+    truncated.pop();
+    assert!(observe_go_test_json(&truncated, &packages, &tests, 0).is_err());
+
+    let foreign = String::from_utf8(positive.to_vec())
+        .unwrap()
+        .replace("example.test/beta", "example.test/gamma");
+    assert!(observe_go_test_json(foreign.as_bytes(), &packages, &tests, 0).is_err());
+
+    let first = positive
+        .split_inclusive(|byte| *byte == b'\n')
+        .next()
+        .unwrap();
+    let duplicate_start = [positive, first].concat();
+    assert!(observe_go_test_json(&duplicate_start, &packages, &tests, 0).is_err());
+
+    let first_time = String::from_utf8(first.to_vec()).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&first_time).unwrap();
+    let without_time = String::from_utf8(positive.to_vec()).unwrap().replacen(
+        &first_time,
+        &(serde_json::to_string(&serde_json::json!({
+            "Action":parsed["Action"], "Package":parsed["Package"]
+        }))
+        .unwrap()
+            + "\n"),
+        1,
+    );
+    let cached = observe_go_test_json(without_time.as_bytes(), &packages, &tests, 0).unwrap();
+    assert!(cached.complete() && !cached.fresh() && !cached.passed());
+}
+
+/// `T-AF-CERTIFICATION-0001-R06-019`
+/// Fortress requirement: AF-CERTIFICATION-0001-R06
+#[test]
+fn native_go_json_keeps_skips_separate_from_success() {
+    use fortress_core::go_suite::{GoTestIdentity, GoTestOutcome, observe_go_test_json};
+
+    let packages = vec!["example.test/alpha".into(), "example.test/beta".into()];
+    let tests = vec![
+        GoTestIdentity::new("example.test/alpha", "TestSkipped"),
+        GoTestIdentity::new("example.test/alpha", "TestTwice"),
+        GoTestIdentity::new("example.test/beta", "TestIdentity"),
+    ];
+    let negative = include_bytes!("../_data/go_test_skip_v1.jsonl");
+    let observed = observe_go_test_json(negative, &packages, &tests, 0).unwrap();
+    assert!(observed.complete() && observed.fresh() && !observed.passed());
+    assert_eq!(observed.tests()[0].outcome(), GoTestOutcome::Skip);
+    assert_eq!(observed.tests()[1].outcome(), GoTestOutcome::Pass);
+}

@@ -52,6 +52,10 @@ Static premise payload identity is SHA-256 of JCS `["static-claim-premise-v1", b
 
 Unknown, nonapplicable and authorization records emit observation-only metadata, never synthetic absence proof. Known unavailable premises have an explicit UNAVAILABLE proposition. Native semantic evidence is scoped to the complete upstream claim instance, including selector, policy, ProgramContext and governed-universe binding.
 
+### [`go_suite.rs`](../_code/go_suite.rs)
+
+Checks a bounded pinned Go 1.22 `go test -json` stream against independent package and top-level Test inventories. Missing, skipped, failed, cached, and contradictory events cannot establish a successful complete run. This structural reader does not authenticate execution or map native names to governed Test IDs.
+
 ### [`provider.rs`](../_code/provider.rs)
 
 Defines context-bound unsigned provider envelopes, explicit native versus governed identity namespaces, complete inventory/retry descriptors, unique borrowed selector indexes and external host admission. Unknown execution dependencies require an actual fresh registered execution; producer names and candidate fresh markers cannot grant it. Shared proof leaves preserve known execution failure separately from software policy truth.

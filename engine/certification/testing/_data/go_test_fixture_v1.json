@@ -1,0 +1,66 @@
+{
+  "fixture_version": 1,
+  "toolchain": "go1.22.12 windows/amd64",
+  "command": [
+    "go",
+    "test",
+    "-json",
+    "-count=1",
+    "./alpha/...",
+    "./beta/..."
+  ],
+  "build_cache": "outside fixture repository",
+  "files": {
+    "alpha/alpha.go": "package alpha\n\nfunc Twice(value int) int { return value * 2 }\n",
+    "alpha/alpha_test.go": "package alpha\n\nimport \"testing\"\n\nfunc TestTwice(t *testing.T) {\n    if Twice(3) != 6 { t.Fatal(\"wrong result\") }\n}\n\nfunc TestOther(t *testing.T) {\n    if Twice(2) != 4 { t.Fatal(\"wrong result\") }\n}\n",
+    "alpha/go.mod": "module example.test/alpha\n\ngo 1.22\n",
+    "beta/beta.go": "package beta\n\nfunc Identity(value int) int { return value }\n",
+    "beta/beta_test.go": "package beta_test\n\nimport (\n    \"testing\"\n    beta \"example.test/beta\"\n)\n\nfunc TestIdentity(t *testing.T) {\n    if beta.Identity(5) != 5 { t.Fatal(\"wrong result\") }\n}\n",
+    "beta/go.mod": "module example.test/beta\n\ngo 1.22\n",
+    "go.work": "go 1.22\n\nuse (\n    ./alpha\n    ./beta\n)\n"
+  },
+  "skip_variant": {
+    "path": "alpha/alpha_test.go",
+    "content": "package alpha\n\nimport \"testing\"\n\nfunc TestTwice(t *testing.T) {\n    if Twice(3) != 6 { t.Fatal(\"wrong result\") }\n}\n\nfunc TestSkipped(t *testing.T) { t.Skip(\"fixture skip\") }\n"
+  },
+  "expected_packages": [
+    "example.test/alpha",
+    "example.test/beta"
+  ],
+  "positive_tests": [
+    [
+      "example.test/alpha",
+      "TestOther",
+      "PASS"
+    ],
+    [
+      "example.test/alpha",
+      "TestTwice",
+      "PASS"
+    ],
+    [
+      "example.test/beta",
+      "TestIdentity",
+      "PASS"
+    ]
+  ],
+  "skip_tests": [
+    [
+      "example.test/alpha",
+      "TestSkipped",
+      "SKIP"
+    ],
+    [
+      "example.test/alpha",
+      "TestTwice",
+      "PASS"
+    ],
+    [
+      "example.test/beta",
+      "TestIdentity",
+      "PASS"
+    ]
+  ],
+  "positive_raw_digest": "sha256:e3d4b903894bcc80b622089629de3df67bd515036cd593029857020e5ec9870f",
+  "skip_raw_digest": "sha256:d0eb3551e0d54649251ef4075c20a727236d83d383658cff0f2045fc752c7323"
+}

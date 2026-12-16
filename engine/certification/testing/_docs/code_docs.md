@@ -61,3 +61,7 @@ Manual positive, negative and uncertainty protocol controls supply independent e
 Runs twelve independent manual protocol controls and compares the actual native CLI against thirty-two frozen positive, negative and uncertainty XML/SARIF vectors. Each original payload must reproduce canonical metadata through the separate standard-library consumer. This mandatory correctness gate makes no performance, human-adjudication or population-precision claim.
 
 The declaration tests also require exact tool-scope metadata to remain a separately typed, unsigned observation across every application truth state. Stale tool inputs refuse observation; adding scope metadata cannot alter declaration bytes or assessment sufficiency.
+
+### [`go_suite_reference.py`](../_code/go_suite_reference.py)
+
+Reconstructs the frozen two-module Go fixture and its skipped-test variant, checks original native JSON payload digests, executes the pinned Go 1.22.12 Windows toolchain with an external build cache, and compares package/test outcomes independently of Fortress code. Fresh timestamps and raw bytes vary by run; the semantic expectations are fixed.

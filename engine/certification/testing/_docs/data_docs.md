@@ -39,3 +39,15 @@ The initial precomparison freeze and its explicit UTF-8 correction are retained 
 ### [`portable_vectors_v1.json`](../_data/portable_vectors_v1.json)
 
 Versioned synthetic clean, violated, partial, excepted, baselined, stale, unsigned, nonapplicable and authorization-only projection expectations. Includes independently specified Unicode, safe/large integer and malformed-JSON controls. These are protocol countermodels, not execution or authentication evidence.
+
+### [`go_test_positive_v1.jsonl`](../_data/go_test_positive_v1.jsonl)
+
+Original Go 1.22.12 `go test -json -count=1` output from an independently authored two-module workspace with three passing top-level tests. The exact native stream is frozen for structural parser qualification; it does not authenticate future executions.
+
+### [`go_test_skip_v1.jsonl`](../_data/go_test_skip_v1.jsonl)
+
+Original Go 1.22.12 output from the same independently authored workspace before a skipped test was replaced. It verifies that a successful package process does not promote a skipped test to executed success.
+
+### [`go_test_fixture_v1.json`](../_data/go_test_fixture_v1.json)
+
+Reconstructs the independently authored two-module Go workspace, its skipped-test variant, native Go 1.22.12 command, exact original event digests, and frozen expected top-level outcomes. The test runner cache lives outside the governed fixture.
