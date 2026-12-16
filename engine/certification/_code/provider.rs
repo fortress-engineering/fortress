@@ -143,6 +143,8 @@ where
 pub enum ProviderFormat {
     /// Existing controlled unfiltered Fortress Cargo execution record.
     CargoSuite,
+    /// Controlled complete Fortress Go suite execution record.
+    GoSuite,
     /// Bounded native `JUnit` XML with optional explicit companion manifest.
     JunitXml,
     /// SARIF 2.1.0 single-tool/run analysis observations.
@@ -154,6 +156,7 @@ impl ProviderFormat {
     pub const fn media_type(self) -> &'static str {
         match self {
             Self::CargoSuite => "application/vnd.fortress.cargo-suite+json",
+            Self::GoSuite => "application/vnd.fortress.go-suite+json",
             Self::JunitXml => "application/xml",
             Self::Sarif210 => "application/sarif+json",
         }
@@ -751,12 +754,13 @@ impl EvidenceEnvelope {
                 "test reporting has invented analysis counts",
             )?;
             ensure(
-                self.format != ProviderFormat::CargoSuite
+                self.format != ProviderFormat::CargoSuite && self.format != ProviderFormat::GoSuite
                     || row.key.namespace == InventoryNamespace::GovernedTestId,
-                "Cargo namespace",
+                "controlled suite namespace",
             )?;
             ensure(
-                self.format == ProviderFormat::CargoSuite
+                (self.format == ProviderFormat::CargoSuite
+                    || self.format == ProviderFormat::GoSuite)
                     || row.key.namespace == InventoryNamespace::NativeQualified,
                 "native import namespace",
             )?;
@@ -1666,6 +1670,174 @@ pub fn normalize_controlled_cargo(
         invocation,
         InvocationBasis::Payload,
         vec![],
+    )?;
+    Ok((envelope, payload))
+}
+
+/// Normalizes a host-controlled Go suite with exact per-Test outcomes.
+///
+/// The output remains unsigned reporting. Its source and inventory must be
+/// independently compiled before the caller admits it as current evidence.
+///
+/// # Errors
+/// Refuses malformed, substituted or resource-excessive execution records.
+pub fn normalize_controlled_go(
+    suite: &crate::certification::GoSuiteExecution,
+    expected: &crate::certification::CertificationSourceIdentity,
+    binding: &DeclarationBinding,
+) -> Result<(EvidenceEnvelope, Vec<u8>), ProviderError> {
+    suite
+        .validate()
+        .map_err(|e| ProviderError::Invalid(e.to_string()))?;
+    ensure(
+        suite.certification_source_digest == expected.digest
+            && suite.test_inventory_digest == expected.test_inventory_digest
+            && suite.eligible_test_ids == expected.eligible_test_ids
+            && suite.ignored_test_ids == expected.ignored_test_ids
+            && binding.subject_ref == expected.digest
+            && binding.authority_ref == suite.authority_digest,
+        "Go source, authority or Test inventory differs from independent identity",
+    )?;
+    let payload = canonical(suite).map_err(|e| ProviderError::Invalid(e.to_string()))?;
+    preflight(&payload)?;
+    let mut budget = NormalizedBudget::default();
+    let inventory = suite
+        .tests
+        .iter()
+        .map(|test| {
+            budget.text(&test.id)?;
+            Ok(InventoryMember {
+                key: InventoryKey {
+                    namespace: InventoryNamespace::GovernedTestId,
+                    package: None,
+                    target: None,
+                    qualified_name: test.id.clone(),
+                },
+                enabled: true,
+            })
+        })
+        .collect::<Result<Vec<_>, ProviderError>>()?;
+    let accounted = suite.complete && suite.fresh && suite.canonical_unfiltered;
+    let attempts = if accounted {
+        inventory
+            .iter()
+            .map(|member| AttemptCount {
+                key: member.key.clone(),
+                count: 1,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let observations = suite
+        .tests
+        .iter()
+        .zip(&inventory)
+        .map(|(test, member)| ProviderObservation {
+            key: member.key.clone(),
+            outcome: if !accounted {
+                ProviderOutcome::Unknown
+            } else {
+                match test.outcome {
+                    crate::go_suite::GoTestOutcome::Pass => ProviderOutcome::Passed,
+                    crate::go_suite::GoTestOutcome::Fail => ProviderOutcome::Failed,
+                    crate::go_suite::GoTestOutcome::Skip => ProviderOutcome::Skipped,
+                    crate::go_suite::GoTestOutcome::Missing => ProviderOutcome::Unknown,
+                }
+            },
+            attempts: None,
+            retry_metadata_present: false,
+            finding_count: None,
+        })
+        .collect();
+    let mut inputs = vec![
+        ExecutionInput {
+            name: "authority".into(),
+            digest: suite.authority_digest.clone(),
+        },
+        ExecutionInput {
+            name: "certification-source".into(),
+            digest: expected.digest.clone(),
+        },
+        ExecutionInput {
+            name: "mapping".into(),
+            digest: suite.mapping_digest.clone(),
+        },
+        ExecutionInput {
+            name: "native-report".into(),
+            digest: suite.report_digest.clone(),
+        },
+        ExecutionInput {
+            name: "repository".into(),
+            digest: suite.repository_digest.clone(),
+        },
+        ExecutionInput {
+            name: "selection".into(),
+            digest: suite.selection_digest.clone(),
+        },
+        ExecutionInput {
+            name: "source-view".into(),
+            digest: suite.source_view_digest.clone(),
+        },
+        ExecutionInput {
+            name: "test-inventory".into(),
+            digest: expected.test_inventory_digest.clone(),
+        },
+    ];
+    for (index, package) in suite.packages.iter().enumerate() {
+        inputs.push(ExecutionInput {
+            name: format!("package-{index:06}-binary"),
+            digest: package.compiled_binary_digest.clone(),
+        });
+        inputs.push(ExecutionInput {
+            name: format!("package-{index:06}-listing"),
+            digest: package.native_list_digest.clone(),
+        });
+    }
+    inputs.sort_by(|left, right| left.name.cmp(&right.name));
+    let invocation = InvocationOutcome {
+        succeeded: Some(suite.passed),
+        exit_code: None,
+    };
+    let manifest = ProviderRunManifest {
+        binding: binding.clone(),
+        provider: suite.executor.clone(),
+        provider_version: suite.executor_version.clone(),
+        invocation_scope: "canonical-unfiltered-go-workspace".into(),
+        execution: ExecutionDescriptor {
+            binary_digest: None,
+            tool_digest: Some(suite.tool_digest.clone()),
+            arguments: Some(
+                std::iter::once("go".into())
+                    .chain(["test", "-json", "-count=1"].into_iter().map(str::to_owned))
+                    .chain(suite.package_paths.iter().cloned())
+                    .collect(),
+            ),
+            working_directory: None,
+            inputs,
+            environment_dependencies: Vec::new(),
+            dependencies_complete: false,
+        },
+        inventory,
+        inventory_complete: true,
+        filters: Vec::new(),
+        filtering_known: suite.canonical_unfiltered,
+        attempts_complete: accounted,
+        attempts,
+        invocation: invocation.clone(),
+        payload_digest: hash(&payload),
+        assumptions: Vec::new(),
+    };
+    let envelope = EvidenceEnvelope::compose(
+        ProviderFormat::GoSuite,
+        Some(suite.executor.clone()),
+        Some(suite.executor_version.clone()),
+        hash(&payload),
+        Some(manifest),
+        observations,
+        invocation,
+        InvocationBasis::Payload,
+        Vec::new(),
     )?;
     Ok((envelope, payload))
 }

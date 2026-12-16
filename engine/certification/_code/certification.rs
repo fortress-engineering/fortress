@@ -762,6 +762,7 @@ impl GoSuiteExecution {
                 .any(|(test, id)| {
                     test.id != *id
                         || test.name.is_empty()
+                        || test.outcome == crate::go_suite::GoTestOutcome::Missing
                         || self.package_paths.binary_search(&test.package).is_err()
                 })
             || self.passed
@@ -791,14 +792,14 @@ fn valid_suite_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Snapshot-bound source and Rust test inventory prepared before execution.
+/// Snapshot-bound source and language-specific test inventory prepared before execution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CertificationSourceIdentity {
     /// Recursion-free exact repository source digest.
     pub digest: String,
-    /// Sorted enabled Rust Test IDs.
+    /// Sorted enabled governed Test IDs.
     pub eligible_test_ids: Vec<String>,
-    /// Sorted ignored Rust Test IDs.
+    /// Sorted ignored governed Test IDs.
     pub ignored_test_ids: Vec<String>,
     /// Digest of the enabled/ignored inventory.
     pub test_inventory_digest: String,
@@ -1203,6 +1204,39 @@ pub fn compile_certification_go(
     )
 }
 
+/// Adds the exact controlled Go reporting to the shared Evidence DAG.
+///
+/// # Errors
+/// Refuses any source, inventory, binding or normalized envelope substitution.
+pub fn compile_certification_go_with_provider(
+    input: &CertificationInput<GoSuiteExecution>,
+    source: &CertificationSourceIdentity,
+    binding: &crate::declaration::DeclarationBinding,
+    envelope: &crate::provider::EvidenceEnvelope,
+) -> Result<CertificationProducts, CertificationError> {
+    if source.digest != input.source_digest || binding.subject_ref != input.source_digest {
+        return Err(CertificationError::Provider(
+            crate::provider::ProviderError::Invalid("current source differs".into()),
+        ));
+    }
+    let (expected, _) =
+        crate::provider::normalize_controlled_go(&input.suite_execution, source, binding)
+            .map_err(CertificationError::Provider)?;
+    if &expected != envelope {
+        return Err(CertificationError::Provider(
+            crate::provider::ProviderError::Invalid(
+                "common envelope differs from controlled Go execution".into(),
+            ),
+        ));
+    }
+    compile_certification_internal(
+        input,
+        Some(envelope),
+        &BTreeSet::new(),
+        NativeSuiteFacts::from_go(&input.suite_execution),
+    )
+}
+
 /// Adds the exact common controlled-Cargo reporting to the existing Evidence
 /// DAG without replacing any mandatory unfiltered execution or inventory gate.
 /// The additional node is an observation, never new authentication authority.
@@ -1500,8 +1534,13 @@ fn compile_certification_internal<S: Serialize>(
 
     let mut suite_inputs = vec![source_ref.clone()];
     if let Some(envelope) = provider {
+        let provider_node_kind = if suite_facts.go_execution.is_some() {
+            "controlled_go_provider_envelope"
+        } else {
+            "controlled_cargo_provider_envelope"
+        };
         let node = EvidenceNode::new(
-            "controlled_cargo_provider_envelope",
+            provider_node_kind,
             &input.project_id,
             EvidenceResult::Observed,
             vec![source_ref.clone()],

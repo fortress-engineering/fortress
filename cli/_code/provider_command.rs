@@ -116,7 +116,9 @@ fn normalize_payload(
             }
         }
         ProviderFormat::Sarif210 => ingest_sarif(payload, manifest),
-        ProviderFormat::CargoSuite => return Err("unsupported external Cargo executor".into()),
+        ProviderFormat::CargoSuite | ProviderFormat::GoSuite => {
+            return Err("unsupported external controlled suite executor".into());
+        }
     }
     .map_err(|e| e.to_string())
 }

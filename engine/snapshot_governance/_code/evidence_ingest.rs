@@ -76,9 +76,9 @@ pub fn load_selected_provider_inputs(
                 }
             },
             ProviderFormat::Sarif210 => ingest_sarif(&payload, envelope.run_manifest.clone())?,
-            ProviderFormat::CargoSuite => {
+            ProviderFormat::CargoSuite | ProviderFormat::GoSuite => {
                 return Err(ProviderError::Invalid(
-                    "controlled Cargo evidence requires the owned source/inventory adapter".into(),
+                    "controlled suite evidence requires the owned source/inventory adapter".into(),
                 ));
             }
         };
