@@ -488,6 +488,27 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .map(String::as_str)
             .collect::<Vec<_>>()
     );
+    let prepared = authored_tests
+        .certification_test_preparation(&project)
+        .unwrap();
+    assert_eq!(prepared.facts().len(), 4);
+    assert_eq!(
+        prepared.identity().eligible_test_ids,
+        [
+            "T-AF-CERTIFICATION-0001-R01-101",
+            "T-AF-CERTIFICATION-0001-R01-102",
+            "T-AF-CERTIFICATION-0001-R01-103",
+            "T-AF-CERTIFICATION-0001-R01-104",
+        ]
+    );
+    assert_eq!(
+        prepared.source_view_digest(),
+        authored_tests.closure().source_view_digest()
+    );
+    assert_eq!(
+        prepared.authority_digest(),
+        authored_tests.closure().authority_digest()
+    );
     let full = execute_authored_governed_workspace_suite(
         GoSuiteHost {
             project_root: &project,
@@ -500,6 +521,20 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     .unwrap();
     let execution = full.certification_suite_execution().unwrap();
     assert_eq!(execution.tests.len(), 4);
+    assert_eq!(
+        execution.eligible_test_ids,
+        prepared.identity().eligible_test_ids
+    );
+    assert_eq!(
+        execution.test_inventory_digest,
+        prepared.identity().test_inventory_digest
+    );
+    assert_eq!(
+        execution.certification_source_digest,
+        prepared.identity().digest
+    );
+    assert_eq!(execution.source_view_digest, prepared.source_view_digest());
+    assert_eq!(execution.authority_digest, prepared.authority_digest());
     assert_eq!(
         execution.certification_source_digest,
         full.controlled()
@@ -568,6 +603,12 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .contains("v8 workspace selection does not cover native Go package closure"))
     );
     fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
+    assert!(
+        authored_tests
+            .certification_test_preparation(&project)
+            .is_err(),
+        "changed source must invalidate prepared Go Test inventory"
+    );
     assert!(
         super::reconcile_authored_go_workspace_suite(&project, &authored_tests, full.controlled(),)
             .is_err(),

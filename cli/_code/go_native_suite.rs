@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fortress_core::audit::GoWorkspaceAuthoredSource;
 use fortress_core::certification::{
-    GoSuiteExecution, GoSuitePackageExecution, GoSuiteTestExecution, test_inventory_digest,
+    CertificationSourceIdentity, GoSuiteExecution, GoSuitePackageExecution, GoSuiteTestExecution,
+    test_inventory_digest,
 };
 use fortress_core::go_observation::{GoNativeTestObservation, GoNativeWorkspaceObservation};
 use fortress_core::go_suite::GoMappedSuiteObservation;
@@ -79,6 +80,7 @@ pub struct GoNativeWorkspacePackage {
     production_files: Vec<String>,
     internal_test_files: Vec<String>,
     external_test_files: Vec<String>,
+    raw_json: Vec<u8>,
 }
 
 impl GoNativeWorkspacePackage {
@@ -126,6 +128,11 @@ impl GoNativeWorkspacePackage {
     #[must_use]
     pub fn external_test_files(&self) -> &[String] {
         &self.external_test_files
+    }
+    /// Exact object bytes within the pinned native module listing.
+    #[must_use]
+    pub fn raw_json(&self) -> &[u8] {
+        &self.raw_json
     }
 }
 
@@ -310,6 +317,118 @@ impl GoAuthoredWorkspaceTestObservations {
     }
 }
 
+/// Source-bound Go Test inventory prepared independently of native execution.
+///
+/// The caller must revalidate source and authority when admitting later suite
+/// evidence; this preparation is not execution or a certification conclusion.
+pub struct GoCertificationTestPreparation {
+    identity: CertificationSourceIdentity,
+    source_view_digest: String,
+    authority_digest: String,
+    facts: Vec<GoTestGovernanceFact>,
+}
+
+impl GoCertificationTestPreparation {
+    /// Recursion-free ordinary Certification source and governed inventory.
+    #[must_use]
+    pub const fn identity(&self) -> &CertificationSourceIdentity {
+        &self.identity
+    }
+    /// Exact captured Snapshot SourceView identity.
+    #[must_use]
+    pub fn source_view_digest(&self) -> &str {
+        &self.source_view_digest
+    }
+    /// Exact authored authority identity.
+    #[must_use]
+    pub fn authority_digest(&self) -> &str {
+        &self.authority_digest
+    }
+    /// Individually source-bound native Go Test declarations for CCG ownership.
+    #[must_use]
+    pub fn facts(&self) -> &[GoTestGovernanceFact] {
+        &self.facts
+    }
+}
+
+impl GoAuthoredWorkspaceTestObservations {
+    /// Prepares the complete governed Go Test inventory from the selected source.
+    ///
+    /// # Errors
+    /// Refuses stale source, incomplete native package selection or ungoverned
+    /// selected Tests before any native execution evidence is admitted.
+    pub fn certification_test_preparation(
+        &self,
+        root: &Path,
+    ) -> Result<GoCertificationTestPreparation, String> {
+        let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
+        if source.source_view_digest() != self.closure.source_view_digest()
+            || source.authority_digest() != self.closure.authority_digest()
+            || self.closure.native().packages().len() != self.observations.len()
+        {
+            return Err("Go Certification Test selection differs from Snapshot".into());
+        }
+        let ordinary = fortress_core::audit::prepare_repository_certification_source(root)
+            .map_err(|error| error.to_string())?;
+        let digest =
+            fortress_core::certification::certification_source_digest(source.source_files());
+        if digest != ordinary.digest {
+            return Err("ordinary Certification selects different Go source bytes".into());
+        }
+        let mut inventories = Vec::with_capacity(self.observations.len());
+        for (package, observation) in self
+            .closure
+            .native()
+            .packages()
+            .iter()
+            .zip(&self.observations)
+        {
+            if !observation.matches_native_toolchain(self.closure.native().toolchain())
+                || !observation.matches_source_files(source.source_files())
+            {
+                return Err(format!(
+                    "Go Test declaration source differs: {}",
+                    package.package()
+                ));
+            }
+            let inventory = observation
+                .reconcile_native_selected_files(package.raw_json(), 0)
+                .map_err(|error| error.to_string())?;
+            if inventory.package_path() != package.package() {
+                return Err(format!(
+                    "Go Test package selection differs: {}",
+                    package.package()
+                ));
+            }
+            inventories.push(inventory);
+        }
+        let facts = observe_go_test_governance(&inventories, source.source_files())
+            .map_err(|error| error.to_string())?;
+        if facts.is_empty() || facts.iter().any(|fact| fact.governed_fact().is_none()) {
+            return Err("Go Certification selection contains an ungoverned Test".into());
+        }
+        let mut eligible_test_ids = facts
+            .iter()
+            .map(|fact| fact.id().expect("governed fact requires ID").to_owned())
+            .collect::<Vec<_>>();
+        eligible_test_ids.sort();
+        let ignored_test_ids = Vec::new();
+        let identity = CertificationSourceIdentity {
+            digest,
+            test_inventory_digest: test_inventory_digest(&eligible_test_ids, &ignored_test_ids),
+            eligible_test_ids,
+            ignored_test_ids,
+        };
+        source.revalidate().map_err(|error| error.to_string())?;
+        Ok(GoCertificationTestPreparation {
+            identity,
+            source_view_digest: source.source_view_digest().into(),
+            authority_digest: source.authority_digest().into(),
+            facts,
+        })
+    }
+}
+
 /// Observes tests for every pinned native package in an authored Go workspace.
 ///
 /// # Errors
@@ -473,8 +592,14 @@ pub fn observe_native_go_workspace_packages(
             ));
         }
         let mut count = 0usize;
-        for item in serde_json::Deserializer::from_slice(&raw_json).into_iter::<ListedGoPackage>() {
+        let mut stream =
+            serde_json::Deserializer::from_slice(&raw_json).into_iter::<ListedGoPackage>();
+        let mut previous_offset = 0usize;
+        while let Some(item) = stream.next() {
             let item = item.map_err(|error| error.to_string())?;
+            let end = stream.byte_offset();
+            let package_json = raw_json[previous_offset..end].trim_ascii().to_vec();
+            previous_offset = end;
             let module = item
                 .module
                 .ok_or("native Go package lacks local module identity")?;
@@ -555,6 +680,7 @@ pub fn observe_native_go_workspace_packages(
                 production_files: item.go_files,
                 internal_test_files: item.test_go_files,
                 external_test_files: item.x_test_go_files,
+                raw_json: package_json,
             });
             count += 1;
             if packages.len() > 4096 {
