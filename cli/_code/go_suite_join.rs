@@ -342,7 +342,25 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             &registration,
         )
     };
-    let result = run().unwrap();
+    let mut result = run().unwrap();
+    let project = fixture.project();
+    let selected =
+        fortress_core::audit::GoWorkspaceExecutionSource::capture(&project, &workspace).unwrap();
+    let expected_subject =
+        fortress_core::certification::certification_source_digest(selected.source_files());
+    assert_eq!(
+        result.controlled().selected_certification_source_digest(),
+        Some(expected_subject.as_str())
+    );
+    let prepared = fortress_core::audit::prepare_repository_certification_source(fixture.project());
+    assert_eq!(
+        prepared
+            .as_ref()
+            .map(|source| source.digest.as_str())
+            .map_err(ToString::to_string),
+        Ok(expected_subject.as_str()),
+        "ordinary Certification must select the identical source bytes"
+    );
     assert_eq!(result.controlled().exit_code(), 0);
     assert_eq!(result.controlled().native_lists().len(), 2);
     assert_eq!(result.controlled().compiled_tests().len(), 2);
@@ -365,6 +383,19 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .tests()
             .iter()
             .all(|test| test.outcome() == GoTestOutcome::Pass)
+    );
+    result.controlled.selected_certification_source_digest =
+        Some("sha256:substituted-subject".into());
+    assert!(
+        super::reconcile_observed_go_workspace_suite(
+            &project,
+            &workspace,
+            result.controlled(),
+            &[],
+        )
+        .err()
+        .is_some_and(|error| error.contains("native Go run differs from selected Snapshot source")),
+        "a substituted Certification subject must fail before Test reconciliation"
     );
     fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
     assert!(

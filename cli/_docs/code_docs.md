@@ -72,7 +72,10 @@ retaining selected-file listings, compiled test binary identities, fresh JSON
 outcomes, and before/after source bindings. The workspace-aware route obtains
 test declarations through the separately registered pinned collector, checks
 their exact Snapshot source and governed Test IDs, and returns typed native
-outcomes for later shared Certification admission. A raw caller-selected run
+outcomes for later shared Certification admission. The bound run also retains
+the recursion-free Certification subject digest computed from selected Snapshot
+bytes only after verifying the ordinary preparer selects those same bytes.
+Reconciliation repeats that check. A raw caller-selected run
 has no Snapshot binding. Test-only packages remain outside v8 selection.
 
 ### [`go_suite_join.rs`](../_code/go_suite_join.rs)
