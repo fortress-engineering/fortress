@@ -36,7 +36,7 @@ impl TestingBoundaryEvaluation {
         self.testing_modules
     }
 
-    /// Returns the number of observed Rust tests inspected for placement.
+    /// Returns the number of source-observed Tests inspected for placement.
     #[must_use]
     pub const fn observed_test_count(&self) -> usize {
         self.observed_tests
@@ -60,6 +60,30 @@ impl TestingBoundaryEvaluation {
 pub fn evaluate_testing_boundaries(
     ccg: &ContractCoherencyGraph,
     rust_tests: &[RustTestFact],
+    standard_edition: &str,
+) -> Result<TestingBoundaryEvaluation, FindingError> {
+    evaluate_testing_boundaries_with_count(ccg, rust_tests.len(), standard_edition)
+}
+
+/// Evaluates the shared Testing boundary from Tests actually admitted to CCG.
+///
+/// # Errors
+/// Returns an error only for invalid canonical finding construction.
+pub fn evaluate_testing_boundaries_from_ccg(
+    ccg: &ContractCoherencyGraph,
+    standard_edition: &str,
+) -> Result<TestingBoundaryEvaluation, FindingError> {
+    evaluate_testing_boundaries_with_count(
+        ccg,
+        ccg.observed_tests()
+            .map_or(0, <[crate::contract_coherency::CcgObservedTestFact]>::len),
+        standard_edition,
+    )
+}
+
+fn evaluate_testing_boundaries_with_count(
+    ccg: &ContractCoherencyGraph,
+    observed_test_count: usize,
     standard_edition: &str,
 ) -> Result<TestingBoundaryEvaluation, FindingError> {
     let definition = RuleFindingDefinition::new(
@@ -97,7 +121,7 @@ pub fn evaluate_testing_boundaries(
             .values()
             .filter(|module| module.path() == "testing" || module.path().ends_with("/testing"))
             .count(),
-        observed_tests: rust_tests.len(),
+        observed_tests: observed_test_count,
         findings,
     })
 }

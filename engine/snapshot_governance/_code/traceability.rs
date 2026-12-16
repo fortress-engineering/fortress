@@ -66,6 +66,41 @@ pub fn evaluate_ccg_test_traceability(
     tests: &[RustTestFact],
     standard_edition: &str,
 ) -> Result<TraceabilityEvaluation, FindingError> {
+    evaluate_ccg_test_traceability_with_count(
+        ccg,
+        tests
+            .iter()
+            .filter(|test| test.classification() != RustTestClassification::Infrastructure)
+            .count(),
+        standard_edition,
+    )
+}
+
+/// Evaluates shared traceability from the Tests admitted into this CCG.
+///
+/// # Errors
+/// Returns an error only for invalid canonical finding construction.
+pub fn evaluate_ccg_test_traceability_from_ccg(
+    ccg: &ContractCoherencyGraph,
+    standard_edition: &str,
+) -> Result<TraceabilityEvaluation, FindingError> {
+    let count = ccg.observed_tests().map_or(0, |tests| {
+        tests
+            .iter()
+            .filter(|test| {
+                test.classification()
+                    != crate::contract_coherency::CcgTestClassification::Infrastructure
+            })
+            .count()
+    });
+    evaluate_ccg_test_traceability_with_count(ccg, count, standard_edition)
+}
+
+fn evaluate_ccg_test_traceability_with_count(
+    ccg: &ContractCoherencyGraph,
+    observed_behavior_test_count: usize,
+    standard_edition: &str,
+) -> Result<TraceabilityEvaluation, FindingError> {
     let definition = RuleFindingDefinition::new(
         TEST_TRACEABILITY_RULE_ID,
         1,
@@ -104,10 +139,7 @@ pub fn evaluate_ccg_test_traceability(
             .flat_map(crate::contract_coherency::ResolvedRequirement::tests)
             .collect::<BTreeSet<_>>()
             .len(),
-        observed_behavior_tests: tests
-            .iter()
-            .filter(|test| test.classification() != RustTestClassification::Infrastructure)
-            .count(),
+        observed_behavior_tests: observed_behavior_test_count,
         findings,
     })
 }

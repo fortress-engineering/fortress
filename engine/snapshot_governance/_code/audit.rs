@@ -4317,7 +4317,6 @@ fn compile_certification_stack_from_prepared(
     .map_err(AuditError::SemanticConformance)?;
     measurements.record("semantic_conformance");
     let evaluation_inputs = CompleteEvaluationInputs::new(
-        &prepared.rust_tests,
         RepositoryEvaluationInputs::new(
             &documentation,
             &contract_coherency,
@@ -5999,7 +5998,6 @@ fn audit_repository_with_prepared_selected(
         .transpose()
         .map_err(AuditError::SemanticConformance)?;
     let evaluation_inputs = CompleteEvaluationInputs::new(
-        &prepared.rust_tests,
         RepositoryEvaluationInputs::new(
             &documentation,
             &contract_coherency,

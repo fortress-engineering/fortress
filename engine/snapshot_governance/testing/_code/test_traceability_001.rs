@@ -10,7 +10,9 @@ use fortress_core::contract_coherency::{
     compile_contract_coherency_graph,
 };
 use fortress_core::rust_test_analyzer::{RustTestClassification, RustTestFact};
+use fortress_core::testing_boundary::evaluate_testing_boundaries_from_ccg;
 use fortress_core::traceability::evaluate_ccg_test_traceability;
+use fortress_core::traceability::evaluate_ccg_test_traceability_from_ccg;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -269,6 +271,12 @@ fn certification_binding_uses_go_tests_observed_in_its_ccg() {
         .graph()
         .unwrap_or_else(|| panic!("{:?}", compilation.violations()));
     assert_eq!(ccg.observed_tests(), Some(observed.as_slice()));
+    let boundary = evaluate_testing_boundaries_from_ccg(ccg, "1.0.0-draft.1").unwrap();
+    assert_eq!(boundary.observed_test_count(), 1);
+    assert!(boundary.findings().is_empty());
+    let traceability = evaluate_ccg_test_traceability_from_ccg(ccg, "1.0.0-draft.1").unwrap();
+    assert_eq!(traceability.observed_behavior_test_count(), 1);
+    assert!(traceability.findings().is_empty());
     let binding_path = "feature/testing/_data/verification_bindings.json";
     let binding_bytes = serde_json::to_vec(&json!({"bindings": [{
         "obligation": "generated:behavior",

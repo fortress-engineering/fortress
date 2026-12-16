@@ -27,7 +27,7 @@ use crate::ownership::{ARCH_OWNERSHIP_RULE_ID, evaluate_file_ownership};
 use crate::placement::{REPO_MODULE_RULE_ID, evaluate_module_grammar};
 use crate::profile::ResolvedProfiles;
 use crate::reference_resolution::{REPO_REFERENCE_RULE_ID, ReferenceResolutionEvaluation};
-use crate::rust_test_analyzer::{RustTestFact, RustTestObservation};
+use crate::rust_test_analyzer::RustTestObservation;
 use crate::semantic_analysis::{PROGRAM_DOMAIN_RULE_ID, SemanticAnalysisEvaluation};
 use crate::semantic_conformance::{ARCH_SEMANTIC_RULE_ID, SemanticConformanceEvaluation};
 use crate::snapshot::RepositorySnapshot;
@@ -39,9 +39,10 @@ use crate::standard::StandardBundle;
 use crate::state_effect_analysis::{
     PROGRAM_EFFECT_RULE_ID, PROGRAM_STATE_RULE_ID, StateEffectAnalysisEvaluation,
 };
-use crate::testing_boundary::{TEST_BOUNDARY_RULE_ID, evaluate_testing_boundaries};
+use crate::testing_boundary::{TEST_BOUNDARY_RULE_ID, evaluate_testing_boundaries_from_ccg};
 use crate::traceability::{
-    TEST_TRACEABILITY_RULE_ID, evaluate_ccg_test_traceability, missing_test_identity_findings,
+    TEST_TRACEABILITY_RULE_ID, evaluate_ccg_test_traceability_from_ccg,
+    missing_test_identity_findings,
 };
 
 const STABLE_ID_RULE_ID: &str = "STD-ID-001";
@@ -209,7 +210,6 @@ pub struct SnapshotRuleEngine;
 /// Complete snapshot-bound evidence supplied to all implemented rule families.
 #[derive(Clone, Copy, Debug)]
 pub struct CompleteEvaluationInputs<'a> {
-    rust_tests: &'a [RustTestFact],
     rust_test_observations: Option<&'a [RustTestObservation]>,
     documentation: &'a DocumentationConformanceReport,
     contract_coherency: &'a ContractCoherencyEvaluation,
@@ -296,12 +296,35 @@ impl<'a> CompleteEvaluationInputs<'a> {
     /// Groups the current complete evaluator inputs without creating another authority.
     #[must_use]
     pub const fn new(
-        rust_tests: &'a [RustTestFact],
         repository: RepositoryEvaluationInputs<'a>,
         program_analysis: ProgramEvaluationInputs<'a>,
     ) -> Self {
         Self {
-            rust_tests,
+            rust_test_observations: None,
+            documentation: repository.documentation,
+            contract_coherency: repository.contract_coherency,
+            architecture_realization: repository.architecture_realization,
+            behavioral_semantics: repository.behavioral_semantics,
+            behavioral_realization: repository.behavioral_realization,
+            semantic_analysis: program_analysis.semantic,
+            state_effect_analysis: program_analysis.state_effect,
+            semantic_conformance: program_analysis.semantic_conformance,
+            information_flow_analysis: program_analysis.information_flow,
+            environmental_analysis: program_analysis.environmental,
+            reference_resolution: repository.reference_resolution,
+            source_architecture: repository.source_architecture,
+            go_workspace_receipt_v8: false,
+        }
+    }
+
+    /// Uses a Go CCG test frontend without supplying fabricated Rust Test facts.
+    /// Other language-specific rule inputs remain independently required.
+    #[must_use]
+    pub const fn for_go(
+        repository: RepositoryEvaluationInputs<'a>,
+        program_analysis: ProgramEvaluationInputs<'a>,
+    ) -> Self {
+        Self {
             rust_test_observations: None,
             documentation: repository.documentation,
             contract_coherency: repository.contract_coherency,
@@ -339,7 +362,6 @@ impl<'a> CompleteEvaluationInputs<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct EvaluationInputs<'a> {
-    rust_tests: Option<&'a [RustTestFact]>,
     rust_test_observations: Option<&'a [RustTestObservation]>,
     documentation: Option<&'a DocumentationConformanceReport>,
     contract_coherency: Option<&'a ContractCoherencyEvaluation>,
@@ -359,7 +381,6 @@ struct EvaluationInputs<'a> {
 impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
     fn from(inputs: CompleteEvaluationInputs<'a>) -> Self {
         Self {
-            rust_tests: Some(inputs.rust_tests),
             rust_test_observations: inputs.rust_test_observations,
             documentation: Some(inputs.documentation),
             contract_coherency: Some(inputs.contract_coherency),
@@ -740,12 +761,10 @@ fn traceability_from_inputs(
     edition: &str,
     inputs: EvaluationInputs<'_>,
 ) -> Result<(RuleExecution, Vec<CanonicalFinding>), EvaluationError> {
-    let (Some(rust_tests), Some(contract_coherency)) =
-        (inputs.rust_tests, inputs.contract_coherency)
-    else {
+    let Some(contract_coherency) = inputs.contract_coherency else {
         return Ok(unsupported_execution(
             rule_id,
-            "Traceability evaluation requires a compiled CCG and snapshot-bound Rust test facts.",
+            "Traceability evaluation requires a compiled CCG.",
         ));
     };
     contract_coherency.graph().map_or_else(
@@ -756,13 +775,13 @@ fn traceability_from_inputs(
             ))
         },
         |ccg| {
-            traceability_execution(
-                rule_id,
-                ccg,
-                rust_tests,
-                inputs.rust_test_observations,
-                edition,
-            )
+            if ccg.observed_tests().is_none() {
+                return Ok(unsupported_execution(
+                    rule_id,
+                    "Traceability evaluation lacks source-observed CCG Tests.",
+                ));
+            }
+            traceability_execution(rule_id, ccg, inputs.rust_test_observations, edition)
         },
     )
 }
@@ -772,12 +791,10 @@ fn testing_boundary_from_inputs(
     edition: &str,
     inputs: EvaluationInputs<'_>,
 ) -> Result<(RuleExecution, Vec<CanonicalFinding>), EvaluationError> {
-    let (Some(rust_tests), Some(contract_coherency)) =
-        (inputs.rust_tests, inputs.contract_coherency)
-    else {
+    let Some(contract_coherency) = inputs.contract_coherency else {
         return Ok(unsupported_execution(
             rule_id,
-            "Testing-boundary evaluation requires resolved Module contracts and snapshot-bound Rust test facts.",
+            "Testing-boundary evaluation requires resolved Module contracts and source-observed CCG Tests.",
         ));
     };
     contract_coherency.graph().map_or_else(
@@ -787,7 +804,15 @@ fn testing_boundary_from_inputs(
                 "Testing-boundary evaluation requires a successfully resolved Module Contract v2 ecosystem.",
             ))
         },
-        |ccg| testing_boundary_execution(rule_id, ccg, rust_tests, edition),
+        |ccg| {
+            if ccg.observed_tests().is_none() {
+                return Ok(unsupported_execution(
+                    rule_id,
+                    "Testing-boundary evaluation lacks source-observed CCG Tests.",
+                ));
+            }
+            testing_boundary_execution(rule_id, ccg, edition)
+        },
     )
 }
 
@@ -1071,10 +1096,9 @@ fn realization_execution(
 fn testing_boundary_execution(
     rule_id: &str,
     contracts: &crate::contract_coherency::ContractCoherencyGraph,
-    rust_tests: &[RustTestFact],
     standard_edition: &str,
 ) -> Result<(RuleExecution, Vec<CanonicalFinding>), EvaluationError> {
-    let result = evaluate_testing_boundaries(contracts, rust_tests, standard_edition)
+    let result = evaluate_testing_boundaries_from_ccg(contracts, standard_edition)
         .map_err(EvaluationError::Finding)?;
     let findings = result.findings().to_vec();
     Ok((
@@ -1132,11 +1156,10 @@ fn ownership_execution(
 fn traceability_execution(
     rule_id: &str,
     ccg: &crate::contract_coherency::ContractCoherencyGraph,
-    rust_tests: &[RustTestFact],
     rust_test_observations: Option<&[RustTestObservation]>,
     standard_edition: &str,
 ) -> Result<(RuleExecution, Vec<CanonicalFinding>), EvaluationError> {
-    let result = evaluate_ccg_test_traceability(ccg, rust_tests, standard_edition)
+    let result = evaluate_ccg_test_traceability_from_ccg(ccg, standard_edition)
         .map_err(EvaluationError::Finding)?;
     let mut findings = result.findings().to_vec();
     if let Some(observations) = rust_test_observations {
