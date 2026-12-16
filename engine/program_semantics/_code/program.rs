@@ -2537,6 +2537,7 @@ impl ProgramSemanticModel {
                 6 => (PROGRAM_SEMANTIC_MODEL_V8_SCHEMA, 8, "8.0.0", "2.0.0"),
                 7 => (PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, 9, "9.0.0", "3.0.0"),
                 8 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.0.0", "4.0.0"),
+                9 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.0.0", "5.0.0"),
                 _ => {
                     return Err(ProgramSemanticError::NativeGraph(
                         "unsupported Go receipt version".into(),

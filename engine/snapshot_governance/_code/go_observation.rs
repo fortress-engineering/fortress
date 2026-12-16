@@ -29,7 +29,7 @@ use crate::observation::SourceView;
 use crate::program_semantics::go_observation::{
     ExactClosedPackage, GoNativeBodyObservation, admit_go, admit_go_build, admit_go_module,
     admit_go_tests, admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6,
-    admit_go_workspace_v7, admit_go_workspace_v8,
+    admit_go_workspace_v7, admit_go_workspace_v8, admit_go_workspace_v9,
 };
 use crate::program_semantics::native_body::{
     NativeCallTopology, NativeScalarBody, inspect_native_call_topology,
@@ -370,6 +370,20 @@ pub fn observe_go_native_workspace_v8(
     observe_go_native_workspace_version(project_root, selected, build_context, collector, launch, 8)
 }
 
+/// Observes selected Go workspace packages with pinned standard-library export types.
+///
+/// # Errors
+/// Refuses unsupported source, host, context, export set, or malformed worker output.
+pub fn observe_go_native_workspace_v9(
+    project_root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoNativeWorkspaceObservation, GoObservationError> {
+    observe_go_native_workspace_version(project_root, selected, build_context, collector, launch, 9)
+}
+
 fn observe_go_native_workspace_version(
     project_root: &Path,
     selected: GoWorkspaceSelection<'_>,
@@ -392,6 +406,7 @@ fn observe_go_native_workspace_version(
             6 => admit_go_workspace_v6(source, selected, collector, build_context)?,
             7 => admit_go_workspace_v7(source, selected, collector, build_context)?,
             8 => admit_go_workspace_v8(source, selected, collector, build_context)?,
+            9 => admit_go_workspace_v9(source, selected, collector, build_context)?,
             _ => return Err(GoObservationError::UnsupportedContext),
         };
         let output = launch(admitted.request_bytes())?;
@@ -811,7 +826,7 @@ pub(crate) fn observe_go_workspace_snapshot_evidence_v8<'a>(
     )
 }
 
-fn observe_go_workspace_snapshot_evidence_version<'a>(
+pub(crate) fn observe_go_workspace_snapshot_evidence_version<'a>(
     project_root: &'a Path,
     selected: GoWorkspaceSelection<'_>,
     build_context: GoBuildContext,
@@ -854,6 +869,12 @@ fn observe_go_workspace_snapshot_evidence_version<'a>(
             build_context,
         )?,
         8 => admit_go_workspace_v8(
+            closed_package(&source, entry),
+            selected,
+            collector,
+            build_context,
+        )?,
+        9 => admit_go_workspace_v9(
             closed_package(&source, entry),
             selected,
             collector,

@@ -73,7 +73,7 @@ use crate::go_observation::{
     GoObservationError, GoWorkspaceSelection, GoWorkspaceSnapshotEvidence,
     observe_go_workspace_snapshot_evidence, observe_go_workspace_snapshot_evidence_v5,
     observe_go_workspace_snapshot_evidence_v6, observe_go_workspace_snapshot_evidence_v7,
-    observe_go_workspace_snapshot_evidence_v8,
+    observe_go_workspace_snapshot_evidence_v8, observe_go_workspace_snapshot_evidence_version,
 };
 use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
@@ -1518,6 +1518,27 @@ pub fn compile_repository_psm_with_go_workspace_v8(
     )
 }
 
+/// Compiles the shared program model with compiler-typed standard imports.
+///
+/// # Errors
+/// Refuses unverified exports, source drift, or inconsistent dependency evidence.
+pub fn compile_repository_psm_with_go_workspace_v9(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<ProgramSemanticModel, AuditError> {
+    compile_repository_psm_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        9,
+    )
+}
+
 fn compile_repository_psm_with_go_workspace_version(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
@@ -1526,41 +1547,14 @@ fn compile_repository_psm_with_go_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<ProgramSemanticModel, AuditError> {
-    let evidence = match version {
-        5 => observe_go_workspace_snapshot_evidence_v5(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        6 => observe_go_workspace_snapshot_evidence_v6(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        7 => observe_go_workspace_snapshot_evidence_v7(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        8 => observe_go_workspace_snapshot_evidence_v8(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        _ => {
-            return Err(AuditError::InputMismatch(
-                "unsupported Go workspace receipt version".into(),
-            ));
-        }
-    }
+    let evidence = observe_go_workspace_snapshot_evidence_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )
     .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     let analysis = prepare_analysis(root)?;
     let authority = prepared_authority_binding(&analysis)?.digest();

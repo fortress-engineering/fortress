@@ -24,6 +24,12 @@ const SCHEMA_V7: &str = "urn:fortress:derived:v7:go-native-workspace-observation
 const PRODUCER_V7: &str = "fortress.go-workspace-observations@0.4.0";
 const SCHEMA_V8: &str = "urn:fortress:derived:v8:go-native-workspace-observation";
 const PRODUCER_V8: &str = "fortress.go-workspace-observations@0.5.0";
+const SCHEMA_V9: &str = "urn:fortress:derived:v9:go-native-workspace-observation";
+const PRODUCER_V9: &str = "fortress.go-workspace-observations@0.6.0";
+const EXPORTS_WINDOWS_AMD64: &str =
+    "sha256:4ff2871ac521be941d7da0eaef51d1a90a6e30a504774a8b043a03943e1798bc";
+const EXPORTS_LINUX_AMD64: &str =
+    "sha256:ad593385ff54ba4a158d464bc9d9ef87bf9a13f3ad26d63f5f5f26c2452aa377";
 const LIMITATIONS: [&str; 6] = [
     "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
     "ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
@@ -50,6 +56,17 @@ const LIMITATIONS_V8: [&str; 8] = [
     "INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
     "CALLER_BOUND_STATIC_SITES_DO_NOT_PROVE_EXECUTION_OR_DYNAMIC_DISPATCH",
     "TOP_LEVEL_TYPE_CONSTANT_AND_VARIABLE_DECLARATIONS_ARE_COMPILER_TYPED",
+];
+const LIMITATIONS_V9: [&str; 9] = [
+    "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
+    "ALL_SELECTED_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
+    "NO_EXTERNAL_NONSTANDARD_CGO_GENERATED_OR_TEST_CONTEXT",
+    "BODYLESS_DECLARATIONS_DO_NOT_ESTABLISH_IMPLEMENTATION",
+    "NO_RUNTIME_EFFECT_REACHABILITY_OR_EXECUTION_PROOF",
+    "INTERFACE_FUNCTION_VALUE_AND_OTHER_UNSUPPORTED_DISPATCH_REMAINS_UNRESOLVED",
+    "CALLER_BOUND_STATIC_SITES_DO_NOT_PROVE_EXECUTION_OR_DYNAMIC_DISPATCH",
+    "TOP_LEVEL_TYPE_CONSTANT_AND_VARIABLE_DECLARATIONS_ARE_COMPILER_TYPED",
+    "STANDARD_LIBRARY_IMPORTS_TYPED_FROM_PINNED_EXPORTS",
 ];
 const LIMITATIONS_V7: [&str; 7] = [
     "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
@@ -128,6 +145,8 @@ struct Response {
     context: Option<Context>,
     build_context: Option<GoBuildContext>,
     workspace: Option<WorkspaceIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standard_export_set_ref: Option<String>,
     status: Status,
     diagnostic: Option<Diagnostic>,
     selection: Vec<Selection>,
@@ -152,10 +171,10 @@ impl GoNativeWorkspaceObservation {
     pub(crate) const fn schema_version(&self) -> u16 {
         self.schema_version
     }
-    /// True when the v8 receipt selected the same native toolchain and target.
+    /// True when a v8 or v9 receipt selected the same native toolchain and target.
     #[must_use]
     pub fn matches_native_toolchain(&self, version: &str) -> bool {
-        self.schema_version == 8
+        self.schema_version >= 8
             && self.observation.context.as_ref().is_some_and(|context| {
                 version
                     == format!(
@@ -171,7 +190,7 @@ impl GoNativeWorkspaceObservation {
         self.observation.status == Status::Observed
     }
 
-    /// Sorted package paths from the verified complete v8 pure-Go library selection.
+    /// Sorted package paths from a verified complete v8 or v9 Go library selection.
     ///
     /// Test-only packages and unsupported build contexts remain outside this
     /// workspace receipt and must not be inferred from this list.
@@ -179,7 +198,7 @@ impl GoNativeWorkspaceObservation {
     /// # Errors
     /// Refuses older, failed, empty, or contradictory workspace observations.
     pub fn selected_library_package_paths(&self) -> Result<Vec<String>, GoObservationError> {
-        if self.schema_version != 8 || !self.is_observed() {
+        if self.schema_version < 8 || !self.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
         }
         let workspace = self
@@ -635,6 +654,15 @@ pub(crate) fn admit_go_workspace_v8<'a>(
     admit_go_workspace_version(closed, selected, pin, build_context, 8)
 }
 
+pub(crate) fn admit_go_workspace_v9<'a>(
+    closed: ExactClosedPackage<'a>,
+    selected: GoWorkspaceSelection<'a>,
+    pin: &'a GoCollectorPin<'a>,
+    build_context: GoBuildContext,
+) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+    admit_go_workspace_version(closed, selected, pin, build_context, 9)
+}
+
 fn admit_go_workspace_version<'a>(
     closed: ExactClosedPackage<'a>,
     selected: GoWorkspaceSelection<'a>,
@@ -767,7 +795,7 @@ fn admit_go_workspace_version<'a>(
         if Path::new(filename).extension() != Some(OsStr::new("go")) {
             return Err(GoObservationError::UnsupportedContext);
         }
-        if version == 8 && filename.ends_with("_test.go") && !production_directories.contains(dir) {
+        if version >= 8 && filename.ends_with("_test.go") && !production_directories.contains(dir) {
             continue;
         }
         total = total.saturating_add(bytes.len());
@@ -909,6 +937,7 @@ fn admit_go_workspace_version<'a>(
             6 => "fortress-go-workspace-observation-input-v6",
             7 => "fortress-go-workspace-observation-input-v7",
             8 => "fortress-go-workspace-observation-input-v8",
+            9 => "fortress-go-workspace-observation-input-v9",
             _ => return Err(GoObservationError::UnsupportedContext),
         },
     )?;
@@ -947,13 +976,13 @@ impl GoWorkspaceRequest<'_> {
         for package in &answer.observed_packages {
             for declaration in &package.declarations {
                 match (self.version, &declaration.kind, &declaration.receiver_type) {
-                    (6 | 7 | 8, DeclarationKind::Method, Some(receiver))
+                    (6 | 7 | 8 | 9, DeclarationKind::Method, Some(receiver))
                         if receiver.len() <= 2048
                             && receiver
                                 .trim_start_matches('*')
                                 .starts_with(&format!("{}.", package.import_path))
                             && !receiver.chars().any(char::is_control) => {}
-                    (6 | 7 | 8, DeclarationKind::Function, None) | (4 | 5, _, None) => {}
+                    (6 | 7 | 8 | 9, DeclarationKind::Function, None) | (4 | 5, _, None) => {}
                     _ => return Err(GoObservationError::InvalidResponse),
                 }
             }
@@ -1112,6 +1141,7 @@ impl GoWorkspaceRequest<'_> {
             6 => (SCHEMA_V6, PRODUCER_V6, LIMITATIONS_V5.as_slice()),
             7 => (SCHEMA_V7, PRODUCER_V7, LIMITATIONS_V7.as_slice()),
             8 => (SCHEMA_V8, PRODUCER_V8, LIMITATIONS_V8.as_slice()),
+            9 => (SCHEMA_V9, PRODUCER_V9, LIMITATIONS_V9.as_slice()),
             _ => return Err(GoObservationError::UnsupportedContext),
         };
         if answer.schema_version != self.version
@@ -1128,6 +1158,23 @@ impl GoWorkspaceRequest<'_> {
             || answer.build_context.as_ref() != Some(&self.core.build_context)
             || answer.workspace.as_ref() != Some(&self.workspace)
             || answer.status == Status::InvalidRequest
+            || (self.version < 9 && answer.standard_export_set_ref.is_some())
+            || (self.version == 9 && {
+                let expected = match (
+                    self.core.base.context.target_os.as_str(),
+                    self.core.base.context.target_arch.as_str(),
+                ) {
+                    ("windows", "amd64") => EXPORTS_WINDOWS_AMD64,
+                    ("linux", "amd64") => EXPORTS_LINUX_AMD64,
+                    _ => return Err(GoObservationError::UnsupportedContext),
+                };
+                answer
+                    .standard_export_set_ref
+                    .as_deref()
+                    .is_some_and(|actual| actual != expected)
+                    || (answer.status == Status::Observed
+                        && answer.standard_export_set_ref.as_deref() != Some(expected))
+            })
         {
             return Err(GoObservationError::InvalidResponse);
         }
@@ -1154,8 +1201,12 @@ impl GoWorkspaceRequest<'_> {
         };
         let selected = self.core.verify_selection(&module_answer.selection)?;
         if module_answer.status == Status::Observed {
-            self.core
-                .verify_facts(&module_answer, &selected, self.version < 7)?;
+            self.core.verify_facts(
+                &module_answer,
+                &selected,
+                self.version < 7,
+                self.version >= 9,
+            )?;
             if self.version >= 7
                 && module_answer.observed_packages.len()
                     != self

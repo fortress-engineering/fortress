@@ -46,7 +46,7 @@ impl GoNativeWorkspaceObservation {
         &self,
         ownerships: &[SourceOwnership],
     ) -> Result<NativeLanguageGraph, GoObservationError> {
-        if !matches!(self.schema_version, 5 | 6 | 7 | 8) || !self.is_observed() {
+        if !matches!(self.schema_version, 5..=9) || !self.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
         }
         let workspace = self
@@ -90,7 +90,7 @@ impl GoNativeWorkspaceObservation {
         }
         packages.sort_by(|left, right| left.import_path.cmp(&right.import_path));
         let mut source_declarations = Vec::<NativeGraphDeclaration>::new();
-        if self.schema_version == 8 {
+        if self.schema_version >= 8 {
             for package in &self.observation.observed_packages {
                 let facts = package
                     .source_declarations
@@ -292,7 +292,7 @@ impl GoNativeWorkspaceObservation {
             toolchain: self.observation.go_toolchain.clone(),
             packages,
             symbols,
-            source_declarations: (self.schema_version == 8).then_some(source_declarations),
+            source_declarations: (self.schema_version >= 8).then_some(source_declarations),
             calls,
             call_topology,
             limitations: self.observation.limitations.clone(),

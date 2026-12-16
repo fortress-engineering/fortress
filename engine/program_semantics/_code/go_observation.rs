@@ -35,7 +35,7 @@ pub use build_selection::{GoBuildContext, GoBuildTestMode, GoNativeBuildObservat
 pub(crate) use module_observation::authored_workspace_modules;
 pub(crate) use module_observation::{
     GoLinkedBodyEdition, admit_go_module, admit_go_workspace, admit_go_workspace_v5,
-    admit_go_workspace_v6, admit_go_workspace_v7, admit_go_workspace_v8,
+    admit_go_workspace_v6, admit_go_workspace_v7, admit_go_workspace_v8, admit_go_workspace_v9,
 };
 pub use module_observation::{
     GoModuleSelection, GoNativeModuleObservation, GoNativeWorkspaceObservation, GoTypeComparison,

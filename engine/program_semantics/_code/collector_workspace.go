@@ -33,20 +33,21 @@ type goWorkspaceIdentity struct {
 }
 
 type goWorkspaceResponse struct {
-	Version        int                     `json:"schema_version"`
-	Producer       string                  `json:"producer"`
-	GoToolchain    string                  `json:"go_toolchain"`
-	RequestSHA     string                  `json:"request_sha256,omitempty"`
-	ContextSHA     string                  `json:"context_sha256,omitempty"`
-	Context        *contextualIdentity     `json:"context,omitempty"`
-	BuildContext   *goBuildContext         `json:"build_context,omitempty"`
-	Workspace      *goWorkspaceIdentity    `json:"workspace,omitempty"`
-	Status         string                  `json:"status"`
-	Diagnostic     *diagnostic             `json:"diagnostic,omitempty"`
-	Selection      []goFileSelection       `json:"selection"`
-	Packages       []goModuleFacts         `json:"observed_packages"`
-	TypeComparison *goTypeComparisonResult `json:"type_comparison,omitempty"`
-	Limitations    []string                `json:"limitations"`
+	Version              int                     `json:"schema_version"`
+	Producer             string                  `json:"producer"`
+	GoToolchain          string                  `json:"go_toolchain"`
+	RequestSHA           string                  `json:"request_sha256,omitempty"`
+	ContextSHA           string                  `json:"context_sha256,omitempty"`
+	Context              *contextualIdentity     `json:"context,omitempty"`
+	BuildContext         *goBuildContext         `json:"build_context,omitempty"`
+	Workspace            *goWorkspaceIdentity    `json:"workspace,omitempty"`
+	StandardExportSetRef string                  `json:"standard_export_set_ref,omitempty"`
+	Status               string                  `json:"status"`
+	Diagnostic           *diagnostic             `json:"diagnostic,omitempty"`
+	Selection            []goFileSelection       `json:"selection"`
+	Packages             []goModuleFacts         `json:"observed_packages"`
+	TypeComparison       *goTypeComparisonResult `json:"type_comparison,omitempty"`
+	Limitations          []string                `json:"limitations"`
 }
 
 func baseGoWorkspaceResult(requestSHA string) goWorkspaceResponse {
@@ -86,6 +87,13 @@ func baseGoWorkspaceResultVersion(requestSHA string, version int) goWorkspaceRes
 		result.Producer = "fortress.go-workspace-observations@0.5.0"
 		result.Limitations = append(result.Limitations,
 			"TOP_LEVEL_TYPE_CONSTANT_AND_VARIABLE_DECLARATIONS_ARE_COMPILER_TYPED")
+	}
+	if version == 9 {
+		result.Producer = "fortress.go-workspace-observations@0.6.0"
+		result.Limitations[2] = "NO_EXTERNAL_NONSTANDARD_CGO_GENERATED_OR_TEST_CONTEXT"
+		result.Limitations = append(result.Limitations,
+			"TOP_LEVEL_TYPE_CONSTANT_AND_VARIABLE_DECLARATIONS_ARE_COMPILER_TYPED",
+			"STANDARD_LIBRARY_IMPORTS_TYPED_FROM_PINNED_EXPORTS")
 	}
 	return result
 }
@@ -268,6 +276,24 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 	graph.callOwnership = version >= 5
 	graph.receiverIdentity = version >= 6
 	graph.sourceProfile = version >= 8
+	if version == 9 {
+		if goFilesystemAssets == nil {
+			return result.refused(refuseGoModule("STANDARD_EXPORT_CONTEXT_UNAVAILABLE", "UNSUPPORTED", nil))
+		}
+		ref, valid := goFilesystemAssets.exportSetRef()
+		if !valid || req.TargetOS != goFilesystemAssets.targetOS ||
+			req.TargetArch != goFilesystemAssets.targetArch {
+			return result.refused(refuseGoModule("STANDARD_EXPORT_CONTEXT_UNAVAILABLE", "UNSUPPORTED", nil))
+		}
+		graph.standardImporter = goFilesystemAssets.importer(graph.positions)
+		graph.standardNames = make(map[string]bool, len(goFilesystemAssets.exports))
+		for name := range goFilesystemAssets.exports {
+			if !specialGoPackageDirectory(name) {
+				graph.standardNames[name] = true
+			}
+		}
+		result.StandardExportSetRef = ref
+	}
 	context := contextualIdentity{req.PackagePath, req.GoVersion, req.TargetOS, req.TargetArch,
 		make([]identity, 0, len(req.Files))}
 	for _, source := range req.Files {
@@ -335,6 +361,10 @@ func executeGoWorkspaceV8() int {
 	return executeGoWorkspaceVersion(8)
 }
 
+func executeGoWorkspaceV9() int {
+	return executeGoWorkspaceVersion(9)
+}
+
 func executeGoWorkspaceVersion(version int) int {
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
 	var result goWorkspaceResponse
@@ -368,5 +398,6 @@ func registerGoWorkspaceMode() bool {
 	goWorkspaceV6Mode = executeGoWorkspaceV6
 	goWorkspaceV7Mode = executeGoWorkspaceV7
 	goWorkspaceV8Mode = executeGoWorkspaceV8
+	goWorkspaceV9Mode = executeGoWorkspaceV9
 	return true
 }

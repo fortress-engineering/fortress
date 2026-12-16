@@ -34,7 +34,7 @@ pub use workspace::{
 };
 pub(crate) use workspace::{
     admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6, admit_go_workspace_v7,
-    admit_go_workspace_v8,
+    admit_go_workspace_v8, admit_go_workspace_v9,
 };
 
 const SCHEMA: &str = "urn:fortress:derived:v3:go-native-module-observation";
@@ -119,6 +119,8 @@ struct Import {
     target_package: String,
     alias: String,
     span: Span,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    standard_library: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -809,6 +811,10 @@ impl GoModuleRequest<'_> {
             let file = *selected
                 .get(import.span.path.as_str())
                 .ok_or(GoObservationError::InvalidResponse)?;
+            // Export-only packages have no authored Fortress Module endpoint.
+            if import.standard_library {
+                continue;
+            }
             let target = packages
                 .get(import.target_package.as_str())
                 .ok_or(GoObservationError::InvalidResponse)?;
@@ -909,7 +915,7 @@ impl GoModuleRequest<'_> {
         }
         let selected = self.verify_selection(&answer.selection)?;
         if answer.status == Status::Observed {
-            self.verify_facts(&answer, &selected, true)?;
+            self.verify_facts(&answer, &selected, true, false)?;
         } else {
             self.verify_refusal(&answer, &selected)?;
         }
@@ -962,6 +968,7 @@ impl GoModuleRequest<'_> {
         answer: &Response,
         selected: &BTreeSet<&str>,
         require_entry_reachability: bool,
+        allow_standard_library: bool,
     ) -> Result<(), GoObservationError> {
         let packages = &answer.observed_packages;
         let entry_path = self.base.context.package_path.as_str();
@@ -1001,7 +1008,7 @@ impl GoModuleRequest<'_> {
             return Err(GoObservationError::InvalidResponse);
         }
         for package in packages {
-            self.verify_package(package, &observed, selected)?;
+            self.verify_package(package, &observed, selected, allow_standard_library)?;
         }
         let mut reachable = BTreeSet::new();
         if require_entry_reachability {
@@ -1025,6 +1032,7 @@ impl GoModuleRequest<'_> {
         package: &Facts,
         observed: &BTreeMap<&str, &Facts>,
         selected: &BTreeSet<&str>,
+        allow_standard_library: bool,
     ) -> Result<(), GoObservationError> {
         let owns = |span: &Span| {
             selected.contains(span.path.as_str())
@@ -1059,7 +1067,15 @@ impl GoModuleRequest<'_> {
                 });
             if !owns(&row.span)
                 || !sites.insert(&row.span)
-                || !observed.contains_key(row.target_package.as_str())
+                || !(if row.standard_library {
+                    allow_standard_library
+                        && !observed.contains_key(row.target_package.as_str())
+                        && portable_ascii_path(&row.target_package)
+                        && !row.target_package.contains('.')
+                        && !row.target_package.split('/').any(reserved)
+                } else {
+                    observed.contains_key(row.target_package.as_str())
+                })
                 || row.target_package == package.import_path
                 || lexical != Some(row.target_package.as_str())
                 || !(row.alias == "." || display_name(&row.alias))

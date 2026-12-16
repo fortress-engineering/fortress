@@ -69,9 +69,10 @@ type goModuleCall struct {
 }
 
 type goModuleImport struct {
-	TargetPackage string     `json:"target_package"`
-	Alias         string     `json:"alias"`
-	Span          sourceSpan `json:"span"`
+	TargetPackage   string     `json:"target_package"`
+	Alias           string     `json:"alias"`
+	StandardLibrary bool       `json:"standard_library,omitempty"`
+	Span            sourceSpan `json:"span"`
 }
 
 type goSourceDeclaration struct {
@@ -264,6 +265,8 @@ type goModuleImporter struct {
 	callOwnership    bool
 	receiverIdentity bool
 	sourceProfile    bool
+	standardImporter types.Importer
+	standardNames    map[string]bool
 	packages         []goModulePackage
 	positions        *token.FileSet
 	members          map[string]*loadedGoModulePackage
@@ -309,7 +312,7 @@ func (graph *goModuleImporter) resolve(name string, location *sourceSpan) *goMod
 		return refuseGoModule("RELATIVE_IMPORT_UNSUPPORTED", "UNSUPPORTED", location)
 	}
 	if graph.workspace {
-		if graph.members[name] == nil {
+		if graph.members[name] == nil && !graph.standardNames[name] {
 			return refuseGoModule("EXTERNAL_IMPORT_UNSUPPORTED", "UNSUPPORTED", location)
 		}
 		return nil
@@ -331,6 +334,13 @@ func (graph *goModuleImporter) resolve(name string, location *sourceSpan) *goMod
 }
 
 func (graph *goModuleImporter) Import(name string) (*types.Package, error) {
+	if graph.standardNames[name] {
+		pkg, err := graph.standardImporter.Import(name)
+		if err != nil && graph.failure == nil {
+			graph.failure = refuseGoModule("STANDARD_EXPORT_UNAVAILABLE", "UNSUPPORTED", nil)
+		}
+		return pkg, err
+	}
 	failure := graph.resolve(name, nil)
 	if failure == nil {
 		failure = graph.load(name)
@@ -504,12 +514,24 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				// A complete type check establishes the dependency in this package
 				// universe. Retain the exact import spelling's physical span.
 				name, _ := strconv.Unquote(spec.Path.Value)
-				alias := graph.members[name].pkg.Name()
+				alias := ""
+				if member := graph.members[name]; member != nil {
+					alias = member.pkg.Name()
+				} else if graph.standardNames[name] {
+					pkg, err := graph.standardImporter.Import(name)
+					if err != nil || pkg == nil || !pkg.Complete() {
+						return nil, refuseGoModule("STANDARD_EXPORT_UNAVAILABLE", "UNSUPPORTED", nil)
+					}
+					alias = pkg.Name()
+				} else {
+					return nil, refuseGoModule("EXTERNAL_IMPORT_UNSUPPORTED", "UNSUPPORTED", nil)
+				}
 				if spec.Name != nil {
 					alias = spec.Name.Name
 				}
 				facts.Imports = append(facts.Imports, goModuleImport{TargetPackage: name, Alias: alias,
-					Span: span(graph.positions, spec.Path.Pos(), spec.Path.End())})
+					StandardLibrary: graph.standardNames[name],
+					Span:            span(graph.positions, spec.Path.Pos(), spec.Path.End())})
 			}
 			for _, node := range file.Decls {
 				if graph.sourceProfile {

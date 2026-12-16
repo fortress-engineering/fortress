@@ -4324,7 +4324,7 @@ mod workspace_v4 {
         GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_workspace,
         observe_go_native_workspace_v5, observe_go_native_workspace_v6,
         observe_go_native_workspace_v7, observe_go_native_workspace_v8,
-        observe_go_workspace_dependencies,
+        observe_go_native_workspace_v9, observe_go_workspace_dependencies,
     };
 
     const WORKER: &[u8] = include_bytes!("../_data/go_workspace_observed_v4.json");
@@ -5926,5 +5926,98 @@ ROOT_ECOSYSTEM  "provides": [],
                 .iter()
                 .any(|id| id == gamma.id())
         );
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            "package alpha\nfunc Keep() bool { return true }\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            "package beta\nimport \"errors\"\nimport \"example.test/alpha\"\nfunc Failure() error { if alpha.Keep() { return errors.New(\"x\") }; return nil }\n",
+        )
+        .unwrap();
+        const PIN_V9: GoCollectorPin<'static> = GoCollectorPin {
+            executable_sha256: "sha256:51753461d0506e42a7aa59906146b1b7c8d13e67480162218b1c1536ad653727",
+            supervisor_context_sha256: PIN_V8.supervisor_context_sha256,
+            go_toolchain: "go1.22.12",
+        };
+        let replay = |request: &[u8], tamper: &str| {
+            let mut response: Value =
+                serde_json::from_slice(include_bytes!("../_data/go_profile_response_v9.json"))
+                    .unwrap();
+            assert_eq!(
+                response["request_sha256"],
+                fortress_core::portable::digest(request)
+            );
+            match tamper {
+                "local" => {
+                    response["observed_packages"][1]["imports"][1]["standard_library"] =
+                        json!(true);
+                }
+                "exports" => response["standard_export_set_ref"] = json!(PIN_V9.executable_sha256),
+                "missing" => {
+                    response
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("standard_export_set_ref");
+                }
+                "" => {}
+                _ => unreachable!(),
+            }
+            let mut bytes = serde_json::to_vec(&response).unwrap();
+            bytes.push(b'\n');
+            Ok(bytes)
+        };
+        let observe = |tamper: &str| {
+            observe_go_native_workspace_v9(&fixture.root, selection(), context(), &PIN_V9, |wire| {
+                replay(wire, tamper)
+            })
+        };
+        let with_standard = observe("").expect("compiler-typed standard import admitted");
+        let value = serde_json::to_value(with_standard).unwrap();
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v9.json"),
+            &value
+        ));
+        let imports = &value["observation"]["observed_packages"][1]["imports"];
+        assert_eq!(imports[0]["target_package"], "errors");
+        assert_eq!(imports[0]["standard_library"], true);
+        assert_eq!(imports[1]["target_package"], "example.test/alpha");
+        assert!(imports[1].get("standard_library").is_none());
+        for tamper in ["local", "exports", "missing"] {
+            assert!(matches!(
+                observe(tamper),
+                Err(GoObservationError::InvalidResponse)
+            ));
+        }
+        let model = fortress_core::audit::compile_repository_psm_with_go_workspace_v9(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V9,
+            |wire| replay(wire, ""),
+        )
+        .expect("standard imports preserve local module edges");
+        let model = serde_json::to_value(model).unwrap();
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v10.json"),
+            &model
+        ));
+        let graph = &model["native_graphs"][0];
+        assert_eq!(graph["packages"].as_array().unwrap().len(), 3);
+        let calls = graph["calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(
+            calls
+                .iter()
+                .any(|call| call["resolution"] == "DIRECT_FUNCTION" && call["callee"].is_string())
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|call| call["resolution"] == "UNRESOLVED_DECLARATION"
+                    && call["callee"].is_null())
+        );
+        assert_eq!(model["analyzer_coherency"]["checked_cross_module_calls"], 1);
     }
 }
