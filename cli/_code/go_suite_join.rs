@@ -99,8 +99,7 @@ go 1.22
             (
                 "beta/beta.go",
                 &br##"package beta
-import "example.test/alpha"
-func Use(v int) int { return alpha.Twice(v) }
+func Use(v int) int { return v * 2 }
 "##[..],
             ),
             (
@@ -109,10 +108,11 @@ func Use(v int) int { return alpha.Twice(v) }
 import (
     "testing"
     beta "example.test/beta"
+    "example.test/alpha"
 )
 // `T-AF-CERTIFICATION-0001-R01-102`
 // Fortress classification: infrastructure
-func TestUse(t *testing.T) { if beta.Use(3) != 6 { t.Fatal("wrong") } }
+func TestUse(t *testing.T) { if beta.Use(3) != alpha.Twice(3) { t.Fatal("wrong") } }
 "##[..],
             ),
             (
@@ -623,6 +623,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             &project,
             &go_ccg,
             execution.clone(),
+            full.certification_test_import_inventories().unwrap(),
             GoWorkspaceSelection {
                 workspace_path: "go.work",
                 members: &members,
@@ -642,6 +643,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             &project,
             &go_ccg,
             execution.clone(),
+            full.certification_test_import_inventories().unwrap(),
             GoWorkspaceSelection {
                 workspace_path: "go.work",
                 members: &members,
@@ -684,7 +686,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     );
     assert_eq!(
         observed_audit["findings"][0]["location"]["path"],
-        "beta/beta.go"
+        "beta/beta_test.go"
     );
     assert!(
         observed_audit["findings"][0]["message"]

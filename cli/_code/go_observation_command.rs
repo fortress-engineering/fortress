@@ -530,6 +530,7 @@ pub(super) fn compile_certification_with_go_workspace_v8(
     root: &Path,
     go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
     suite: fortress_core::certification::GoSuiteExecution,
+    test_inventories: &[fortress_core::go_observation::GoSelectedTestInventory],
     registration: &Path,
 ) -> Result<fortress_core::audit::RepositoryCertificationBundle, String> {
     let source = fortress_core::audit::GoWorkspaceAuthoredSource::capture(root)
@@ -562,6 +563,7 @@ pub(super) fn compile_certification_with_go_workspace_v8(
                 root,
                 go_ccg,
                 suite,
+                test_inventories,
                 GoWorkspaceSelection {
                     workspace_path: "go.work",
                     members: &members,

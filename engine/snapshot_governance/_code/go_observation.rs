@@ -1,5 +1,6 @@
 //! Explicit actual-state Go observation supervision owned by Snapshot Governance.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -13,7 +14,10 @@ use crate::candidate::{
     inspect_hypothetical_native_integer_domain, native_error,
 };
 use crate::implementation_observation::{
-    NativeDependencyContext, ObservedImplementation, SourceOwnership, SourceOwnershipDiagnostic,
+    NativeDependencyBatch, NativeDependencyContext, NativeDependencyEndpoint, NativeDependencyFile,
+    NativeDependencyLanguage, NativeDependencyOccurrence, NativeDependencyTarget,
+    NativeDependencyUnresolved, ObservedImplementation, SourceOwnership, SourceOwnershipDiagnostic,
+    adapt_native_dependencies,
 };
 use crate::information_flow::NativeScalarFlowObservation;
 use crate::migration_governance::MigrationError;
@@ -570,6 +574,156 @@ pub(crate) struct GoWorkspaceSnapshotEvidence<'a> {
     pub(crate) observed: Option<ObservedImplementation>,
     pub(crate) native_ownerships: Vec<SourceOwnership>,
     pub(crate) ownership_diagnostics: Vec<SourceOwnershipDiagnostic>,
+}
+
+impl GoWorkspaceSnapshotEvidence<'_> {
+    /// Adds compiler-selected Test imports through the existing native dependency adapter.
+    pub(crate) fn admit_test_imports(
+        &mut self,
+        inventories: &[GoSelectedTestInventory],
+        workspace_modules: &[&str],
+    ) -> Result<(), GoObservationError> {
+        if self.receipt.schema_version() != 8 || !self.receipt.is_observed() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let packages = inventories
+            .iter()
+            .map(|inventory| {
+                (
+                    inventory.package_path(),
+                    inventory
+                        .production_files()
+                        .iter()
+                        .map(|file| NativeDependencyFile {
+                            path: file.path(),
+                            sha256: file.source_digest(),
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        if packages.len() != inventories.len() {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        for inventory in inventories {
+            for file in inventory.production_files() {
+                if self.source.view.bytes(file.path()).is_none_or(|bytes| {
+                    crate::affected_analysis::sha256(bytes) != file.source_digest()
+                }) {
+                    return Err(GoObservationError::SourceChanged);
+                }
+            }
+            for import in inventory.imports() {
+                if self
+                    .source
+                    .view
+                    .bytes(import.source_path())
+                    .is_none_or(|bytes| {
+                        crate::affected_analysis::sha256(bytes) != import.source_digest()
+                    })
+                {
+                    return Err(GoObservationError::SourceChanged);
+                }
+            }
+        }
+        let mut paths = BTreeSet::new();
+        let mut endpoints = Vec::new();
+        for inventory in inventories {
+            for import in inventory.imports() {
+                paths.insert(import.source_path());
+                let Some(target) = packages.get(import.path()) else {
+                    // Go's native compiler validated external and standard imports;
+                    // they do not identify an authored workspace Module target.
+                    if workspace_modules.iter().any(|module| {
+                        import.path() == *module
+                            || import
+                                .path()
+                                .strip_prefix(*module)
+                                .is_some_and(|tail| tail.starts_with('/'))
+                    }) {
+                        return Err(GoObservationError::UnsupportedContext);
+                    }
+                    continue;
+                };
+                for file in target {
+                    paths.insert(file.path);
+                }
+                let target = if target.is_empty() {
+                    NativeDependencyTarget::Unresolved(
+                        NativeDependencyUnresolved::UnsupportedContext,
+                    )
+                } else {
+                    NativeDependencyTarget::GoClosedPackage(target)
+                };
+                endpoints.push(NativeDependencyEndpoint {
+                    occurrence: NativeDependencyOccurrence {
+                        file: NativeDependencyFile {
+                            path: import.source_path(),
+                            sha256: import.source_digest(),
+                        },
+                        start_byte: import.start_byte(),
+                        end_byte: import.end_byte(),
+                        reference: import.path(),
+                    },
+                    target,
+                });
+            }
+        }
+        let (input, diagnostics) = self
+            .source
+            .dependency_input(paths)
+            .map_err(source_failure)?;
+        if endpoints.iter().any(|endpoint| {
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.source_path() == endpoint.occurrence.file.path)
+        }) {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let identity = inventories
+            .iter()
+            .map(|inventory| {
+                format!(
+                    "{}:{}:{}",
+                    inventory.package_path(),
+                    inventory.source_binding(),
+                    inventory.native_list_digest()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let context_digest = crate::affected_analysis::sha256(identity.as_bytes());
+        let context = NativeDependencyContext {
+            snapshot_fingerprint: &self.source.binding.source_fingerprint,
+            source_view_sha256: self.source.view.digest(),
+            authority_sha256: &self.source.binding.authority_digest,
+            context_sha256: &context_digest,
+        };
+        let admitted = NativeDependencyBatch {
+            language: NativeDependencyLanguage::Go,
+            context,
+            observation_sha256: &context_digest,
+            endpoints: &endpoints,
+        };
+        let projection = adapt_native_dependencies(&input, context, &admitted)
+            .map_err(|_| GoObservationError::InvalidResponse)?;
+        let existing = self
+            .observed
+            .as_ref()
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        let mut facts = existing.observations().to_vec();
+        facts.extend_from_slice(projection.observation().observations());
+        let mut issues = existing.issues().to_vec();
+        issues.extend_from_slice(projection.observation().issues());
+        self.observed = Some(ObservedImplementation::from_facts(
+            &self.source.binding.source_fingerprint,
+            "fortress-go-compiler-workspace-and-test-imports",
+            "0.1.0",
+            facts,
+            issues,
+        ));
+        Ok(())
+    }
 }
 
 pub(crate) fn observe_go_workspace_snapshot_evidence<'a>(

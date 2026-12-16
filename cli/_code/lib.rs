@@ -1277,6 +1277,7 @@ fn compile_go_certification_request<E: Write>(
             &root,
             &go_ccg,
             execution,
+            run.certification_test_import_inventories()?,
             registration,
         )
     } else {

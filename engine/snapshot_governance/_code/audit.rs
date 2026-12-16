@@ -102,6 +102,7 @@ use crate::observation::{
     SourceManifest, SourceView,
 };
 use crate::profile::{ProfileResolutionError, ResolvedProfiles, resolve_profiles};
+use crate::program_semantics::go_observation::GoSelectedTestInventory;
 use crate::program_semantics::native_callable::{
     ComposedProgramSemanticModel, LinkedNativeCallable, NativeCallableOutcome,
     SelectedNativeProgram,
@@ -3967,6 +3968,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_v8(
     root: &Path,
     go_ccg: &RepositoryGoCcgPreparation,
     suite_execution: GoSuiteExecution,
+    test_inventories: &[GoSelectedTestInventory],
     selected: GoWorkspaceSelection<'_>,
     build_context: GoBuildContext,
     collector: &GoCollectorPin<'_>,
@@ -3990,7 +3992,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_v8(
             "Go analysis build context differs from the native suite context".into(),
         ));
     }
-    let evidence =
+    let mut evidence =
         observe_go_workspace_snapshot_evidence_v8(root, selected, build_context, collector, launch)
             .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     if evidence.observed.is_none()
@@ -4014,6 +4016,27 @@ pub fn compile_repository_go_certification_bundle_with_workspace_v8(
                 .into(),
         ));
     }
+    if test_inventories.len() != suite_execution.packages.len()
+        || test_inventories
+            .iter()
+            .zip(&suite_execution.packages)
+            .any(|(inventory, package)| {
+                inventory.package_path() != package.package
+                    || inventory.native_list_digest() != package.native_list_digest
+            })
+    {
+        return Err(AuditError::InputMismatch(
+            "Go Test import inventories differ from native suite package closure".into(),
+        ));
+    }
+    let workspace_modules = selected
+        .members
+        .iter()
+        .map(|member| member.module_path)
+        .collect::<Vec<_>>();
+    evidence
+        .admit_test_imports(test_inventories, &workspace_modules)
+        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     let bundle = compile_repository_go_certification_bundle_selected(
         root,
         go_ccg,

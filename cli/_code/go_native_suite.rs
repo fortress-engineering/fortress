@@ -16,7 +16,9 @@ use fortress_core::certification::{
     CertificationSourceIdentity, GoSuiteExecution, GoSuitePackageExecution, GoSuiteTestExecution,
     test_inventory_digest,
 };
-use fortress_core::go_observation::{GoNativeTestObservation, GoNativeWorkspaceObservation};
+use fortress_core::go_observation::{
+    GoNativeTestObservation, GoNativeWorkspaceObservation, GoSelectedTestInventory,
+};
 use fortress_core::go_suite::GoMappedSuiteObservation;
 use fortress_core::go_test_analyzer::{GoTestGovernanceFact, observe_go_test_governance};
 use fortress_core::heavy_admission::DirectoryIdentity;
@@ -846,7 +848,7 @@ pub fn reconcile_observed_go_workspace_suite(
     let packages = workspace
         .selected_library_package_paths()
         .map_err(|error| error.to_string())?;
-    let mapped =
+    let (mapped, _) =
         reconcile_selected_go_package_results(source.source_files(), &packages, run, observations)?;
     source.revalidate().map_err(|error| error.to_string())?;
     if source_digest(root)? != run.source_digest() {
@@ -860,7 +862,7 @@ fn reconcile_selected_go_package_results(
     packages: &[String],
     run: &GoControlledSuiteRun,
     observations: &[GoNativeTestObservation],
-) -> Result<GoMappedSuiteObservation, String> {
+) -> Result<(GoMappedSuiteObservation, Vec<GoSelectedTestInventory>), String> {
     if packages.len() != observations.len()
         || packages.len() != run.native_lists.len()
         || packages.len() != run.compiled_tests.len()
@@ -909,7 +911,7 @@ fn reconcile_selected_go_package_results(
     if mapped.tests().len() != facts.len() {
         return Err("governed Go Test mapping is incomplete".into());
     }
-    Ok(mapped)
+    Ok((mapped, inventories))
 }
 
 /// Reconciles the complete authored Go workspace package run under one source.
@@ -922,6 +924,15 @@ pub fn reconcile_authored_go_workspace_suite(
     selected: &GoAuthoredWorkspaceTestObservations,
     run: &GoControlledSuiteRun,
 ) -> Result<GoMappedSuiteObservation, String> {
+    reconcile_authored_go_workspace_suite_with_inventories(root, selected, run)
+        .map(|(mapped, _)| mapped)
+}
+
+fn reconcile_authored_go_workspace_suite_with_inventories(
+    root: &Path,
+    selected: &GoAuthoredWorkspaceTestObservations,
+    run: &GoControlledSuiteRun,
+) -> Result<(GoMappedSuiteObservation, Vec<GoSelectedTestInventory>), String> {
     let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
     let certification_subject = fortress_core::audit::prepare_repository_certification_source(root)
         .map_err(|error| error.to_string())?;
@@ -948,7 +959,7 @@ pub fn reconcile_authored_go_workspace_suite(
         .iter()
         .map(|package| package.package().to_owned())
         .collect::<Vec<_>>();
-    let mapped = reconcile_selected_go_package_results(
+    let (mapped, inventories) = reconcile_selected_go_package_results(
         source.source_files(),
         &packages,
         run,
@@ -958,7 +969,7 @@ pub fn reconcile_authored_go_workspace_suite(
     if source_digest(root)? != run.source_digest() {
         return Err("Go source changed after native suite reconciliation".into());
     }
-    Ok(mapped)
+    Ok((mapped, inventories))
 }
 
 /// Controlled native run and complete governed Test outcome mapping.
@@ -966,6 +977,7 @@ pub struct GoGovernedSuiteRun {
     controlled: GoControlledSuiteRun,
     mapped: GoMappedSuiteObservation,
     preparation: Option<GoCertificationTestPreparation>,
+    certification_inventories: Option<Vec<GoSelectedTestInventory>>,
 }
 
 impl GoGovernedSuiteRun {
@@ -992,6 +1004,18 @@ impl GoGovernedSuiteRun {
         self.preparation
             .as_ref()
             .ok_or("Go suite lacks complete authored Test preparation".into())
+    }
+
+    /// Test import sites reconciled with the exact native list used by this suite.
+    ///
+    /// # Errors
+    /// The selected-workspace runner does not establish the authored package closure.
+    pub fn certification_test_import_inventories(
+        &self,
+    ) -> Result<&[GoSelectedTestInventory], String> {
+        self.certification_inventories
+            .as_deref()
+            .ok_or("Go suite lacks authored Test import inventories".into())
     }
 
     /// Produces typed Go execution input for the shared Certification evaluator.
@@ -1111,6 +1135,7 @@ pub fn execute_observed_governed_workspace_suite(
         controlled,
         mapped,
         preparation: None,
+        certification_inventories: None,
     })
 }
 
@@ -1165,12 +1190,14 @@ pub fn execute_authored_governed_workspace_suite(
     controlled.selected_source_view_digest = Some(source.source_view_digest().into());
     controlled.selected_certification_source_digest = Some(certification_subject.digest);
     controlled.selected_authority_digest = Some(source.authority_digest().into());
-    let mapped = reconcile_authored_go_workspace_suite(root, &selected, &controlled)?;
+    let (mapped, certification_inventories) =
+        reconcile_authored_go_workspace_suite_with_inventories(root, &selected, &controlled)?;
     source.revalidate().map_err(|error| error.to_string())?;
     Ok(GoGovernedSuiteRun {
         controlled,
         mapped,
         preparation: Some(preparation),
+        certification_inventories: Some(certification_inventories),
     })
 }
 

@@ -39,6 +39,12 @@ type goTestDeclaration struct {
 	Parameter     *goTestParameter `json:"parameter,omitempty"`
 }
 
+type goTestImport struct {
+	Path        string     `json:"path"`
+	Span        sourceSpan `json:"span"`
+	PackageRole string     `json:"package_role"`
+}
+
 type goTestResponse struct {
 	Version      int                 `json:"schema_version"`
 	Producer     string              `json:"producer"`
@@ -52,12 +58,13 @@ type goTestResponse struct {
 	Package      string              `json:"package_name,omitempty"`
 	Files        []goTestFile        `json:"selection"`
 	Declarations []goTestDeclaration `json:"test_declarations"`
+	Imports      []goTestImport      `json:"test_imports"`
 }
 
 func testResponse(requestSHA string) goTestResponse {
 	return goTestResponse{
 		Version: 1, Producer: goTestProducer, Toolchain: runtime.Version(), RequestSHA: requestSHA,
-		Files: []goTestFile{}, Declarations: []goTestDeclaration{},
+		Files: []goTestFile{}, Declarations: []goTestDeclaration{}, Imports: []goTestImport{},
 	}
 }
 
@@ -255,6 +262,22 @@ func observeGoTestDeclarations(raw []byte) goTestResponse {
 		if file == nil || result.Files[index].PackageRole == "PRODUCTION" {
 			continue
 		}
+		for _, imported := range file.Imports {
+			path, err := strconv.Unquote(imported.Path.Value)
+			if err != nil {
+				result.stop("INVALID_SOURCE", "GO_PARSE_FAILURE")
+				return result
+			}
+			if len(result.Imports) >= maxRecords {
+				result.stop("RESOURCE_LIMIT", "GO_TEST_DECLARATION_LIMIT")
+				result.Imports = []goTestImport{}
+				return result
+			}
+			result.Imports = append(result.Imports, goTestImport{
+				Path: path, Span: span(positions, imported.Path.Pos(), imported.Path.End()),
+				PackageRole: result.Files[index].PackageRole,
+			})
+		}
 		for _, item := range file.Decls {
 			fn, ok := item.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil || !goTestName(fn.Name.Name) {
@@ -263,6 +286,7 @@ func observeGoTestDeclarations(raw []byte) goTestResponse {
 			if len(result.Declarations) >= maxRecords {
 				result.stop("RESOURCE_LIMIT", "GO_TEST_DECLARATION_LIMIT")
 				result.Declarations = []goTestDeclaration{}
+				result.Imports = []goTestImport{}
 				return result
 			}
 			result.Declarations = append(result.Declarations, testDeclaration(file, fn, positions))
@@ -285,6 +309,7 @@ func executeGoTestDeclarations() int {
 	if len(wire)+1 > maxWireBytes {
 		result.Status, result.Diagnostic = "RESOURCE_LIMIT", "GO_TEST_DECLARATION_LIMIT"
 		result.Declarations = []goTestDeclaration{}
+		result.Imports = []goTestImport{}
 		wire, err = json.Marshal(result)
 		if err != nil || len(wire)+1 > maxWireBytes {
 			return 2

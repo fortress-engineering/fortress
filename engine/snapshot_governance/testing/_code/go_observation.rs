@@ -100,6 +100,13 @@ mod test_declarations {
         let selected_source = fs::read(fixture.root.join(declaration.path())).unwrap();
         assert!(selected_source[declaration.signature_start_byte()..].starts_with(b"func Test("));
         assert!(inventory.test_main_hook().is_none());
+        assert_eq!(inventory.imports().len(), 3);
+        assert!(
+            inventory
+                .imports()
+                .iter()
+                .all(|import| import.path() == "testing")
+        );
         assert_eq!(
             inventory.native_list_digest(),
             fortress_core::portable::digest(native_list)
@@ -109,6 +116,13 @@ mod test_declarations {
         assert!(
             result
                 .reconcile_native_selected_files(&serde_json::to_vec(&omitted).unwrap(), 0)
+                .is_err()
+        );
+        let mut missing_import: Value = serde_json::from_slice(native_list).unwrap();
+        missing_import["XTestImports"] = json!([]);
+        assert!(
+            result
+                .reconcile_native_selected_files(&serde_json::to_vec(&missing_import).unwrap(), 0)
                 .is_err()
         );
         let mut foreign: Value = serde_json::from_slice(native_list).unwrap();

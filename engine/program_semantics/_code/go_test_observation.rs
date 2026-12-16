@@ -13,7 +13,7 @@ use crate::wire::parse_strict_json_bytes;
 
 const PRODUCER: &str = "fortress.go-test-declarations@0.1.0";
 const LIMITATIONS: [&str; 5] = [
-    "DECLARATIONS_AND_DIRECT_TESTING_IMPORT_SPELLING_ONLY",
+    "DECLARATIONS_AND_DIRECT_TEST_IMPORT_SITES_ONLY",
     "NO_PACKAGE_COMPILATION_OR_RUNNER_VALIDATION",
     "NO_TEST_EXECUTION_COVERAGE_OR_VERIFICATION_RELATIONSHIPS",
     "NO_BENCHMARK_FUZZ_EXAMPLE_OR_DYNAMIC_SUBTEST_DISCOVERY",
@@ -88,6 +88,14 @@ struct TestDeclaration {
     parameter: Option<ParameterWitness>,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TestImport {
+    path: String,
+    span: Span,
+    package_role: PackageRole,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct TestResponse {
@@ -103,6 +111,58 @@ struct TestResponse {
     package_name: Option<String>,
     selection: Vec<TestFile>,
     test_declarations: Vec<TestDeclaration>,
+    test_imports: Vec<TestImport>,
+}
+
+/// Exact source location of an import in a compiler-selected Go Test file.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoSelectedTestImport {
+    path: String,
+    source_path: String,
+    source_digest: String,
+    start_byte: usize,
+    end_byte: usize,
+}
+
+/// Native selected production file for the package that owns Test imports.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoSelectedProductionFile {
+    path: String,
+    source_digest: String,
+}
+
+impl GoSelectedProductionFile {
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+    #[must_use]
+    pub fn source_digest(&self) -> &str {
+        &self.source_digest
+    }
+}
+
+impl GoSelectedTestImport {
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+    #[must_use]
+    pub fn source_path(&self) -> &str {
+        &self.source_path
+    }
+    #[must_use]
+    pub fn source_digest(&self) -> &str {
+        &self.source_digest
+    }
+    #[must_use]
+    pub const fn start_byte(&self) -> usize {
+        self.start_byte
+    }
+    #[must_use]
+    pub const fn end_byte(&self) -> usize {
+        self.end_byte
+    }
 }
 
 /// One source-bound direct native test declaration, before compiler validation.
@@ -149,6 +209,8 @@ pub struct GoSelectedTestInventory {
     native_list_digest: String,
     tests: Vec<GoSelectedTest>,
     test_main_hook: Option<GoSelectedTest>,
+    imports: Vec<GoSelectedTestImport>,
+    production_files: Vec<GoSelectedProductionFile>,
 }
 
 impl GoSelectedTestInventory {
@@ -181,6 +243,18 @@ impl GoSelectedTestInventory {
     pub fn test_main_hook(&self) -> Option<&GoSelectedTest> {
         self.test_main_hook.as_ref()
     }
+
+    /// Direct imports in selected internal and external Test files.
+    #[must_use]
+    pub fn imports(&self) -> &[GoSelectedTestImport] {
+        &self.imports
+    }
+
+    /// Native selected source of this package's production target.
+    #[must_use]
+    pub fn production_files(&self) -> &[GoSelectedProductionFile] {
+        &self.production_files
+    }
 }
 
 #[derive(Deserialize)]
@@ -194,6 +268,10 @@ struct NativeGoList {
     test_go_files: Vec<String>,
     #[serde(default)]
     x_test_go_files: Vec<String>,
+    #[serde(default)]
+    test_imports: Vec<String>,
+    #[serde(default)]
+    x_test_imports: Vec<String>,
     #[serde(default)]
     cgo_files: Vec<String>,
     #[serde(default)]
@@ -323,8 +401,77 @@ impl GoNativeTestObservation {
         {
             return Err(GoObservationError::InvalidResponse);
         }
+        let mut internal_imports = BTreeSet::new();
+        let mut external_imports = BTreeSet::new();
+        let mut imports = Vec::new();
+        for import in &self.observation.test_imports {
+            let Some(role) = self
+                .observation
+                .selection
+                .iter()
+                .find(|file| file.path == import.span.path)
+                .and_then(|file| file.package_role)
+            else {
+                return Err(GoObservationError::InvalidResponse);
+            };
+            if role != import.package_role
+                || !matches!(role, PackageRole::InternalTest | PackageRole::ExternalTest)
+                || import.path.is_empty()
+                || import.path.len() > 1024
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            match role {
+                PackageRole::InternalTest => {
+                    internal_imports.insert(import.path.clone());
+                }
+                PackageRole::ExternalTest => {
+                    external_imports.insert(import.path.clone());
+                }
+                _ => unreachable!(),
+            }
+            imports.push(GoSelectedTestImport {
+                path: import.path.clone(),
+                source_path: import.span.path.clone(),
+                source_digest: source_digests
+                    .get(import.span.path.as_str())
+                    .ok_or(GoObservationError::InvalidResponse)?
+                    .to_string(),
+                start_byte: import.span.start_byte,
+                end_byte: import.span.end_byte,
+            });
+        }
+        if !native.test_imports.iter().eq(internal_imports.iter())
+            || !native.x_test_imports.iter().eq(external_imports.iter())
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        imports.sort_by(|a, b| {
+            a.source_path
+                .cmp(&b.source_path)
+                .then(a.start_byte.cmp(&b.start_byte))
+        });
+        if imports.windows(2).any(|pair| {
+            pair[0].source_path == pair[1].source_path && pair[0].start_byte == pair[1].start_byte
+        }) {
+            return Err(GoObservationError::InvalidResponse);
+        }
         let mut tests = Vec::new();
         let mut test_main_hook = None;
+        let mut production_files = self
+            .observation
+            .selection
+            .iter()
+            .filter(|file| {
+                file.disposition == Disposition::SelectedGoSource
+                    && file.package_role == Some(PackageRole::Production)
+            })
+            .map(|file| GoSelectedProductionFile {
+                path: file.path.clone(),
+                source_digest: file.sha256.clone(),
+            })
+            .collect::<Vec<_>>();
+        production_files.sort_by(|a, b| a.path.cmp(&b.path));
         for declaration in &self.observation.test_declarations {
             if declaration.disposition != TestDisposition::DirectStandardSignature {
                 return Err(GoObservationError::UnsupportedContext);
@@ -354,6 +501,8 @@ impl GoNativeTestObservation {
             native_list_digest: sha256(raw),
             tests,
             test_main_hook,
+            imports,
+            production_files,
         })
     }
 }
@@ -395,6 +544,7 @@ impl GoBuildRequest<'_> {
             && response.build_context.is_none()
             && response.selection.is_empty()
             && response.test_declarations.is_empty()
+            && response.test_imports.is_empty()
             && response.package_name.is_none()
             && matches!(
                 response.diagnostic.as_deref(),
@@ -410,7 +560,9 @@ impl GoBuildRequest<'_> {
         {
             return Err(GoObservationError::InvalidResponse);
         }
-        if response.test_declarations.len() > MAX_RECORDS {
+        if response.test_declarations.len() > MAX_RECORDS
+            || response.test_imports.len() > MAX_RECORDS
+        {
             return Err(GoObservationError::ResourceLimit);
         }
         self.verify_test_files(&response)?;
@@ -496,6 +648,7 @@ impl GoBuildRequest<'_> {
         }
         if !observed {
             if !answer.test_declarations.is_empty()
+                || !answer.test_imports.is_empty()
                 || !valid_package_diagnostic(answer.status, answer.diagnostic.as_deref())
             {
                 return Err(GoObservationError::InvalidResponse);
@@ -505,7 +658,37 @@ impl GoBuildRequest<'_> {
         if answer.diagnostic.is_some() || production.is_none_or(|name| name == "_") {
             return Err(GoObservationError::InvalidResponse);
         }
-        self.verify_declarations(&answer.test_declarations, &selected)
+        self.verify_declarations(&answer.test_declarations, &selected)?;
+        self.verify_imports(&answer.test_imports, &selected)
+    }
+
+    fn verify_imports(
+        &self,
+        imports: &[TestImport],
+        files: &BTreeMap<&str, PackageRole>,
+    ) -> Result<(), GoObservationError> {
+        let mut previous = ("", 0);
+        for import in imports {
+            let span = &import.span;
+            if files.get(span.path.as_str()) != Some(&import.package_role)
+                || !matches!(
+                    import.package_role,
+                    PackageRole::InternalTest | PackageRole::ExternalTest
+                )
+                || (span.path.as_str(), span.start_byte) <= previous
+                || import.path.is_empty()
+                || import.path.len() > 1024
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            let literal = self.base.span(span)?;
+            if literal != format!("\"{}\"", import.path) && literal != format!("`{}`", import.path)
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            previous = (span.path.as_str(), span.start_byte);
+        }
+        Ok(())
     }
 
     fn verify_declarations(
@@ -654,5 +837,7 @@ pub(crate) fn test_selected_inventory(
             })
             .collect(),
         test_main_hook: None,
+        imports: Vec::new(),
+        production_files: Vec::new(),
     }
 }

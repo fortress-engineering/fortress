@@ -32,12 +32,21 @@
       "$ref": "#/$defs/result"
     },
     "limitations": {
-      "const": [
-        "DECLARATIONS_AND_DIRECT_TESTING_IMPORT_SPELLING_ONLY",
-        "NO_PACKAGE_COMPILATION_OR_RUNNER_VALIDATION",
-        "NO_TEST_EXECUTION_COVERAGE_OR_VERIFICATION_RELATIONSHIPS",
-        "NO_BENCHMARK_FUZZ_EXAMPLE_OR_DYNAMIC_SUBTEST_DISCOVERY",
-        "NONSTANDARD_TEST_FRAMEWORKS_AND_TYPE_ALIASES_NOT_RESOLVED"
+      "enum": [
+        [
+          "DECLARATIONS_AND_DIRECT_TESTING_IMPORT_SPELLING_ONLY",
+          "NO_PACKAGE_COMPILATION_OR_RUNNER_VALIDATION",
+          "NO_TEST_EXECUTION_COVERAGE_OR_VERIFICATION_RELATIONSHIPS",
+          "NO_BENCHMARK_FUZZ_EXAMPLE_OR_DYNAMIC_SUBTEST_DISCOVERY",
+          "NONSTANDARD_TEST_FRAMEWORKS_AND_TYPE_ALIASES_NOT_RESOLVED"
+        ],
+        [
+          "DECLARATIONS_AND_DIRECT_TEST_IMPORT_SITES_ONLY",
+          "NO_PACKAGE_COMPILATION_OR_RUNNER_VALIDATION",
+          "NO_TEST_EXECUTION_COVERAGE_OR_VERIFICATION_RELATIONSHIPS",
+          "NO_BENCHMARK_FUZZ_EXAMPLE_OR_DYNAMIC_SUBTEST_DISCOVERY",
+          "NONSTANDARD_TEST_FRAMEWORKS_AND_TYPE_ALIASES_NOT_RESOLVED"
+        ]
       ]
     }
   },
@@ -358,6 +367,20 @@
             "$ref": "#/$defs/test"
           },
           "maxItems": 4096
+        },
+        "test_imports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "span", "package_role"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+              "span": { "$ref": "#/$defs/span" },
+              "package_role": { "enum": ["INTERNAL_TEST", "EXTERNAL_TEST"] }
+            }
+          },
+          "maxItems": 4096
         }
       },
       "allOf": [
@@ -402,6 +425,9 @@
               },
               "test_declarations": {
                 "maxItems": 0
+              },
+              "test_imports": {
+                "maxItems": 0
               }
             }
           }
@@ -428,6 +454,9 @@
               },
               "test_declarations": {
                 "maxItems": 0
+              },
+              "test_imports": {
+                "maxItems": 0
               }
             }
           }
@@ -449,6 +478,9 @@
                 ]
               },
               "test_declarations": {
+                "maxItems": 0
+              },
+              "test_imports": {
                 "maxItems": 0
               }
             }
