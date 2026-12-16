@@ -715,6 +715,16 @@ fn admit_go_workspace_version<'a>(
     };
     let mut total = 0usize;
     let mut folded = BTreeSet::new();
+    // The production semantic worker cannot type-check a directory with only
+    // test files. Keep those bytes in the physical source binding; a separate
+    // native test selection must establish their package and execution facts.
+    let production_directories = closed
+        .source
+        .files()
+        .keys()
+        .filter(|path| path.ends_with(".go") && !path.ends_with("_test.go"))
+        .filter_map(|path| path.rsplit_once('/').map(|(directory, _)| directory))
+        .collect::<BTreeSet<_>>();
     for (path, bytes) in closed.source.files() {
         let located = members.iter().enumerate().find_map(|(index, member)| {
             path.strip_prefix(&format!("{}/", member.directory))
@@ -756,6 +766,9 @@ fn admit_go_workspace_version<'a>(
         }
         if Path::new(filename).extension() != Some(OsStr::new("go")) {
             return Err(GoObservationError::UnsupportedContext);
+        }
+        if version == 8 && filename.ends_with("_test.go") && !production_directories.contains(dir) {
+            continue;
         }
         total = total.saturating_add(bytes.len());
         if bytes.len() > MAX_FILE || total > MAX_SOURCE || inventory.files.len() >= MAX_FILES {

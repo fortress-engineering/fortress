@@ -26,6 +26,7 @@ const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
 const BINARY_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Explicit host capabilities for a pinned native Go suite run.
+#[derive(Clone, Copy)]
 pub struct GoSuiteHost<'a> {
     /// Exact project directory containing the selected root `go.work`.
     pub project_root: &'a Path,
@@ -882,8 +883,9 @@ fn run_go(
 ///
 /// This entry point binds the verified workspace observation to the same
 /// exact project source and authority before and after execution. The caller
-/// must retain its selected target context. Test-only and unsupported packages
-/// remain separate qualification obligations.
+/// must retain its selected target context. The runner refuses any native
+/// package outside the v8 selection, including test-only packages, until their
+/// governed observation and execution path is integrated.
 ///
 /// # Errors
 /// Refuses non-v8 or incomplete workspace observations and all native runner
@@ -905,6 +907,22 @@ pub fn execute_observed_go_workspace_suite(
     let packages = workspace
         .selected_library_package_paths()
         .map_err(|error| error.to_string())?;
+    let closure = observe_authored_go_workspace_packages(host)?;
+    if closure.source_view_digest() != source.source_view_digest()
+        || closure.authority_digest() != source.authority_digest()
+    {
+        return Err("native Go package closure differs from selected Snapshot source".into());
+    }
+    let native_packages = closure
+        .native()
+        .packages()
+        .iter()
+        .map(|package| package.package())
+        .collect::<Vec<_>>();
+    if native_packages != packages.iter().map(String::as_str).collect::<Vec<_>>() {
+        return Err("v8 workspace selection does not cover native Go package closure".into());
+    }
+    source.revalidate().map_err(|error| error.to_string())?;
     let mut run = execute_selected_go_suite(host, &packages)?;
     source.revalidate().map_err(|error| error.to_string())?;
     let after = fortress_core::audit::prepare_repository_certification_source(root)

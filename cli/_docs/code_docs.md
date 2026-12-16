@@ -85,7 +85,7 @@ physical Snapshot source view, and revalidates source and authority after
 listing. Package facts and native results still require ordinary Snapshot and
 Certification integration. The lower-level observer with caller-supplied
 module paths still requires authored workspace and Snapshot reconciliation.
-Test-only packages remain outside v8 selection.
+The v8 production receipt can bind projects containing test-only directories, but its governed suite runner rejects a native package closure larger than the v8 production set until those packages reach the complete test path.
 
 ### [`go_suite_join.rs`](../_code/go_suite_join.rs)
 

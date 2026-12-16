@@ -402,6 +402,73 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         .is_some_and(|error| error.contains("native Go run differs from selected Snapshot source")),
         "a substituted Certification subject must fail before Test reconciliation"
     );
+    for (path, source) in [
+        (
+            "alpha/only/only_test.go",
+            "package only\nimport \"testing\"\nfunc TestOnly(t *testing.T) {}\n",
+        ),
+        (
+            "beta/external/external_test.go",
+            "package external_test\nimport \"testing\"\nfunc TestExternal(t *testing.T) {}\n",
+        ),
+    ] {
+        let file = fixture.project().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+    }
+    let production_context = GoBuildContext {
+        compiler: "gc".into(),
+        release_minor: 22,
+        cgo_enabled: false,
+        test_mode: GoBuildTestMode::ProductionOnly,
+        custom_tags: Vec::new(),
+        tool_tags: vec!["amd64.v1".into()],
+    };
+    let with_test_only = observe_go_native_workspace_v8(
+        &project,
+        GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &members,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        },
+        production_context,
+        &pin,
+        |bytes| {
+            let (answer, status) = crate::verifier_process::run_pinned_input(
+                worker_command(&fixture.host().join("collector.exe"), &fixture.host()),
+                bytes.to_vec(),
+                Duration::from_secs(10),
+                &worker_sha,
+            )
+            .map_err(|error| GoObservationError::Execution(error.code))?;
+            if status != 0 {
+                return Err(GoObservationError::Execution("worker failed".into()));
+            }
+            Ok(answer)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        with_test_only.selected_library_package_paths().unwrap(),
+        ["example.test/alpha", "example.test/beta"]
+    );
+    assert!(
+        super::execute_observed_go_workspace_suite(
+            GoSuiteHost {
+                project_root: &project,
+                go_executable: &go,
+                go_sha256: &go_sha,
+                scratch_parent: &fixture.host(),
+            },
+            &with_test_only
+        )
+        .err()
+        .is_some_and(|error| error
+            .contains("v8 workspace selection does not cover native Go package closure"))
+    );
     fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
     assert!(
         run().is_err(),
