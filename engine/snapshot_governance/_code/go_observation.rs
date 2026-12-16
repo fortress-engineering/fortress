@@ -60,8 +60,8 @@ pub use crate::program_semantics::go_observation::GoFilesystemLibraryPin;
 pub use crate::program_semantics::go_observation::{
     GoBuildContext, GoBuildTestMode, GoCollectorPin, GoModuleSelection, GoNativeBuildObservation,
     GoNativeModuleObservation, GoNativeObservation, GoNativeTestObservation,
-    GoNativeWorkspaceObservation, GoObservationError, GoTypeComparison, GoTypeSelector,
-    GoWorkspaceMember, GoWorkspaceSelection,
+    GoNativeWorkspaceObservation, GoObservationError, GoSelectedTest, GoSelectedTestInventory,
+    GoTypeComparison, GoTypeSelector, GoWorkspaceMember, GoWorkspaceSelection,
 };
 
 /// Independently selected observation context for a closed Go source directory.

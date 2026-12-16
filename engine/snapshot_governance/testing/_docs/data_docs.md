@@ -71,6 +71,10 @@ Retains the exact Windows Go 1.22.12 filesystem observation compiler response fo
 Retains the exact ordered closed build input for the Windows Go test declaration
 fixture, including original source bytes, selected tag and target context.
 
+### [`go_test_list_v1.json`](../_data/go_test_list_v1.json)
+
+Native Go 1.22.12 selected-file projection for the retained closed test package. The independent replay reconstructs source and checks `GoFiles`, `TestGoFiles`, and `XTestGoFiles` against native `go list -json`; the fixture does not assert test execution.
+
 ### [`go_test_fixture_v1.json`](../_data/go_test_fixture_v1.json)
 
 Retains exact stdout from the pinned native test declaration worker, separately

@@ -1,6 +1,6 @@
 //! Exact test declaration observations in a separately pinned Go build context.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +105,107 @@ struct TestResponse {
     test_declarations: Vec<TestDeclaration>,
 }
 
+/// One source-bound direct native test declaration, before compiler validation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoSelectedTest {
+    name: String,
+    path: String,
+    source_digest: String,
+}
+
+impl GoSelectedTest {
+    /// Native top-level test name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Snapshot-relative source path.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Exact source file identity.
+    #[must_use]
+    pub fn source_digest(&self) -> &str {
+        &self.source_digest
+    }
+}
+
+/// Source declarations reconciled with native selected-file metadata.
+/// This does not authenticate the `go list` process or prove compilation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoSelectedTestInventory {
+    package_path: String,
+    source_binding: String,
+    native_list_digest: String,
+    tests: Vec<GoSelectedTest>,
+    test_main_hook: Option<GoSelectedTest>,
+}
+
+impl GoSelectedTestInventory {
+    /// Native import path, selected independently of report text.
+    #[must_use]
+    pub fn package_path(&self) -> &str {
+        &self.package_path
+    }
+
+    /// Exact source-observer binding.
+    #[must_use]
+    pub fn source_binding(&self) -> &str {
+        &self.source_binding
+    }
+
+    /// Raw native `go list -json` payload identity.
+    #[must_use]
+    pub fn native_list_digest(&self) -> &str {
+        &self.native_list_digest
+    }
+
+    /// Sorted direct top-level test declarations.
+    #[must_use]
+    pub fn tests(&self) -> &[GoSelectedTest] {
+        &self.tests
+    }
+
+    /// Direct `TestMain(*testing.M)` hook, which is not an ordinary test result.
+    #[must_use]
+    pub fn test_main_hook(&self) -> Option<&GoSelectedTest> {
+        self.test_main_hook.as_ref()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct NativeGoList {
+    import_path: String,
+    #[serde(default)]
+    go_files: Vec<String>,
+    #[serde(default)]
+    test_go_files: Vec<String>,
+    #[serde(default)]
+    x_test_go_files: Vec<String>,
+    #[serde(default)]
+    cgo_files: Vec<String>,
+    #[serde(default)]
+    incomplete: bool,
+    error: Option<serde_json::Value>,
+}
+
+fn checked_native_files(actual: &[String], expected: &BTreeSet<String>) -> bool {
+    actual.len() <= MAX_RECORDS
+        && actual.windows(2).all(|pair| pair[0] < pair[1])
+        && actual.iter().all(|name| {
+            !name.is_empty()
+                && name.ends_with(".go")
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+        })
+        && actual.iter().eq(expected.iter())
+}
+
 /// Standalone read-only test declaration and file-selection observation.
 ///
 /// Positive rows bind declaration syntax and an explicit testing import. They
@@ -119,6 +220,104 @@ pub struct GoNativeTestObservation {
     provenance: serde_json::Value,
     observation: TestResponse,
     limitations: [&'static str; 5],
+}
+
+impl GoNativeTestObservation {
+    /// Reconciles the source-bound observer with one package's native selected files.
+    ///
+    /// The caller must separately authenticate the pinned `go list -json PACKAGE`
+    /// process and bracket unchanged source before using this as inventory input.
+    /// Successful selection alone does not prove test compilation or execution.
+    ///
+    /// # Errors
+    /// Refuses failed, malformed, foreign, incomplete, or mismatched native metadata
+    /// and source declarations that cannot support an exact test inventory.
+    pub fn reconcile_native_selected_files(
+        &self,
+        raw: &[u8],
+        exit_code: i32,
+    ) -> Result<GoSelectedTestInventory, GoObservationError> {
+        if raw.len() > 32 * 1024 * 1024 {
+            return Err(GoObservationError::ResourceLimit);
+        }
+        if exit_code != 0 || self.observation.status != TestStatus::DeclarationsObserved {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let native: NativeGoList =
+            parse_strict_json_bytes(raw).map_err(|_| GoObservationError::InvalidResponse)?;
+        let context = self
+            .observation
+            .context
+            .as_ref()
+            .ok_or(GoObservationError::InvalidResponse)?;
+        if native.import_path != context.package_path
+            || native.incomplete
+            || native.error.is_some()
+            || !native.cgo_files.is_empty()
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        let mut production = BTreeSet::new();
+        let mut internal = BTreeSet::new();
+        let mut external = BTreeSet::new();
+        let mut source_digests = BTreeMap::new();
+        for file in &self.observation.selection {
+            if file.disposition != Disposition::SelectedGoSource {
+                continue;
+            }
+            let name = file.path.rsplit('/').next().unwrap_or("").to_owned();
+            let group = match file.package_role {
+                Some(PackageRole::Production) => &mut production,
+                Some(PackageRole::InternalTest) => &mut internal,
+                Some(PackageRole::ExternalTest) => &mut external,
+                _ => return Err(GoObservationError::InvalidResponse),
+            };
+            if !group.insert(name)
+                || source_digests
+                    .insert(file.path.as_str(), file.sha256.as_str())
+                    .is_some()
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        if !checked_native_files(&native.go_files, &production)
+            || !checked_native_files(&native.test_go_files, &internal)
+            || !checked_native_files(&native.x_test_go_files, &external)
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        let mut tests = Vec::new();
+        let mut test_main_hook = None;
+        for declaration in &self.observation.test_declarations {
+            if declaration.disposition != TestDisposition::DirectStandardSignature {
+                return Err(GoObservationError::UnsupportedContext);
+            }
+            let fact = GoSelectedTest {
+                name: declaration.name.clone(),
+                path: declaration.span.path.clone(),
+                source_digest: source_digests
+                    .get(declaration.span.path.as_str())
+                    .ok_or(GoObservationError::InvalidResponse)?
+                    .to_string(),
+            };
+            match declaration.kind {
+                TestKind::Test => tests.push(fact),
+                TestKind::TestMainHook if test_main_hook.replace(fact).is_none() => {}
+                TestKind::TestMainHook => return Err(GoObservationError::InvalidResponse),
+            }
+        }
+        tests.sort_by(|a, b| a.name.cmp(&b.name).then(a.path.cmp(&b.path)));
+        if tests.windows(2).any(|pair| pair[0].name == pair[1].name) {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        Ok(GoSelectedTestInventory {
+            package_path: context.package_path.clone(),
+            source_binding: self.binding_sha256.clone(),
+            native_list_digest: sha256(raw),
+            tests,
+            test_main_hook,
+        })
+    }
 }
 
 pub(crate) fn admit_go_tests<'a>(

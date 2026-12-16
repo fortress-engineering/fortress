@@ -57,8 +57,12 @@ limitations. It does not load imports, compile the package or start its runner.
 Admits only the explicit test-declaration exchange with the existing closed
 build input. Checks the exact selected and excluded files, native matching,
 source-proven package and declaration occurrences, source-bound import and
-type locations, context and worker identity. The derived report supplies no
-test execution, coverage, verification or canonical PSM facts.
+type locations, context and worker identity. It can reconcile one pinned
+`go list -json` package's production, internal-test and external-test file sets
+with those source facts and expose direct test declarations with file digests.
+The caller still authenticates native execution and proves compilation. The
+derived report supplies no test execution, coverage, verification or canonical
+PSM facts.
 
 ### [`graph.rs`](../_code/graph.rs)
 

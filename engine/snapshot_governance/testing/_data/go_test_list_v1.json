@@ -1,0 +1,1 @@
+{"ImportPath":"fixture.local/native","GoFiles":["prod.go"],"TestGoFiles":["internal_test.go","platform_windows_test.go"],"XTestGoFiles":["external_test.go"]}

@@ -23,8 +23,8 @@ pub(crate) use filesystem_observation::{
 };
 #[path = "go_test_observation.rs"]
 mod test_observation;
-pub use test_observation::GoNativeTestObservation;
 pub(crate) use test_observation::admit_go_tests;
+pub use test_observation::{GoNativeTestObservation, GoSelectedTest, GoSelectedTestInventory};
 #[path = "go_module_observation.rs"]
 mod module_observation;
 pub(crate) use body_observation::GoNativeBodyObservation;

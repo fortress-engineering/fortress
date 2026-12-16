@@ -66,6 +66,38 @@ mod test_declarations {
                 Ok(NATIVE.to_vec())
             })
             .unwrap();
+        let native_list = include_bytes!("../_data/go_test_list_v1.json");
+        let inventory = result
+            .reconcile_native_selected_files(native_list, 0)
+            .unwrap();
+        assert_eq!(inventory.package_path(), "fixture.local/native");
+        assert_eq!(inventory.tests().len(), 7);
+        assert_eq!(inventory.tests()[0].name(), "Test");
+        assert_eq!(inventory.tests()[0].path(), "internal_test.go");
+        assert!(inventory.test_main_hook().is_none());
+        assert_eq!(
+            inventory.native_list_digest(),
+            fortress_core::portable::digest(native_list)
+        );
+        let mut omitted: Value = serde_json::from_slice(native_list).unwrap();
+        omitted["XTestGoFiles"] = json!([]);
+        assert!(
+            result
+                .reconcile_native_selected_files(&serde_json::to_vec(&omitted).unwrap(), 0)
+                .is_err()
+        );
+        let mut foreign: Value = serde_json::from_slice(native_list).unwrap();
+        foreign["ImportPath"] = json!("foreign.test/package");
+        assert!(
+            result
+                .reconcile_native_selected_files(&serde_json::to_vec(&foreign).unwrap(), 0)
+                .is_err()
+        );
+        assert!(
+            result
+                .reconcile_native_selected_files(native_list, 1)
+                .is_err()
+        );
         let doc = serde_json::to_value(result).unwrap();
         jsonschema::draft202012::validate(
             &super::registered_schema("go_test_schema_v1.json"),
