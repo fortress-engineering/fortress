@@ -11,6 +11,8 @@ use std::fmt::{self, Display, Formatter};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::program_semantics::go_observation::GoSelectedTestInventory;
+
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_EVENTS: usize = 100_000;
 
@@ -372,5 +374,98 @@ pub fn observe_go_test_json(
         complete,
         fresh,
         passed,
+    })
+}
+
+/// Structural native report paired with source-bound selected-file inventories.
+/// Process custody, compilation, source bracketing and Test ID mapping remain
+/// separate obligations at the host and Certification boundaries.
+#[derive(Clone, Debug)]
+pub struct GoSelectedSuiteObservation {
+    selection_digest: String,
+    report: GoSuiteObservation,
+}
+
+impl GoSelectedSuiteObservation {
+    /// Deterministic identity of selected source and native file-list evidence.
+    #[must_use]
+    pub fn selection_digest(&self) -> &str {
+        &self.selection_digest
+    }
+
+    /// Structurally checked native event report, still unauthenticated.
+    #[must_use]
+    pub const fn report(&self) -> &GoSuiteObservation {
+        &self.report
+    }
+}
+
+fn hash_selection_text(hasher: &mut Sha256, text: &str) -> Result<(), GoSuiteError> {
+    let length = u64::try_from(text.len()).map_err(|_| GoSuiteError::ResourceLimit)?;
+    hasher.update(length.to_be_bytes());
+    hasher.update(text.as_bytes());
+    Ok(())
+}
+
+/// Reconciles a Go JSON report against source-bound, native-selected tests.
+///
+/// Every package inventory must come from the separately verified exact source
+/// observer and native selected-file reconciliation. The caller must establish
+/// complete workspace package selection, authenticate the actual Go processes,
+/// prove test compilation, bracket unchanged source, and map native names to
+/// governed Test IDs before these facts can support Certification.
+///
+/// # Errors
+/// Refuses duplicate, unsorted, oversized, or report-inconsistent inventories.
+pub fn observe_go_test_json_from_selected_sources(
+    raw: &[u8],
+    inventories: &[GoSelectedTestInventory],
+    exit_code: i32,
+) -> Result<GoSelectedSuiteObservation, GoSuiteError> {
+    if inventories.is_empty() || inventories.len() > MAX_EVENTS {
+        return Err(GoSuiteError::Invalid(
+            "empty or oversized selected package set",
+        ));
+    }
+    let packages = inventories
+        .iter()
+        .map(|inventory| inventory.package_path().to_owned())
+        .collect::<Vec<_>>();
+    if !packages.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Err(GoSuiteError::Invalid("selected package order or identity"));
+    }
+    let mut tests = Vec::new();
+    let mut hasher = Sha256::new();
+    hasher.update(b"fortress-go-selected-suite-v1");
+    for inventory in inventories {
+        hash_selection_text(&mut hasher, inventory.package_path())?;
+        hash_selection_text(&mut hasher, inventory.source_binding())?;
+        hash_selection_text(&mut hasher, inventory.native_list_digest())?;
+        let count =
+            u64::try_from(inventory.tests().len()).map_err(|_| GoSuiteError::ResourceLimit)?;
+        hasher.update(count.to_be_bytes());
+        for test in inventory.tests() {
+            hash_selection_text(&mut hasher, test.name())?;
+            hash_selection_text(&mut hasher, test.path())?;
+            hash_selection_text(&mut hasher, test.source_digest())?;
+            tests.push(GoTestIdentity::new(inventory.package_path(), test.name()));
+            if tests.len() > MAX_EVENTS {
+                return Err(GoSuiteError::ResourceLimit);
+            }
+        }
+        if let Some(hook) = inventory.test_main_hook() {
+            hasher.update([1]);
+            hash_selection_text(&mut hasher, hook.name())?;
+            hash_selection_text(&mut hasher, hook.path())?;
+            hash_selection_text(&mut hasher, hook.source_digest())?;
+        } else {
+            hasher.update([0]);
+        }
+    }
+    let report = observe_go_test_json(raw, &packages, &tests, exit_code)?;
+    let digest = hasher.finalize();
+    Ok(GoSelectedSuiteObservation {
+        selection_digest: format!("sha256:{digest:x}"),
+        report,
     })
 }

@@ -98,6 +98,28 @@ mod test_declarations {
                 .reconcile_native_selected_files(native_list, 1)
                 .is_err()
         );
+        let mut events = Vec::new();
+        let package = inventory.package_path();
+        events.push(
+            json!({"Time":"2026-12-15T00:00:00Z","Action":"start","Package":package}).to_string(),
+        );
+        for declaration in inventory.tests().iter().take(6) {
+            for action in ["run", "pass"] {
+                events.push(json!({"Time":"2026-12-15T00:00:01Z","Action":action,"Package":package,"Test":declaration.name()}).to_string());
+            }
+        }
+        events.push(
+            json!({"Time":"2026-12-15T00:00:02Z","Action":"pass","Package":package}).to_string(),
+        );
+        let report = events.join("\n") + "\n";
+        let paired = fortress_core::go_suite::observe_go_test_json_from_selected_sources(
+            report.as_bytes(),
+            &[inventory],
+            0,
+        )
+        .unwrap();
+        assert!(paired.selection_digest().starts_with("sha256:"));
+        assert!(!paired.report().complete() && !paired.report().passed());
         let doc = serde_json::to_value(result).unwrap();
         jsonschema::draft202012::validate(
             &super::registered_schema("go_test_schema_v1.json"),
