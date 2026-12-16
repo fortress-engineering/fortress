@@ -30,6 +30,10 @@ Builds locked native and editor artifacts from a clean exact commit under the ex
 
 Checks manifest, archive, installation ownership, replacement, interrupted removal, and integrity failures using independent fixtures.
 
+### [`go_call_gate.py`](../_code/go_call_gate.py)
+
+Builds the pinned Go 1.22 workspace observer from exact repository source and checks native cross-package call resolution, conservative residual calls, and compiler rejection of an invalid generic call.
+
 ### [`installed_distribution.py`](../_code/installed_distribution.py)
 
 Verifies a copied package, installs its native executable and resources in a disposable store, and exercises CLI and MCP parity, offline verifier errors, and removal from unrelated directories.
