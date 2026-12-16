@@ -686,6 +686,53 @@ impl RustSuiteExecution {
     }
 }
 
+// The obligation evaluator consumes these normalized suite facts. Language-specific
+// execution records retain their own validation, command and evidence identity.
+struct NativeSuiteFacts<'a> {
+    suite_node_kind: &'static str,
+    test_node_kind: &'static str,
+    command: &'static [&'static str],
+    executor: &'a str,
+    executor_version: &'a str,
+    toolchain: &'a str,
+    certification_source_digest: &'a str,
+    test_inventory_digest: &'a str,
+    canonical_unfiltered: bool,
+    passed: bool,
+    eligible_test_ids: &'a [String],
+    ignored_test_ids: &'a [String],
+}
+
+impl<'a> NativeSuiteFacts<'a> {
+    fn from_rust(suite: &'a RustSuiteExecution) -> Self {
+        Self {
+            suite_node_kind: "rust_workspace_suite_execution",
+            test_node_kind: "rust_test_execution",
+            command: &[
+                "cargo",
+                "+1.97.1",
+                "--config",
+                "_data/cargo_config.toml",
+                "test",
+                "--manifest-path",
+                "_data/Cargo.toml",
+                "--workspace",
+                "--all-targets",
+                "--all-features",
+            ],
+            executor: &suite.executor,
+            executor_version: &suite.executor_version,
+            toolchain: &suite.toolchain,
+            certification_source_digest: &suite.certification_source_digest,
+            test_inventory_digest: &suite.test_inventory_digest,
+            canonical_unfiltered: suite.canonical_unfiltered,
+            passed: suite.passed,
+            eligible_test_ids: &suite.eligible_test_ids,
+            ignored_test_ids: &suite.ignored_test_ids,
+        }
+    }
+}
+
 /// One applicable rule result supplied by the canonical rule engine.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuleEvidenceInput {
@@ -1016,10 +1063,11 @@ fn compile_certification_internal(
 ) -> Result<CertificationProducts, CertificationError> {
     input.profile.validate()?;
     input.suite_execution.validate()?;
+    let suite_facts = NativeSuiteFacts::from_rust(&input.suite_execution);
     if !input.applicable_rules.is_empty() && !is_strictly_sorted(&input.applicable_rules) {
         return Err(CertificationError::NonCanonicalApplicableRules);
     }
-    let suite_current = input.suite_execution.certification_source_digest == input.source_digest;
+    let suite_current = suite_facts.certification_source_digest == input.source_digest;
 
     let profile_identity = ProfileIdentity {
         id: input.profile.id.clone(),
@@ -1260,64 +1308,50 @@ fn compile_certification_internal(
         nodes.push(node);
     }
     let suite = EvidenceNode::new(
-        "rust_workspace_suite_execution",
+        suite_facts.suite_node_kind,
         &input.project_id,
-        if input.suite_execution.passed {
+        if suite_facts.passed {
             EvidenceResult::Pass
         } else {
             EvidenceResult::Fail
         },
         suite_inputs,
-        &input.suite_execution.executor,
-        &input.suite_execution.executor_version,
+        suite_facts.executor,
+        suite_facts.executor_version,
         EvidenceClass::ExecutedTest,
         json!({
-            "command": [
-                "cargo",
-                "+1.97.1",
-                "--config",
-                "_data/cargo_config.toml",
-                "test",
-                "--manifest-path",
-                "_data/Cargo.toml",
-                "--workspace",
-                "--all-targets",
-                "--all-features"
-            ],
-            "toolchain": input.suite_execution.toolchain,
-            "certification_source_digest": input.suite_execution.certification_source_digest,
-            "test_inventory_digest": input.suite_execution.test_inventory_digest,
-            "canonical_unfiltered": input.suite_execution.canonical_unfiltered,
-            "eligible_test_ids": input.suite_execution.eligible_test_ids,
-            "ignored_test_ids": input.suite_execution.ignored_test_ids,
+            "command": suite_facts.command,
+            "toolchain": suite_facts.toolchain,
+            "certification_source_digest": suite_facts.certification_source_digest,
+            "test_inventory_digest": suite_facts.test_inventory_digest,
+            "canonical_unfiltered": suite_facts.canonical_unfiltered,
+            "eligible_test_ids": suite_facts.eligible_test_ids,
+            "ignored_test_ids": suite_facts.ignored_test_ids,
         }),
     )?;
     let suite_ref = suite.id.clone();
     nodes.push(suite);
-    let suite_sufficient =
-        input.suite_execution.passed && input.suite_execution.canonical_unfiltered;
-    let eligible: BTreeSet<&str> = input
-        .suite_execution
+    let suite_sufficient = suite_facts.passed && suite_facts.canonical_unfiltered;
+    let eligible: BTreeSet<&str> = suite_facts
         .eligible_test_ids
         .iter()
         .map(String::as_str)
         .collect();
-    let ignored: BTreeSet<&str> = input
-        .suite_execution
+    let ignored: BTreeSet<&str> = suite_facts
         .ignored_test_ids
         .iter()
         .map(String::as_str)
         .collect();
     let mut test_refs = BTreeMap::new();
     if suite_sufficient {
-        for test_id in &input.suite_execution.eligible_test_ids {
+        for test_id in suite_facts.eligible_test_ids {
             let node = EvidenceNode::new(
-                "rust_test_execution",
+                suite_facts.test_node_kind,
                 test_id,
                 EvidenceResult::Pass,
                 vec![suite_ref.clone()],
-                &input.suite_execution.executor,
-                &input.suite_execution.executor_version,
+                suite_facts.executor,
+                suite_facts.executor_version,
                 EvidenceClass::ExecutedTest,
                 json!({"derivation": "eligible member of successful canonical unfiltered suite"}),
             )?;
@@ -1425,9 +1459,9 @@ fn compile_certification_internal(
         }
         let status = if !suite_current {
             CertificationStatus::Stale
-        } else if !input.suite_execution.passed {
+        } else if !suite_facts.passed {
             CertificationStatus::Fail
-        } else if !input.suite_execution.canonical_unfiltered
+        } else if !suite_facts.canonical_unfiltered
             || requirement.test_ids.is_empty()
             || pending_native.contains(&requirement.requirement_id)
             || !missing.is_empty()
@@ -1493,7 +1527,7 @@ fn compile_certification_internal(
         let status =
             if !suite_current && binding.is_some() && missing.is_empty() && !refs.is_empty() {
                 CertificationStatus::Stale
-            } else if !input.suite_execution.passed {
+            } else if !suite_facts.passed {
                 CertificationStatus::Fail
             } else if binding.is_none() || !missing.is_empty() || refs.is_empty() {
                 CertificationStatus::Missing
