@@ -1105,3 +1105,5 @@ fortress audit PROJECT --go-workspace-v5 HOST_REGISTRATION go.work example.test/
 ~~~
 
 The PSM command returns schema v7 with Go package, symbol, call, and shared topology facts. Both routes require the same exact-source host binding and refuse mismatched Module ownership or implementation edges.
+
+The complete authored Go suite can now produce a typed Go Certification execution record with its pinned tool, package list, exact source and authority, selected-file mapping and individual governed Test outcomes. The ordinary certify command has not yet admitted that record.

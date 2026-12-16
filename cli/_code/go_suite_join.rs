@@ -498,6 +498,15 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         &registration,
     )
     .unwrap();
+    let execution = full.certification_suite_execution().unwrap();
+    assert_eq!(execution.tests.len(), 4);
+    assert_eq!(
+        execution.certification_source_digest,
+        full.controlled()
+            .selected_certification_source_digest()
+            .unwrap()
+    );
+    assert!(execution.canonical_unfiltered && execution.passed);
     assert_eq!(full.controlled().exit_code(), 0);
     assert_eq!(full.controlled().compiled_tests().len(), 4);
     let only_inventory = only

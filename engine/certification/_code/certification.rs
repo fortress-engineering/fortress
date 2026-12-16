@@ -641,6 +641,156 @@ pub struct RustSuiteExecution {
     pub ignored_test_ids: Vec<String>,
 }
 
+/// One governed Go Test and its exact native terminal result.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GoSuiteTestExecution {
+    /// Authored Fortress Test ID.
+    pub id: String,
+    /// Native Go import path.
+    pub package: String,
+    /// Top-level native Go Test name.
+    pub name: String,
+    /// Actual selected native result.
+    pub outcome: crate::go_suite::GoTestOutcome,
+}
+
+/// One native package's selected-file and compiled test-binary identities.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GoSuitePackageExecution {
+    /// Native import path.
+    pub package: String,
+    /// Exact pinned native selected-file listing digest.
+    pub native_list_digest: String,
+    /// Exact compiled test binary digest.
+    pub compiled_binary_digest: String,
+}
+
+/// Controlled complete Go workspace execution supplied by the host boundary.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GoSuiteExecution {
+    /// Stable Go executor identity.
+    pub executor: String,
+    /// Executor semantic version.
+    pub executor_version: String,
+    /// Pinned Go version and target platform.
+    pub toolchain: String,
+    /// Exact Go executable digest.
+    pub tool_digest: String,
+    /// Whole-repository execution bracket identity, distinct from Snapshot.
+    pub repository_digest: String,
+    /// Exact ordinary Certification subject before and after execution.
+    pub certification_source_digest: String,
+    /// Exact native Snapshot source-view identity.
+    pub source_view_digest: String,
+    /// Authored authority identity selected with that source.
+    pub authority_digest: String,
+    /// Selected-source and governed Test mapping identity.
+    pub mapping_digest: String,
+    /// Native selected-file identity.
+    pub selection_digest: String,
+    /// Raw native Go JSON report identity.
+    pub report_digest: String,
+    /// Sorted complete native package paths.
+    pub package_paths: Vec<String>,
+    /// Native selected-file and binary identities in package order.
+    pub packages: Vec<GoSuitePackageExecution>,
+    /// Sorted governed Test IDs selected for execution.
+    pub eligible_test_ids: Vec<String>,
+    /// Go runtime skips remain eligible results, so this must be empty.
+    pub ignored_test_ids: Vec<String>,
+    /// Digest of the eligible/ignored inventory.
+    pub test_inventory_digest: String,
+    /// Host proved the complete unfiltered authored package set ran.
+    pub canonical_unfiltered: bool,
+    /// Every selected package and Test had a terminal native result.
+    pub complete: bool,
+    /// Every native control event was fresh.
+    pub fresh: bool,
+    /// Complete fresh native execution passed.
+    pub passed: bool,
+    /// Individual native terminal results, sorted by governed Test ID.
+    pub tests: Vec<GoSuiteTestExecution>,
+}
+
+impl GoSuiteExecution {
+    /// Validates canonical Go execution and individual result consistency.
+    ///
+    /// # Errors
+    /// Refuses malformed identities, duplicate or incomplete inventory, and
+    /// a success claim that disagrees with native Test outcomes.
+    pub fn validate(&self) -> Result<(), CertificationError> {
+        if self.executor.is_empty()
+            || self.executor_version.is_empty()
+            || !matches!(
+                self.toolchain.as_str(),
+                "go version go1.22.12 windows/amd64" | "go version go1.22.2 linux/amd64"
+            )
+            || ![
+                &self.tool_digest,
+                &self.repository_digest,
+                &self.certification_source_digest,
+                &self.source_view_digest,
+                &self.authority_digest,
+                &self.mapping_digest,
+                &self.selection_digest,
+                &self.report_digest,
+            ]
+            .into_iter()
+            .all(|value| valid_suite_digest(value))
+            || self.package_paths.is_empty()
+            || !is_strictly_sorted(&self.package_paths)
+            || self.packages.len() != self.package_paths.len()
+            || self
+                .packages
+                .iter()
+                .zip(&self.package_paths)
+                .any(|(package, path)| {
+                    package.package != *path
+                        || !valid_suite_digest(&package.native_list_digest)
+                        || !valid_suite_digest(&package.compiled_binary_digest)
+                })
+            || self.eligible_test_ids.is_empty()
+            || !is_strictly_sorted(&self.eligible_test_ids)
+            || !self.ignored_test_ids.is_empty()
+            || self.tests.len() != self.eligible_test_ids.len()
+            || !self.complete
+            || !self.fresh
+            || self
+                .tests
+                .iter()
+                .zip(&self.eligible_test_ids)
+                .any(|(test, id)| {
+                    test.id != *id
+                        || test.name.is_empty()
+                        || self.package_paths.binary_search(&test.package).is_err()
+                })
+            || self.passed
+                != (self.complete
+                    && self.fresh
+                    && self
+                        .tests
+                        .iter()
+                        .all(|test| test.outcome == crate::go_suite::GoTestOutcome::Pass))
+        {
+            return Err(CertificationError::InvalidSuiteExecution);
+        }
+        if self.test_inventory_digest
+            != test_inventory_digest(&self.eligible_test_ids, &self.ignored_test_ids)
+        {
+            return Err(CertificationError::TestInventoryDigestMismatch);
+        }
+        Ok(())
+    }
+}
+
+fn valid_suite_digest(value: &str) -> bool {
+    value.len() == 71
+        && value.starts_with("sha256:")
+        && value[7..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 /// Snapshot-bound source and Rust test inventory prepared before execution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CertificationSourceIdentity {
@@ -691,7 +841,7 @@ impl RustSuiteExecution {
 struct NativeSuiteFacts<'a> {
     suite_node_kind: &'static str,
     test_node_kind: &'static str,
-    command: &'static [&'static str],
+    command: Vec<String>,
     executor: &'a str,
     executor_version: &'a str,
     toolchain: &'a str,
@@ -701,6 +851,7 @@ struct NativeSuiteFacts<'a> {
     passed: bool,
     eligible_test_ids: &'a [String],
     ignored_test_ids: &'a [String],
+    go_execution: Option<&'a GoSuiteExecution>,
 }
 
 impl<'a> NativeSuiteFacts<'a> {
@@ -708,7 +859,7 @@ impl<'a> NativeSuiteFacts<'a> {
         Self {
             suite_node_kind: "rust_workspace_suite_execution",
             test_node_kind: "rust_test_execution",
-            command: &[
+            command: [
                 "cargo",
                 "+1.97.1",
                 "--config",
@@ -719,7 +870,10 @@ impl<'a> NativeSuiteFacts<'a> {
                 "--workspace",
                 "--all-targets",
                 "--all-features",
-            ],
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
             executor: &suite.executor,
             executor_version: &suite.executor_version,
             toolchain: &suite.toolchain,
@@ -729,6 +883,32 @@ impl<'a> NativeSuiteFacts<'a> {
             passed: suite.passed,
             eligible_test_ids: &suite.eligible_test_ids,
             ignored_test_ids: &suite.ignored_test_ids,
+            go_execution: None,
+        }
+    }
+
+    fn from_go(suite: &'a GoSuiteExecution) -> Self {
+        let mut command = vec![
+            "go".into(),
+            "test".into(),
+            "-json".into(),
+            "-count=1".into(),
+        ];
+        command.extend(suite.package_paths.iter().cloned());
+        Self {
+            suite_node_kind: "go_workspace_suite_execution",
+            test_node_kind: "go_test_execution",
+            command,
+            executor: &suite.executor,
+            executor_version: &suite.executor_version,
+            toolchain: &suite.toolchain,
+            certification_source_digest: &suite.certification_source_digest,
+            test_inventory_digest: &suite.test_inventory_digest,
+            canonical_unfiltered: suite.canonical_unfiltered,
+            passed: suite.passed,
+            eligible_test_ids: &suite.eligible_test_ids,
+            ignored_test_ids: &suite.ignored_test_ids,
+            go_execution: Some(suite),
         }
     }
 }
@@ -837,7 +1017,7 @@ pub struct TrustedAssertionInput {
 
 /// Complete already-derived evidence inputs consumed by Certification.
 #[derive(Clone, Debug)]
-pub struct CertificationInput {
+pub struct CertificationInput<S = RustSuiteExecution> {
     /// Project identity.
     pub project_id: String,
     /// Exact certification source digest.
@@ -862,8 +1042,8 @@ pub struct CertificationInput {
     pub rules: Vec<RuleEvidenceInput>,
     /// Feature Requirements.
     pub requirements: Vec<RequirementEvidenceInput>,
-    /// Current Rust execution result.
-    pub suite_execution: RustSuiteExecution,
+    /// Current language-specific canonical suite execution result.
+    pub suite_execution: S,
     /// Opted-in realization results.
     pub behavioral_realizations: Vec<BehavioralRealizationEvidenceInput>,
     /// Generated verification obligations.
@@ -998,7 +1178,29 @@ pub fn application_replay_graph(
 pub fn compile_certification(
     input: &CertificationInput,
 ) -> Result<CertificationProducts, CertificationError> {
-    compile_certification_internal(input, None, &BTreeSet::new())
+    input.suite_execution.validate()?;
+    compile_certification_internal(
+        input,
+        None,
+        &BTreeSet::new(),
+        NativeSuiteFacts::from_rust(&input.suite_execution),
+    )
+}
+
+/// Compiles the shared Certification obligations from controlled Go suite evidence.
+///
+/// # Errors
+/// Refuses malformed Go evidence, invalid static inputs or conflicting bindings.
+pub fn compile_certification_go(
+    input: &CertificationInput<GoSuiteExecution>,
+) -> Result<CertificationProducts, CertificationError> {
+    input.suite_execution.validate()?;
+    compile_certification_internal(
+        input,
+        None,
+        &BTreeSet::new(),
+        NativeSuiteFacts::from_go(&input.suite_execution),
+    )
 }
 
 /// Adds the exact common controlled-Cargo reporting to the existing Evidence
@@ -1052,18 +1254,23 @@ pub(crate) fn compile_certification_with_pending_native(
             ));
         }
     }
-    compile_certification_internal(input, provider.map(|(_, _, envelope)| envelope), pending)
+    input.suite_execution.validate()?;
+    compile_certification_internal(
+        input,
+        provider.map(|(_, _, envelope)| envelope),
+        pending,
+        NativeSuiteFacts::from_rust(&input.suite_execution),
+    )
 }
 
 #[allow(clippy::too_many_lines)]
-fn compile_certification_internal(
-    input: &CertificationInput,
+fn compile_certification_internal<S: Serialize>(
+    input: &CertificationInput<S>,
     provider: Option<&crate::provider::EvidenceEnvelope>,
     pending_native: &BTreeSet<String>,
+    suite_facts: NativeSuiteFacts<'_>,
 ) -> Result<CertificationProducts, CertificationError> {
     input.profile.validate()?;
-    input.suite_execution.validate()?;
-    let suite_facts = NativeSuiteFacts::from_rust(&input.suite_execution);
     if !input.applicable_rules.is_empty() && !is_strictly_sorted(&input.applicable_rules) {
         return Err(CertificationError::NonCanonicalApplicableRules);
     }
@@ -1307,6 +1514,18 @@ fn compile_certification_internal(
         suite_inputs.sort();
         nodes.push(node);
     }
+    let mut suite_payload = json!({
+        "command": &suite_facts.command,
+        "toolchain": suite_facts.toolchain,
+        "certification_source_digest": suite_facts.certification_source_digest,
+        "test_inventory_digest": suite_facts.test_inventory_digest,
+        "canonical_unfiltered": suite_facts.canonical_unfiltered,
+        "eligible_test_ids": suite_facts.eligible_test_ids,
+        "ignored_test_ids": suite_facts.ignored_test_ids,
+    });
+    if let Some(go_execution) = suite_facts.go_execution {
+        suite_payload["go_execution"] = json!(go_execution);
+    }
     let suite = EvidenceNode::new(
         suite_facts.suite_node_kind,
         &input.project_id,
@@ -1319,15 +1538,7 @@ fn compile_certification_internal(
         suite_facts.executor,
         suite_facts.executor_version,
         EvidenceClass::ExecutedTest,
-        json!({
-            "command": suite_facts.command,
-            "toolchain": suite_facts.toolchain,
-            "certification_source_digest": suite_facts.certification_source_digest,
-            "test_inventory_digest": suite_facts.test_inventory_digest,
-            "canonical_unfiltered": suite_facts.canonical_unfiltered,
-            "eligible_test_ids": suite_facts.eligible_test_ids,
-            "ignored_test_ids": suite_facts.ignored_test_ids,
-        }),
+        suite_payload,
     )?;
     let suite_ref = suite.id.clone();
     nodes.push(suite);
@@ -1873,8 +2084,8 @@ impl VerifiedBehavioralFlowGraph {
 }
 
 #[allow(clippy::too_many_lines)]
-fn build_verified_bfg(
-    input: &CertificationInput,
+fn build_verified_bfg<S>(
+    input: &CertificationInput<S>,
     obligations: &[CertificationObligation],
     test_refs: &BTreeMap<String, String>,
 ) -> VerifiedBehavioralFlowGraph {

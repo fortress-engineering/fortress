@@ -6,15 +6,17 @@ use fortress_core::certification::{
     ArtifactEvidenceInput, BehavioralProjectionInput, BehavioralRealizationEvidenceInput,
     CertificationInput, CertificationObligationKind, CertificationProfile, CertificationStatus,
     EvidenceClass, EvidenceGraph, EvidenceNode, EvidenceResult, GeneratedVerificationInput,
-    GeneratedVerificationKind, MANDATORY_SEMANTIC_ARTIFACTS, ProfileIdentity,
-    RequirementEvidenceInput, RuleEvidenceInput, RustSuiteExecution, StandardIdentity,
-    TrustedAssertionInput, VerificationBinding, VerifiedBehavioralState,
-    certification_source_digest, compile_certification, test_inventory_digest,
+    GeneratedVerificationKind, GoSuiteExecution, GoSuitePackageExecution, GoSuiteTestExecution,
+    MANDATORY_SEMANTIC_ARTIFACTS, ProfileIdentity, RequirementEvidenceInput, RuleEvidenceInput,
+    RustSuiteExecution, StandardIdentity, TrustedAssertionInput, VerificationBinding,
+    VerifiedBehavioralState, certification_source_digest, compile_certification,
+    compile_certification_go, test_inventory_digest,
 };
 use fortress_core::finding::{
     Defeater, DefeaterKind, DefeaterRetirementCondition, DefeaterScope, DefeaterScopeKind,
     DefeaterStrength,
 };
+use fortress_core::go_suite::GoTestOutcome;
 use fortress_core::profile::RequiredEvidenceDescriptor;
 
 /// `T-AF-CERTIFICATION-0001-R06-015`
@@ -174,6 +176,124 @@ fn input() -> CertificationInput {
         trusted_assertions: Vec::new(),
         behavioral_projection: Vec::new(),
     }
+}
+
+/// `T-GO-CERTIFICATION-SUITE-001`
+/// Fortress classification: infrastructure
+/// Controlled Go evidence enters the same obligation evaluator with distinct identity.
+#[test]
+fn go_suite_uses_shared_certification_without_rust_execution_claims() {
+    let mut base = input();
+    let subject = format!("sha256:{}", "0".repeat(64));
+    base.source_digest = subject.clone();
+    let id = base.requirements[0].test_ids[0].clone();
+    let eligible_test_ids = vec![id.clone()];
+    let go = GoSuiteExecution {
+        executor: "fortress-controlled-go-executor".into(),
+        executor_version: "1.0.0".into(),
+        toolchain: "go version go1.22.12 windows/amd64".into(),
+        tool_digest: format!("sha256:{}", "1".repeat(64)),
+        repository_digest: format!("sha256:{}", "7".repeat(64)),
+        certification_source_digest: subject,
+        source_view_digest: format!("sha256:{}", "2".repeat(64)),
+        authority_digest: format!("sha256:{}", "3".repeat(64)),
+        mapping_digest: format!("sha256:{}", "4".repeat(64)),
+        selection_digest: format!("sha256:{}", "5".repeat(64)),
+        report_digest: format!("sha256:{}", "6".repeat(64)),
+        package_paths: vec!["example.test/alpha".into()],
+        packages: vec![GoSuitePackageExecution {
+            package: "example.test/alpha".into(),
+            native_list_digest: format!("sha256:{}", "8".repeat(64)),
+            compiled_binary_digest: format!("sha256:{}", "9".repeat(64)),
+        }],
+        test_inventory_digest: test_inventory_digest(&eligible_test_ids, &[]),
+        eligible_test_ids,
+        ignored_test_ids: Vec::new(),
+        canonical_unfiltered: true,
+        complete: true,
+        fresh: true,
+        passed: true,
+        tests: vec![GoSuiteTestExecution {
+            id,
+            package: "example.test/alpha".into(),
+            name: "TestAlpha".into(),
+            outcome: GoTestOutcome::Pass,
+        }],
+    };
+    let CertificationInput {
+        project_id,
+        source_digest,
+        standard,
+        finding_governance_digest,
+        profile,
+        artifacts,
+        defeaters,
+        applicable_rules,
+        assurance_requirements,
+        available_assurance_evidence,
+        rules,
+        requirements,
+        suite_execution: _,
+        behavioral_realizations,
+        generated_verification,
+        verification_bindings,
+        trusted_assertions,
+        behavioral_projection,
+    } = base;
+    let mut input = CertificationInput {
+        project_id,
+        source_digest,
+        standard,
+        finding_governance_digest,
+        profile,
+        artifacts,
+        defeaters,
+        applicable_rules,
+        assurance_requirements,
+        available_assurance_evidence,
+        rules,
+        requirements,
+        suite_execution: go,
+        behavioral_realizations,
+        generated_verification,
+        verification_bindings,
+        trusted_assertions,
+        behavioral_projection,
+    };
+    let products = compile_certification_go(&input).unwrap();
+    assert_eq!(products.certification.status(), CertificationStatus::Pass);
+    let graph = serde_json::to_value(&products.evidence_graph).unwrap();
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node["kind"] == "go_workspace_suite_execution"
+                && node["payload"]["go_execution"]["tests"][0]["outcome"] == "PASS")
+    );
+    assert!(nodes.iter().any(|node| node["kind"] == "go_test_execution"));
+    assert!(
+        !nodes
+            .iter()
+            .any(|node| node["kind"] == "rust_workspace_suite_execution")
+    );
+    input.suite_execution.tests[0].outcome = GoTestOutcome::Fail;
+    assert!(
+        compile_certification_go(&input).is_err(),
+        "a passing suite claim cannot conceal a failed native Test"
+    );
+    input.suite_execution.passed = false;
+    assert_eq!(
+        compile_certification_go(&input)
+            .unwrap()
+            .certification
+            .status(),
+        CertificationStatus::Fail
+    );
+    input.suite_execution.complete = false;
+    assert!(
+        compile_certification_go(&input).is_err(),
+        "missing native terminal results cannot be treated as a failed complete suite"
+    );
 }
 
 /// `T-AF-CERTIFICATION-0001-R01-001`

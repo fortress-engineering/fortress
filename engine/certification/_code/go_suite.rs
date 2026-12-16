@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::program_semantics::go_observation::GoSelectedTestInventory;
@@ -47,7 +47,8 @@ impl GoTestIdentity {
 }
 
 /// Reported terminal outcome; missing and skipped members never prove execution.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum GoTestOutcome {
     /// The native runner reported a pass.
     Pass,

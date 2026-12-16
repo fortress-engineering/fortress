@@ -12,6 +12,9 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fortress_core::audit::GoWorkspaceAuthoredSource;
+use fortress_core::certification::{
+    GoSuiteExecution, GoSuitePackageExecution, GoSuiteTestExecution, test_inventory_digest,
+};
 use fortress_core::go_observation::{GoNativeTestObservation, GoNativeWorkspaceObservation};
 use fortress_core::go_suite::GoMappedSuiteObservation;
 use fortress_core::go_test_analyzer::{GoTestGovernanceFact, observe_go_test_governance};
@@ -849,6 +852,82 @@ impl GoGovernedSuiteRun {
     #[must_use]
     pub const fn mapped(&self) -> &GoMappedSuiteObservation {
         &self.mapped
+    }
+
+    /// Produces typed Go execution input for the shared Certification evaluator.
+    ///
+    /// # Errors
+    /// Refuses missing Snapshot binding, incomplete native process custody or
+    /// a contradictory governed Test inventory.
+    pub fn certification_suite_execution(&self) -> Result<GoSuiteExecution, String> {
+        let source = self
+            .controlled
+            .selected_source_view_digest()
+            .ok_or("Go suite lacks selected Snapshot source")?;
+        let subject = self
+            .controlled
+            .selected_certification_source_digest()
+            .ok_or("Go suite lacks ordinary Certification source")?;
+        let authority = self
+            .controlled
+            .selected_authority_digest()
+            .ok_or("Go suite lacks authored authority")?;
+        if self.mapped.report_digest() != digest(self.controlled.report()) {
+            return Err("Go suite report differs from governed mapping".into());
+        }
+        let tests = self
+            .mapped
+            .tests()
+            .iter()
+            .map(|test| GoSuiteTestExecution {
+                id: test.id().to_owned(),
+                package: test.native_identity().package().to_owned(),
+                name: test.native_identity().name().to_owned(),
+                outcome: test.outcome(),
+            })
+            .collect::<Vec<_>>();
+        let eligible_test_ids = tests.iter().map(|test| test.id.clone()).collect::<Vec<_>>();
+        let ignored_test_ids = Vec::new();
+        let execution = GoSuiteExecution {
+            executor: "fortress-controlled-go-executor".into(),
+            executor_version: env!("CARGO_PKG_VERSION").into(),
+            toolchain: self.controlled.toolchain().into(),
+            tool_digest: self.controlled.tool_digest().into(),
+            repository_digest: self.controlled.source_digest().into(),
+            certification_source_digest: subject.into(),
+            source_view_digest: source.into(),
+            authority_digest: authority.into(),
+            mapping_digest: self.mapped.mapping_digest().into(),
+            selection_digest: self.mapped.selection_digest().into(),
+            report_digest: self.mapped.report_digest().into(),
+            package_paths: self
+                .controlled
+                .native_lists()
+                .iter()
+                .map(|listed| listed.package().to_owned())
+                .collect(),
+            packages: self
+                .controlled
+                .native_lists()
+                .iter()
+                .zip(self.controlled.compiled_tests())
+                .map(|(listed, compiled)| GoSuitePackageExecution {
+                    package: listed.package().to_owned(),
+                    native_list_digest: listed.digest().to_owned(),
+                    compiled_binary_digest: compiled.digest().to_owned(),
+                })
+                .collect(),
+            test_inventory_digest: test_inventory_digest(&eligible_test_ids, &ignored_test_ids),
+            eligible_test_ids,
+            ignored_test_ids,
+            canonical_unfiltered: true,
+            complete: self.mapped.complete(),
+            fresh: self.mapped.fresh(),
+            passed: self.mapped.passed() && self.controlled.exit_code() == 0,
+            tests,
+        };
+        execution.validate().map_err(|error| error.to_string())?;
+        Ok(execution)
     }
 }
 
