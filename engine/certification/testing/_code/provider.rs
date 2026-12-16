@@ -731,6 +731,38 @@ fn native_go_json_requires_complete_fresh_selected_execution() {
         format!("sha256:{:x}", Sha256::digest(positive))
     );
 
+    // Go 1.22.12 runs `Test` itself and rejects a lower-case suffix such as
+    // `Testcase` from native discovery. Both forms were checked with `go test`.
+    let plain_name_stream = String::from_utf8(positive.to_vec())
+        .unwrap()
+        .replace("TestOther", "Test");
+    let plain_name_tests = vec![
+        GoTestIdentity::new("example.test/alpha", "Test"),
+        GoTestIdentity::new("example.test/alpha", "TestTwice"),
+        GoTestIdentity::new("example.test/beta", "TestIdentity"),
+    ];
+    assert!(
+        observe_go_test_json(
+            plain_name_stream.as_bytes(),
+            &packages,
+            &plain_name_tests,
+            0
+        )
+        .unwrap()
+        .passed()
+    );
+    let lowercase_stream = String::from_utf8(positive.to_vec())
+        .unwrap()
+        .replace("TestOther", "Testcase");
+    let lowercase_tests = vec![
+        GoTestIdentity::new("example.test/alpha", "TestTwice"),
+        GoTestIdentity::new("example.test/alpha", "Testcase"),
+        GoTestIdentity::new("example.test/beta", "TestIdentity"),
+    ];
+    assert!(
+        observe_go_test_json(lowercase_stream.as_bytes(), &packages, &lowercase_tests, 0).is_err()
+    );
+
     let failed_process = observe_go_test_json(positive, &packages, &tests, 1).unwrap();
     assert!(failed_process.complete() && !failed_process.passed());
 

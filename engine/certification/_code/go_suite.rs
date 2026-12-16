@@ -193,10 +193,15 @@ fn valid_package(value: &str) -> bool {
 }
 
 fn valid_test(value: &str) -> bool {
-    value.starts_with("Test")
-        && value.len() <= 1024
-        && value.len() > 4
+    let Some(suffix) = value.strip_prefix("Test") else {
+        return false;
+    };
+    value.len() <= 1024
         && !value.contains('/')
+        && suffix
+            .chars()
+            .next()
+            .is_none_or(|first| !first.is_lowercase())
         && value.chars().all(|c| c == '_' || c.is_alphanumeric())
 }
 
