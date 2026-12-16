@@ -374,8 +374,13 @@ func classify(expr *ast.CallExpr, info *types.Info, positions *token.FileSet, ac
 	out := callObservation{
 		Span: span(positions, expr.Pos(), expr.End()), Resolution: "UNRESOLVED_CALL_FORM", Activation: activation,
 	}
+	// An explicit generic instantiation is represented as an index expression.
+	// Only unwrap it when go/types confirms that its identifier denotes an
+	// instantiated generic; indexing a function-valued container is a different
+	// call form and must remain unresolved.
+	calleeExpr := goCalleeExpression(expr.Fun, info)
 	var object types.Object
-	switch callee := expr.Fun.(type) {
+	switch callee := calleeExpr.(type) {
 	case *ast.Ident:
 		out.Name = callee.Name
 		object = info.Uses[callee]
@@ -422,10 +427,39 @@ func classify(expr *ast.CallExpr, info *types.Info, positions *token.FileSet, ac
 	return out
 }
 
+func goCalleeExpression(calleeExpr ast.Expr, info *types.Info) ast.Expr {
+	switch indexed := calleeExpr.(type) {
+	case *ast.IndexExpr:
+		if instantiatedGoCallee(indexed.X, info) {
+			return indexed.X
+		}
+	case *ast.IndexListExpr:
+		if instantiatedGoCallee(indexed.X, info) {
+			return indexed.X
+		}
+	}
+	return calleeExpr
+}
+
+func instantiatedGoCallee(expr ast.Expr, info *types.Info) bool {
+	var identifier *ast.Ident
+	switch callee := expr.(type) {
+	case *ast.Ident:
+		identifier = callee
+	case *ast.SelectorExpr:
+		identifier = callee.Sel
+	default:
+		return false
+	}
+	_, instantiated := info.Instances[identifier]
+	return instantiated
+}
+
 func project(req request, physical *token.FileSet, files []*ast.File, base response) response {
 	info := types.Info{
 		Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
+		Instances:  make(map[*ast.Ident]types.Instance),
 	}
 	config := types.Config{GoVersion: req.GoVersion, Sizes: types.SizesFor("gc", req.TargetArch)}
 	pkg, err := config.Check(req.PackagePath, physical, files, &info)

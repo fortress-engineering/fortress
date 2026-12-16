@@ -390,6 +390,7 @@ func (graph *goModuleImporter) load(name string) *goModuleRefusal {
 	member.info = &types.Info{
 		Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
+		Instances:  make(map[*ast.Ident]types.Instance),
 	}
 	config := types.Config{GoVersion: graph.request.GoVersion, Sizes: types.SizesFor("gc", graph.request.TargetArch),
 		Importer: graph}
@@ -431,7 +432,7 @@ func goModuleDeclaration(decl *ast.FuncDecl, function *types.Func, positions *to
 func classifyGoModuleCall(expr *ast.CallExpr, info *types.Info, positions *token.FileSet,
 	activation string, bindings map[*types.Func]declaration) callObservation {
 	out := classify(expr, info, positions, activation, bindings)
-	selector, selected := expr.Fun.(*ast.SelectorExpr)
+	selector, selected := goCalleeExpression(expr.Fun, info).(*ast.SelectorExpr)
 	if !selected {
 		return out
 	}
