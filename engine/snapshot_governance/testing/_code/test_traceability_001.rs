@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fortress_core::audit::certification_verification_bindings;
+use fortress_core::audit::{
+    certification_verification_bindings, source_verification_relationships,
+};
 use fortress_core::contract_coherency::{
     CcgObservedTestFact, CcgTestClassification, ContractStandardIndex, ModuleContract,
     compile_contract_coherency_graph,
@@ -277,6 +279,15 @@ fn certification_binding_uses_go_tests_observed_in_its_ccg() {
     let traceability = evaluate_ccg_test_traceability_from_ccg(ccg, "1.0.0-draft.1").unwrap();
     assert_eq!(traceability.observed_behavior_test_count(), 1);
     assert!(traceability.findings().is_empty());
+    assert_eq!(
+        serde_json::to_value(source_verification_relationships(ccg).unwrap()).unwrap(),
+        json!([{
+            "path": "feature/testing/_code/behavior_test.go",
+            "feature": "AF-SAMPLE-0001",
+            "requirement": requirement,
+            "test": id
+        }])
+    );
     let binding_path = "feature/testing/_data/verification_bindings.json";
     let binding_bytes = serde_json::to_vec(&json!({"bindings": [{
         "obligation": "generated:behavior",

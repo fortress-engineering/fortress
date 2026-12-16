@@ -3001,6 +3001,31 @@ pub fn inspect_repository_modules(root: impl AsRef<Path>) -> Result<ModuleInspec
     })
 }
 
+/// Projects exact CCG Test-to-Requirement facts into Source Architecture relationships.
+///
+/// # Errors
+/// Refuses a CCG without a source-observed Test inventory.
+pub fn source_verification_relationships(
+    ccg: &ContractCoherencyGraph,
+) -> Result<Vec<SourceVerificationRelationship>, AuditError> {
+    let observed = ccg.observed_tests().ok_or_else(|| {
+        AuditError::ContractState("CCG lacks source-observed Tests for Source Architecture".into())
+    })?;
+    Ok(observed
+        .iter()
+        .filter_map(|test| {
+            let requirement_id = test.declared_requirement()?;
+            let requirement = ccg.requirements().get(requirement_id)?;
+            Some(SourceVerificationRelationship::new(
+                test.path(),
+                requirement.feature(),
+                requirement_id,
+                test.id(),
+            ))
+        })
+        .collect())
+}
+
 fn compile_source_architecture_from_native(
     prepared: &PreparedAudit,
     ccg: &ContractCoherencyGraph,
@@ -3014,20 +3039,7 @@ fn compile_source_architecture_from_native(
         &prepared.observed_files,
         &prepared.ownerships,
     )?;
-    let verification_relationships = prepared
-        .rust_tests
-        .iter()
-        .filter_map(|test| {
-            let requirement_id = test.declared_requirement()?;
-            let requirement = ccg.requirements().get(requirement_id)?;
-            Some(SourceVerificationRelationship::new(
-                test.path(),
-                requirement.feature(),
-                requirement_id,
-                test.id(),
-            ))
-        })
-        .collect::<Vec<_>>();
+    let verification_relationships = source_verification_relationships(ccg)?;
     compile_source_architecture(
         &SnapshotSourceArchitecture {
             project_id: Some(prepared.snapshot.project_id()),
@@ -3430,20 +3442,10 @@ fn compile_analysis_source_architecture(
         .unwrap_or_default();
     let observation_input = analysis_implementation_input(prepared);
     let verification_relationships = prepared
-        .rust_tests
-        .iter()
-        .filter_map(RustTestObservation::governed_fact)
-        .filter_map(|test| {
-            let requirement_id = test.declared_requirement()?;
-            let requirement = prepared.ccg()?.requirements().get(requirement_id)?;
-            Some(SourceVerificationRelationship::new(
-                test.path(),
-                requirement.feature(),
-                requirement_id,
-                test.id(),
-            ))
-        })
-        .collect::<Vec<_>>();
+        .ccg()
+        .map(source_verification_relationships)
+        .transpose()?
+        .unwrap_or_default();
     compile_source_architecture(
         &SnapshotSourceArchitecture {
             project_id: prepared.project_id(),
