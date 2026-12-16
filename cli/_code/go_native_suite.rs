@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use fortress_core::go_observation::GoNativeWorkspaceObservation;
 use fortress_core::heavy_admission::DirectoryIdentity;
 use fortress_core::observation::{
     ObservationLimits, ObservationPolicy, observe_repository_bounded, physical,
@@ -253,6 +254,25 @@ fn run_go(
 ) -> Result<(Vec<u8>, u8), String> {
     super::verifier_process::run_pinned_output(command, PROCESS_DEADLINE, pin, limit, allow_empty)
         .map_err(|error| error.to_string())
+}
+
+/// Runs the complete selected pure-Go library package set of a v8 workspace.
+///
+/// The caller must bind the independently verified workspace observation to the
+/// same exact project source and target context. Test-only and unsupported
+/// packages remain separate qualification obligations.
+///
+/// # Errors
+/// Refuses non-v8 or incomplete workspace observations and all native runner
+/// failures.
+pub fn execute_observed_go_workspace_suite(
+    host: GoSuiteHost<'_>,
+    workspace: &GoNativeWorkspaceObservation,
+) -> Result<GoControlledSuiteRun, String> {
+    let packages = workspace
+        .selected_library_package_paths()
+        .map_err(|error| error.to_string())?;
+    execute_selected_go_suite(host, &packages)
 }
 
 /// Runs selected native Go tests with pinned process custody and a source bracket.

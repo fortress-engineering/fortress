@@ -5551,6 +5551,14 @@ ROOT_ECOSYSTEM  "provides": [],
             |request| answer(request, false),
         )
         .expect("v8 source facts admitted");
+        assert_eq!(
+            observed.selected_library_package_paths().unwrap(),
+            [
+                "example.test/alpha",
+                "example.test/beta",
+                "example.test/gamma"
+            ]
+        );
         let model = compile_repository_source_artifact_model_with_native(
             &fixture.root,
             &[NativeSourceArtifactInput {

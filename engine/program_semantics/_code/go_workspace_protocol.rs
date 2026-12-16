@@ -156,6 +156,42 @@ impl GoNativeWorkspaceObservation {
         self.observation.status == Status::Observed
     }
 
+    /// Sorted package paths from the verified complete v8 pure-Go library selection.
+    ///
+    /// Test-only packages and unsupported build contexts remain outside this
+    /// workspace receipt and must not be inferred from this list.
+    ///
+    /// # Errors
+    /// Refuses older, failed, empty, or contradictory workspace observations.
+    pub fn selected_library_package_paths(&self) -> Result<Vec<String>, GoObservationError> {
+        if self.schema_version != 8 || !self.is_observed() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let workspace = self
+            .observation
+            .workspace
+            .as_ref()
+            .ok_or(GoObservationError::InvalidResponse)?;
+        let mut packages = workspace
+            .modules
+            .iter()
+            .flat_map(|module| {
+                module
+                    .packages
+                    .iter()
+                    .map(|package| package.import_path.clone())
+            })
+            .collect::<Vec<_>>();
+        packages.sort();
+        if packages.is_empty()
+            || packages.iter().any(String::is_empty)
+            || packages.windows(2).any(|pair| pair[0] == pair[1])
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        Ok(packages)
+    }
+
     pub(crate) fn selected_source_paths(&self) -> impl Iterator<Item = &str> {
         self.observation
             .selection
