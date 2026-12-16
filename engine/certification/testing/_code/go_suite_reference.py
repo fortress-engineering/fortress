@@ -22,6 +22,40 @@ def digest(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def source_identity(root):
+    """Hash every source file and relative path, excluding external build outputs."""
+    digest_state = hashlib.sha256()
+    files = sorted(path for path in root.rglob("*") if path.is_file())
+    for path in files:
+        relative = path.relative_to(root).as_posix().encode()
+        content = path.read_bytes()
+        digest_state.update(len(relative).to_bytes(8, "big"))
+        digest_state.update(relative)
+        digest_state.update(len(content).to_bytes(8, "big"))
+        digest_state.update(content)
+    return "sha256:" + digest_state.hexdigest()
+
+
+def compile_native_tests(go_executable, root, output_directory, environment):
+    binaries = {}
+    for package in FIXTURE["expected_packages"]:
+        short_name = package.rsplit("/", 1)[-1]
+        destination = output_directory / f"{short_name}.test.exe"
+        result = subprocess.run(
+            [go_executable, "test", "-c", "-o", str(destination), f"./{short_name}"],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            timeout=120,
+        )
+        if result.returncode or not destination.is_file():
+            raise AssertionError(result.stderr.decode(errors="replace"))
+        if not 0 < destination.stat().st_size <= 64 * 1024 * 1024:
+            raise AssertionError("native test binary size")
+        binaries[package] = digest(destination.read_bytes())
+    return binaries
+
+
 def outcomes(raw):
     packages = {}
     tests = {}
@@ -56,7 +90,8 @@ def check(raw, variant):
 
 def replay(go_executable, variant, scratch):
     with tempfile.TemporaryDirectory(prefix="fortress-go-tests-", dir=scratch) as directory, \
-         tempfile.TemporaryDirectory(prefix="fortress-go-test-cache-", dir=scratch) as cache_directory:
+         tempfile.TemporaryDirectory(prefix="fortress-go-test-cache-", dir=scratch) as cache_directory, \
+         tempfile.TemporaryDirectory(prefix="fortress-go-test-binaries-", dir=scratch) as binary_directory:
         root = pathlib.Path(directory)
         for relative, content in FIXTURE["files"].items():
             path = root / relative
@@ -67,6 +102,13 @@ def replay(go_executable, variant, scratch):
             (root / change["path"]).write_text(change["content"], encoding="utf-8", newline="")
         environment = os.environ.copy()
         environment["GOCACHE"] = cache_directory
+        environment["GOPROXY"] = "off"
+        before = source_identity(root)
+        binaries = compile_native_tests(
+            go_executable, root, pathlib.Path(binary_directory), environment
+        )
+        if source_identity(root) != before:
+            raise AssertionError("source changed during native test compilation")
         result = subprocess.run(
             [go_executable, *FIXTURE["command"][1:]],
             cwd=root,
@@ -77,7 +119,41 @@ def replay(go_executable, variant, scratch):
         if result.returncode:
             raise AssertionError(result.stderr.decode(errors="replace"))
         check(result.stdout, variant)
-    return len(result.stdout)
+        if source_identity(root) != before:
+            raise AssertionError("source changed during native test execution")
+    return len(result.stdout), binaries
+
+
+def reject_invalid_test_signature(go_executable, scratch):
+    with tempfile.TemporaryDirectory(prefix="fortress-go-invalid-test-", dir=scratch) as directory, \
+         tempfile.TemporaryDirectory(prefix="fortress-go-invalid-cache-", dir=scratch) as cache_directory:
+        root = pathlib.Path(directory)
+        for relative, content in FIXTURE["files"].items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8", newline="")
+        test_file = root / "alpha/alpha_test.go"
+        original = test_file.read_text(encoding="utf-8")
+        assert original.count("func TestOther(t *testing.T)") == 1
+        test_file.write_text(
+            original.replace("func TestOther(t *testing.T)", "func TestOther(t int)"),
+            encoding="utf-8",
+            newline="",
+        )
+        binary = pathlib.Path(cache_directory) / "invalid.test.exe"
+        environment = os.environ.copy()
+        environment["GOCACHE"] = cache_directory
+        environment["GOPROXY"] = "off"
+        result = subprocess.run(
+            [go_executable, "test", "-c", "-o", str(binary), "./alpha"],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            timeout=120,
+        )
+        if result.returncode == 0 or binary.exists():
+            raise AssertionError("invalid native Test signature compiled")
+        return result.stderr.decode(errors="replace")
 
 
 def main():
@@ -95,8 +171,14 @@ def main():
         frozen = (DATA / filename).read_bytes()
         assert digest(frozen) == FIXTURE[f"{variant}_raw_digest"]
         check(frozen, variant)
-        size = replay(go_executable, variant, scratch)
-        print(f"{variant}: frozen digest and fresh native outcomes verified ({size} bytes)")
+        size, binaries = replay(go_executable, variant, scratch)
+        print(
+            f"{variant}: frozen digest, source bracket, {len(binaries)} native test binaries "
+            f"and fresh outcomes verified ({size} bytes)"
+        )
+    negative = reject_invalid_test_signature(go_executable, scratch)
+    assert "TestOther" in negative
+    print("invalid native Test signature refused before execution")
 
 
 if __name__ == "__main__":

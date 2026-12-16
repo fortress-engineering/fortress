@@ -64,4 +64,4 @@ The declaration tests also require exact tool-scope metadata to remain a separat
 
 ### [`go_suite_reference.py`](../_code/go_suite_reference.py)
 
-Reconstructs the frozen two-module Go fixture and its skipped-test variant, checks original native JSON payload digests, executes the pinned Go 1.22.12 Windows toolchain with an external build cache, and compares package/test outcomes independently of Fortress code. Fresh timestamps and raw bytes vary by run; the semantic expectations are fixed.
+Reconstructs the frozen two-module Go fixture and its skipped-test variant, checks original native JSON payload digests, compiles both test binaries with the pinned Go 1.22.12 Windows toolchain, brackets unchanged source through compilation and fresh execution, rejects an invalid native Test signature before execution, and compares outcomes independently of Fortress code. Scratch and build cache stay outside the repository; fresh timestamps and raw bytes vary by run, while semantic expectations are fixed.
