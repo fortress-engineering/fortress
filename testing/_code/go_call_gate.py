@@ -91,18 +91,24 @@ def observe(worker: Path, wire: bytes, environment: dict[str, str]) -> dict:
 
 
 def main() -> None:
+    if not __debug__:
+        raise SystemExit("native Go gate requires active assertions")
+    if sys.platform not in ("win32", "linux"):
+        raise SystemExit("native Go gate supports Windows and Linux amd64")
     go = sys.argv[1] if len(sys.argv) > 1 else shutil.which("go")
     if go is None:
         raise SystemExit("Go 1.22 toolchain is required")
     version = subprocess.run([go, "version"], capture_output=True, check=True, text=True).stdout
-    if not any(pin in version for pin in ("go1.22.12", "go1.22.2")):
+    pin = "go1.22.12" if sys.platform == "win32" else "go1.22.2"
+    target_os = "windows" if sys.platform == "win32" else "linux"
+    if version.strip() != f"go version {pin} {target_os}/amd64":
         raise SystemExit(f"unsupported Go toolchain: {version.strip()}")
     environment = os.environ.copy()
     environment.update(
         CGO_ENABLED="0",
         GO111MODULE="off",
         GOARCH="amd64",
-        GOOS="windows" if sys.platform == "win32" else "linux",
+        GOOS=target_os,
         GODEBUG="gotypesalias=0",
         GOAMD64="v1",
         GOENV="off",
