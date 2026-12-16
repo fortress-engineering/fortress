@@ -17,7 +17,8 @@ use fortress_core::affected_analysis::{IncrementalCacheState, ProjectionKind};
 use fortress_core::audit::{
     RepositoryProjectionCache, audit_repository, compile_repository_affected_analysis,
     compile_repository_bfg, compile_repository_ccg, compile_repository_certification_bundle,
-    compile_repository_environmental_analysis, compile_repository_information_flow_analysis,
+    compile_repository_environmental_analysis, compile_repository_go_ccg,
+    compile_repository_go_certification_bundle, compile_repository_information_flow_analysis,
     compile_repository_psm, compile_repository_realized_bfg,
     compile_repository_reference_resolution, compile_repository_semantic_analysis,
     compile_repository_semantic_conformance, compile_repository_source_artifact_model,
@@ -1047,6 +1048,13 @@ enum CertificationOutputFormat {
     Json,
 }
 
+struct GoCertificationHost {
+    registration: PathBuf,
+    tool: PathBuf,
+    tool_sha: String,
+    scratch: PathBuf,
+}
+
 struct CertificationArguments {
     root: PathBuf,
     format: CertificationOutputFormat,
@@ -1055,6 +1063,7 @@ struct CertificationArguments {
     verified_bfg_output: Option<PathBuf>,
     projection_output_dir: Option<PathBuf>,
     audit_output: Option<PathBuf>,
+    go_host: Option<GoCertificationHost>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1070,65 +1079,76 @@ fn run_certify<O: Write, E: Write>(
             return Ok(EXIT_USAGE);
         }
     };
-    let before = match prepare_repository_certification_source(&request.root) {
-        Ok(value) => value,
-        Err(source_error) => {
-            writeln!(
-                error,
-                "certification source preparation failed: {source_error}"
-            )?;
-            return Ok(EXIT_USAGE);
+    let bundle = if let Some(host) = request.go_host.as_ref() {
+        match compile_go_certification_request(&request, host, error) {
+            Ok(value) => value,
+            Err(message) => {
+                writeln!(error, "Go certification failed: {message}")?;
+                return Ok(EXIT_USAGE);
+            }
         }
-    };
-    let suite_started = std::time::Instant::now();
-    let suite_passed = execute_canonical_rust_suite(&request.root, error)?;
-    writeln!(
-        error,
-        "[fortress-execution-phase] {}",
-        serde_json::json!({
-            "phase":"canonical_unfiltered_rust_suite", "wall_time_ns":suite_started.elapsed().as_nanos(),
-            "scope":"registered workspace/all-target/all-feature execution including its compilation and harness overhead"
-        })
-    )?;
-    let after = match prepare_repository_certification_source(&request.root) {
-        Ok(value) => value,
-        Err(source_error) => {
-            writeln!(
-                error,
-                "post-execution certification source preparation failed: {source_error}"
-            )?;
-            return Ok(EXIT_USAGE);
-        }
-    };
-    if before != after {
+    } else {
+        let before = match prepare_repository_certification_source(&request.root) {
+            Ok(value) => value,
+            Err(source_error) => {
+                writeln!(
+                    error,
+                    "certification source preparation failed: {source_error}"
+                )?;
+                return Ok(EXIT_USAGE);
+            }
+        };
+        let suite_started = std::time::Instant::now();
+        let suite_passed = execute_canonical_rust_suite(&request.root, error)?;
         writeln!(
             error,
-            "certification source or test inventory changed during local execution"
+            "[fortress-execution-phase] {}",
+            serde_json::json!({
+                "phase":"canonical_unfiltered_rust_suite", "wall_time_ns":suite_started.elapsed().as_nanos(),
+                "scope":"registered workspace/all-target/all-feature execution including its compilation and harness overhead"
+            })
         )?;
-        return Ok(EXIT_USAGE);
-    }
-    let bundle = match compile_repository_certification_bundle(
-        &request.root,
-        RustSuiteExecution {
-            executor: "fortress-local-rust-executor".into(),
-            executor_version: env!("CARGO_PKG_VERSION").into(),
-            toolchain: "1.97.1".into(),
-            certification_source_digest: before.digest,
-            test_inventory_digest: before.test_inventory_digest,
-            canonical_unfiltered: true,
-            passed: suite_passed,
-            eligible_test_ids: before.eligible_test_ids,
-            ignored_test_ids: before.ignored_test_ids,
-        },
-    ) {
-        Ok(value) => value,
-        Err(certification_error) => {
+        let after = match prepare_repository_certification_source(&request.root) {
+            Ok(value) => value,
+            Err(source_error) => {
+                writeln!(
+                    error,
+                    "post-execution certification source preparation failed: {source_error}"
+                )?;
+                return Ok(EXIT_USAGE);
+            }
+        };
+        if before != after {
             writeln!(
                 error,
-                "certification compilation failed: {certification_error}"
+                "certification source or test inventory changed during local execution"
             )?;
             return Ok(EXIT_USAGE);
         }
+        let bundle = match compile_repository_certification_bundle(
+            &request.root,
+            RustSuiteExecution {
+                executor: "fortress-local-rust-executor".into(),
+                executor_version: env!("CARGO_PKG_VERSION").into(),
+                toolchain: "1.97.1".into(),
+                certification_source_digest: before.digest,
+                test_inventory_digest: before.test_inventory_digest,
+                canonical_unfiltered: true,
+                passed: suite_passed,
+                eligible_test_ids: before.eligible_test_ids,
+                ignored_test_ids: before.ignored_test_ids,
+            },
+        ) {
+            Ok(value) => value,
+            Err(certification_error) => {
+                writeln!(
+                    error,
+                    "certification compilation failed: {certification_error}"
+                )?;
+                return Ok(EXIT_USAGE);
+            }
+        };
+        bundle
     };
     for measurement in bundle.phase_measurements() {
         writeln!(
@@ -1212,6 +1232,49 @@ fn run_certify<O: Write, E: Write>(
     )
 }
 
+fn compile_go_certification_request<E: Write>(
+    request: &CertificationArguments,
+    host: &GoCertificationHost,
+    error: &mut E,
+) -> Result<fortress_core::audit::RepositoryCertificationBundle, String> {
+    let root = request
+        .root
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let started = std::time::Instant::now();
+    let run = go_native_suite::execute_authored_governed_workspace_suite(
+        go_native_suite::GoSuiteHost {
+            project_root: &root,
+            go_executable: &host.tool,
+            go_sha256: &host.tool_sha,
+            scratch_parent: &host.scratch,
+        },
+        &host.registration,
+    )?;
+    writeln!(
+        error,
+        "[fortress-execution-phase] {}",
+        serde_json::json!({
+            "phase":"canonical_unfiltered_go_suite",
+            "wall_time_ns":started.elapsed().as_nanos(),
+            "scope":"complete authored workspace package closure, native compilation and fresh governed Test execution"
+        })
+    )
+    .map_err(|error| error.to_string())?;
+    let prepared = run.certification_test_preparation()?;
+    let go_ccg = compile_repository_go_ccg(
+        &root,
+        prepared.facts(),
+        prepared.identity(),
+        prepared.source_view_digest(),
+        prepared.authority_digest(),
+    )
+    .map_err(|error| error.to_string())?;
+    let execution = run.certification_suite_execution()?;
+    compile_repository_go_certification_bundle(&root, &go_ccg, execution)
+        .map_err(|error| error.to_string())
+}
+
 fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::Result<bool> {
     let cargo = std::env::var_os("CARGO")
         .map(PathBuf::from)
@@ -1270,7 +1333,7 @@ fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::
 fn parse_certification_arguments(
     arguments: &[String],
 ) -> Result<CertificationArguments, &'static str> {
-    const USAGE: &str = "usage: fortress certify [path] [--format human|json] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path]";
+    const USAGE: &str = "usage: fortress certify [path] [--format human|json] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory]";
     let mut root = None;
     let mut format = CertificationOutputFormat::Human;
     let mut evidence_output = None;
@@ -1278,6 +1341,10 @@ fn parse_certification_arguments(
     let mut verified_bfg_output = None;
     let mut projection_output_dir = None;
     let mut audit_output = None;
+    let mut go_registration = None;
+    let mut go_tool = None;
+    let mut go_tool_sha = None;
+    let mut go_scratch = None;
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
@@ -1317,6 +1384,22 @@ fn parse_certification_arguments(
             if slot.replace(path).is_some() {
                 return Err(USAGE);
             }
+        } else if ["--go-host", "--go-tool", "--go-tool-sha", "--go-scratch"]
+            .contains(&argument.as_str())
+        {
+            index += 1;
+            let Some(value) = arguments.get(index) else {
+                return Err(USAGE);
+            };
+            let inserted = match argument.as_str() {
+                "--go-host" => go_registration.replace(PathBuf::from(value)).is_none(),
+                "--go-tool" => go_tool.replace(PathBuf::from(value)).is_none(),
+                "--go-tool-sha" => go_tool_sha.replace(value.clone()).is_none(),
+                _ => go_scratch.replace(PathBuf::from(value)).is_none(),
+            };
+            if !inserted {
+                return Err(USAGE);
+            }
         } else if argument.starts_with('-') || root.is_some() {
             return Err(USAGE);
         } else {
@@ -1324,6 +1407,18 @@ fn parse_certification_arguments(
         }
         index += 1;
     }
+    let go_host = match (go_registration, go_tool, go_tool_sha, go_scratch) {
+        (None, None, None, None) => None,
+        (Some(registration), Some(tool), Some(tool_sha), Some(scratch)) => {
+            Some(GoCertificationHost {
+                registration,
+                tool,
+                tool_sha,
+                scratch,
+            })
+        }
+        _ => return Err(USAGE),
+    };
     Ok(CertificationArguments {
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         format,
@@ -1332,6 +1427,7 @@ fn parse_certification_arguments(
         verified_bfg_output,
         projection_output_dir,
         audit_output,
+        go_host,
     })
 }
 

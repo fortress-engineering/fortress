@@ -602,6 +602,39 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .unwrap()
             .contains("go_workspace_suite_execution")
     );
+    let incomplete_host = vec![
+        project.to_string_lossy().into_owned(),
+        "--go-host".into(),
+        registration.to_string_lossy().into_owned(),
+    ];
+    assert!(crate::parse_certification_arguments(&incomplete_host).is_err());
+    let mut cli_output = Vec::new();
+    let mut cli_error = Vec::new();
+    let cli_args = vec![
+        "certify".into(),
+        project.to_string_lossy().into_owned(),
+        "--go-host".into(),
+        registration.to_string_lossy().into_owned(),
+        "--go-tool".into(),
+        go.to_string_lossy().into_owned(),
+        "--go-tool-sha".into(),
+        go_sha.clone(),
+        "--go-scratch".into(),
+        fixture.host().to_string_lossy().into_owned(),
+        "--format".into(),
+        "json".into(),
+    ];
+    assert_eq!(
+        crate::run(cli_args, &mut cli_output, &mut cli_error).unwrap(),
+        crate::EXIT_VIOLATION,
+        "{}",
+        String::from_utf8_lossy(&cli_error),
+    );
+    let cli_certificate: serde_json::Value = serde_json::from_slice(&cli_output).unwrap();
+    assert_eq!(cli_certificate["status"], "MISSING");
+    let phases = String::from_utf8_lossy(&cli_error);
+    assert!(phases.contains("canonical_unfiltered_go_suite"));
+    assert!(!phases.contains("canonical_unfiltered_rust_suite"));
     assert_eq!(full.controlled().exit_code(), 0);
     assert_eq!(full.controlled().compiled_tests().len(), 4);
     let only_inventory = only

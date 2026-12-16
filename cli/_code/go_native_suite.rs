@@ -965,6 +965,7 @@ pub fn reconcile_authored_go_workspace_suite(
 pub struct GoGovernedSuiteRun {
     controlled: GoControlledSuiteRun,
     mapped: GoMappedSuiteObservation,
+    preparation: Option<GoCertificationTestPreparation>,
 }
 
 impl GoGovernedSuiteRun {
@@ -978,6 +979,19 @@ impl GoGovernedSuiteRun {
     #[must_use]
     pub const fn mapped(&self) -> &GoMappedSuiteObservation {
         &self.mapped
+    }
+
+    /// Complete pre-execution authored Test facts for ordinary Certification.
+    ///
+    /// # Errors
+    /// The selected-workspace runner does not establish the complete authored
+    /// package closure required by the ordinary repository path.
+    pub fn certification_test_preparation(
+        &self,
+    ) -> Result<&GoCertificationTestPreparation, String> {
+        self.preparation
+            .as_ref()
+            .ok_or("Go suite lacks complete authored Test preparation".into())
     }
 
     /// Produces typed Go execution input for the shared Certification evaluator.
@@ -1093,7 +1107,11 @@ pub fn execute_observed_governed_workspace_suite(
     let mapped =
         reconcile_observed_go_workspace_suite(root, workspace, &controlled, &observations)?;
     source.revalidate().map_err(|error| error.to_string())?;
-    Ok(GoGovernedSuiteRun { controlled, mapped })
+    Ok(GoGovernedSuiteRun {
+        controlled,
+        mapped,
+        preparation: None,
+    })
 }
 
 /// Runs and governs the complete native package set of an authored Go workspace.
@@ -1123,6 +1141,13 @@ pub fn execute_authored_governed_workspace_suite(
     {
         return Err("ordinary Certification selects different Go source bytes".into());
     }
+    let preparation = selected.certification_test_preparation(root)?;
+    if preparation.identity().digest != certification_subject.digest
+        || preparation.source_view_digest() != source.source_view_digest()
+        || preparation.authority_digest() != source.authority_digest()
+    {
+        return Err("pre-execution Go Test preparation differs from ordinary source".into());
+    }
     let packages = selected
         .closure()
         .native()
@@ -1142,7 +1167,11 @@ pub fn execute_authored_governed_workspace_suite(
     controlled.selected_authority_digest = Some(source.authority_digest().into());
     let mapped = reconcile_authored_go_workspace_suite(root, &selected, &controlled)?;
     source.revalidate().map_err(|error| error.to_string())?;
-    Ok(GoGovernedSuiteRun { controlled, mapped })
+    Ok(GoGovernedSuiteRun {
+        controlled,
+        mapped,
+        preparation: Some(preparation),
+    })
 }
 
 struct ScratchSession {
