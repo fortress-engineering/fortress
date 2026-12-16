@@ -913,6 +913,12 @@ impl<'a> GoWorkspaceExecutionSource<'a> {
         &self.source.binding.authority_digest
     }
 
+    /// Exact bytes selected by the native Snapshot source policy.
+    #[must_use]
+    pub fn source_files(&self) -> &BTreeMap<String, Vec<u8>> {
+        self.source.view.files()
+    }
+
     /// Rechecks the exact physical source and root directory identity.
     ///
     /// # Errors

@@ -230,6 +230,30 @@ pub struct GoNativeTestObservation {
 }
 
 impl GoNativeTestObservation {
+    /// True when the worker observed the same native toolchain and target context.
+    #[must_use]
+    pub fn matches_native_toolchain(&self, version: &str) -> bool {
+        self.observation.context.as_ref().is_some_and(|context| {
+            version
+                == format!(
+                    "go version {} {}/{}",
+                    self.observation.go_toolchain, context.target_os, context.target_arch
+                )
+        })
+    }
+
+    /// Checks every observed source row against the exact current Snapshot bytes.
+    /// This includes excluded files so a stale worker selection cannot be reused.
+    #[must_use]
+    pub fn matches_source_files(&self, files: &BTreeMap<String, Vec<u8>>) -> bool {
+        !self.observation.selection.is_empty()
+            && self.observation.selection.iter().all(|row| {
+                files
+                    .get(&row.path)
+                    .is_some_and(|bytes| sha256(bytes) == row.sha256)
+            })
+    }
+
     /// Reconciles the source-bound observer with one package's native selected files.
     ///
     /// The caller must separately authenticate the pinned `go list -json PACKAGE`

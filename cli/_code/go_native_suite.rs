@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fortress_core::go_observation::GoNativeWorkspaceObservation;
+use fortress_core::go_observation::{GoNativeTestObservation, GoNativeWorkspaceObservation};
+use fortress_core::go_suite::GoMappedSuiteObservation;
+use fortress_core::go_test_analyzer::{GoTestGovernanceFact, observe_go_test_governance};
 use fortress_core::heavy_admission::DirectoryIdentity;
 use fortress_core::observation::{
     ObservationLimits, ObservationPolicy, observe_repository_bounded, physical,
@@ -147,6 +149,84 @@ impl GoControlledSuiteRun {
     pub const fn exit_code(&self) -> i32 {
         self.exit_code
     }
+}
+
+/// A complete governed mapping of one controlled, Snapshot-bound Go suite run.
+///
+/// # Errors
+/// Refuses raw unbound runs, stale source, missing or reordered package evidence,
+/// stale worker selections, ungoverned selected tests and report mismatches.
+pub fn reconcile_observed_go_workspace_suite(
+    root: &Path,
+    workspace: &GoNativeWorkspaceObservation,
+    run: &GoControlledSuiteRun,
+    observations: &[GoNativeTestObservation],
+) -> Result<GoMappedSuiteObservation, String> {
+    let source = fortress_core::audit::GoWorkspaceExecutionSource::capture(root, workspace)
+        .map_err(|error| error.to_string())?;
+    if !workspace.matches_native_toolchain(run.toolchain())
+        || run.selected_source_view_digest() != Some(source.source_view_digest())
+        || run.selected_authority_digest() != Some(source.authority_digest())
+        || source_digest(root)? != run.source_digest()
+    {
+        return Err("native Go run differs from selected Snapshot source".into());
+    }
+    let packages = workspace
+        .selected_library_package_paths()
+        .map_err(|error| error.to_string())?;
+    if packages.len() != observations.len()
+        || packages.len() != run.native_lists.len()
+        || packages.len() != run.compiled_tests.len()
+    {
+        return Err("native Go package evidence is incomplete".into());
+    }
+    let mut inventories = Vec::with_capacity(packages.len());
+    for (index, package) in packages.iter().enumerate() {
+        let listed = &run.native_lists[index];
+        let compiled = &run.compiled_tests[index];
+        if listed.package() != package
+            || compiled.package() != package
+            || digest(listed.raw_json()) != listed.digest()
+            || !observations[index].matches_native_toolchain(run.toolchain())
+            || !observations[index].matches_source_files(source.source_files())
+        {
+            return Err(format!("native Go package source differs: {package}"));
+        }
+        let inventory = observations[index]
+            .reconcile_native_selected_files(listed.raw_json(), 0)
+            .map_err(|error| error.to_string())?;
+        if inventory.package_path() != package {
+            return Err(format!("native Go package selection differs: {package}"));
+        }
+        inventories.push(inventory);
+    }
+    let facts = observe_go_test_governance(&inventories, source.source_files())
+        .map_err(|error| error.to_string())?;
+    if facts.is_empty() || facts.iter().any(|fact| fact.governed_fact().is_none()) {
+        return Err("selected native Go Test lacks complete governance".into());
+    }
+    let bindings = facts
+        .iter()
+        .map(GoTestGovernanceFact::governed_binding)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("selected native Go Test lacks a governed ID")?;
+    let selected = fortress_core::go_suite::observe_go_test_json_from_selected_sources(
+        run.report(),
+        &inventories,
+        run.exit_code(),
+    )
+    .map_err(|error| error.to_string())?;
+    let mapped = selected
+        .reconcile_governed(&bindings)
+        .map_err(|error| error.to_string())?;
+    if mapped.tests().len() != facts.len() {
+        return Err("governed Go Test mapping is incomplete".into());
+    }
+    source.revalidate().map_err(|error| error.to_string())?;
+    if source_digest(root)? != run.source_digest() {
+        return Err("Go source changed after native suite reconciliation".into());
+    }
+    Ok(mapped)
 }
 
 struct ScratchSession {

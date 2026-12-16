@@ -150,6 +150,19 @@ impl GoNativeWorkspaceObservation {
     pub(crate) const fn schema_version(&self) -> u16 {
         self.schema_version
     }
+    /// True when the v8 receipt selected the same native toolchain and target.
+    #[must_use]
+    pub fn matches_native_toolchain(&self, version: &str) -> bool {
+        self.schema_version == 8
+            && self.observation.context.as_ref().is_some_and(|context| {
+                version
+                    == format!(
+                        "go version {} {}/{}",
+                        self.observation.go_toolchain, context.target_os, context.target_arch
+                    )
+            })
+    }
+
     /// True when the selected package closure was observed successfully.
     #[must_use]
     pub fn is_observed(&self) -> bool {

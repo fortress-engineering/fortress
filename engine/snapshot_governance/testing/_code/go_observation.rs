@@ -66,6 +66,28 @@ mod test_declarations {
                 Ok(NATIVE.to_vec())
             })
             .unwrap();
+        let source_files = serde_json::from_slice::<Value>(SOURCE).unwrap()["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| {
+                (
+                    file["path"].as_str().unwrap().to_owned(),
+                    STANDARD
+                        .decode(file["source_base64"].as_str().unwrap())
+                        .unwrap(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert!(result.matches_native_toolchain("go version go1.22.12 windows/amd64"));
+        assert!(!result.matches_native_toolchain("go version go1.22.12 linux/amd64"));
+        assert!(result.matches_source_files(&source_files));
+        let mut stale_files = source_files.clone();
+        stale_files.get_mut("internal_test.go").unwrap().push(b' ');
+        assert!(!result.matches_source_files(&stale_files));
+        let mut incomplete_files = source_files;
+        incomplete_files.remove("internal_test.go");
+        assert!(!result.matches_source_files(&incomplete_files));
         let native_list = include_bytes!("../_data/go_test_list_v1.json");
         let inventory = result
             .reconcile_native_selected_files(native_list, 0)
@@ -5559,6 +5581,8 @@ ROOT_ECOSYSTEM  "provides": [],
                 "example.test/gamma"
             ]
         );
+        assert!(observed.matches_native_toolchain("go version go1.22.12 windows/amd64"));
+        assert!(!observed.matches_native_toolchain("go version go1.22.12 linux/amd64"));
         let execution_source =
             fortress_core::audit::GoWorkspaceExecutionSource::capture(&fixture.root, &observed)
                 .expect("v8 receipt binds exact governed source and authority");
