@@ -509,6 +509,18 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         prepared.authority_digest(),
         authored_tests.closure().authority_digest()
     );
+    let go_ccg = fortress_core::audit::compile_repository_go_ccg(
+        &project,
+        prepared.facts(),
+        prepared.identity(),
+        prepared.source_view_digest(),
+        prepared.authority_digest(),
+    )
+    .unwrap();
+    assert_eq!(go_ccg.ccg().observed_tests().unwrap().len(), 4);
+    assert_eq!(go_ccg.source(), prepared.identity());
+    assert_eq!(go_ccg.source_view_digest(), prepared.source_view_digest());
+    assert_eq!(go_ccg.authority_digest(), prepared.authority_digest());
     let full = execute_authored_governed_workspace_suite(
         GoSuiteHost {
             project_root: &project,
@@ -608,6 +620,17 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .certification_test_preparation(&project)
             .is_err(),
         "changed source must invalidate prepared Go Test inventory"
+    );
+    assert!(
+        fortress_core::audit::compile_repository_go_ccg(
+            &project,
+            prepared.facts(),
+            prepared.identity(),
+            prepared.source_view_digest(),
+            prepared.authority_digest(),
+        )
+        .is_err(),
+        "changed source must invalidate Go CCG preparation"
     );
     assert!(
         super::reconcile_authored_go_workspace_suite(&project, &authored_tests, full.controlled(),)

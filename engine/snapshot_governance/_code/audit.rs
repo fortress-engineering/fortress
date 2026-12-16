@@ -1226,6 +1226,134 @@ fn portable_audit(stack: &CertificationSemanticStack) -> Result<serde_json::Valu
     Ok(audit)
 }
 
+/// Go-specific CCG preparation from exact independently observed Test declarations.
+///
+/// This is a source-bound semantic input for later Snapshot and Certification
+/// evaluation, not a certification result or native execution claim.
+pub struct RepositoryGoCcgPreparation {
+    ccg: ContractCoherencyGraph,
+    source: CertificationSourceIdentity,
+    source_view_digest: String,
+    authority_digest: String,
+}
+
+impl RepositoryGoCcgPreparation {
+    /// CCG compiled from the complete selected Go Test facts.
+    #[must_use]
+    pub const fn ccg(&self) -> &ContractCoherencyGraph {
+        &self.ccg
+    }
+    /// Exact ordinary Certification subject and selected Go Test inventory.
+    #[must_use]
+    pub const fn source(&self) -> &CertificationSourceIdentity {
+        &self.source
+    }
+    /// Physical Snapshot SourceView identity.
+    #[must_use]
+    pub fn source_view_digest(&self) -> &str {
+        &self.source_view_digest
+    }
+    /// Authored authority identity.
+    #[must_use]
+    pub fn authority_digest(&self) -> &str {
+        &self.authority_digest
+    }
+}
+
+/// Compiles a Go CCG from current authored source and selected native Test facts.
+///
+/// # Errors
+/// Refuses source drift, a substituted inventory, incomplete governance, or
+/// invalid contract and ownership relationships.
+pub fn compile_repository_go_ccg(
+    root: &Path,
+    facts: &[crate::go_test_analyzer::GoTestGovernanceFact],
+    expected: &CertificationSourceIdentity,
+    expected_source_view: &str,
+    expected_authority: &str,
+) -> Result<RepositoryGoCcgPreparation, AuditError> {
+    let physical = GoWorkspaceAuthoredSource::capture(root)?;
+    if physical.source_view_digest() != expected_source_view
+        || physical.authority_digest() != expected_authority
+        || expected.ignored_test_ids.len() != 0
+        || facts.is_empty()
+    {
+        return Err(AuditError::InputMismatch(
+            "Go CCG source or inventory differs".into(),
+        ));
+    }
+    let analysis = prepare_analysis(root)?;
+    let source_digest = certification_source_digest(&analysis.observed_files);
+    if source_digest != expected.digest
+        || source_digest != certification_source_digest(physical.source_files())
+    {
+        return Err(AuditError::InputMismatch(
+            "Go CCG ordinary source differs".into(),
+        ));
+    }
+    let mut observed = Vec::with_capacity(facts.len());
+    for fact in facts {
+        let bytes = analysis.observed_files.get(fact.path()).ok_or_else(|| {
+            AuditError::InputMismatch(format!("Go Test source is absent: {}", fact.path()).into())
+        })?;
+        if format!("sha256:{:x}", Sha256::digest(bytes)) != fact.source_digest() {
+            return Err(AuditError::InputMismatch(
+                format!("Go Test source differs: {}", fact.path()).into(),
+            ));
+        }
+        observed.push(fact.governed_fact().ok_or_else(|| {
+            AuditError::InputMismatch(format!("Go Test lacks governance: {}", fact.name()).into())
+        })?);
+    }
+    let mut ids = observed
+        .iter()
+        .map(|fact| fact.id().to_owned())
+        .collect::<Vec<_>>();
+    ids.sort();
+    if ids.windows(2).any(|pair| pair[0] == pair[1])
+        || ids != expected.eligible_test_ids
+        || test_inventory_digest(&ids, &[]) != expected.test_inventory_digest
+    {
+        return Err(AuditError::InputMismatch(
+            "Go CCG Test inventory differs".into(),
+        ));
+    }
+    let logical_contracts = analysis
+        .project_configuration
+        .as_ref()
+        .map(logical_contract_sources)
+        .unwrap_or_default();
+    let compilation = compile_contract_coherency_graph_with_logical_modules(
+        &analysis.observed_files,
+        &ContractStandardIndex::from_bundle(&analysis.standard.bundle),
+        Some(&observed),
+        &logical_contracts,
+    );
+    let ccg = compilation.graph().cloned().ok_or_else(|| {
+        AuditError::ContractState(
+            compilation
+                .violations()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ")
+                .into(),
+        )
+    })?;
+    if ccg.observed_tests() != Some(observed.as_slice()) {
+        return Err(AuditError::InputMismatch(
+            "Go CCG lost selected Test facts".into(),
+        ));
+    }
+    physical.revalidate()?;
+    Ok(RepositoryGoCcgPreparation {
+        ccg,
+        source: expected.clone(),
+        source_view_digest: expected_source_view.into(),
+        authority_digest: expected_authority.into(),
+    })
+}
+
 /// Compiles the canonical CCG for a stabilized repository input set.
 ///
 /// The same orchestration path used by [`audit_repository`] supplies standard,
