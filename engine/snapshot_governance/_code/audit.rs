@@ -870,6 +870,66 @@ fn audit_repository_with_go_workspace_version(
 
 pub use crate::state_view::{StateView, StateViewStatus};
 
+/// Exact Go workspace source and authored module membership without execution.
+///
+/// This physical source guard supports native package discovery even when a
+/// test-only directory prevents the production v8 workspace observer from
+/// issuing a receipt. It does not itself establish selected package closure.
+pub struct GoWorkspaceAuthoredSource<'a> {
+    source: NativeSource<'a>,
+    modules: Vec<crate::program_semantics::go_observation::GoWorkspaceAuthoredModule>,
+}
+
+impl<'a> GoWorkspaceAuthoredSource<'a> {
+    /// Captures the exact physical source and derives strict workspace members.
+    ///
+    /// # Errors
+    /// Refuses unavailable or changing source, invalid project authority, or
+    /// unsupported workspace and module definitions.
+    pub fn capture(root: &'a Path) -> Result<Self, AuditError> {
+        let source = NativeSource::capture(root, "go").map_err(go_execution_source_error)?;
+        let modules =
+            crate::program_semantics::go_observation::authored_workspace_modules(&source.view)
+                .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+        source.revalidate().map_err(go_execution_source_error)?;
+        Ok(Self { source, modules })
+    }
+
+    /// Authored module roots and paths sorted by module path.
+    #[must_use]
+    pub fn modules(
+        &self,
+    ) -> &[crate::program_semantics::go_observation::GoWorkspaceAuthoredModule] {
+        &self.modules
+    }
+
+    /// Exact physical source-view identity.
+    #[must_use]
+    pub fn source_view_digest(&self) -> &str {
+        self.source.view.digest()
+    }
+
+    /// Authored authority identity selected with this source.
+    #[must_use]
+    pub fn authority_digest(&self) -> &str {
+        &self.source.binding.authority_digest
+    }
+
+    /// Exact bytes selected by the native Snapshot source policy.
+    #[must_use]
+    pub fn source_files(&self) -> &BTreeMap<String, Vec<u8>> {
+        self.source.view.files()
+    }
+
+    /// Rechecks unchanged source, authority and root directory identity.
+    ///
+    /// # Errors
+    /// Refuses physical source drift or unavailable inputs.
+    pub fn revalidate(&self) -> Result<(), AuditError> {
+        self.source.revalidate().map_err(go_execution_source_error)
+    }
+}
+
 /// Exact authored-policy source guard for a verified Go v8 workspace receipt.
 ///
 /// This guard binds the receipt to the same source view and authority identity

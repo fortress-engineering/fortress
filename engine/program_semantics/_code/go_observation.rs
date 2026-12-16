@@ -32,13 +32,14 @@ mod module_observation;
 pub(crate) use body_observation::GoNativeBodyObservation;
 pub(crate) use build_selection::admit_go_build;
 pub use build_selection::{GoBuildContext, GoBuildTestMode, GoNativeBuildObservation};
+pub(crate) use module_observation::authored_workspace_modules;
 pub(crate) use module_observation::{
     GoLinkedBodyEdition, admit_go_module, admit_go_workspace, admit_go_workspace_v5,
     admit_go_workspace_v6, admit_go_workspace_v7, admit_go_workspace_v8,
 };
 pub use module_observation::{
     GoModuleSelection, GoNativeModuleObservation, GoNativeWorkspaceObservation, GoTypeComparison,
-    GoTypeSelector, GoWorkspaceMember, GoWorkspaceSelection,
+    GoTypeSelector, GoWorkspaceAuthoredModule, GoWorkspaceMember, GoWorkspaceSelection,
 };
 
 use crate::observation::SourceView;

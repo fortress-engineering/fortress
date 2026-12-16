@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use fortress_core::audit::GoWorkspaceAuthoredSource;
 use fortress_core::go_observation::{
     GoBuildContext, GoBuildTestMode, GoCollectorPin, GoObservationError, GoPackageSelection,
     GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_tests,
@@ -15,7 +16,8 @@ use fortress_core::go_suite::GoTestOutcome;
 use fortress_core::portable::{digest, digest_reader};
 
 use super::{
-    GoSuiteHost, execute_observed_governed_workspace_suite, observe_native_go_workspace_packages,
+    GoSuiteHost, execute_observed_governed_workspace_suite, observe_authored_go_workspace_packages,
+    observe_native_go_workspace_packages,
 };
 
 struct Fixture(PathBuf);
@@ -622,6 +624,29 @@ fn pinned_module_patterns_discover_complete_native_package_set() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, source).unwrap();
     }
+    let authored = GoWorkspaceAuthoredSource::capture(&project).unwrap();
+    assert_eq!(
+        authored
+            .modules()
+            .iter()
+            .map(|m| (m.directory(), m.module_path()))
+            .collect::<Vec<_>>(),
+        [
+            ("alpha", "example.test/alpha"),
+            ("beta", "example.test/beta")
+        ]
+    );
+    assert!(
+        authored
+            .source_files()
+            .contains_key("alpha/only/only_test.go")
+    );
+    assert!(
+        authored
+            .source_files()
+            .contains_key("beta/external/external_test.go")
+    );
+    authored.revalidate().unwrap();
     let go_sha = file_digest(&go);
     let run = |modules: &[String]| {
         observe_native_go_workspace_packages(
@@ -664,4 +689,21 @@ fn pinned_module_patterns_discover_complete_native_package_set() {
         ["external_test.go"]
     );
     assert!(run(&["example.test/alpha/../beta".into()]).is_err());
+    let joined = observe_authored_go_workspace_packages(GoSuiteHost {
+        project_root: &project,
+        go_executable: &go,
+        go_sha256: &go_sha,
+        scratch_parent: &host,
+    })
+    .unwrap();
+    assert_eq!(joined.source_view_digest(), authored.source_view_digest());
+    assert_eq!(joined.authority_digest(), authored.authority_digest());
+    assert_eq!(joined.native().packages().len(), 4);
+    assert_eq!(joined.native().packages()[1].module_directory(), "alpha");
+    assert_eq!(joined.native().packages()[1].directory(), "alpha/only");
+    assert!(joined.native().packages()[1].test_only());
+    fs::write(project.join("go.work"), "go 1.22\n\nuse (\n ./alpha\n)\n").unwrap();
+    assert!(authored.revalidate().is_err());
+    let reduced = GoWorkspaceAuthoredSource::capture(&project).unwrap();
+    assert_eq!(reduced.modules().len(), 1);
 }

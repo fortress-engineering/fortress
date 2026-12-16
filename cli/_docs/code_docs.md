@@ -78,9 +78,14 @@ bytes only after verifying the ordinary preparer selects those same bytes.
 Reconciliation repeats that check. A raw caller-selected run
 has no Snapshot binding. A separate pinned module-pattern listing observes
 production and test-only package closure under the same offline process and
-whole-repository source bracket, retaining raw native outputs. Its caller-supplied
-module paths still require authored workspace and Snapshot reconciliation before
-use by the governed suite. Test-only packages remain outside v8 selection.
+whole-repository source bracket, retaining raw native outputs. An authored-source
+wrapper derives module paths from exact `go.work` and `go.mod` bytes, verifies
+native module and package directories and selected files against the same
+physical Snapshot source view, and revalidates source and authority after
+listing. Package facts and native results still require ordinary Snapshot and
+Certification integration. The lower-level observer with caller-supplied
+module paths still requires authored workspace and Snapshot reconciliation.
+Test-only packages remain outside v8 selection.
 
 ### [`go_suite_join.rs`](../_code/go_suite_join.rs)
 

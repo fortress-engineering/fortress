@@ -27,7 +27,11 @@ mod callable;
 #[path = "go_workspace_protocol.rs"]
 mod workspace;
 pub(crate) use callable::GoLinkedBodyEdition;
-pub use workspace::{GoNativeWorkspaceObservation, GoWorkspaceMember, GoWorkspaceSelection};
+pub(crate) use workspace::authored_workspace_modules;
+pub use workspace::{
+    GoNativeWorkspaceObservation, GoWorkspaceAuthoredModule, GoWorkspaceMember,
+    GoWorkspaceSelection,
+};
 pub(crate) use workspace::{
     admit_go_workspace, admit_go_workspace_v5, admit_go_workspace_v6, admit_go_workspace_v7,
     admit_go_workspace_v8,

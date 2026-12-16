@@ -320,3 +320,5 @@ Defines the language-neutral package, executable, call, source span, and topolog
 ### [`go_workspace_graph.rs`](../_code/go_workspace_graph.rs)
 
 Lowers a verified v5 workspace receipt into the shared graph representation. It requires declared source ownership for every executable, retains unresolved call states, assigns deterministic exact-snapshot identities, and sends proven static edges to the same topology engine used by Rust. PSM assembly checks every cross-Module static call against Implementation Observation before reporting analyzer coherence.
+
+The authored Go workspace member parser derives canonical module roots and paths from exact captured `go.work` and `go.mod` bytes using the native workspace observer's strict definitions. It neither executes Go nor infers a package set.

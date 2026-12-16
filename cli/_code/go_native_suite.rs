@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use fortress_core::audit::GoWorkspaceAuthoredSource;
 use fortress_core::go_observation::{GoNativeTestObservation, GoNativeWorkspaceObservation};
 use fortress_core::go_suite::GoMappedSuiteObservation;
 use fortress_core::go_test_analyzer::{GoTestGovernanceFact, observe_go_test_governance};
@@ -67,6 +68,8 @@ impl GoNativeListRun {
 pub struct GoNativeWorkspacePackage {
     package: String,
     module: String,
+    module_directory: String,
+    directory: String,
     package_name: String,
     production_files: Vec<String>,
     internal_test_files: Vec<String>,
@@ -83,6 +86,16 @@ impl GoNativeWorkspacePackage {
     #[must_use]
     pub fn module(&self) -> &str {
         &self.module
+    }
+    /// Repository-relative root reported by native Go for this module.
+    #[must_use]
+    pub fn module_directory(&self) -> &str {
+        &self.module_directory
+    }
+    /// Repository-relative package directory reported by native Go.
+    #[must_use]
+    pub fn directory(&self) -> &str {
+        &self.directory
     }
     /// Native package declaration name.
     #[must_use]
@@ -174,6 +187,100 @@ impl GoNativeWorkspacePackageList {
     pub fn packages(&self) -> &[GoNativeWorkspacePackage] {
         &self.packages
     }
+}
+
+/// Native package discovery joined to exact authored workspace source.
+///
+/// The record establishes authored module membership and verifies every native
+/// selected Go file against the retained physical Snapshot source view. It does
+/// not yet supply the full package facts or test run to ordinary Certification.
+pub struct GoAuthoredWorkspacePackageList {
+    source_view_digest: String,
+    authority_digest: String,
+    native: GoNativeWorkspacePackageList,
+}
+
+impl GoAuthoredWorkspacePackageList {
+    /// Exact Snapshot source-view identity used for the join.
+    #[must_use]
+    pub fn source_view_digest(&self) -> &str {
+        &self.source_view_digest
+    }
+    /// Exact authored authority identity used for the join.
+    #[must_use]
+    pub fn authority_digest(&self) -> &str {
+        &self.authority_digest
+    }
+    /// Pinned native package listing with its raw module outputs.
+    #[must_use]
+    pub fn native(&self) -> &GoNativeWorkspacePackageList {
+        &self.native
+    }
+}
+
+/// Discovers pinned native packages from the exact authored workspace modules.
+///
+/// # Errors
+/// Refuses invalid or changed source authority, native module/directory
+/// disagreement, or any selected Go source absent from the captured view.
+pub fn observe_authored_go_workspace_packages(
+    host: GoSuiteHost<'_>,
+) -> Result<GoAuthoredWorkspacePackageList, String> {
+    let authored =
+        GoWorkspaceAuthoredSource::capture(host.project_root).map_err(|error| error.to_string())?;
+    let modules = authored
+        .modules()
+        .iter()
+        .map(|module| module.module_path().to_owned())
+        .collect::<Vec<_>>();
+    let native = observe_native_go_workspace_packages(host, &modules)?;
+    for package in native.packages() {
+        let member = authored
+            .modules()
+            .iter()
+            .find(|member| member.module_path() == package.module())
+            .ok_or("native Go package has no authored workspace member")?;
+        if package.module_directory() != member.directory() {
+            return Err(format!(
+                "native Go module directory differs from authored workspace: {}",
+                package.module()
+            ));
+        }
+        let suffix = package
+            .package()
+            .strip_prefix(member.module_path())
+            .ok_or("native Go package path differs from authored module")?;
+        let expected_directory = if suffix.is_empty() {
+            member.directory().to_owned()
+        } else {
+            format!("{}{}", member.directory(), suffix)
+        };
+        if package.directory() != expected_directory {
+            return Err(format!(
+                "native Go package directory differs from authored source: {}",
+                package.package()
+            ));
+        }
+        for file in package
+            .production_files()
+            .iter()
+            .chain(package.internal_test_files())
+            .chain(package.external_test_files())
+        {
+            let path = format!("{}/{}", expected_directory, file);
+            if !authored.source_files().contains_key(&path) {
+                return Err(format!(
+                    "native Go selected file is absent from captured source: {path}"
+                ));
+            }
+        }
+    }
+    authored.revalidate().map_err(|error| error.to_string())?;
+    Ok(GoAuthoredWorkspacePackageList {
+        source_view_digest: authored.source_view_digest().to_owned(),
+        authority_digest: authored.authority_digest().to_owned(),
+        native,
+    })
 }
 
 #[derive(Deserialize)]
@@ -342,9 +449,31 @@ pub fn observe_native_go_workspace_packages(
                     item.import_path
                 ));
             }
+            let module_directory = module_dir
+                .strip_prefix(&root)
+                .map_err(|_| "native Go module escapes the project")?
+                .iter()
+                .map(|part| {
+                    part.to_str()
+                        .ok_or("native Go module directory is not UTF-8")
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .join("/");
+            let directory = package_dir
+                .strip_prefix(&root)
+                .map_err(|_| "native Go package escapes the project")?
+                .iter()
+                .map(|part| {
+                    part.to_str()
+                        .ok_or("native Go package directory is not UTF-8")
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .join("/");
             packages.push(GoNativeWorkspacePackage {
                 package: item.import_path,
                 module: module_path.clone(),
+                module_directory,
+                directory,
                 package_name: item.name,
                 production_files: item.go_files,
                 internal_test_files: item.test_go_files,

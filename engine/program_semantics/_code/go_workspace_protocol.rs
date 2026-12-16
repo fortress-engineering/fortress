@@ -8,6 +8,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use super::*;
+use crate::observation::SourceView;
 use crate::program_semantics::go_observation::GoBuildTestMode;
 
 #[path = "go_workspace_graph.rs"]
@@ -469,6 +470,119 @@ fn workspace_definition(
         return Err(GoObservationError::UnsupportedContext);
     }
     Ok(())
+}
+
+/// Exact authored member identity derived from verified workspace source.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoWorkspaceAuthoredModule {
+    directory: String,
+    module_path: String,
+}
+
+impl GoWorkspaceAuthoredModule {
+    /// Repository-relative root selected by the authored workspace.
+    #[must_use]
+    pub fn directory(&self) -> &str {
+        &self.directory
+    }
+
+    /// Module identity selected by the exact module definition.
+    #[must_use]
+    pub fn module_path(&self) -> &str {
+        &self.module_path
+    }
+}
+
+/// Derives the complete supported workspace member set from exact source bytes.
+///
+/// The same strict workspace and module definition parsers used by the native
+/// workspace observer apply. This does not execute Go or infer package source.
+///
+/// # Errors
+/// Refuses unsupported syntax, missing definitions, duplicate or nested member
+/// roots, invalid module identities and resource excess.
+pub(crate) fn authored_workspace_modules(
+    source: &SourceView,
+) -> Result<Vec<GoWorkspaceAuthoredModule>, GoObservationError> {
+    let definition = source
+        .bytes("go.work")
+        .ok_or(GoObservationError::UnsupportedContext)?;
+    if definition.len() > MAX_MOD {
+        return Err(GoObservationError::ResourceLimit);
+    }
+    let text =
+        std::str::from_utf8(definition).map_err(|_| GoObservationError::UnsupportedContext)?;
+    let lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    if lines.len() < 4
+        || lines.len() > 11
+        || lines.first() != Some(&"go 1.22")
+        || lines.get(1) != Some(&"use (")
+        || lines.last() != Some(&")")
+    {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    let mut modules = Vec::new();
+    let mut seen_directories = BTreeSet::new();
+    let mut seen_paths = BTreeSet::new();
+    for line in &lines[2..lines.len() - 1] {
+        let directory = line
+            .strip_prefix("./")
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        if !portable_ascii_path(directory)
+            || directory.split('/').any(reserved)
+            || !seen_directories.insert(directory.to_ascii_lowercase())
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let module_file = format!("{directory}/go.mod");
+        let bytes = source
+            .bytes(&module_file)
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        let text =
+            std::str::from_utf8(bytes).map_err(|_| GoObservationError::UnsupportedContext)?;
+        let first = text
+            .lines()
+            .next()
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        let mut words = first.split_ascii_whitespace();
+        if words.next() != Some("module") {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let module_path = words.next().ok_or(GoObservationError::UnsupportedContext)?;
+        if words.next().is_some()
+            || !exact_module_path(module_path)
+            || !seen_paths.insert(module_path.to_owned())
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        module_definition(bytes, module_path)?;
+        modules.push(GoWorkspaceAuthoredModule {
+            directory: directory.into(),
+            module_path: module_path.into(),
+        });
+    }
+    if modules.iter().any(|left| {
+        modules.iter().any(|right| {
+            left.directory != right.directory
+                && right.directory.starts_with(&format!("{}/", left.directory))
+        })
+    }) {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    let borrowed = modules
+        .iter()
+        .map(|module| GoWorkspaceMember {
+            directory: &module.directory,
+            module_path: &module.module_path,
+        })
+        .collect::<Vec<_>>();
+    workspace_definition(definition, &borrowed)?;
+    modules.sort_by(|left, right| left.module_path.cmp(&right.module_path));
+    Ok(modules)
 }
 
 /// Creates a closed request for the selected workspace and entry package.
