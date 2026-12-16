@@ -59,6 +59,53 @@ fn embedded_consumer_deadline_kills_and_reaps_owned_child() {
     assert_eq!(error.code, "RESOURCE_LIMIT");
 }
 
+/// `T-TF-CLI-0001-R29-006`
+/// Fortress requirement: TF-CLI-0001-R29
+#[test]
+fn pinned_native_output_mode_preserves_bounds_and_empty_stdout_policy() {
+    let tool = interpreter(&std::env::temp_dir()).expect("trusted host Python");
+    let stamp = fortress_core::portable::digest(&std::fs::read(&tool).unwrap());
+    let command = |code| {
+        let mut process = Command::new(&tool);
+        process.args(["-I", "-S", "-B", "-c", code]);
+        process
+    };
+    let (empty, status) = verifier_process::run_pinned_output(
+        command("pass"),
+        Duration::from_secs(10),
+        &stamp,
+        1024,
+        true,
+    )
+    .unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(status, 0);
+    assert_eq!(
+        verifier_process::run_pinned_output(
+            command("pass"),
+            Duration::from_secs(10),
+            &stamp,
+            1024,
+            false,
+        )
+        .unwrap_err()
+        .code,
+        "VERIFIER_FAILURE"
+    );
+    assert_eq!(
+        verifier_process::run_pinned_output(
+            command("print('x' * 2048)"),
+            Duration::from_secs(10),
+            &stamp,
+            1024,
+            true,
+        )
+        .unwrap_err()
+        .code,
+        "RESOURCE_LIMIT"
+    );
+}
+
 /// `T-HOST-ASSET-EXTERNAL-ADMISSION`
 /// Fortress classification: infrastructure
 #[test]

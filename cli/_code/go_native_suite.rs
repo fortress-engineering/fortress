@@ -1,0 +1,521 @@
+//! Controlled native Go test execution for an explicitly selected package set.
+//!
+//! This host boundary retains real process output for the shared source-bound
+//! report reconciler. Workspace package closure and governed Test ID admission
+//! remain separate obligations of the selected Snapshot and Certification path.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use fortress_core::heavy_admission::DirectoryIdentity;
+use fortress_core::observation::{
+    ObservationLimits, ObservationPolicy, observe_repository_bounded, physical,
+};
+use fortress_core::portable::{canonical, digest, digest_reader};
+
+const PROCESS_DEADLINE: Duration = Duration::from_secs(180);
+const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
+const BINARY_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// Explicit host capabilities for a pinned native Go suite run.
+pub struct GoSuiteHost<'a> {
+    /// Exact project directory containing the selected root `go.work`.
+    pub project_root: &'a Path,
+    /// Absolute host `go` executable outside the project.
+    pub go_executable: &'a Path,
+    /// Trusted SHA-256 identity of that executable.
+    pub go_sha256: &'a str,
+    /// Absolute trusted scratch parent outside the project.
+    pub scratch_parent: &'a Path,
+}
+
+/// Authenticated native selected-file payload for one package.
+pub struct GoNativeListRun {
+    package: String,
+    raw_json: Vec<u8>,
+    digest: String,
+}
+
+impl GoNativeListRun {
+    /// Selected package import path.
+    #[must_use]
+    pub fn package(&self) -> &str {
+        &self.package
+    }
+
+    /// Exact pinned `go list -json PACKAGE` output.
+    #[must_use]
+    pub fn raw_json(&self) -> &[u8] {
+        &self.raw_json
+    }
+
+    /// Raw native list output identity.
+    #[must_use]
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+}
+
+/// One successfully compiled native Go test binary.
+pub struct GoCompiledTestRun {
+    package: String,
+    digest: String,
+}
+
+impl GoCompiledTestRun {
+    /// Selected package import path.
+    #[must_use]
+    pub fn package(&self) -> &str {
+        &self.package
+    }
+
+    /// Exact compiled test binary identity.
+    #[must_use]
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+}
+
+/// Native process outputs bound to unchanged project source.
+pub struct GoControlledSuiteRun {
+    source_digest: String,
+    toolchain: String,
+    tool_digest: String,
+    native_lists: Vec<GoNativeListRun>,
+    compiled_tests: Vec<GoCompiledTestRun>,
+    report: Vec<u8>,
+    exit_code: i32,
+}
+
+impl GoControlledSuiteRun {
+    /// Complete observed repository file/path identity before and after execution.
+    #[must_use]
+    pub fn source_digest(&self) -> &str {
+        &self.source_digest
+    }
+
+    /// Pinned native Go version and platform.
+    #[must_use]
+    pub fn toolchain(&self) -> &str {
+        &self.toolchain
+    }
+
+    /// Exact host `go` executable identity.
+    #[must_use]
+    pub fn tool_digest(&self) -> &str {
+        &self.tool_digest
+    }
+
+    /// Native selected-file outputs in caller-selected package order.
+    #[must_use]
+    pub fn native_lists(&self) -> &[GoNativeListRun] {
+        &self.native_lists
+    }
+
+    /// Compiled test binaries in caller-selected package order.
+    #[must_use]
+    pub fn compiled_tests(&self) -> &[GoCompiledTestRun] {
+        &self.compiled_tests
+    }
+
+    /// Raw fresh `go test -json -count=1` stream for independent reconciliation.
+    #[must_use]
+    pub fn report(&self) -> &[u8] {
+        &self.report
+    }
+
+    /// Native test process exit code; nonzero runs remain available for analysis.
+    #[must_use]
+    pub const fn exit_code(&self) -> i32 {
+        self.exit_code
+    }
+}
+
+struct ScratchSession {
+    path: PathBuf,
+    identity: DirectoryIdentity,
+}
+
+impl ScratchSession {
+    fn create(parent: &Path) -> Result<Self, String> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let path = parent.join(format!("fortress-go-suite-{}-{nanos}", std::process::id()));
+        fs::create_dir(&path).map_err(|error| error.to_string())?;
+        let identity = DirectoryIdentity::capture(&path).map_err(|error| error.to_string())?;
+        let session = Self { path, identity };
+        for child in [
+            "cache",
+            "temp",
+            "modules",
+            "gopath",
+            "binaries",
+            "telemetry",
+        ] {
+            fs::create_dir(session.path.join(child)).map_err(|error| error.to_string())?;
+        }
+        Ok(session)
+    }
+}
+
+impl Drop for ScratchSession {
+    fn drop(&mut self) {
+        if self.identity.matches(&self.path).unwrap_or(false) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn source_digest(root: &Path) -> Result<String, String> {
+    let observation = observe_repository_bounded(
+        root,
+        &ObservationPolicy::default(),
+        &ObservationLimits {
+            max_files: 20_000,
+            max_entries: 40_000,
+            max_source_bytes: 256 * 1024 * 1024,
+            max_path_bytes: 8 * 1024 * 1024,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let bytes = canonical(&serde_json::to_value(&observation).map_err(|error| error.to_string())?)
+        .map_err(|error| error.to_string())?;
+    Ok(digest(&bytes))
+}
+
+fn native_binary_digest(path: &Path) -> Result<String, String> {
+    let mut file = physical::open_regular(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if metadata.len() == 0 || metadata.len() > BINARY_LIMIT {
+        return Err("native test binary size is outside the admitted range".into());
+    }
+    let (size, digest) = digest_reader(&mut Read::by_ref(&mut file).take(BINARY_LIMIT + 1))
+        .map_err(|error| error.to_string())?;
+    if size != metadata.len() {
+        return Err("native test binary changed during hashing".into());
+    }
+    physical::verify_regular(path, &file, &metadata).map_err(|error| error.to_string())?;
+    Ok(digest)
+}
+
+fn package_names_valid(packages: &[String]) -> bool {
+    !packages.is_empty()
+        && packages.len() <= 1024
+        && packages.windows(2).all(|pair| pair[0] < pair[1])
+        && packages.iter().all(|package| {
+            package.len() <= 4096
+                && !package.starts_with('-')
+                && !package.starts_with('.')
+                && !package.contains("..")
+                && !package.contains("//")
+                && package.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/')
+                })
+        })
+}
+
+fn go_command(go: &Path, root: &Path, scratch: &Path) -> Command {
+    let mut command = Command::new(go);
+    command
+        .env_clear()
+        .current_dir(root)
+        .env("GOENV", "off")
+        .env("GOWORK", root.join("go.work"))
+        .env("GOTOOLCHAIN", "local")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .env("GOVCS", "*:off")
+        .env("CGO_ENABLED", "0")
+        .env("GOCACHE", scratch.join("cache"))
+        .env("GOTMPDIR", scratch.join("temp"))
+        .env("GOMODCACHE", scratch.join("modules"))
+        .env("GOPATH", scratch.join("gopath"))
+        .env("GOTELEMETRYDIR", scratch.join("telemetry"))
+        .env("GOMAXPROCS", "2")
+        .env("GOMEMLIMIT", "512MiB");
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    command
+}
+
+fn run_go(
+    command: Command,
+    pin: &str,
+    limit: u64,
+    allow_empty: bool,
+) -> Result<(Vec<u8>, u8), String> {
+    super::verifier_process::run_pinned_output(command, PROCESS_DEADLINE, pin, limit, allow_empty)
+        .map_err(|error| error.to_string())
+}
+
+/// Runs selected native Go tests with pinned process custody and a source bracket.
+///
+/// Package closure and source-bound Test ID mapping must be independently
+/// established before the returned bytes can support Certification.
+///
+/// # Errors
+/// Refuses unsafe host paths, unpinned tools, unsupported Go versions, changed
+/// repository bytes, failed selected-file listing or compilation, and limits.
+pub fn execute_selected_go_suite(
+    host: GoSuiteHost<'_>,
+    packages: &[String],
+) -> Result<GoControlledSuiteRun, String> {
+    if !package_names_valid(packages) {
+        return Err("selected native Go packages must be sorted and canonical".into());
+    }
+    let root = host
+        .project_root
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !root.join("go.work").is_file() {
+        return Err("selected Go workspace lacks root go.work".into());
+    }
+    super::verifier_process::require_external_asset(host.go_executable, &root)?;
+    super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
+    let scratch_parent = host
+        .scratch_parent
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !scratch_parent.is_dir() {
+        return Err("trusted scratch parent is not a directory".into());
+    }
+    let scratch = ScratchSession::create(&scratch_parent)?;
+    let before = source_digest(&root)?;
+    let mut version = go_command(host.go_executable, &root, &scratch.path);
+    version.arg("version");
+    let (version_bytes, status) = run_go(version, host.go_sha256, 4096, false)?;
+    let version = std::str::from_utf8(&version_bytes)
+        .map_err(|error| error.to_string())?
+        .trim();
+    let expected = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "go version go1.22.12 windows/amd64",
+        ("linux", "x86_64") => "go version go1.22.2 linux/amd64",
+        _ => return Err("native Go suite is unsupported on this host".into()),
+    };
+    if status != 0 || version != expected {
+        return Err("native Go toolchain differs from the qualified pin".into());
+    }
+    let mut native_lists = Vec::new();
+    let mut compiled_tests = Vec::new();
+    for (index, package) in packages.iter().enumerate() {
+        let mut list = go_command(host.go_executable, &root, &scratch.path);
+        list.args(["list", "-json", package]);
+        let (raw_json, status) = run_go(list, host.go_sha256, REPORT_LIMIT, false)?;
+        if status != 0 {
+            return Err(format!("native selected-file listing failed for {package}"));
+        }
+        native_lists.push(GoNativeListRun {
+            package: package.clone(),
+            digest: digest(&raw_json),
+            raw_json,
+        });
+        let binary = scratch.path.join("binaries").join(format!("{index}.test"));
+        let mut compile = go_command(host.go_executable, &root, &scratch.path);
+        compile
+            .arg("test")
+            .arg("-c")
+            .arg("-o")
+            .arg(&binary)
+            .arg(package);
+        let (_, status) = run_go(compile, host.go_sha256, 4096, true)?;
+        if status != 0 {
+            return Err(format!("native test compilation failed for {package}"));
+        }
+        compiled_tests.push(GoCompiledTestRun {
+            package: package.clone(),
+            digest: native_binary_digest(&binary)?,
+        });
+        if source_digest(&root)? != before {
+            return Err("Go source changed during selected-file discovery or compilation".into());
+        }
+    }
+    let mut execute = go_command(host.go_executable, &root, &scratch.path);
+    execute.args(["test", "-json", "-count=1"]);
+    execute.args(packages);
+    let (report, status) = run_go(execute, host.go_sha256, REPORT_LIMIT, false)?;
+    if source_digest(&root)? != before {
+        return Err("Go source changed during native test execution".into());
+    }
+    super::verifier_process::require_external_asset(host.go_executable, &root)?;
+    super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
+    Ok(GoControlledSuiteRun {
+        source_digest: before,
+        toolchain: version.into(),
+        tool_digest: host.go_sha256.into(),
+        native_lists,
+        compiled_tests,
+        report,
+        exit_code: i32::from(status),
+    })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::fs::{self, File};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+
+    use fortress_core::go_suite::{GoTestIdentity, observe_go_test_json};
+    use fortress_core::portable::digest_reader;
+
+    use super::{GoSuiteHost, execute_selected_go_suite};
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let base = std::env::temp_dir().join(format!(
+                "fortress-controlled-go-suite-{}-{nanos}",
+                std::process::id()
+            ));
+            fs::create_dir(&base).unwrap();
+            fs::create_dir(base.join("project")).unwrap();
+            fs::create_dir(base.join("scratch")).unwrap();
+            fs::create_dir(base.join("project/alpha")).unwrap();
+            fs::create_dir(base.join("project/beta")).unwrap();
+            Self(base)
+        }
+
+        fn project(&self) -> PathBuf {
+            self.0.join("project")
+        }
+
+        fn scratch(&self) -> PathBuf {
+            self.0.join("scratch")
+        }
+
+        fn write(&self, relative: &str, contents: &str) {
+            let mut file = File::create(self.project().join(relative)).unwrap();
+            file.write_all(contents.as_bytes()).unwrap();
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tool_digest(path: &Path) -> String {
+        let mut tool = File::open(path).unwrap();
+        digest_reader(&mut tool).unwrap().1
+    }
+
+    /// `T-GO-CONTROLLED-SUITE-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn pinned_native_go_suite_brackets_compilation_and_execution() {
+        let go = std::env::var_os("FORTRESS_TEST_GO_EXECUTABLE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Go\bin\go.exe"));
+        if !go.is_file() {
+            return;
+        }
+        let fixture = Fixture::new();
+        fixture.write("go.work", "go 1.22\n\nuse (\n ./alpha\n ./beta\n)\n");
+        fixture.write("alpha/go.mod", "module example.test/alpha\n\ngo 1.22\n");
+        fixture.write("beta/go.mod", "module example.test/beta\n\ngo 1.22\n");
+        fixture.write(
+            "alpha/alpha.go",
+            "package alpha\nfunc Twice(n int) int { return 2*n }\n",
+        );
+        fixture.write(
+            "beta/beta.go",
+            "package beta\nfunc Identity(n int) int { return n }\n",
+        );
+        fixture.write(
+            "alpha/alpha_test.go",
+            "package alpha\nimport \"testing\"\nfunc TestTwice(t *testing.T) { if Twice(3)!=6 { t.Fatal(\"wrong\") } }\nfunc TestOther(t *testing.T) { if Twice(2)!=4 { t.Fatal(\"wrong\") } }\n",
+        );
+        fixture.write(
+            "beta/beta_test.go",
+            "package beta_test\nimport (\"testing\"; beta \"example.test/beta\")\nfunc TestIdentity(t *testing.T) { if beta.Identity(5)!=5 { t.Fatal(\"wrong\") } }\n",
+        );
+        let pin = tool_digest(&go);
+        let packages = vec!["example.test/alpha".into(), "example.test/beta".into()];
+        let run = || {
+            execute_selected_go_suite(
+                GoSuiteHost {
+                    project_root: &fixture.project(),
+                    go_executable: &go,
+                    go_sha256: &pin,
+                    scratch_parent: &fixture.scratch(),
+                },
+                &packages,
+            )
+        };
+        assert!(
+            execute_selected_go_suite(
+                GoSuiteHost {
+                    project_root: &fixture.project(),
+                    go_executable: &go,
+                    go_sha256: "sha256:forged",
+                    scratch_parent: &fixture.scratch(),
+                },
+                &packages,
+            )
+            .is_err()
+        );
+        assert!(
+            execute_selected_go_suite(
+                GoSuiteHost {
+                    project_root: &fixture.project(),
+                    go_executable: &go,
+                    go_sha256: &pin,
+                    scratch_parent: &fixture.scratch(),
+                },
+                &[packages[0].clone(), packages[0].clone()],
+            )
+            .is_err()
+        );
+        let passed = run().unwrap();
+        assert_eq!(passed.exit_code(), 0);
+        assert_eq!(passed.native_lists().len(), 2);
+        assert_eq!(passed.compiled_tests().len(), 2);
+        assert!(passed.toolchain().contains("go1.22.12 windows/amd64"));
+        assert_eq!(passed.tool_digest(), pin);
+        assert!(passed.source_digest().starts_with("sha256:"));
+        let expected = [
+            GoTestIdentity::new(&packages[0], "TestOther"),
+            GoTestIdentity::new(&packages[0], "TestTwice"),
+            GoTestIdentity::new(&packages[1], "TestIdentity"),
+        ];
+        let report =
+            observe_go_test_json(passed.report(), &packages, &expected, passed.exit_code())
+                .unwrap();
+        assert!(report.complete() && report.fresh() && report.passed());
+
+        fixture.write(
+            "alpha/alpha_test.go",
+            "package alpha\nimport \"testing\"\nfunc TestTwice(t *testing.T) {}\nfunc TestOther(t int) {}\n",
+        );
+        assert!(
+            run()
+                .err()
+                .unwrap()
+                .contains("native test compilation failed for example.test/alpha")
+        );
+
+        fixture.write(
+            "alpha/alpha_test.go",
+            "package alpha\nimport (\"os\"; \"testing\")\nfunc TestMutate(t *testing.T) { b,e:=os.ReadFile(\"alpha.go\"); if e!=nil {t.Fatal(e)}; if e=os.WriteFile(\"alpha.go\",append(b,'\\n'),0600); e!=nil {t.Fatal(e)} }\n",
+        );
+        assert!(
+            run()
+                .err()
+                .unwrap()
+                .contains("Go source changed during native test execution")
+        );
+    }
+}

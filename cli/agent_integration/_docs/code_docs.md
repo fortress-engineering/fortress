@@ -97,4 +97,4 @@ Routes exact independently reviewed operations through the migration writer and 
 
 Selects an absolute host Python outside the working and bundle trees, then supervises the installed isolated offline consumer with bounded output, an execution deadline and owned-child kill/reap on failure. Trusted host tool selection is separate from repository declarations and does not authenticate producer evidence.
 
-GitHub CLI requests use the same supervisor with a pinned executable digest and a scoped, shorter deadline.
+GitHub CLI requests use the same supervisor with a pinned executable digest and a scoped, shorter deadline. The selected native Go suite runner uses an explicit bounded-output mode that permits empty compiler stdout, while preserving tool identity checks, deadlines, and child cleanup.

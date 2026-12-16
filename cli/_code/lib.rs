@@ -53,6 +53,8 @@ mod finding_command;
 mod flow_command;
 mod go_body_command;
 mod go_fs_command;
+/// Controlled native Go suite execution for selected packages.
+pub mod go_native_suite;
 mod go_observation_command;
 mod go_workspace_command;
 mod inspection;

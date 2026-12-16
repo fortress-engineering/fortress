@@ -65,6 +65,10 @@ authored disposition of each modeled environment read, and the original
 effect observation. Local or unresolved calls receive no invented policy
 decision. A denial and the observed conditional effect remain separate.
 
+### [`go_native_suite.rs`](../_code/go_native_suite.rs)
+
+Runs a caller-selected sorted package set under an explicitly pinned native Go executable and an owned external scratch directory. The host clears ambient tool configuration, disables network module fetching and cgo, retains authenticated `go list -json` output, compiles each test package to a bounded binary, and captures a fresh `go test -json -count=1` report. It compares a bounded whole-project file observation before and after each compilation and the run. The returned process facts still require independent complete workspace package selection, source-bound declaration reconciliation, governed Test ID mapping, and shared Certification admission.
+
 ### [`go_observation_command.rs`](../_code/go_observation_command.rs)
 
 Select the original Go module and target context using the existing module

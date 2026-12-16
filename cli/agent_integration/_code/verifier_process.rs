@@ -156,7 +156,15 @@ pub(super) fn run_bounded(
     script: &'static str,
     deadline: Duration,
 ) -> Result<(Vec<u8>, u8), PortableError> {
-    run_checked(command, script.as_bytes().to_vec(), deadline, None, None)
+    run_checked(
+        command,
+        script.as_bytes().to_vec(),
+        deadline,
+        None,
+        None,
+        OUTPUT_BYTES,
+        false,
+    )
 }
 
 pub(crate) fn run_pinned(
@@ -173,7 +181,15 @@ pub(crate) fn run_pinned_input(
     deadline: Duration,
     executable_ref: &str,
 ) -> Result<(Vec<u8>, u8), PortableError> {
-    run_checked(command, input, deadline, Some(executable_ref), None)
+    run_checked(
+        command,
+        input,
+        deadline,
+        Some(executable_ref),
+        None,
+        OUTPUT_BYTES,
+        false,
+    )
 }
 
 pub(crate) fn run_pinned_input_after_ready(
@@ -200,6 +216,35 @@ pub(crate) fn run_pinned_input_after_ready(
         deadline,
         Some(executable_ref),
         Some(ready_line),
+        OUTPUT_BYTES,
+        false,
+    )
+}
+
+/// Runs a pinned native tool with an explicit bounded output and optional empty stdout.
+///
+/// The caller must interpret the exit status and validate the output format.
+///
+/// # Errors
+/// Refuses tool identity drift, output or time limit excess, or process failure.
+pub(crate) fn run_pinned_output(
+    command: Command,
+    deadline: Duration,
+    executable_ref: &str,
+    maximum_output_bytes: u64,
+    allow_empty_stdout: bool,
+) -> Result<(Vec<u8>, u8), PortableError> {
+    if maximum_output_bytes == 0 || maximum_output_bytes > 32 * 1024 * 1024 {
+        return Err(failure("RESOURCE_LIMIT", "invalid native output budget"));
+    }
+    run_checked(
+        command,
+        Vec::new(),
+        deadline,
+        Some(executable_ref),
+        None,
+        maximum_output_bytes,
+        allow_empty_stdout,
     )
 }
 
@@ -209,6 +254,8 @@ fn run_checked(
     deadline: Duration,
     executable_ref: Option<&str>,
     ready_line: Option<Vec<u8>>,
+    maximum_output_bytes: u64,
+    allow_empty_stdout: bool,
 ) -> Result<(Vec<u8>, u8), PortableError> {
     let executable = PathBuf::from(command.get_program());
     let (tool, stamp) = tool_stamp(&executable)?;
@@ -224,12 +271,12 @@ fn run_checked(
         .stderr(Stdio::piped());
     let started = Instant::now();
     let mut child = OwnedChild(command.spawn().map_err(|error| unavailable(&error))?);
-    let receive = transfer_pipes(&mut child.0, input, ready_line)?;
+    let receive = transfer_pipes(&mut child.0, input, ready_line, maximum_output_bytes)?;
     let (mut output, mut errors, mut completed) = (Vec::new(), Vec::new(), 0);
     loop {
         while let Ok((id, result)) = receive.try_recv() {
             let bytes = result.map_err(|error| unavailable(&error))?;
-            if bytes.len() as u64 > OUTPUT_BYTES {
+            if bytes.len() as u64 > maximum_output_bytes {
                 return Err(failure("RESOURCE_LIMIT", "verifier output budget exceeded"));
             }
             if id == 1 {
@@ -252,7 +299,7 @@ fn run_checked(
                     "host interpreter changed during verification",
                 ));
             }
-            if output.is_empty() {
+            if output.is_empty() && !allow_empty_stdout {
                 return Err(failure(
                     "VERIFIER_FAILURE",
                     String::from_utf8_lossy(&errors)
@@ -282,6 +329,7 @@ fn transfer_pipes(
     child: &mut Child,
     input: Vec<u8>,
     ready_line: Option<Vec<u8>>,
+    maximum_output_bytes: u64,
 ) -> Result<mpsc::Receiver<PipeResult>, PortableError> {
     let mut stdin = child
         .stdin
@@ -327,18 +375,19 @@ fn transfer_pipes(
                 // Only the exact startup frame admits release of the request.
                 let _ = allow_input.send(());
             }
-            read_pipe(stdout)
+            read_pipe(stdout, maximum_output_bytes)
         })();
         let _ = reader.send((1, result));
     });
     std::thread::spawn(move || {
-        let _ = send.send((2, read_pipe(stderr)));
+        let _ = send.send((2, read_pipe(stderr, maximum_output_bytes)));
     });
     Ok(receive)
 }
 
-fn read_pipe(pipe: impl Read) -> io::Result<Vec<u8>> {
+fn read_pipe(pipe: impl Read, maximum_output_bytes: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    pipe.take(OUTPUT_BYTES + 1).read_to_end(&mut bytes)?;
+    pipe.take(maximum_output_bytes + 1)
+        .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
