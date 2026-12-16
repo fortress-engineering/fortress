@@ -50,13 +50,27 @@ EXPECTED = [
     ("Work", "UNRESOLVED_INTERFACE_DISPATCH", None),
     ("Work", "DIRECT_METHOD", "example.test/alpha"),
 ]
+GENERIC_METHOD_SOURCES = {
+    "alpha/alpha.go": """package alpha
+type Box[T any] struct { Value T }
+func (b Box[T]) Get() T { return b.Value }
+type Wrap struct { Box[int] }
+""",
+    "beta/beta.go": """package beta
+import "example.test/alpha"
+func Use() int {
+ b := alpha.Box[int]{Value: 3}
+ return b.Get() + alpha.Box[int].Get(b) + (alpha.Wrap{}).Get()
+}
+""",
+}
 
 
-def request_with_source(beta_source: str) -> bytes:
+def request_with_source(beta_source: str, sources: dict[str, str] = SOURCES) -> bytes:
     request = json.loads(FIXTURE.read_bytes())
     request["target_os"] = "windows" if sys.platform == "win32" else "linux"
     for entry in request["files"]:
-        source = beta_source if entry["path"] == "beta/beta.go" else SOURCES.get(entry["path"])
+        source = beta_source if entry["path"] == "beta/beta.go" else sources.get(entry["path"])
         if source is None:
             continue
         raw = source.encode("utf-8")
@@ -118,6 +132,21 @@ def main() -> None:
             for call in beta["calls"]
         ]
         assert calls == EXPECTED, (calls, EXPECTED)
+        generic_methods = observe(
+            worker,
+            request_with_source(GENERIC_METHOD_SOURCES["beta/beta.go"], GENERIC_METHOD_SOURCES),
+            environment,
+        )
+        assert generic_methods["status"] == "OBSERVED", generic_methods.get("diagnostic")
+        method_package = next(
+            package for package in generic_methods["observed_packages"]
+            if package["import_path"] == "example.test/beta"
+        )
+        method_calls = [
+            (call.get("name"), call["resolution"], call.get("declaration_package"))
+            for call in method_package["calls"]
+        ]
+        assert method_calls == [("Get", "DIRECT_METHOD", "example.test/alpha")] * 3, method_calls
         invalid = SOURCES["beta/beta.go"].replace(
             "((alpha.One[int]))(1)", "((alpha.One[struct{ X int }]))(1)"
         )
