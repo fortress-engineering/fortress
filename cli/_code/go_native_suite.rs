@@ -83,6 +83,8 @@ impl GoCompiledTestRun {
 /// Native process outputs bound to unchanged project source.
 pub struct GoControlledSuiteRun {
     source_digest: String,
+    selected_source_view_digest: Option<String>,
+    selected_authority_digest: Option<String>,
     toolchain: String,
     tool_digest: String,
     native_lists: Vec<GoNativeListRun>,
@@ -96,6 +98,18 @@ impl GoControlledSuiteRun {
     #[must_use]
     pub fn source_digest(&self) -> &str {
         &self.source_digest
+    }
+
+    /// Selected Snapshot source identity, present only after v8 receipt binding.
+    #[must_use]
+    pub fn selected_source_view_digest(&self) -> Option<&str> {
+        self.selected_source_view_digest.as_deref()
+    }
+
+    /// Selected authority identity, present only after v8 receipt binding.
+    #[must_use]
+    pub fn selected_authority_digest(&self) -> Option<&str> {
+        self.selected_authority_digest.as_deref()
     }
 
     /// Pinned native Go version and platform.
@@ -258,9 +272,10 @@ fn run_go(
 
 /// Runs the complete selected pure-Go library package set of a v8 workspace.
 ///
-/// The caller must bind the independently verified workspace observation to the
-/// same exact project source and target context. Test-only and unsupported
-/// packages remain separate qualification obligations.
+/// This entry point binds the verified workspace observation to the same
+/// exact project source and authority before and after execution. The caller
+/// must retain its selected target context. Test-only and unsupported packages
+/// remain separate qualification obligations.
 ///
 /// # Errors
 /// Refuses non-v8 or incomplete workspace observations and all native runner
@@ -269,10 +284,17 @@ pub fn execute_observed_go_workspace_suite(
     host: GoSuiteHost<'_>,
     workspace: &GoNativeWorkspaceObservation,
 ) -> Result<GoControlledSuiteRun, String> {
+    let source =
+        fortress_core::audit::GoWorkspaceExecutionSource::capture(host.project_root, workspace)
+            .map_err(|error| error.to_string())?;
     let packages = workspace
         .selected_library_package_paths()
         .map_err(|error| error.to_string())?;
-    execute_selected_go_suite(host, &packages)
+    let mut run = execute_selected_go_suite(host, &packages)?;
+    source.revalidate().map_err(|error| error.to_string())?;
+    run.selected_source_view_digest = Some(source.source_view_digest().into());
+    run.selected_authority_digest = Some(source.authority_digest().into());
+    Ok(run)
 }
 
 /// Runs selected native Go tests with pinned process custody and a source bracket.
@@ -367,6 +389,8 @@ pub fn execute_selected_go_suite(
     super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
     Ok(GoControlledSuiteRun {
         source_digest: before,
+        selected_source_view_digest: None,
+        selected_authority_digest: None,
         toolchain: version.into(),
         tool_digest: host.go_sha256.into(),
         native_lists,
@@ -506,6 +530,8 @@ mod tests {
         assert!(passed.toolchain().contains("go1.22.12 windows/amd64"));
         assert_eq!(passed.tool_digest(), pin);
         assert!(passed.source_digest().starts_with("sha256:"));
+        assert!(passed.selected_source_view_digest().is_none());
+        assert!(passed.selected_authority_digest().is_none());
         let expected = [
             GoTestIdentity::new(&packages[0], "TestOther"),
             GoTestIdentity::new(&packages[0], "TestTwice"),

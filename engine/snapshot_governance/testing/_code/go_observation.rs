@@ -5559,6 +5559,11 @@ ROOT_ECOSYSTEM  "provides": [],
                 "example.test/gamma"
             ]
         );
+        let execution_source =
+            fortress_core::audit::GoWorkspaceExecutionSource::capture(&fixture.root, &observed)
+                .expect("v8 receipt binds exact governed source and authority");
+        assert!(execution_source.source_view_digest().starts_with("sha256:"));
+        execution_source.revalidate().unwrap();
         let model = compile_repository_source_artifact_model_with_native(
             &fixture.root,
             &[NativeSourceArtifactInput {
@@ -5720,6 +5725,7 @@ ROOT_ECOSYSTEM  "provides": [],
             beta_bytes.replace("  \"requires\": [],", requires),
         )
         .unwrap();
+        assert!(execution_source.revalidate().is_err());
         let authorized = fortress_core::audit::audit_repository_with_go_workspace_v8(
             &fixture.root,
             selection(),

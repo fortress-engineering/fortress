@@ -870,6 +870,67 @@ fn audit_repository_with_go_workspace_version(
 
 pub use crate::state_view::{StateView, StateViewStatus};
 
+/// Exact authored-policy source guard for a verified Go v8 workspace receipt.
+///
+/// This guard binds the receipt to the same source view and authority identity
+/// used by native Snapshot observation. It must be revalidated after execution.
+pub struct GoWorkspaceExecutionSource<'a> {
+    source: NativeSource<'a>,
+}
+
+impl<'a> GoWorkspaceExecutionSource<'a> {
+    /// Captures and binds a current project to an already verified v8 receipt.
+    ///
+    /// # Errors
+    /// Refuses stale source, changed authority, or unavailable physical inputs.
+    pub fn capture(
+        root: &'a Path,
+        receipt: &GoNativeWorkspaceObservation,
+    ) -> Result<Self, AuditError> {
+        if receipt.schema_version() != 8 || !receipt.is_observed() {
+            return Err(AuditError::InputMismatch(
+                "Go v8 workspace receipt required".into(),
+            ));
+        }
+        let source = NativeSource::capture(root, "go").map_err(go_execution_source_error)?;
+        if !receipt.matches_actual_source(source.view.digest(), &source.binding.authority_digest) {
+            return Err(AuditError::InputMismatch(
+                "Go workspace receipt differs from current source or authority".into(),
+            ));
+        }
+        Ok(Self { source })
+    }
+
+    /// Current exact source-view identity used by the selected Snapshot.
+    #[must_use]
+    pub fn source_view_digest(&self) -> &str {
+        self.source.view.digest()
+    }
+
+    /// Original selected authority identity bound to the same receipt.
+    #[must_use]
+    pub fn authority_digest(&self) -> &str {
+        &self.source.binding.authority_digest
+    }
+
+    /// Rechecks the exact physical source and root directory identity.
+    ///
+    /// # Errors
+    /// Refuses any source change or unavailable physical input.
+    pub fn revalidate(&self) -> Result<(), AuditError> {
+        self.source.revalidate().map_err(go_execution_source_error)
+    }
+}
+
+fn go_execution_source_error(error: NativeSourceError) -> AuditError {
+    match error {
+        NativeSourceError::Unavailable(detail) => AuditError::InputMismatch(detail.into()),
+        NativeSourceError::Changed => {
+            AuditError::InputMismatch("Go source changed during native execution".into())
+        }
+    }
+}
+
 /// Produces neutral declaration/assessment endpoints without running or inventing tests.
 ///
 /// # Errors
