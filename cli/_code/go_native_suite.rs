@@ -4,6 +4,7 @@
 //! report reconciler. Workspace package closure and governed Test ID admission
 //! remain separate obligations of the selected Snapshot and Certification path.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -630,7 +631,7 @@ impl GoControlledSuiteRun {
         &self.source_digest
     }
 
-    /// Selected Snapshot source identity, present only after v8 receipt binding.
+    /// Selected Snapshot source identity after verified workspace binding.
     #[must_use]
     pub fn selected_source_view_digest(&self) -> Option<&str> {
         self.selected_source_view_digest.as_deref()
@@ -642,7 +643,7 @@ impl GoControlledSuiteRun {
         self.selected_certification_source_digest.as_deref()
     }
 
-    /// Selected authority identity, present only after v8 receipt binding.
+    /// Selected authority identity after verified workspace binding.
     #[must_use]
     pub fn selected_authority_digest(&self) -> Option<&str> {
         self.selected_authority_digest.as_deref()
@@ -716,6 +717,21 @@ pub fn reconcile_observed_go_workspace_suite(
     let packages = workspace
         .selected_library_package_paths()
         .map_err(|error| error.to_string())?;
+    let mapped =
+        reconcile_selected_go_package_results(source.source_files(), &packages, run, observations)?;
+    source.revalidate().map_err(|error| error.to_string())?;
+    if source_digest(root)? != run.source_digest() {
+        return Err("Go source changed after native suite reconciliation".into());
+    }
+    Ok(mapped)
+}
+
+fn reconcile_selected_go_package_results(
+    source_files: &BTreeMap<String, Vec<u8>>,
+    packages: &[String],
+    run: &GoControlledSuiteRun,
+    observations: &[GoNativeTestObservation],
+) -> Result<GoMappedSuiteObservation, String> {
     if packages.len() != observations.len()
         || packages.len() != run.native_lists.len()
         || packages.len() != run.compiled_tests.len()
@@ -730,7 +746,7 @@ pub fn reconcile_observed_go_workspace_suite(
             || compiled.package() != package
             || digest(listed.raw_json()) != listed.digest()
             || !observations[index].matches_native_toolchain(run.toolchain())
-            || !observations[index].matches_source_files(source.source_files())
+            || !observations[index].matches_source_files(source_files)
         {
             return Err(format!("native Go package source differs: {package}"));
         }
@@ -742,7 +758,7 @@ pub fn reconcile_observed_go_workspace_suite(
         }
         inventories.push(inventory);
     }
-    let facts = observe_go_test_governance(&inventories, source.source_files())
+    let facts = observe_go_test_governance(&inventories, source_files)
         .map_err(|error| error.to_string())?;
     if facts.is_empty() || facts.iter().any(|fact| fact.governed_fact().is_none()) {
         return Err("selected native Go Test lacks complete governance".into());
@@ -764,6 +780,51 @@ pub fn reconcile_observed_go_workspace_suite(
     if mapped.tests().len() != facts.len() {
         return Err("governed Go Test mapping is incomplete".into());
     }
+    Ok(mapped)
+}
+
+/// Reconciles the complete authored Go workspace package run under one source.
+///
+/// # Errors
+/// Refuses stale or mismatched source, toolchain, package closure, selected
+/// files, governed Test IDs or native outcomes.
+pub fn reconcile_authored_go_workspace_suite(
+    root: &Path,
+    selected: &GoAuthoredWorkspaceTestObservations,
+    run: &GoControlledSuiteRun,
+) -> Result<GoMappedSuiteObservation, String> {
+    let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
+    let certification_subject = fortress_core::audit::prepare_repository_certification_source(root)
+        .map_err(|error| error.to_string())?;
+    if certification_subject.digest
+        != fortress_core::certification::certification_source_digest(source.source_files())
+    {
+        return Err("ordinary Certification selects different Go source bytes".into());
+    }
+    let closure = selected.closure();
+    if closure.source_view_digest() != source.source_view_digest()
+        || closure.authority_digest() != source.authority_digest()
+        || closure.native().toolchain() != run.toolchain()
+        || closure.native().tool_digest() != run.tool_digest()
+        || run.selected_source_view_digest() != Some(source.source_view_digest())
+        || run.selected_certification_source_digest() != Some(certification_subject.digest.as_str())
+        || run.selected_authority_digest() != Some(source.authority_digest())
+        || source_digest(root)? != run.source_digest()
+    {
+        return Err("native Go run differs from authored Snapshot source".into());
+    }
+    let packages = closure
+        .native()
+        .packages()
+        .iter()
+        .map(|package| package.package().to_owned())
+        .collect::<Vec<_>>();
+    let mapped = reconcile_selected_go_package_results(
+        source.source_files(),
+        &packages,
+        run,
+        selected.observations(),
+    )?;
     source.revalidate().map_err(|error| error.to_string())?;
     if source_digest(root)? != run.source_digest() {
         return Err("Go source changed after native suite reconciliation".into());
@@ -826,6 +887,55 @@ pub fn execute_observed_governed_workspace_suite(
     let controlled = execute_observed_go_workspace_suite(host, workspace)?;
     let mapped =
         reconcile_observed_go_workspace_suite(root, workspace, &controlled, &observations)?;
+    source.revalidate().map_err(|error| error.to_string())?;
+    Ok(GoGovernedSuiteRun { controlled, mapped })
+}
+
+/// Runs and governs the complete native package set of an authored Go workspace.
+///
+/// This includes test-only packages. The returned evidence is source-bound
+/// input for ordinary Certification; it is not an issued certificate.
+///
+/// # Errors
+/// Refuses incomplete package or Test evidence, changing source or authority,
+/// wrong toolchain, native execution failure and ungoverned selected Tests.
+pub fn execute_authored_governed_workspace_suite(
+    host: GoSuiteHost<'_>,
+    test_registration: &Path,
+) -> Result<GoGovernedSuiteRun, String> {
+    let root = host.project_root;
+    let selected = observe_authored_go_workspace_test_declarations(host, test_registration)?;
+    let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
+    if selected.closure().source_view_digest() != source.source_view_digest()
+        || selected.closure().authority_digest() != source.authority_digest()
+    {
+        return Err("Go suite source differs from authored package closure".into());
+    }
+    let certification_subject = fortress_core::audit::prepare_repository_certification_source(root)
+        .map_err(|error| error.to_string())?;
+    if certification_subject.digest
+        != fortress_core::certification::certification_source_digest(source.source_files())
+    {
+        return Err("ordinary Certification selects different Go source bytes".into());
+    }
+    let packages = selected
+        .closure()
+        .native()
+        .packages()
+        .iter()
+        .map(|package| package.package().to_owned())
+        .collect::<Vec<_>>();
+    let mut controlled = execute_selected_go_suite(host, &packages)?;
+    source.revalidate().map_err(|error| error.to_string())?;
+    let after = fortress_core::audit::prepare_repository_certification_source(root)
+        .map_err(|error| error.to_string())?;
+    if after.digest != certification_subject.digest {
+        return Err("ordinary Certification source changed during Go suite execution".into());
+    }
+    controlled.selected_source_view_digest = Some(source.source_view_digest().into());
+    controlled.selected_certification_source_digest = Some(certification_subject.digest);
+    controlled.selected_authority_digest = Some(source.authority_digest().into());
+    let mapped = reconcile_authored_go_workspace_suite(root, &selected, &controlled)?;
     source.revalidate().map_err(|error| error.to_string())?;
     Ok(GoGovernedSuiteRun { controlled, mapped })
 }

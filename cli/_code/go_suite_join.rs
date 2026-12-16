@@ -16,7 +16,8 @@ use fortress_core::go_suite::GoTestOutcome;
 use fortress_core::portable::{digest, digest_reader};
 
 use super::{
-    GoSuiteHost, execute_observed_governed_workspace_suite, observe_authored_go_workspace_packages,
+    GoSuiteHost, execute_authored_governed_workspace_suite,
+    execute_observed_governed_workspace_suite, observe_authored_go_workspace_packages,
     observe_authored_go_workspace_test_declarations, observe_native_go_workspace_packages,
 };
 
@@ -405,11 +406,11 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     for (path, source) in [
         (
             "alpha/only/only_test.go",
-            "package only\nimport \"testing\"\nfunc TestOnly(t *testing.T) {}\n",
+            "package only\nimport \"testing\"\n// `T-AF-CERTIFICATION-0001-R01-103`\n// Fortress classification: infrastructure\nfunc TestOnly(t *testing.T) {}\n",
         ),
         (
             "beta/external/external_test.go",
-            "package external_test\nimport \"testing\"\nfunc TestExternal(t *testing.T) {}\n",
+            "package external_test\nimport \"testing\"\n// `T-AF-CERTIFICATION-0001-R01-104`\n// Fortress classification: infrastructure\nfunc TestExternal(t *testing.T) {}\n",
         ),
     ] {
         let file = fixture.project().join(path);
@@ -474,23 +475,36 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         "example.test/beta".into(),
         "example.test/beta/external".into(),
     ];
-    let full = super::execute_selected_go_suite(
+    assert_eq!(
+        authored_tests
+            .closure()
+            .native()
+            .packages()
+            .iter()
+            .map(|package| package.package())
+            .collect::<Vec<_>>(),
+        complete_packages
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    let full = execute_authored_governed_workspace_suite(
         GoSuiteHost {
             project_root: &project,
             go_executable: &go,
             go_sha256: &go_sha,
             scratch_parent: &fixture.host(),
         },
-        &complete_packages,
+        &registration,
     )
     .unwrap();
-    assert_eq!(full.exit_code(), 0);
-    assert_eq!(full.compiled_tests().len(), 4);
+    assert_eq!(full.controlled().exit_code(), 0);
+    assert_eq!(full.controlled().compiled_tests().len(), 4);
     let only_inventory = only
-        .reconcile_native_selected_files(full.native_lists()[1].raw_json(), 0)
+        .reconcile_native_selected_files(full.controlled().native_lists()[1].raw_json(), 0)
         .unwrap();
     let external_inventory = external
-        .reconcile_native_selected_files(full.native_lists()[3].raw_json(), 0)
+        .reconcile_native_selected_files(full.controlled().native_lists()[3].raw_json(), 0)
         .unwrap();
     assert_eq!(
         only_inventory
@@ -508,8 +522,28 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .collect::<Vec<_>>(),
         ["TestExternal"]
     );
-    let report = String::from_utf8_lossy(full.report());
+    let report = String::from_utf8_lossy(full.controlled().report());
     assert!(report.contains("TestOnly") && report.contains("TestExternal"));
+    assert!(full.mapped().complete() && full.mapped().fresh() && full.mapped().passed());
+    assert_eq!(
+        full.mapped()
+            .tests()
+            .iter()
+            .map(|test| test.id())
+            .collect::<Vec<_>>(),
+        [
+            "T-AF-CERTIFICATION-0001-R01-101",
+            "T-AF-CERTIFICATION-0001-R01-102",
+            "T-AF-CERTIFICATION-0001-R01-103",
+            "T-AF-CERTIFICATION-0001-R01-104",
+        ]
+    );
+    assert!(
+        full.mapped()
+            .tests()
+            .iter()
+            .all(|test| test.outcome() == GoTestOutcome::Pass)
+    );
     assert!(
         super::execute_observed_go_workspace_suite(
             GoSuiteHost {
@@ -525,6 +559,11 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .contains("v8 workspace selection does not cover native Go package closure"))
     );
     fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
+    assert!(
+        super::reconcile_authored_go_workspace_suite(&project, &authored_tests, full.controlled(),)
+            .is_err(),
+        "changed source must invalidate complete governed Go outcomes"
+    );
     assert!(
         run().is_err(),
         "stale v8 workspace receipt must fail before execution"
