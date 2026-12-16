@@ -146,6 +146,62 @@ pub fn observe_go_native_tests(
     })
 }
 
+/// Observes tests in one verified v8 workspace library package.
+///
+/// The workspace receipt authenticates the root `go.work`, module `go.mod`,
+/// package location, source view and production build context. This function
+/// projects only that package's ordinary files into the separate native test
+/// selection context, then revalidates the unchanged complete project source.
+///
+/// # Errors
+/// Refuses stale or foreign workspace receipts, changed source, mismatched
+/// build context or worker, unsupported package files, and malformed output.
+pub fn observe_go_workspace_native_tests(
+    project_root: &Path,
+    workspace: &GoNativeWorkspaceObservation,
+    package_path: &str,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<GoNativeTestObservation, GoObservationError> {
+    let source = NativeSource::capture(project_root, "Go").map_err(source_failure)?;
+    if !workspace.matches_actual_source(source.view.digest(), &source.binding.authority_digest) {
+        return Err(GoObservationError::SourceChanged);
+    }
+    let (directory, module_definition, go_version, target_os, target_arch) = workspace
+        .selected_library_test_context(package_path, &build_context, collector.go_toolchain)?;
+    let package_view = SourceView::from_bytes(
+        source
+            .view
+            .files()
+            .iter()
+            .filter(|(path, _)| {
+                path.as_str() != module_definition
+                    && path
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| parent == directory.as_str())
+            })
+            .map(|(path, bytes)| (path.clone(), bytes.clone())),
+    )
+    .map_err(|_| GoObservationError::UnsupportedContext)?;
+    let selection = GoPackageSelection {
+        directory: &directory,
+        package_path,
+        go_version,
+        target_os,
+        target_arch,
+    };
+    let admitted = admit_go_tests(
+        scoped_package(&package_view, &source.binding, selection, true),
+        collector,
+        build_context,
+    )?;
+    let output = launch(admitted.request_bytes())?;
+    let observation = admitted.verify_tests(collector, &output)?;
+    source.revalidate().map_err(source_failure)?;
+    Ok(observation)
+}
+
 /// Observes an exact module and reachable ordinary local libraries through a pinned worker.
 ///
 /// # Errors

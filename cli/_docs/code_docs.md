@@ -67,7 +67,19 @@ decision. A denial and the observed conditional effect remain separate.
 
 ### [`go_native_suite.rs`](../_code/go_native_suite.rs)
 
-Runs a caller-selected sorted package set under an explicitly pinned native Go executable and an owned external scratch directory. The host clears ambient tool configuration, disables network module fetching and cgo, retains authenticated `go list -json` output, compiles each test package to a bounded binary, and captures a fresh `go test -json -count=1` report. It compares a bounded whole-project file observation before and after each compilation and the run. An additional entry point derives sorted package paths from the verified v8 pure-Go library workspace receipt. That entry point captures Snapshot Governance's authored-policy source and authority binding before execution, revalidates it after the run, and retains both selected digests in the result. The lower-level caller-selected run leaves those fields absent. The returned process facts still require source-bound selected-file reconciliation, governed Test ID mapping, and shared Certification admission; test-only packages remain outside v8 coverage.
+Runs the v8-selected pure-Go library package set under a pinned native Go toolchain,
+retaining selected-file listings, compiled test binary identities, fresh JSON
+outcomes, and before/after source bindings. The workspace-aware route obtains
+test declarations through the separately registered pinned collector, checks
+their exact Snapshot source and governed Test IDs, and returns typed native
+outcomes for later shared Certification admission. A raw caller-selected run
+has no Snapshot binding. Test-only packages remain outside v8 selection.
+
+### [`go_suite_join.rs`](../_code/go_suite_join.rs)
+
+Independently constructs a governed two-module Go workspace with internal and
+external tests, builds the pinned collector from current source, and verifies
+the live workspace-to-native-outcome route plus stale receipt refusal.
 
 ### [`go_observation_command.rs`](../_code/go_observation_command.rs)
 

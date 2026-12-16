@@ -9,13 +9,14 @@ use std::time::Duration;
 use fortress_core::audit::NativeProgramCapture;
 use fortress_core::go_observation::{
     GoBuildContext, GoCallableHost, GoCallableSelection, GoCollectorPin, GoModuleSelection,
-    GoObservationError, GoPackageSelection, GoTypeComparison, GoTypeSelector, GoWorkspaceMember,
-    GoWorkspaceSelection, observe_go_authored_call_return, observe_go_authored_native_return,
+    GoNativeTestObservation, GoNativeWorkspaceObservation, GoObservationError, GoPackageSelection,
+    GoTypeComparison, GoTypeSelector, GoWorkspaceMember, GoWorkspaceSelection,
+    observe_go_authored_call_return, observe_go_authored_native_return,
     observe_go_module_dependencies, observe_go_module_dependency_intent, observe_go_native,
     observe_go_native_build, observe_go_native_module, observe_go_native_tests,
     observe_go_native_workspace, observe_go_native_workspace_v5, observe_go_native_workspace_v6,
     observe_go_native_workspace_v7, observe_go_native_workspace_v8,
-    observe_go_workspace_dependencies,
+    observe_go_workspace_dependencies, observe_go_workspace_native_tests,
 };
 use fortress_core::native_regions::NativeRegionInput;
 use fortress_core::observation::is_canonical_relative_path;
@@ -1041,6 +1042,21 @@ pub(super) fn collect_program_callable(
             )
         },
     )
+}
+
+pub(super) fn observe_registered_workspace_tests(
+    root: &Path,
+    registration: &Path,
+    workspace: &GoNativeWorkspaceObservation,
+    package: &str,
+) -> Result<GoNativeTestObservation, String> {
+    with_registered_collector(root, registration, Mode::Tests, |context, pin, command| {
+        let context = context.ok_or("registered Go test context required")?;
+        observe_go_workspace_native_tests(root, workspace, package, context, pin, |bytes| {
+            run_collector(command, bytes, pin.executable_sha256)
+        })
+        .map_err(|error| error.to_string())
+    })
 }
 
 fn with_registered_collector<T>(

@@ -8,6 +8,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use super::*;
+use crate::program_semantics::go_observation::GoBuildTestMode;
 
 #[path = "go_workspace_graph.rs"]
 mod semantic_graph;
@@ -203,6 +204,61 @@ impl GoNativeWorkspaceObservation {
             return Err(GoObservationError::InvalidResponse);
         }
         Ok(packages)
+    }
+
+    pub(crate) fn selected_library_test_context<'a>(
+        &'a self,
+        package_path: &str,
+        test_context: &GoBuildContext,
+        worker_toolchain: &str,
+    ) -> Result<(String, &'a str, &'a str, &'a str, &'a str), GoObservationError> {
+        if self.schema_version != 8
+            || !self.is_observed()
+            || self.observation.go_toolchain != worker_toolchain
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let mut production_context = test_context.clone();
+        production_context.test_mode = GoBuildTestMode::ProductionOnly;
+        if self.observation.build_context.as_ref() != Some(&production_context) {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let context = self
+            .observation
+            .context
+            .as_ref()
+            .ok_or(GoObservationError::InvalidResponse)?;
+        let workspace = self
+            .observation
+            .workspace
+            .as_ref()
+            .ok_or(GoObservationError::InvalidResponse)?;
+        let mut selected = None;
+        for module in &workspace.modules {
+            for package in &module.packages {
+                if package.import_path == package_path {
+                    let directory = if package.directory == "." {
+                        module.root_directory.clone()
+                    } else {
+                        format!("{}/{}", module.root_directory, package.directory)
+                    };
+                    if selected
+                        .replace((directory, module.definition.path.as_str()))
+                        .is_some()
+                    {
+                        return Err(GoObservationError::InvalidResponse);
+                    }
+                }
+            }
+        }
+        let (directory, definition) = selected.ok_or(GoObservationError::UnsupportedContext)?;
+        Ok((
+            directory,
+            definition,
+            &context.go_version,
+            &context.target_os,
+            &context.target_arch,
+        ))
     }
 
     pub(crate) fn selected_source_paths(&self) -> impl Iterator<Item = &str> {

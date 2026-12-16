@@ -1,0 +1,374 @@
+//! Independent, live two-module Go workspace suite qualification.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use fortress_core::go_observation::{
+    GoBuildContext, GoBuildTestMode, GoCollectorPin, GoObservationError, GoWorkspaceMember,
+    GoWorkspaceSelection, observe_go_native_workspace_v8,
+};
+use fortress_core::go_suite::GoTestOutcome;
+use fortress_core::portable::{digest, digest_reader};
+
+use super::{GoSuiteHost, execute_observed_governed_workspace_suite};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "fortress-go-governed-suite-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("project")).unwrap();
+        fs::create_dir_all(root.join("host")).unwrap();
+        for (path, bytes) in [
+            (
+                "contract.json",
+                &br##"{
+  "$schema": "urn:fortress:schema:v2:module-contract",
+  "schema_version": 2,
+  "id": "PF-GO-WORKSPACE",
+  "display_name": "PF-GO-WORKSPACE",
+  "ecosystem": {
+    "repository_grammar": 1,
+    "standard": {
+      "id": "STD-FORTRESS-ENGINEERING",
+      "edition": "1.0.0-draft.2"
+    }
+  },
+  "provides": [],
+  "requires": [],
+  "relationships": [],
+  "constraints": [],
+  "guarantees": [],
+  "features": [],
+  "behavior": []
+}
+"##[..],
+            ),
+            (
+                "go.work",
+                &br##"go 1.22
+
+use (
+ ./alpha
+ ./beta
+)
+"##[..],
+            ),
+            (
+                "alpha/alpha.go",
+                &br##"package alpha
+func Twice(v int) int { return v * 2 }
+
+type Record struct { Count int }
+const Limit = 4
+var current = Limit
+"##[..],
+            ),
+            (
+                "alpha/alpha_test.go",
+                &br##"package alpha
+import "testing"
+// `T-AF-CERTIFICATION-0001-R01-101`
+// Fortress classification: infrastructure
+func TestTwice(t *testing.T) { if Twice(3) != 6 { t.Fatal("wrong") } }
+"##[..],
+            ),
+            (
+                "alpha/go.mod",
+                &br##"module example.test/alpha
+
+go 1.22
+"##[..],
+            ),
+            (
+                "beta/beta.go",
+                &br##"package beta
+import "example.test/alpha"
+func Use(v int) int { return alpha.Twice(v) }
+"##[..],
+            ),
+            (
+                "beta/beta_test.go",
+                &br##"package beta_test
+import (
+    "testing"
+    beta "example.test/beta"
+)
+// `T-AF-CERTIFICATION-0001-R01-102`
+// Fortress classification: infrastructure
+func TestUse(t *testing.T) { if beta.Use(3) != 6 { t.Fatal("wrong") } }
+"##[..],
+            ),
+            (
+                "beta/go.mod",
+                &br##"module example.test/beta
+
+go 1.22
+"##[..],
+            ),
+            (
+                "_data/logical_modules/alpha/contract.json",
+                &br##"{
+  "$schema": "urn:fortress:schema:v2:module-contract",
+  "schema_version": 2,
+  "id": "AF-GO-ALPHA-0001",
+  "display_name": "AF-GO-ALPHA-0001",
+  "provides": [],
+  "requires": [],
+  "relationships": [],
+  "constraints": [],
+  "guarantees": [],
+  "features": [],
+  "behavior": []
+}
+"##[..],
+            ),
+            (
+                "_data/logical_modules/beta/contract.json",
+                &br##"{
+  "$schema": "urn:fortress:schema:v2:module-contract",
+  "schema_version": 2,
+  "id": "AF-GO-BETA-0001",
+  "display_name": "AF-GO-BETA-0001",
+  "provides": [],
+  "requires": [],
+  "relationships": [],
+  "constraints": [],
+  "guarantees": [],
+  "features": [],
+  "behavior": []
+}
+"##[..],
+            ),
+            (
+                "__fortress/.fsconfig",
+                &br##"{"$schema":"urn:fortress:schema:v3:project-configuration","logical_modules":[{"bindings":[{"kind":"directory","path":"alpha"}],"contract":"_data/logical_modules/alpha/contract.json","module":"AF-GO-ALPHA-0001","parent":"PF-GO-WORKSPACE"},{"bindings":[{"kind":"directory","path":"beta"}],"contract":"_data/logical_modules/beta/contract.json","module":"AF-GO-BETA-0001","parent":"PF-GO-WORKSPACE"}],"observation_exclusions":[],"schema_version":3}"##[..],
+            ),
+        ] {
+            let destination = root.join("project").join(path);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::write(destination, bytes).unwrap();
+        }
+        Self(root)
+    }
+
+    fn project(&self) -> PathBuf {
+        self.0.join("project")
+    }
+    fn host(&self) -> PathBuf {
+        self.0.join("host")
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn file_digest(path: &Path) -> String {
+    let mut file = fs::File::open(path).unwrap();
+    digest_reader(&mut Read::by_ref(&mut file)).unwrap().1
+}
+
+fn worker_command(path: &Path, host: &Path) -> Command {
+    let mut command = Command::new(path);
+    command
+        .arg("--observe-go-workspace-v8")
+        .env_clear()
+        .current_dir(host)
+        .env("GOMAXPROCS", "2")
+        .env("GODEBUG", "gotypesalias=0")
+        .env("GOMEMLIMIT", "128MiB");
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    command
+}
+
+fn build_worker(go: &Path, host: &Path) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine/program_semantics/_code");
+    let worker = host.join("collector.exe");
+    fs::create_dir_all(host.join("cache")).unwrap();
+    fs::create_dir_all(host.join("temp")).unwrap();
+    let mut command = Command::new(go);
+    command
+        .current_dir(&source)
+        .env_clear()
+        .env("GOENV", "off")
+        .env("GOWORK", "off")
+        .env("GO111MODULE", "off")
+        .env("GOTOOLCHAIN", "local")
+        .env("GOPROXY", "off")
+        .env("CGO_ENABLED", "0")
+        .env("GOCACHE", host.join("cache"))
+        .env("GOTMPDIR", host.join("temp"))
+        .env("GOMAXPROCS", "2")
+        .arg("build")
+        .arg("-trimpath")
+        .arg("-o")
+        .arg(&worker)
+        .args([
+            "collector.go",
+            "collector_build_context.go",
+            "collector_local_imports.go",
+            "collector_workspace.go",
+            "go_test_observer.go",
+            "go_body.go",
+            "go_fs_collector.go",
+        ]);
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    worker
+}
+
+/// `T-GO-CONTROLLED-SUITE-002`
+/// Fortress classification: infrastructure
+#[test]
+fn workspace_test_observation_reaches_governed_native_outcomes() {
+    let go = std::env::var_os("FORTRESS_TEST_GO_EXECUTABLE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Go\bin\go.exe"));
+    if !go.is_file() {
+        return;
+    }
+    let version = Command::new(&go).arg("version").output().unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        "go version go1.22.12 windows/amd64"
+    );
+    let fixture = Fixture::new();
+    let worker = build_worker(&go, &fixture.host());
+    let worker_sha = file_digest(&worker);
+    let go_sha = file_digest(&go);
+    let supervisor_sha = digest(b"fortress-go-governed-suite-test-worker-v1");
+    let pin = GoCollectorPin {
+        executable_sha256: &worker_sha,
+        supervisor_context_sha256: &supervisor_sha,
+        go_toolchain: "go1.22.12",
+    };
+    let context = GoBuildContext {
+        compiler: "gc".into(),
+        release_minor: 22,
+        cgo_enabled: false,
+        test_mode: GoBuildTestMode::ProductionOnly,
+        custom_tags: Vec::new(),
+        tool_tags: vec!["amd64.v1".into()],
+    };
+    let members = [
+        GoWorkspaceMember {
+            directory: "alpha",
+            module_path: "example.test/alpha",
+        },
+        GoWorkspaceMember {
+            directory: "beta",
+            module_path: "example.test/beta",
+        },
+    ];
+    let workspace = observe_go_native_workspace_v8(
+        &fixture.project(),
+        GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &members,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        },
+        context.clone(),
+        &pin,
+        |bytes| {
+            let (answer, status) = crate::verifier_process::run_pinned_input(
+                worker_command(&worker, &fixture.host()),
+                bytes.to_vec(),
+                Duration::from_secs(10),
+                &worker_sha,
+            )
+            .map_err(|error| GoObservationError::Execution(error.code))?;
+            if status != 0 {
+                return Err(GoObservationError::Execution("worker failed".into()));
+            }
+            Ok(answer)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        workspace.selected_library_package_paths().unwrap(),
+        ["example.test/alpha", "example.test/beta"]
+    );
+    let mut test_context = context;
+    test_context.test_mode = GoBuildTestMode::RequireSeparateTestContext;
+    let registration = fixture.host().join("test_registration.json");
+    fs::write(
+        &registration,
+        serde_json::to_vec(&serde_json::json!({
+            "$schema": "urn:fortress:host:v1:go-test-registration",
+            "schema_version": 1,
+            "executable": worker,
+            "executable_sha256": worker_sha,
+            "toolchain": "go1.22.12",
+            "build_context": test_context,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let run = || {
+        execute_observed_governed_workspace_suite(
+            GoSuiteHost {
+                project_root: &fixture.project(),
+                go_executable: &go,
+                go_sha256: &go_sha,
+                scratch_parent: &fixture.host(),
+            },
+            &workspace,
+            &registration,
+        )
+    };
+    let result = run().unwrap();
+    assert_eq!(result.controlled().exit_code(), 0);
+    assert_eq!(result.controlled().native_lists().len(), 2);
+    assert_eq!(result.controlled().compiled_tests().len(), 2);
+    assert!(result.mapped().complete() && result.mapped().fresh() && result.mapped().passed());
+    assert_eq!(
+        result
+            .mapped()
+            .tests()
+            .iter()
+            .map(|test| test.id())
+            .collect::<Vec<_>>(),
+        [
+            "T-AF-CERTIFICATION-0001-R01-101",
+            "T-AF-CERTIFICATION-0001-R01-102"
+        ]
+    );
+    assert!(
+        result
+            .mapped()
+            .tests()
+            .iter()
+            .all(|test| test.outcome() == GoTestOutcome::Pass)
+    );
+    fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
+    assert!(
+        run().is_err(),
+        "stale v8 workspace receipt must fail before execution"
+    );
+}

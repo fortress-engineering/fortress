@@ -229,6 +229,65 @@ pub fn reconcile_observed_go_workspace_suite(
     Ok(mapped)
 }
 
+/// Controlled native run and complete governed Test outcome mapping.
+pub struct GoGovernedSuiteRun {
+    controlled: GoControlledSuiteRun,
+    mapped: GoMappedSuiteObservation,
+}
+
+impl GoGovernedSuiteRun {
+    /// Pinned native process facts and raw report.
+    #[must_use]
+    pub const fn controlled(&self) -> &GoControlledSuiteRun {
+        &self.controlled
+    }
+
+    /// Exact governed Test identities and native outcomes.
+    #[must_use]
+    pub const fn mapped(&self) -> &GoMappedSuiteObservation {
+        &self.mapped
+    }
+}
+
+/// Runs pinned Go test observation and native execution for a v8 workspace.
+///
+/// The test registration names a pinned external collector with the separate
+/// native test build context. The returned facts remain Certification inputs,
+/// not a certificate.
+///
+/// # Errors
+/// Refuses stale source, incomplete workspace packages, untrusted collector,
+/// compilation or execution failure, or incomplete governed Test mapping.
+pub fn execute_observed_governed_workspace_suite(
+    host: GoSuiteHost<'_>,
+    workspace: &GoNativeWorkspaceObservation,
+    test_registration: &Path,
+) -> Result<GoGovernedSuiteRun, String> {
+    let root = host.project_root;
+    let source = fortress_core::audit::GoWorkspaceExecutionSource::capture(root, workspace)
+        .map_err(|error| error.to_string())?;
+    let packages = workspace
+        .selected_library_package_paths()
+        .map_err(|error| error.to_string())?;
+    let mut observations = Vec::with_capacity(packages.len());
+    for package in &packages {
+        observations.push(
+            super::go_observation_command::observe_registered_workspace_tests(
+                root,
+                test_registration,
+                workspace,
+                package,
+            )?,
+        );
+        source.revalidate().map_err(|error| error.to_string())?;
+    }
+    let controlled = execute_observed_go_workspace_suite(host, workspace)?;
+    let mapped =
+        reconcile_observed_go_workspace_suite(root, workspace, &controlled, &observations)?;
+    source.revalidate().map_err(|error| error.to_string())?;
+    Ok(GoGovernedSuiteRun { controlled, mapped })
+}
+
 struct ScratchSession {
     path: PathBuf,
     identity: DirectoryIdentity,
@@ -645,3 +704,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "go_suite_join.rs"]
+mod integration;
