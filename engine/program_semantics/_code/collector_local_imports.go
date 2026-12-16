@@ -429,38 +429,6 @@ func goModuleDeclaration(decl *ast.FuncDecl, function *types.Func, positions *to
 		Span:      span(positions, decl.Name.Pos(), decl.Name.End())}
 }
 
-func classifyGoModuleCall(expr *ast.CallExpr, info *types.Info, positions *token.FileSet,
-	activation string, bindings map[*types.Func]declaration) callObservation {
-	out := classify(expr, info, positions, activation, bindings)
-	selector, selected := goCalleeExpression(expr.Fun, info).(*ast.SelectorExpr)
-	if !selected {
-		return out
-	}
-	qualifier, qualified := selector.X.(*ast.Ident)
-	if !qualified {
-		return out
-	}
-	if _, pkg := info.Uses[qualifier].(*types.PkgName); !pkg {
-		return out
-	}
-	switch object := info.Uses[selector.Sel].(type) {
-	case *types.Func:
-		out.Resolution = "UNRESOLVED_DECLARATION"
-		if binding, found := bindings[object.Origin()]; found {
-			out.Resolution = "DIRECT_FUNCTION"
-			out.Declaration = &binding.Span
-			if binding.Implementation != "SOURCE_BODY" {
-				out.Resolution = "EXTERNAL_BODY_UNOBSERVED"
-			}
-		}
-	case *types.Var:
-		out.Resolution = "UNRESOLVED_FUNCTION_VALUE"
-	case *types.TypeName:
-		out.Resolution = "TYPE_CONVERSION"
-	}
-	return out
-}
-
 func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *token.FileSet) ([]goSourceDeclaration, *goModuleRefusal) {
 	group, ok := node.(*ast.GenDecl)
 	if !ok || (group.Tok != token.TYPE && group.Tok != token.CONST && group.Tok != token.VAR) {
@@ -613,7 +581,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						if activation == "" {
 							activation = "ORDINARY"
 						}
-						row := classifyGoModuleCall(current, entry.info, graph.positions, activation, bindings)
+						row := classify(current, entry.info, graph.positions, activation, bindings)
 						observed := goModuleCall{callObservation: row}
 						if graph.callOwnership {
 							observed.CallerKind = callerKind

@@ -388,13 +388,21 @@ func classify(expr *ast.CallExpr, info *types.Info, positions *token.FileSet, ac
 		out.Name = callee.Sel.Name
 		selection := info.Selections[callee]
 		if selection == nil {
-			return out
+			qualifier, qualified := callee.X.(*ast.Ident)
+			if !qualified {
+				return out
+			}
+			if _, imported := info.Uses[qualifier].(*types.PkgName); !imported {
+				return out
+			}
+			object = info.Uses[callee.Sel]
+		} else {
+			if _, dynamic := selection.Recv().Underlying().(*types.Interface); dynamic {
+				out.Resolution = "UNRESOLVED_INTERFACE_DISPATCH"
+				return out
+			}
+			object = selection.Obj()
 		}
-		if _, dynamic := selection.Recv().Underlying().(*types.Interface); dynamic {
-			out.Resolution = "UNRESOLVED_INTERFACE_DISPATCH"
-			return out
-		}
-		object = selection.Obj()
 	}
 	switch target := object.(type) {
 	case *types.Func:
