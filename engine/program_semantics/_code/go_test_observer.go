@@ -211,6 +211,23 @@ func observeGoTestDeclarations(raw []byte) goTestResponse {
 		result.Files = append(result.Files, row)
 		parsed = append(parsed, file)
 	}
+	if result.Status == "" && result.Package == "" {
+		testOnlyPackage := ""
+		for _, row := range result.Files {
+			if row.Disposition != "SELECTED_GO_SOURCE" || !strings.HasSuffix(row.Path, "_test.go") {
+				continue
+			}
+			base := strings.TrimSuffix(row.PackageName, "_test")
+			if base == "" || base == "_" || (testOnlyPackage != "" && testOnlyPackage != base) {
+				result.stop("INVALID_SOURCE", "CONFLICTING_TEST_ONLY_PACKAGES")
+				break
+			}
+			testOnlyPackage = base
+		}
+		if result.Status == "" {
+			result.Package = testOnlyPackage
+		}
+	}
 	if result.Status == "" && (result.Package == "" || result.Package == "_") {
 		result.stop("UNSUPPORTED", "PRODUCTION_PACKAGE_UNESTABLISHED")
 	}

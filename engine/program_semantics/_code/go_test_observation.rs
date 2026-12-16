@@ -187,6 +187,7 @@ impl GoSelectedTestInventory {
 #[serde(rename_all = "PascalCase")]
 struct NativeGoList {
     import_path: String,
+    name: Option<String>,
     #[serde(default)]
     go_files: Vec<String>,
     #[serde(default)]
@@ -311,6 +312,11 @@ impl GoNativeTestObservation {
                 return Err(GoObservationError::InvalidResponse);
             }
         }
+        if production.is_empty()
+            && native.name.as_deref() != self.observation.package_name.as_deref()
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
         if !checked_native_files(&native.go_files, &production)
             || !checked_native_files(&native.test_go_files, &internal)
             || !checked_native_files(&native.x_test_go_files, &external)
@@ -427,6 +433,7 @@ impl GoBuildRequest<'_> {
         let observed = answer.status == TestStatus::DeclarationsObserved;
         let mut selected = BTreeMap::new();
         let mut first_production = None;
+        let mut first_test_only = None;
         for (row, source) in answer
             .selection
             .iter()
@@ -457,19 +464,34 @@ impl GoBuildRequest<'_> {
                     return Err(GoObservationError::InvalidResponse);
                 }
                 PackageRole::Production
-            } else if Some(name) == production {
-                PackageRole::InternalTest
-            } else if production.is_some_and(|base| name.strip_suffix("_test") == Some(base)) {
-                PackageRole::ExternalTest
             } else {
-                PackageRole::UnresolvedTestPackage
+                let base = name.strip_suffix("_test").unwrap_or(name);
+                if observed
+                    && (base.is_empty()
+                        || base == "_"
+                        || first_test_only.is_some_and(|first| first != base))
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                first_test_only.get_or_insert(base);
+                if Some(name) == production {
+                    PackageRole::InternalTest
+                } else if production.is_some_and(|base| name.strip_suffix("_test") == Some(base)) {
+                    PackageRole::ExternalTest
+                } else {
+                    PackageRole::UnresolvedTestPackage
+                }
             };
             if role != expected_role || observed && role == PackageRole::UnresolvedTestPackage {
                 return Err(GoObservationError::InvalidResponse);
             }
             selected.insert(row.path.as_str(), role);
         }
-        if production != first_production {
+        if observed {
+            if production != first_production.or(first_test_only) {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        } else if production != first_production {
             return Err(GoObservationError::InvalidResponse);
         }
         if !observed {
@@ -593,6 +615,7 @@ fn valid_package_diagnostic(status: TestStatus, code: Option<&str>) -> bool {
                 "NATIVE_SELECTION_ERROR"
                     | "GO_PARSE_FAILURE"
                     | "CONFLICTING_PRODUCTION_PACKAGES"
+                    | "CONFLICTING_TEST_ONLY_PACKAGES"
                     | "UNRECOGNIZED_TEST_PACKAGE"
             )
         ) | (

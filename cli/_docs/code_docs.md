@@ -82,7 +82,10 @@ has no Snapshot binding. Test-only packages remain outside v8 selection.
 
 Independently constructs a governed two-module Go workspace with internal and
 external tests, builds the pinned collector from current source, and verifies
-the live workspace-to-native-outcome route plus stale receipt refusal.
+the live workspace-to-native-outcome route plus stale receipt refusal. A
+separate closed-directory regression checks internal and external test-only
+packages against pinned native selected-file listings and rejects a substituted
+native package name; complete workspace suite selection remains a later step.
 
 ### [`go_observation_command.rs`](../_code/go_observation_command.rs)
 

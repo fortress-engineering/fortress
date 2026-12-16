@@ -7,8 +7,9 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fortress_core::go_observation::{
-    GoBuildContext, GoBuildTestMode, GoCollectorPin, GoObservationError, GoWorkspaceMember,
-    GoWorkspaceSelection, observe_go_native_workspace_v8,
+    GoBuildContext, GoBuildTestMode, GoCollectorPin, GoObservationError, GoPackageSelection,
+    GoWorkspaceMember, GoWorkspaceSelection, observe_go_native_tests,
+    observe_go_native_workspace_v8,
 };
 use fortress_core::go_suite::GoTestOutcome;
 use fortress_core::portable::{digest, digest_reader};
@@ -401,5 +402,190 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     assert!(
         run().is_err(),
         "stale v8 workspace receipt must fail before execution"
+    );
+}
+
+/// `T-GO-CONTROLLED-SUITE-003`
+/// Fortress classification: infrastructure
+#[test]
+fn test_only_internal_and_external_packages_match_native_selection() {
+    let go = PathBuf::from(r"C:\Program Files\Go\bin\go.exe");
+    if !go.is_file() {
+        return;
+    }
+    let version = Command::new(&go).arg("version").output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        "go version go1.22.12 windows/amd64"
+    );
+    let fixture = Fixture::new();
+    let project = fixture.project();
+    let host = fixture.host();
+    let native_project = host.join("native");
+    for marker in ["go.work", "alpha/go.mod", "beta/go.mod"] {
+        fs::remove_file(project.join(marker)).unwrap();
+    }
+    fs::create_dir_all(native_project.join("alpha")).unwrap();
+    fs::create_dir_all(native_project.join("beta")).unwrap();
+    fs::write(
+        native_project.join("go.work"),
+        b"go 1.22\n\nuse (\n ./alpha\n ./beta\n)\n",
+    )
+    .unwrap();
+    fs::write(
+        native_project.join("alpha/go.mod"),
+        b"module example.test/alpha\n\ngo 1.22\n",
+    )
+    .unwrap();
+    fs::write(
+        native_project.join("beta/go.mod"),
+        b"module example.test/beta\n\ngo 1.22\n",
+    )
+    .unwrap();
+    for (path, source) in [
+        (
+            "alpha/only/only_test.go",
+            "package only\nimport \"testing\"\nfunc TestOnly(t *testing.T) { if 1+1 != 2 { t.Fatal(\"wrong\") } }\n",
+        ),
+        (
+            "beta/external/external_test.go",
+            "package external_test\nimport \"testing\"\nfunc TestExternal(t *testing.T) { if 2+2 != 4 { t.Fatal(\"wrong\") } }\n",
+        ),
+    ] {
+        let file = project.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+        let native_file = native_project.join(path);
+        fs::create_dir_all(native_file.parent().unwrap()).unwrap();
+        fs::write(native_file, source).unwrap();
+    }
+    for directory in ["cache", "temp", "modules", "gopath", "telemetry"] {
+        fs::create_dir_all(host.join(directory)).unwrap();
+    }
+    let worker = build_worker(&go, &host);
+    let worker_sha = file_digest(&worker);
+    let go_sha = file_digest(&go);
+    let supervisor_sha = digest(b"fortress-go-test-only-selection-v1");
+    let pin = GoCollectorPin {
+        executable_sha256: &worker_sha,
+        supervisor_context_sha256: &supervisor_sha,
+        go_toolchain: "go1.22.12",
+    };
+    let context = GoBuildContext {
+        compiler: "gc".into(),
+        release_minor: 22,
+        cgo_enabled: false,
+        test_mode: GoBuildTestMode::RequireSeparateTestContext,
+        custom_tags: Vec::new(),
+        tool_tags: vec!["amd64.v1".into()],
+    };
+    for (directory, package, test) in [
+        ("alpha/only", "example.test/alpha/only", "TestOnly"),
+        (
+            "beta/external",
+            "example.test/beta/external",
+            "TestExternal",
+        ),
+    ] {
+        let observation = observe_go_native_tests(
+            &project,
+            GoPackageSelection {
+                directory,
+                package_path: package,
+                go_version: "go1.22",
+                target_os: "windows",
+                target_arch: "amd64",
+            },
+            context.clone(),
+            &pin,
+            |request| {
+                let mut command = Command::new(&worker);
+                command
+                    .arg("--observe-go-tests")
+                    .env_clear()
+                    .current_dir(&host)
+                    .env("GOMAXPROCS", "2")
+                    .env("GODEBUG", "gotypesalias=0")
+                    .env("GOMEMLIMIT", "128MiB");
+                if let Some(root) = std::env::var_os("SystemRoot") {
+                    command.env("SystemRoot", root);
+                }
+                let (answer, status) = crate::verifier_process::run_pinned_input(
+                    command,
+                    request.to_vec(),
+                    Duration::from_secs(10),
+                    &worker_sha,
+                )
+                .map_err(|error| GoObservationError::Execution(error.code))?;
+                if status != 0 {
+                    return Err(GoObservationError::Execution("worker failed".into()));
+                }
+                Ok(answer)
+            },
+        )
+        .unwrap();
+        let mut command = super::go_command(&go, &native_project, &host);
+        command.args(["list", "-json", package]);
+        let (native, status) = super::run_go(command, &go_sha, 4 * 1024 * 1024, false).unwrap();
+        let inventory = observation
+            .reconcile_native_selected_files(&native, i32::from(status))
+            .unwrap();
+        assert_eq!(inventory.package_path(), package);
+        assert_eq!(inventory.tests().len(), 1);
+        assert_eq!(inventory.tests()[0].name(), test);
+        let mut substituted: serde_json::Value = serde_json::from_slice(&native).unwrap();
+        substituted["Name"] = serde_json::json!("substituted");
+        assert!(
+            observation
+                .reconcile_native_selected_files(&serde_json::to_vec(&substituted).unwrap(), 0)
+                .is_err()
+        );
+    }
+    fs::write(
+        project.join("alpha/only/conflict_test.go"),
+        b"package conflict\nimport \"testing\"\nfunc TestConflict(t *testing.T) {}\n",
+    )
+    .unwrap();
+    let refused = observe_go_native_tests(
+        &project,
+        GoPackageSelection {
+            directory: "alpha/only",
+            package_path: "example.test/alpha/only",
+            go_version: "go1.22",
+            target_os: "windows",
+            target_arch: "amd64",
+        },
+        context,
+        &pin,
+        |request| {
+            let mut command = Command::new(&worker);
+            command
+                .arg("--observe-go-tests")
+                .env_clear()
+                .current_dir(&host)
+                .env("GOMAXPROCS", "2")
+                .env("GODEBUG", "gotypesalias=0")
+                .env("GOMEMLIMIT", "128MiB");
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                command.env("SystemRoot", root);
+            }
+            let (answer, status) = crate::verifier_process::run_pinned_input(
+                command,
+                request.to_vec(),
+                Duration::from_secs(10),
+                &worker_sha,
+            )
+            .map_err(|error| GoObservationError::Execution(error.code))?;
+            if status != 0 {
+                return Err(GoObservationError::Execution("worker failed".into()));
+            }
+            Ok(answer)
+        },
+    )
+    .unwrap();
+    let refusal = serde_json::to_value(&refused).unwrap();
+    assert_eq!(
+        refusal["observation"]["diagnostic"],
+        "CONFLICTING_TEST_ONLY_PACKAGES"
     );
 }

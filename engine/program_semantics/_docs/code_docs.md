@@ -48,7 +48,8 @@ Uses the existing virtual build matcher and bounded Go parser to observe
 selected test declarations. It recognizes package-level `Test` names under
 Go 1.22 naming rules, separates internal and external test packages, and records
 direct `*testing.T` forms and `TestMain(*testing.M)` hooks with their physical
-signature and import spans. Renamed direct imports are admitted. Type aliases,
+signature and import spans. When no production file is selected, it derives a
+consistent base package name from internal and external test source. Renamed direct imports are admitted. Type aliases,
 unresolved imports, invalid signatures and bodyless functions retain explicit
 limitations. It does not load imports, compile the package or start its runner.
 
@@ -59,7 +60,7 @@ build input. Checks the exact selected and excluded files, native matching,
 source-proven package and declaration occurrences, source-bound import and
 type locations, context and worker identity. It can reconcile one pinned
 `go list -json` package's production, internal-test and external-test file sets
-with those source facts and expose direct test declarations with file digests and verified declaration byte positions.
+with those source facts and expose direct test declarations with file digests and verified declaration byte positions. Test-only packages require the authenticated native package name to equal the source-derived base name.
 The caller still authenticates native execution and proves compilation. The
 derived report supplies no test execution, coverage, verification or canonical
 PSM facts.
