@@ -521,6 +521,25 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     assert_eq!(go_ccg.source(), prepared.identity());
     assert_eq!(go_ccg.source_view_digest(), prepared.source_view_digest());
     assert_eq!(go_ccg.authority_digest(), prepared.authority_digest());
+    let projection =
+        fortress_core::audit::compile_repository_go_projection_bundle(&project, &go_ccg).unwrap();
+    assert_eq!(projection.source_ref, prepared.identity().digest);
+    let projected_ccg: serde_json::Value = serde_json::from_str(
+        projection
+            .projections
+            .get("_info/contract_coherency_graph.json")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        projected_ccg["verification"]["observed_tests"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    let audit: serde_json::Value = serde_json::from_str(&projection.audit_json).unwrap();
+    assert!(audit["summary"]["unsupported"].as_u64().unwrap() > 0);
     let full = execute_authored_governed_workspace_suite(
         GoSuiteHost {
             project_root: &project,
@@ -631,6 +650,10 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         )
         .is_err(),
         "changed source must invalidate Go CCG preparation"
+    );
+    assert!(
+        fortress_core::audit::compile_repository_go_projection_bundle(&project, &go_ccg).is_err(),
+        "changed source must invalidate Go Snapshot projections"
     );
     assert!(
         super::reconcile_authored_go_workspace_suite(&project, &authored_tests, full.controlled(),)

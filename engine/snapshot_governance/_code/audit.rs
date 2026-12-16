@@ -3902,6 +3902,73 @@ pub fn compile_repository_certification_bundle(
     Ok(bundle)
 }
 
+/// Compiles the ordinary shared Snapshot projections from a source-bound Go CCG.
+///
+/// The Go Test frontend was independently authenticated by
+/// [`compile_repository_go_ccg`]. This path reselects the physical Snapshot and
+/// runs the same semantic stack as the repository projection command. It does
+/// not admit native Test execution or make unsupported Go semantics pass.
+///
+/// # Errors
+/// Refuses stale Go source, substituted CCG facts, or failed shared evaluation.
+pub fn compile_repository_go_projection_bundle(
+    root: impl AsRef<Path>,
+    go_ccg: &RepositoryGoCcgPreparation,
+) -> Result<RepositoryProjectionBundle, AuditError> {
+    let root = root.as_ref();
+    let physical = GoWorkspaceAuthoredSource::capture(root)?;
+    if physical.source_view_digest() != go_ccg.source_view_digest()
+        || physical.authority_digest() != go_ccg.authority_digest()
+        || certification_source_digest(physical.source_files()) != go_ccg.source().digest
+    {
+        return Err(AuditError::InputMismatch(
+            "Go CCG no longer matches the physical Snapshot".into(),
+        ));
+    }
+    let mut measurements = EvaluationPhaseRecorder::new();
+    let analysis = prepare_analysis(root)?;
+    if certification_source_digest(&analysis.observed_files) != go_ccg.source().digest {
+        return Err(AuditError::InputMismatch(
+            "Go CCG no longer matches ordinary Certification source".into(),
+        ));
+    }
+    let selected_tests = go_ccg
+        .ccg()
+        .observed_tests()
+        .ok_or_else(|| AuditError::ContractState("Go CCG lacks source-observed Tests".into()))?;
+    let prepared = prepare_audit_from_analysis_with_tests(root, analysis, Some(selected_tests))?;
+    let selected_ccg = prepared.ccg_compilation.graph().ok_or_else(|| {
+        AuditError::ContractState("Go Test facts did not compile a repository CCG".into())
+    })?;
+    if selected_ccg
+        .digest()
+        .map_err(|error| AuditError::ContractState(error.to_string().into()))?
+        != go_ccg
+            .ccg()
+            .digest()
+            .map_err(|error| AuditError::ContractState(error.to_string().into()))?
+    {
+        return Err(AuditError::InputMismatch(
+            "Go CCG changed during Snapshot preparation".into(),
+        ));
+    }
+    measurements.record("source_preparation");
+    let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
+    let projections = certification_artifacts(&stack)?.1;
+    let audit_json = stack
+        .audit
+        .to_json_pretty()
+        .map_err(CertificationError::Json)?;
+    physical.revalidate()?;
+    measurements.record("canonical_serialization");
+    Ok(RepositoryProjectionBundle {
+        source_ref: go_ccg.source().digest.clone(),
+        projections,
+        audit_json,
+        phase_measurements: measurements.finish(),
+    })
+}
+
 #[allow(clippy::too_many_lines)]
 fn certification_bundle_from_stack(
     stack: &CertificationSemanticStack,
@@ -8066,8 +8133,16 @@ fn prepare_audit(root: &Path) -> Result<PreparedAudit, AuditError> {
 }
 
 fn prepare_audit_from_analysis(
+    root: &Path,
+    analysis: PreparedAnalysis,
+) -> Result<PreparedAudit, AuditError> {
+    prepare_audit_from_analysis_with_tests(root, analysis, None)
+}
+
+fn prepare_audit_from_analysis_with_tests(
     _root: &Path,
     analysis: PreparedAnalysis,
+    selected_tests: Option<&[CcgObservedTestFact]>,
 ) -> Result<PreparedAudit, AuditError> {
     let project_document = analysis.project_document.ok_or_else(|| {
         AuditError::ProjectAuthority(
@@ -8090,8 +8165,10 @@ fn prepare_audit_from_analysis(
         .iter()
         .filter_map(RustTestObservation::governed_fact)
         .collect::<Vec<_>>();
-    let observed_test_facts: Vec<CcgObservedTestFact> =
-        rust_tests.iter().map(CcgObservedTestFact::from).collect();
+    let observed_test_facts = selected_tests.map_or_else(
+        || rust_tests.iter().map(CcgObservedTestFact::from).collect(),
+        <[CcgObservedTestFact]>::to_vec,
+    );
     let logical_contracts = logical_contract_sources(&project);
     let ccg_compilation = compile_contract_coherency_graph_with_logical_modules(
         &observed_files,
