@@ -298,15 +298,13 @@ func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []b
 	}
 }
 
-// An SSA merge may select different objects without changing dispatch.
-// Follow only compiler-provided merges and interface-to-interface conversions.
-// Nil, parameters, loads, opaque producers and conflicting types stay unknown.
-func concreteReceiver(value ssa.Value) types.Type {
-	var concrete types.Type
+// Follow compiler merges and representation-preserving copies. A loop can
+// revisit a value, but every concrete input must agree and at least one
+// must exist. Loads, parameters and nil are never resolved by spelling.
+func visitMergedValues(value ssa.Value, accept func(ssa.Value) bool) bool {
 	pending := []ssa.Value{value}
 	seen := make(map[ssa.Value]bool)
-	const maxOperands = 256
-	remaining := maxOperands
+	remaining := 256
 	for len(pending) > 0 {
 		last := len(pending) - 1
 		current := pending[last]
@@ -315,30 +313,61 @@ func concreteReceiver(value ssa.Value) types.Type {
 			continue
 		}
 		seen[current] = true
+		var inputs []ssa.Value
 		switch op := current.(type) {
-		case *ssa.MakeInterface:
-			typ := op.X.Type()
-			if concrete != nil && !types.Identical(typ, concrete) {
-				return nil
-			}
-			concrete = typ
 		case *ssa.ChangeInterface:
-			if remaining == 0 {
-				return nil
+			inputs = []ssa.Value{op.X}
+		case *ssa.ChangeType:
+			if _, ok := op.Type().Underlying().(*types.Signature); !ok {
+				return false
 			}
-			remaining--
-			pending = append(pending, op.X)
+			inputs = []ssa.Value{op.X}
 		case *ssa.Phi:
-			if len(op.Edges) == 0 || len(op.Edges) > remaining {
-				return nil
-			}
-			remaining -= len(op.Edges)
-			pending = append(pending, op.Edges...)
+			inputs = op.Edges
 		default:
-			return nil
+			if !accept(current) {
+				return false
+			}
+			continue
 		}
+		if len(inputs) == 0 || len(inputs) > remaining {
+			return false
+		}
+		remaining -= len(inputs)
+		pending = append(pending, inputs...)
+	}
+	return true
+}
+
+func concreteReceiver(value ssa.Value) types.Type {
+	var concrete types.Type
+	if !visitMergedValues(value, func(v ssa.Value) bool {
+		box, ok := v.(*ssa.MakeInterface)
+		if !ok || (concrete != nil && !types.Identical(box.X.Type(), concrete)) {
+			return false
+		}
+		concrete = box.X.Type()
+		return true
+	}) {
+		return nil
 	}
 	return concrete
+}
+
+func mergedFunction(value ssa.Value) *types.Func {
+	var target *ssa.Function
+	if !visitMergedValues(value, func(v ssa.Value) bool {
+		fn, ok := v.(*ssa.Function)
+		if !ok || fn.Synthetic != "" || (target != nil && target != fn) {
+			return false
+		}
+		target = fn
+		return true
+	}) || target == nil {
+		return nil
+	}
+	object, _ := target.Object().(*types.Func)
+	return object
 }
 
 // Method-set lookup retains Go visibility and pointer receiver semantics.
@@ -349,7 +378,7 @@ func workspaceCallTarget(program *ssa.Program, call *ssa.CallCommon) *types.Func
 		return object
 	}
 	if !call.IsInvoke() {
-		return nil
+		return mergedFunction(call.Value)
 	}
 	concrete := concreteReceiver(call.Value)
 	if concrete == nil {

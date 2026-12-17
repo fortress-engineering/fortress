@@ -137,6 +137,31 @@ type NamedSwitch struct{}
 func (NamedSwitch) Step() int { return 9 }
 func (NamedSwitch) Name() string { return "n" }
 func Narrow() int { var n Named = NamedSwitch{}; var a alpha.Stepper = n; return a.Step() }
+type Predicate func() bool
+func NamedCall(b bool) bool {
+ var f Predicate = alpha.Flag
+ if b { f = alpha.Flag }
+ return f()
+}
+func Different(b bool) bool {
+ var f Predicate = alpha.Flag
+ if b { f = alpha.Same }
+ return f()
+}
+func Conditional(b bool) bool {
+ var f Predicate
+ if b { f = alpha.Flag }
+ return f()
+}
+func External(f Predicate, b bool) bool {
+ if b { f = alpha.Flag }
+ return f()
+}
+func Loop(n int) bool {
+ var f Predicate = alpha.Flag
+ for i := 0; i < n; i++ { f = alpha.Flag }
+ return f()
+}
 """,
 }
 
@@ -148,6 +173,9 @@ import (
 func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
+  if !NamedCall(b) || Different(b) == b || External(alpha.Same, b) != b { t.Fatal("function selection") }
+  if b && !Conditional(b) { t.Fatal("conditional function") }
+  if !Loop(0) || !Loop(3) { t.Fatal("loop function") }
   if alpha.Same() || alpha.Diff() == b || !Relay() || Invert() { t.Fatal("returns", b) }
   for _, initial := range []bool{false, true} {
    s := &alpha.Switch{On:initial}
@@ -172,7 +200,7 @@ func TestWitnesses(t *testing.T) {
   }
  }
  if alpha.Calc(-2) != 2 || alpha.Calc(3) != 6 { t.Fatal("integer arithmetic") }
- for _, operation := range []func(){func(){MaybeNil(&alpha.Switch{},false)}, func(){alpha.Divide(0)}, func(){alpha.Shift(-1)}, func(){alpha.Read(nil)}} {
+ for _, operation := range []func(){func(){MaybeNil(&alpha.Switch{},false)}, func(){Conditional(false)}, func(){alpha.Divide(0)}, func(){alpha.Shift(-1)}, func(){alpha.Read(nil)}} {
   func() {
    defer func(){ if recover()==nil { t.Fatal("expected panic") } }()
    operation()
@@ -219,7 +247,15 @@ def check_ssa(go, worker, digest, environment, directory):
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {"Same": False, "Flag": True}
     rows = {row["caller_declaration"]["start_line"]: row for row in beta["calls"]}
-    assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27}, rows.keys()
+    assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48}, rows.keys()
+    for line in (29, 48):
+        assert rows[line]["resolution"] == "STATIC_FUNCTION_VALUE", rows[line]
+        assert rows[line]["declaration_package"] == "example.test/alpha"
+        assert rows[line]["declaration"]["start_line"] == 13
+        assert not rows[line].get("forwards_result")
+    for line in (34, 39, 44):
+        assert rows[line]["resolution"] == "UNRESOLVED_FUNCTION_VALUE", rows[line]
+        assert rows[line].get("declaration") is None
     for line, package, method in [(8, "alpha", 4), (27, "beta", 25)]:
         assert rows[line]["resolution"] == "STATIC_INTERFACE_METHOD", rows[line]
         assert rows[line]["declaration_package"] == "example.test/" + package
