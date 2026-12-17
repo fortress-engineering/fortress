@@ -26,6 +26,10 @@ Maintainers update the retained comparison through reviewed changes alongside it
 
 Retains the reviewed same-case comparison of authored, source-derived, and hybrid summary strategies, selected source bindings, expected effect facts, and bounded qualification scope. The fixture verifies the advertised installed subset without asserting general dependency effect completeness.
 
+### [`go_read_reference_v1.json`](../_data/go_read_reference_v1.json)
+
+Retains a standalone native Go program and its two target results for file and directory reads. Each catalog reference hashes the compact JSON object containing the source followed by the target result.
+
 ### [`native_filesystem_reference_v1.json`](../_data/native_filesystem_reference_v1.json)
 
 Binds the independently frozen Go and Python source occurrences to the exact reviewed library contexts, declaration receipts, and expected dispositions on Windows and Linux amd64. These test inputs distinguish structural binding checks from actual controlled native execution.

@@ -5,6 +5,134 @@
   "producer_version": "native-filesystem-v1.0",
   "summaries": [
     {
+      "id": "operation:go_stdlib::os::ReadDir:linux-amd64",
+      "operation_selector": "go_stdlib::os::ReadDir",
+      "toolchain_or_package_source_digest": "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f",
+      "supported_versions": [
+        "go1.22.2"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "linux/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "filesystem.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:53d2d0a72cfee692b37ad1ed1b85eb07ac5b88f6cf3f25c7767db24930db096d",
+        "source-inventory:sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::os::ReadDir:windows-amd64",
+      "operation_selector": "go_stdlib::os::ReadDir",
+      "toolchain_or_package_source_digest": "sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226",
+      "supported_versions": [
+        "go1.22.12"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "windows/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "filesystem.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:626087b40f8956f285f849a5d83f30f4043fdff799637da05e5810f6e66b35f0",
+        "source-inventory:sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::os::ReadFile:linux-amd64",
+      "operation_selector": "go_stdlib::os::ReadFile",
+      "toolchain_or_package_source_digest": "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f",
+      "supported_versions": [
+        "go1.22.2"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "linux/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "filesystem.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:53d2d0a72cfee692b37ad1ed1b85eb07ac5b88f6cf3f25c7767db24930db096d",
+        "source-inventory:sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::os::ReadFile:windows-amd64",
+      "operation_selector": "go_stdlib::os::ReadFile",
+      "toolchain_or_package_source_digest": "sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226",
+      "supported_versions": [
+        "go1.22.12"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "windows/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "filesystem.read"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:626087b40f8956f285f849a5d83f30f4043fdff799637da05e5810f6e66b35f0",
+        "source-inventory:sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226"
+      ]
+    },
+    {
       "id": "operation:go_stdlib::os::WriteFile:linux-amd64",
       "operation_selector": "go_stdlib::os::WriteFile",
       "toolchain_or_package_source_digest": "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f",

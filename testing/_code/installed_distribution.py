@@ -489,6 +489,15 @@ func UnreachableCall() { if false { Inc() } }
         original = source.read_bytes()
         change = original.replace(b'import "errors"', b'import ("errors"; "os")')
         change += b'func Try(path string) error { return os.WriteFile(path, nil, 0600) }\n'
+        change += b'''func Read(path string) ([]byte,error) { return os.ReadFile(path) }
+func Indirect(path string) ([]byte,error) { read := os.ReadFile; return read(path) }
+func List(path string) ([]os.DirEntry,error) { return os.ReadDir(path) }
+type localFS struct{}
+func (localFS) ReadFile(string) ([]byte,error) { return nil,nil }
+func Shadow(os localFS, path string) ([]byte,error) { return os.ReadFile(path) }
+func DynamicRead(read func(string) ([]byte,error), path string) ([]byte,error) { return read(path) }
+func Dead(path string) { if false { os.ReadFile(path) } }
+'''
         request = results / "go-overlay-request.json"
         request.write_bytes(distribution.canonical({
             "schema_version": 1, "base_source_ref": base["base_source_ref"], "context_ref": base["context_ref"],
@@ -500,10 +509,14 @@ func UnreachableCall() { if false { Inc() } }
         lifecycle = proposal["finding_lifecycle"]
         [prior] = lifecycle["base_raw_findings"]
         assert prior["location"]["path"] == "src/lib.rs"
-        predicted = {row["location"]["path"]: row for row in lifecycle["predicted_raw_findings"]}
-        assert predicted["src/lib.rs"]["finding_id"] == prior["finding_id"]
-        assert predicted["src/sample.go"]["enforcement_eligibility"] == "BLOCK_SUPPORTED"
-        assert "filesystem.write" in predicted["src/sample.go"]["message"]
+        predicted = lifecycle["predicted_raw_findings"]
+        assert len(predicted) == 5
+        assert sum(row["finding_id"] == prior["finding_id"] for row in predicted) == 1
+        go = [row for row in predicted if row["location"]["path"] == "src/sample.go"]
+        assert len(go) == 4 and all(row["enforcement_eligibility"] == "BLOCK_SUPPORTED" for row in go)
+        for operation, effect, count in (("WriteFile", "write", 1), ("ReadFile", "read", 2), ("ReadDir", "read", 1)):
+            assert sum(f"filesystem.{effect}" in row["message"] and f"::os::{operation}:" in row["message"]
+                       for row in go) == count
         assert "state-effect" in proposal["affected_analysis"]["affected_projections"]
     else:
         [call] = ordered

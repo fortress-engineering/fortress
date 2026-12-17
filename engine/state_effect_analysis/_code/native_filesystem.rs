@@ -63,6 +63,10 @@ impl NativeFilesystemLanguage {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NativeFilesystemOperation {
+    /// Compiler-resolved Go standard library `os.ReadFile`.
+    GoOsReadFile,
+    /// Compiler-resolved Go standard library `os.ReadDir`.
+    GoOsReadDir,
     /// Native compiler resolved the actual standard Go os.WriteFile function.
     GoOsWriteFile,
     /// The selected Go compiler resolved the standard os.LookupEnv declaration.
@@ -76,13 +80,17 @@ pub enum NativeFilesystemOperation {
 impl NativeFilesystemOperation {
     fn language(self) -> NativeFilesystemLanguage {
         match self {
-            Self::GoOsWriteFile | Self::GoOsLookupEnv => NativeFilesystemLanguage::Go,
+            Self::GoOsReadFile | Self::GoOsReadDir | Self::GoOsWriteFile | Self::GoOsLookupEnv => {
+                NativeFilesystemLanguage::Go
+            }
             Self::PythonPathWriteBytes | Self::PythonOsGetenv => NativeFilesystemLanguage::Python,
         }
     }
 
     fn selector(self) -> &'static str {
         match self {
+            Self::GoOsReadFile => "go_stdlib::os::ReadFile",
+            Self::GoOsReadDir => "go_stdlib::os::ReadDir",
             Self::GoOsWriteFile => "go_stdlib::os::WriteFile",
             Self::GoOsLookupEnv => "go_stdlib::os::LookupEnv",
             Self::PythonPathWriteBytes => "python_stdlib::pathlib::Path::write_bytes",
@@ -94,6 +102,7 @@ impl NativeFilesystemOperation {
 impl NativeFilesystemOperation {
     const fn expected_effect(self) -> FunctionEffect {
         match self {
+            Self::GoOsReadFile | Self::GoOsReadDir => FunctionEffect::FilesystemRead,
             Self::GoOsWriteFile | Self::PythonPathWriteBytes => FunctionEffect::FilesystemWrite,
             Self::GoOsLookupEnv | Self::PythonOsGetenv => FunctionEffect::EnvironmentRead,
         }
@@ -154,6 +163,16 @@ pub(super) fn native_operation_effects(
                 continue;
             };
             let (operation, slot, source) = match (target.package.as_str(), target.name.as_str()) {
+                ("os", "ReadFile") => (
+                    NativeFilesystemOperation::GoOsReadFile,
+                    &mut filesystem,
+                    CATALOG,
+                ),
+                ("os", "ReadDir") => (
+                    NativeFilesystemOperation::GoOsReadDir,
+                    &mut filesystem,
+                    CATALOG,
+                ),
                 ("os", "WriteFile") => (
                     NativeFilesystemOperation::GoOsWriteFile,
                     &mut filesystem,

@@ -1,0 +1,25 @@
+{
+  "source": "package main\n\nimport (\n\t\"encoding/json\"\n\tstd \"os\"\n\t\"path/filepath\"\n\t\"runtime\"\n)\n\ntype decoy struct{}\n\nfunc (decoy) ReadFile(string) ([]byte, error)       { return []byte(\"local\"), nil }\nfunc shadow(std decoy, path string) ([]byte, error) { return std.ReadFile(path) }\nfunc check(err error) {\n\tif err != nil {\n\t\tpanic(err)\n\t}\n}\n\nfunc main() {\n\tdir, err := std.MkdirTemp(\"\", \"fortress-read-\")\n\tcheck(err)\n\tdefer std.RemoveAll(dir)\n\tpath := filepath.Join(dir, \"sample\")\n\t_, missing := std.ReadFile(path)\n\tif !std.IsNotExist(missing) {\n\t\tpanic(\"missing file\")\n\t}\n\tcheck(std.WriteFile(path, []byte(\"first\"), 0600))\n\tfirst, err := std.ReadFile(path)\n\tcheck(err)\n\tread := std.ReadFile\n\tcheck(std.WriteFile(path, []byte(\"second\"), 0600))\n\tsecond, err := read(path)\n\tcheck(err)\n\tentries, err := std.ReadDir(dir)\n\tcheck(err)\n\tlocal, err := shadow(decoy{}, path)\n\tcheck(err)\n\tcheck(std.Remove(path))\n\tafter, err := std.ReadDir(dir)\n\tcheck(err)\n\tif len(entries) != 1 || entries[0].Name() != \"sample\" || len(after) != 0 || string(first) != \"first\" || string(second) != \"second\" || string(local) != \"local\" {\n\t\tpanic(\"unexpected result\")\n\t}\n\tcheck(json.NewEncoder(std.Stdout).Encode(map[string]any{\n\t\t\"target\": runtime.GOOS + \"/\" + runtime.GOARCH, \"version\": runtime.Version(),\n\t\t\"missing\": std.IsNotExist(missing), \"direct\": string(first), \"indirect\": string(second),\n\t\t\"entry\": entries[0].Name(), \"after_remove\": len(after), \"shadow\": string(local),\n\t}))\n}\n",
+  "results": [
+    {
+      "after_remove": 0,
+      "direct": "first",
+      "entry": "sample",
+      "indirect": "second",
+      "missing": true,
+      "shadow": "local",
+      "target": "linux/amd64",
+      "version": "go1.22.2"
+    },
+    {
+      "after_remove": 0,
+      "direct": "first",
+      "entry": "sample",
+      "indirect": "second",
+      "missing": true,
+      "shadow": "local",
+      "target": "windows/amd64",
+      "version": "go1.22.12"
+    }
+  ]
+}

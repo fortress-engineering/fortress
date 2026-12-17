@@ -266,6 +266,88 @@ fn native<'a>(
     }
 }
 
+/// `T-AF-STATE-EFFECT-ANALYSIS-0001-R08-008`
+/// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R08
+#[test]
+fn go_reads_require_the_observed_target_and_bind_native_results() {
+    let record: Value =
+        serde_json::from_str(include_str!("../_data/go_read_reference_v1.json")).unwrap();
+    let source = record["source"].as_str().unwrap();
+    let source_ref = format!("sha256:{:x}", Sha256::digest(source.as_bytes()));
+    let input = serde_json::json!({"path":"main.go","source_ref":source_ref});
+    let (_, contexts) = fixture();
+    let results = record["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for known in contexts.iter().filter(|known| known.language == "go") {
+        let result = results
+            .iter()
+            .find(|r| r["target"] == known.target)
+            .unwrap();
+        assert_eq!(result["version"], known.version);
+        assert_eq!(result["direct"], "first");
+        assert_eq!(result["indirect"], "second");
+        assert_eq!(result["missing"], true);
+        assert_eq!(result["shadow"], "local");
+        assert_eq!(result["entry"], "sample");
+        assert_eq!(result["after_remove"], 0);
+        let receipt = format!(r#"{{"source":{},"result":{result}}}"#, record["source"]);
+        let reference = format!(
+            "native-reference:sha256:{:x}",
+            Sha256::digest(receipt.as_bytes())
+        );
+        let context = matches_context(known);
+        let stale = SummaryContext {
+            version: ContextKnowledge::Known("go1.22.0".into()),
+            ..context.clone()
+        };
+        for (name, operation, expression) in [
+            (
+                "ReadFile",
+                NativeFilesystemOperation::GoOsReadFile,
+                "std.ReadFile(path)",
+            ),
+            (
+                "ReadDir",
+                NativeFilesystemOperation::GoOsReadDir,
+                "std.ReadDir(dir)",
+            ),
+        ] {
+            let start_byte = source.rfind(expression).unwrap();
+            for selected in [&context, &stale] {
+                let calls = [NativeFilesystemCall {
+                    start_byte,
+                    end_byte: start_byte + expression.len(),
+                    callee: NativeFilesystemCallee::ResolvedStandardLibrary {
+                        operation,
+                        declaration_sha256: IDENTITY,
+                        summary_context: selected,
+                    },
+                }];
+                let batch = invoke(known, &input, &calls);
+                let projection =
+                    project_native_filesystem_effects(binding(&input), source.as_bytes(), &batch)
+                        .unwrap();
+                let disposition = projection.sites()[0].disposition();
+                if selected == &stale {
+                    assert!(matches!(
+                        disposition,
+                        NativeFilesystemDisposition::ContextUnavailable { .. }
+                    ));
+                } else {
+                    assert!(
+                        matches!(disposition, NativeFilesystemDisposition::ModeledOperation {
+                        effects, summary_id, qualification_refs, ..
+                    } if effects == &[FunctionEffect::FilesystemRead]
+                        && summary_id == &known.summary_id.replace("WriteFile", name)
+                        && qualification_refs.contains(&reference))
+                    );
+                }
+                assert_eq!(projection.upper_bound(), &SummaryEffectBound::Unknown);
+            }
+        }
+    }
+}
+
 /// `T-AF-STATE-EFFECT-ANALYSIS-0001-R08-001`
 /// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R08
 #[test]
