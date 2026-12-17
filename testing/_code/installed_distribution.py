@@ -472,6 +472,14 @@ func UnreachableCall() { if false { Inc() } }
                           for row in graph["state_accesses"])
         assert accesses == [("Inc", "N", False, True, True), ("Read", "N", True, True, False),
                             ("Write", "N", True, False, True)]
+        # The Rust fixture deliberately violates the filesystem.read denial.
+        projections = [json.loads(run(exe, command, project, "--go-host", registration, "--format", "json",
+                                      success=(status,)))
+                       for command, status in (("semantic", 0), ("state-effect", 0), ("semantic-conformance", 1))]
+        assert projections[2]["summary"]["modules_failed"] == 1
+        assert len({row["psm_digest"] for row in projections}) == 1
+        assert any(row["symbol"] in names and "owned_state_write" in row["direct_effects"]
+                   for row in projections[1]["summaries"])
     else:
         [call] = ordered
     assert call["resolution"] == "UNRESOLVED_DECLARATION" and call["callee"] is None

@@ -2609,6 +2609,36 @@ fn native_source_regions_require_safe_paths_and_independently_selected_hosts() {
     assert_eq!(fs::read(registration).unwrap(), original);
 }
 
+/// `T-CLI-GO-SEMANTIC-PROJECTION-001`
+/// Fortress classification: infrastructure
+#[test]
+fn go_semantic_projections_reject_invalid_registration_without_fallback() {
+    let fixture = AuditFixture::new();
+    let host = ObservationFixture::new();
+    let registration = host.root.join("invalid.json");
+    fs::write(&registration, b"{}").unwrap();
+    let path = registration.to_str().unwrap();
+    for command in ["semantic", "state-effect", "semantic-conformance"] {
+        for flags in [
+            vec!["--go-host"],
+            vec!["--go-host", path],
+            vec!["--go-host", path, "--go-host", path],
+        ] {
+            let project = fixture.argument();
+            let mut args = vec![command, project.as_str(), "--format=json"];
+            args.extend(flags);
+            let result = run(&args);
+            assert_eq!(
+                result.status.code(),
+                Some(i32::from(EXIT_USAGE)),
+                "{command}"
+            );
+            assert!(result.stdout.is_empty());
+            assert!(!result.stderr.is_empty());
+        }
+    }
+}
+
 /// `T-CLI-GO-BUILD-REGISTRATION-IS-VERSIONED`
 /// Fortress classification: infrastructure
 #[test]

@@ -463,22 +463,33 @@ pub(super) fn collect_workspace_finding_adoption(
     )
 }
 
-pub(super) fn collect_workspace_state_effect(
+type WorkspaceLaunch = Box<dyn FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>>;
+
+pub(super) fn collect_workspace_projection<T>(
     root: &Path,
     registration: &Path,
-) -> Result<fortress_core::state_effect_analysis::StateEffectAnalysisEvaluation, String> {
+    project: impl FnOnce(
+        &Path,
+        GoWorkspaceSelection<'_>,
+        GoBuildContext,
+        &GoCollectorPin<'_>,
+        WorkspaceLaunch,
+        u16,
+    ) -> Result<T, fortress_core::audit::AuditError>,
+) -> Result<T, String> {
     let mode = complete_workspace_mode(registration)?;
     with_workspace_selection(
         root,
         registration,
         mode,
         |root, selection, context, pin, command| {
-            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+            let executable = pin.executable_sha256.to_owned();
+            project(
                 root,
                 selection,
                 context,
                 pin,
-                |bytes| run_collector(command, bytes, pin.executable_sha256),
+                Box::new(move |bytes| run_collector(command, bytes, &executable)),
                 mode.workspace_version()?,
             )
             .map_err(|error| error.to_string())

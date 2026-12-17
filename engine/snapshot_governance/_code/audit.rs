@@ -1574,11 +1574,7 @@ pub fn compile_repository_state_effect_with_go_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<StateEffectAnalysisEvaluation, AuditError> {
-    if !(8..=9).contains(&version) {
-        return Err(AuditError::InputMismatch(
-            "complete Go workspace required".into(),
-        ));
-    }
+    require_complete_workspace(version)?;
     with_workspace_program(
         root,
         selected,
@@ -1588,6 +1584,39 @@ pub fn compile_repository_state_effect_with_go_workspace_version(
         version,
         |prepared, psm| analyze_observation_state_effect(prepared, &psm),
     )
+}
+
+/// Derives ordinary domain checks from the same selected graph as state analysis.
+///
+/// # Errors
+/// Rejects incomplete registrations, changed source and inconsistent contracts.
+pub fn compile_repository_semantic_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<SemanticAnalysisEvaluation, AuditError> {
+    require_complete_workspace(version)?;
+    with_workspace_program(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        |prepared, psm| analyze_prepared_domains(prepared, &psm).map(|(_, semantic)| semantic),
+    )
+}
+
+fn require_complete_workspace(version: u16) -> Result<(), AuditError> {
+    if !(8..=9).contains(&version) {
+        return Err(AuditError::InputMismatch(
+            "complete Go workspace required".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn with_workspace_program<T>(
@@ -2443,7 +2472,7 @@ impl<'root> NativeProgramCapture<'root> {
         selected: &[&'a LinkedNativeCallable],
     ) -> Result<ComposedProgramDomainAnalysis<'a>, AuditError> {
         let (original, program) = self.assemble(selected)?;
-        let (_, rust) = analyze_prepared_rust_domains(original, program.rust_program())?;
+        let (_, rust) = analyze_prepared_domains(original, program.rust_program())?;
         let analysis = ComposedProgramDomainAnalysis::new(program, rust);
         self.source
             .revalidate()
@@ -3322,7 +3351,7 @@ fn analyze_observation_state_effect(
     prepared: &PreparedAnalysis,
     psm: &ProgramSemanticModel,
 ) -> Result<StateEffectAnalysisEvaluation, AuditError> {
-    let (contracts, semantic) = analyze_prepared_rust_domains(prepared, psm)?;
+    let (contracts, semantic) = analyze_prepared_domains(prepared, psm)?;
     let state_sources = prepared
         .ccg()
         .map(|ccg| state_contract_sources(ccg, &prepared.observed_files))
@@ -3343,7 +3372,7 @@ fn analyze_observation_state_effect(
     .map_err(AuditError::StateEffectAnalysis)
 }
 
-fn analyze_prepared_rust_domains(
+fn analyze_prepared_domains(
     prepared: &PreparedAnalysis,
     psm: &ProgramSemanticModel,
 ) -> Result<(ResolvedFunctionContracts, SemanticAnalysisEvaluation), AuditError> {
@@ -3676,6 +3705,50 @@ fn compile_semantic_conformance_from_analysis(
     analysis: PreparedAnalysis,
 ) -> Result<SemanticConformanceEvaluation, AuditError> {
     let prepared = prepare_audit_from_analysis(root, analysis)?;
+    compile_prepared_conformance(&prepared, None, None)
+}
+
+/// Evaluates Module policy with the same implementation and ownership as a selected audit.
+///
+/// # Errors
+/// Rejects incomplete registrations, inconsistent source or malformed policy evidence.
+pub fn compile_repository_conformance_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<SemanticConformanceEvaluation, AuditError> {
+    require_complete_workspace(version)?;
+    let (evidence, prepared, _) = prepare_selected_go_workspace_audit(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )?;
+    let result = compile_prepared_conformance(
+        &prepared,
+        evidence.observed.as_ref(),
+        Some(GoProgramSelection {
+            receipt: &evidence.receipt,
+            ownerships: &evidence.native_ownerships,
+        }),
+    )?;
+    evidence
+        .source
+        .revalidate()
+        .map_err(native_program_capture_error)?;
+    Ok(result)
+}
+
+fn compile_prepared_conformance(
+    prepared: &PreparedAudit,
+    go_implementation: Option<&ObservedImplementation>,
+    go_program: Option<GoProgramSelection<'_>>,
+) -> Result<SemanticConformanceEvaluation, AuditError> {
     let ccg = prepared
         .ccg_compilation
         .graph()
@@ -3685,19 +3758,28 @@ fn compile_semantic_conformance_from_analysis(
         &prepared.observed_files,
         &prepared.ownerships,
     )?;
-    let observed = observe_rust_implementation(&observation_input)
-        .map_err(AuditError::ImplementationObservation)?;
-    let realization = reconcile_implementation(ccg, &observed, prepared.standard.bundle.edition())
-        .map_err(EvaluationError::Finding)
-        .map_err(AuditError::Evaluation)?;
-    let models =
-        compile_analysis_models_from_observed(&prepared, ccg, observation_input, &observed, None)?;
+    let (observed, realization) = reconcile_repository_implementation(
+        &prepared.snapshot,
+        ccg,
+        &prepared.observed_files,
+        &prepared.ownerships,
+        prepared.standard.bundle.edition(),
+        true,
+        go_implementation,
+    )?;
+    let models = compile_analysis_models_from_observed(
+        prepared,
+        ccg,
+        observation_input,
+        &observed,
+        go_program,
+    )?;
     evaluate_semantic_conformance(
         ccg,
         &models.psm,
         models.state_effect.model(),
         &realization,
-        &prepared.ownerships,
+        &conformance_ownerships(&prepared.ownerships, go_program),
         prepared.standard.bundle.edition(),
     )
     .map_err(AuditError::SemanticConformance)

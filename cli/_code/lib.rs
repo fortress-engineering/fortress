@@ -1716,7 +1716,10 @@ fn run_state_effect<O: Write, E: Write>(
     {
         return native_environment_command::run(rest, output, error);
     }
-    let (root, destination, go_host) = match parse_state_effect_arguments(arguments) {
+    let (root, destination, go_host) = match parse_analysis_arguments(
+        arguments,
+        "usage: fortress state-effect [path] [--go-host registration] [--format json] [--output path]",
+    ) {
         Ok(parsed) => parsed,
         Err(message) => {
             writeln!(error, "{message}")?;
@@ -1734,7 +1737,11 @@ fn run_state_effect<O: Write, E: Write>(
         return Ok(exit_code);
     }
     let analysis = if let Some(host) = go_host {
-        go_observation_command::collect_workspace_state_effect(&root, &host)
+        go_observation_command::collect_workspace_projection(
+            &root,
+            &host,
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version,
+        )
     } else {
         cache
             .as_ref()
@@ -1766,10 +1773,10 @@ fn run_state_effect<O: Write, E: Write>(
     Ok(exit_code)
 }
 
-fn parse_state_effect_arguments(
+fn parse_analysis_arguments(
     arguments: &[String],
+    usage: &'static str,
 ) -> Result<(PathBuf, Option<PathBuf>, Option<PathBuf>), &'static str> {
-    const USAGE: &str = "usage: fortress state-effect [path] [--go-host registration] [--format json] [--output path]";
     let mut go_host = None;
     let mut root = None;
     let mut destination = None;
@@ -1779,28 +1786,31 @@ fn parse_state_effect_arguments(
         if argument == "--format" {
             index += 1;
             if arguments.get(index).map(String::as_str) != Some("json") {
-                return Err(USAGE);
+                return Err(usage);
             }
         } else if let Some(value) = argument.strip_prefix("--format=") {
             if value != "json" {
-                return Err("state-effect format must be `json`");
+                return Err(usage);
             }
         } else if argument == "--go-host" {
             index += 1;
-            let value = arguments.get(index).ok_or(USAGE)?;
+            let value = arguments
+                .get(index)
+                .filter(|value| !value.is_empty() && !value.starts_with('-'))
+                .ok_or(usage)?;
             if go_host.replace(PathBuf::from(value)).is_some() {
-                return Err(USAGE);
+                return Err(usage);
             }
         } else if argument == "--output" {
             index += 1;
             let Some(value) = arguments.get(index) else {
-                return Err(USAGE);
+                return Err(usage);
             };
             if destination.replace(PathBuf::from(value)).is_some() {
-                return Err(USAGE);
+                return Err(usage);
             }
         } else if argument.starts_with('-') || root.is_some() {
-            return Err(USAGE);
+            return Err(usage);
         } else {
             root = Some(PathBuf::from(argument));
         }
@@ -1819,7 +1829,8 @@ fn run_semantic_conformance<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    const USAGE: &str = "usage: fortress semantic-conformance [path] [--module ID] [--format human|json] [--output path]";
+    const USAGE: &str = "usage: fortress semantic-conformance [path] [--go-host registration] [--module ID] [--format human|json] [--output path]";
+    let mut go_host = None;
     let mut root = None;
     let mut module_id = None;
     let mut destination = None;
@@ -1827,6 +1838,16 @@ fn run_semantic_conformance<O: Write, E: Write>(
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
+            "--go-host" => {
+                index += 1;
+                let Some(value) = arguments.get(index).filter(|value| {
+                    !value.starts_with('-') && !value.is_empty() && go_host.is_none()
+                }) else {
+                    writeln!(error, "{USAGE}")?;
+                    return Ok(EXIT_USAGE);
+                };
+                go_host = Some(PathBuf::from(value));
+            }
             "--module" => {
                 index += 1;
                 let Some(value) = arguments.get(index) else {
@@ -1876,21 +1897,37 @@ fn run_semantic_conformance<O: Write, E: Write>(
         index += 1;
     }
     let root = root.unwrap_or_else(|| PathBuf::from("."));
-    let cache = (json && module_id.is_none())
+    let cache = (json && module_id.is_none() && go_host.is_none())
         .then(|| projection_cache(&root, ProjectionKind::SemanticConformance))
         .flatten();
     if let Some((bytes, exit_code)) = cached_projection(cache.as_ref()) {
         write_projection(destination, output, &bytes)?;
         return Ok(exit_code);
     }
-    let evaluation = match cache.as_ref().map_or_else(
-        || compile_repository_semantic_conformance(&root),
-        RepositoryProjectionCache::compile_semantic_conformance,
-    ) {
+    let analysis = if let Some(host) = go_host.as_deref() {
+        go_observation_command::collect_workspace_projection(
+            &root,
+            host,
+            fortress_core::audit::compile_repository_conformance_with_go_workspace_version,
+        )
+    } else {
+        cache
+            .as_ref()
+            .map_or_else(
+                || compile_repository_semantic_conformance(&root),
+                RepositoryProjectionCache::compile_semantic_conformance,
+            )
+            .map_err(|error| error.to_string())
+    };
+    let evaluation = match analysis {
         Ok(value) => value,
         Err(analysis_error) => {
             writeln!(error, "semantic conformance failed: {analysis_error}")?;
-            return Ok(EXIT_VIOLATION);
+            return Ok(if go_host.is_some() {
+                EXIT_USAGE
+            } else {
+                EXIT_VIOLATION
+            });
         }
     };
     let modules = if let Some(id) = module_id.as_deref() {
@@ -1949,14 +1986,26 @@ fn run_semantic<O: Write, E: Write>(
     {
         return native_program_command::run(mode, remaining, output, error);
     }
-    let (root, destination) = match parse_semantic_arguments(arguments) {
+    let (root, destination, go_host) = match parse_analysis_arguments(
+        arguments,
+        "usage: fortress semantic [path] [--go-host registration] [--format json] [--output path]",
+    ) {
         Ok(parsed) => parsed,
         Err(message) => {
             writeln!(error, "{message}")?;
             return Ok(EXIT_USAGE);
         }
     };
-    let evaluation = match compile_repository_semantic_analysis(&root) {
+    let analysis = if let Some(host) = go_host {
+        go_observation_command::collect_workspace_projection(
+            &root,
+            &host,
+            fortress_core::audit::compile_repository_semantic_with_go_workspace_version,
+        )
+    } else {
+        compile_repository_semantic_analysis(&root).map_err(|error| error.to_string())
+    };
+    let evaluation = match analysis {
         Ok(evaluation) => evaluation,
         Err(analysis_error) => {
             writeln!(error, "semantic analysis failed: {analysis_error}")?;
@@ -1977,41 +2026,6 @@ fn run_semantic<O: Write, E: Write>(
     } else {
         EXIT_VIOLATION
     })
-}
-
-fn parse_semantic_arguments(
-    arguments: &[String],
-) -> Result<(PathBuf, Option<PathBuf>), &'static str> {
-    let mut root = None;
-    let mut destination = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
-        if argument == "--format" {
-            index += 1;
-            if arguments.get(index).map(String::as_str) != Some("json") {
-                return Err("usage: fortress semantic [path] [--format json] [--output path]");
-            }
-        } else if let Some(value) = argument.strip_prefix("--format=") {
-            if value != "json" {
-                return Err("semantic format must be `json`");
-            }
-        } else if argument == "--output" {
-            index += 1;
-            let Some(value) = arguments.get(index) else {
-                return Err("usage: fortress semantic [path] [--format json] [--output path]");
-            };
-            if destination.replace(PathBuf::from(value)).is_some() {
-                return Err("usage: fortress semantic [path] [--format json] [--output path]");
-            }
-        } else if argument.starts_with('-') || root.is_some() {
-            return Err("usage: fortress semantic [path] [--format json] [--output path]");
-        } else {
-            root = Some(PathBuf::from(argument));
-        }
-        index += 1;
-    }
-    Ok((root.unwrap_or_else(|| PathBuf::from(".")), destination))
 }
 
 fn run_psm<O: Write, E: Write>(
