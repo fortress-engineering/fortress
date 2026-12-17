@@ -71,6 +71,16 @@ pub enum NativeFilesystemOperation {
     GoOsWriteFile,
     /// The selected Go compiler resolved the standard os.LookupEnv declaration.
     GoOsLookupEnv,
+    /// Compiler-resolved Go standard library `os.Getenv`.
+    GoOsGetenv,
+    /// Compiler-resolved Go standard library `os.Environ`.
+    GoOsEnviron,
+    /// Compiler-resolved Go standard library `os.Setenv`.
+    GoOsSetenv,
+    /// Compiler-resolved Go standard library `os.Unsetenv`.
+    GoOsUnsetenv,
+    /// Compiler-resolved Go standard library `os.Clearenv`.
+    GoOsClearenv,
     /// Exact Python pathlib declaration and concrete standard receiver are bound.
     PythonPathWriteBytes,
     /// The closed `CPython` model binds the stock `os.getenv` function.
@@ -80,9 +90,15 @@ pub enum NativeFilesystemOperation {
 impl NativeFilesystemOperation {
     fn language(self) -> NativeFilesystemLanguage {
         match self {
-            Self::GoOsReadFile | Self::GoOsReadDir | Self::GoOsWriteFile | Self::GoOsLookupEnv => {
-                NativeFilesystemLanguage::Go
-            }
+            Self::GoOsReadFile
+            | Self::GoOsReadDir
+            | Self::GoOsWriteFile
+            | Self::GoOsLookupEnv
+            | Self::GoOsGetenv
+            | Self::GoOsEnviron
+            | Self::GoOsSetenv
+            | Self::GoOsUnsetenv
+            | Self::GoOsClearenv => NativeFilesystemLanguage::Go,
             Self::PythonPathWriteBytes | Self::PythonOsGetenv => NativeFilesystemLanguage::Python,
         }
     }
@@ -93,6 +109,11 @@ impl NativeFilesystemOperation {
             Self::GoOsReadDir => "go_stdlib::os::ReadDir",
             Self::GoOsWriteFile => "go_stdlib::os::WriteFile",
             Self::GoOsLookupEnv => "go_stdlib::os::LookupEnv",
+            Self::GoOsGetenv => "go_stdlib::os::Getenv",
+            Self::GoOsEnviron => "go_stdlib::os::Environ",
+            Self::GoOsSetenv => "go_stdlib::os::Setenv",
+            Self::GoOsUnsetenv => "go_stdlib::os::Unsetenv",
+            Self::GoOsClearenv => "go_stdlib::os::Clearenv",
             Self::PythonPathWriteBytes => "python_stdlib::pathlib::Path::write_bytes",
             Self::PythonOsGetenv => "python_stdlib::os::getenv",
         }
@@ -104,7 +125,12 @@ impl NativeFilesystemOperation {
         match self {
             Self::GoOsReadFile | Self::GoOsReadDir => FunctionEffect::FilesystemRead,
             Self::GoOsWriteFile | Self::PythonPathWriteBytes => FunctionEffect::FilesystemWrite,
-            Self::GoOsLookupEnv | Self::PythonOsGetenv => FunctionEffect::EnvironmentRead,
+            Self::GoOsLookupEnv | Self::GoOsGetenv | Self::GoOsEnviron | Self::PythonOsGetenv => {
+                FunctionEffect::EnvironmentRead
+            }
+            Self::GoOsSetenv | Self::GoOsUnsetenv | Self::GoOsClearenv => {
+                FunctionEffect::EnvironmentWrite
+            }
         }
     }
 }
@@ -137,12 +163,20 @@ pub(super) struct NativeOperationEffect {
 }
 
 fn go_operation(package: &str, name: &str) -> Option<NativeFilesystemOperation> {
-    use NativeFilesystemOperation::{GoOsLookupEnv, GoOsReadDir, GoOsReadFile, GoOsWriteFile};
+    use NativeFilesystemOperation::{
+        GoOsClearenv, GoOsEnviron, GoOsGetenv, GoOsLookupEnv, GoOsReadDir, GoOsReadFile,
+        GoOsSetenv, GoOsUnsetenv, GoOsWriteFile,
+    };
     match (package, name) {
         ("os", "ReadFile") => Some(GoOsReadFile),
         ("os", "ReadDir") => Some(GoOsReadDir),
         ("os", "WriteFile") => Some(GoOsWriteFile),
         ("os", "LookupEnv") => Some(GoOsLookupEnv),
+        ("os", "Getenv") => Some(GoOsGetenv),
+        ("os", "Environ") => Some(GoOsEnviron),
+        ("os", "Setenv") => Some(GoOsSetenv),
+        ("os", "Unsetenv") => Some(GoOsUnsetenv),
+        ("os", "Clearenv") => Some(GoOsClearenv),
         _ => None,
     }
 }
@@ -197,7 +231,10 @@ pub(super) fn native_operation_effects(
             let Some(operation) = go_operation(&target.package, &target.name) else {
                 continue;
             };
-            let (slot, source) = if operation == NativeFilesystemOperation::GoOsLookupEnv {
+            let (slot, source) = if matches!(
+                operation.expected_effect(),
+                FunctionEffect::EnvironmentRead | FunctionEffect::EnvironmentWrite
+            ) {
                 (&mut environment, ENVIRONMENT_CATALOG)
             } else {
                 (&mut filesystem, CATALOG)

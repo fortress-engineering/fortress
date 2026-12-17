@@ -64,7 +64,7 @@ Defines current deterministic State/Effect Analysis v5 output with the exact ope
 
 ### [`go_environment_catalog_v1.json`](../_data/go_environment_catalog_v1.json)
 
-Supplies two exact SDK contexts for the conditional Go `os.LookupEnv` lower effect. Both preserve an unknown whole-operation upper bound.
+Binds Go environment reads and writes to observed SDK contexts. These lower bounds establish neither execution nor environment values. The whole-operation upper bound remains unknown.
 
 ### [`native_filesystem_catalog_v1.json`](../_data/native_filesystem_catalog_v1.json)
 

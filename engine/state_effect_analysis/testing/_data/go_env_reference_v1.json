@@ -1,0 +1,25 @@
+{
+  "source": "package main\n\nimport (\n\t\"encoding/json\"\n\t\"os\"\n\t\"runtime\"\n)\n\nfunc Getenv(string) string { return \"local\" }\n\nfunc main() {\n\tconst key = \"FORTRESS_REFERENCE_KEY\"\n\tset := os.Setenv\n\tif err := set(key, \"fixture\"); err != nil {\n\t\tpanic(err)\n\t}\n\tget := os.Getenv\n\tresult := map[string]any{\n\t\t\"target\":   runtime.GOOS + \"/\" + runtime.GOARCH,\n\t\t\"version\":  runtime.Version(),\n\t\t\"direct\":   os.Getenv(key),\n\t\t\"indirect\": get(key),\n\t\t\"shadow\":   Getenv(key),\n\t\t\"listed\":   false,\n\t}\n\tfor _, entry := range os.Environ() {\n\t\tif entry == key+\"=fixture\" {\n\t\t\tresult[\"listed\"] = true\n\t\t}\n\t}\n\tif err := os.Unsetenv(key); err != nil {\n\t\tpanic(err)\n\t}\n\t_, result[\"after_unset\"] = os.LookupEnv(key)\n\tif err := os.Setenv(key, \"again\"); err != nil {\n\t\tpanic(err)\n\t}\n\tos.Clearenv()\n\t_, result[\"after_clear\"] = os.LookupEnv(key)\n\tif err := json.NewEncoder(os.Stdout).Encode(result); err != nil {\n\t\tpanic(err)\n\t}\n}\n",
+  "results": [
+    {
+      "after_clear": false,
+      "after_unset": false,
+      "direct": "fixture",
+      "indirect": "fixture",
+      "listed": true,
+      "shadow": "local",
+      "target": "linux/amd64",
+      "version": "go1.22.2"
+    },
+    {
+      "after_clear": false,
+      "after_unset": false,
+      "direct": "fixture",
+      "indirect": "fixture",
+      "listed": true,
+      "shadow": "local",
+      "target": "windows/amd64",
+      "version": "go1.22.12"
+    }
+  ]
+}

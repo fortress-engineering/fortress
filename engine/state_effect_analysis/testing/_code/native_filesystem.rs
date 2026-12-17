@@ -348,6 +348,67 @@ fn go_reads_require_the_observed_target_and_bind_native_results() {
     }
 }
 
+/// `T-AF-STATE-EFFECT-ANALYSIS-0001-R08-009`
+/// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R08
+#[test]
+fn go_environment_operations_bind_isolated_native_results() {
+    use fortress_core::state_effect_analysis::OperationSummaryCatalog;
+    let record: Value =
+        serde_json::from_str(include_str!("../_data/go_env_reference_v1.json")).unwrap();
+    let catalog = OperationSummaryCatalog::from_json_str(include_str!(
+        "../../_data/go_environment_catalog_v1.json"
+    ))
+    .unwrap();
+    let (_, contexts) = fixture();
+    let results = record["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for known in contexts.iter().filter(|known| known.language == "go") {
+        let result = results
+            .iter()
+            .find(|r| r["target"] == known.target)
+            .unwrap();
+        assert_eq!(result["version"], known.version);
+        assert_eq!(result["direct"], "fixture");
+        assert_eq!(result["indirect"], "fixture");
+        assert_eq!(result["shadow"], "local");
+        assert_eq!(result["listed"], true);
+        assert_eq!(result["after_unset"], false);
+        assert_eq!(result["after_clear"], false);
+        let receipt = format!(r#"{{"source":{},"result":{result}}}"#, record["source"]);
+        let reference = format!(
+            "native-reference:sha256:{:x}",
+            Sha256::digest(receipt.as_bytes())
+        );
+        let context = matches_context(known);
+        let stale = SummaryContext {
+            version: ContextKnowledge::Known("go1.22.0".into()),
+            ..context.clone()
+        };
+        let premises = std::collections::BTreeMap::new();
+        for name in ["Getenv", "Environ", "Setenv", "Unsetenv", "Clearenv"] {
+            let selector = format!("go_stdlib::os::{name}");
+            let selection = catalog.resolve(&selector, &context, &premises, None);
+            let id = selection.selected_summary_id.unwrap();
+            assert_eq!(id, known.summary_id.replace("WriteFile", name));
+            let row = catalog.summaries().iter().find(|row| row.id == id).unwrap();
+            let expected = if matches!(name, "Getenv" | "Environ") {
+                FunctionEffect::EnvironmentRead
+            } else {
+                FunctionEffect::EnvironmentWrite
+            };
+            assert_eq!(row.observed_effects, [expected]);
+            assert!(row.qualification_refs.contains(&reference));
+            assert_eq!(selection.upper_bound, SummaryEffectBound::Unknown);
+            assert!(
+                catalog
+                    .resolve(&selector, &stale, &premises, None)
+                    .selected_summary_id
+                    .is_none()
+            );
+        }
+    }
+}
+
 /// `T-AF-STATE-EFFECT-ANALYSIS-0001-R08-001`
 /// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R08
 #[test]

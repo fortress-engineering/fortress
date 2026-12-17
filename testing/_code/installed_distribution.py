@@ -677,6 +677,15 @@ func (localFS) ReadFile(string) ([]byte,error) { return nil,nil }
 func Shadow(os localFS, path string) ([]byte,error) { return os.ReadFile(path) }
 func DynamicRead(read func(string) ([]byte,error), path string) ([]byte,error) { return read(path) }
 func Dead(path string) { if false { os.ReadFile(path) } }
+func EnvGet(key string) string { get := os.Getenv; return get(key) }
+func EnvList() []string { return os.Environ() }
+func EnvSet(key string) error { set := os.Setenv; return set(key, "fixture") }
+func EnvUnset(key string) error { return os.Unsetenv(key) }
+func EnvClear() { os.Clearenv() }
+func (localFS) Getenv(string) string { return "local" }
+func EnvShadow(os localFS) string { return os.Getenv("key") }
+func EnvDynamic(get func(string) string) string { return get("key") }
+func EnvDead() { if false { os.Clearenv() } }
 '''
         request = results / "go-overlay-request.json"
         request.write_bytes(distribution.canonical({
@@ -707,6 +716,16 @@ func Dead(path string) { if false { os.ReadFile(path) } }
             assert match["status"] == "EXACT_MATCH_UNVERIFIED" and match["actual_state"] is False
             assert match["observed_state_ref"] == proposal["predicted_state_ref"]
             assert not match["certification_ref"]
+            [edited] = json.loads(run(exe, *args))["native_graphs"]
+            symbols = {row["id"]: row["name"] for row in edited["symbols"]}
+            state = json.loads(run(exe, "state-effect", project, "--go-host", registration, "--format", "json"))
+            environment = {symbols[row["symbol"]]: [e for e in row["direct_effects"] if e.startswith("environment.")]
+                           for row in state["summaries"] if symbols.get(row["symbol"], "").startswith("Env")}
+            assert environment == {
+                "EnvGet": ["environment.read"], "EnvList": ["environment.read"],
+                "EnvSet": ["environment.write"], "EnvUnset": ["environment.write"],
+                "EnvClear": ["environment.write"], "EnvShadow": [], "EnvDynamic": [], "EnvDead": [],
+            }, environment
         finally:
             source.write_bytes(original)
     else:
