@@ -50,9 +50,23 @@
             "properties": { "target": { "const": "self" } }
           }
         },
-        "effects": { "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/effect_policy" }
+        "effects": { "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/effect_policy" },
+        "information_flow": {
+          "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/information_flow",
+          "properties": {
+            "sources": { "items": { "properties": { "target": { "const": { "kind": "return" } } } } },
+            "requires": { "items": { "properties": { "target": { "const": { "kind": "return" } } } } },
+            "ensures": { "const": [] },
+            "transforms": { "const": [] }
+          },
+          "anyOf": [
+            { "properties": { "sources": { "minItems": 1 } } },
+            { "properties": { "requires": { "minItems": 1 } } }
+          ]
+        }
       },
       "anyOf": [
+        { "required": ["information_flow"] },
         { "properties": { "effects": { "type": "object" } } },
         { "properties": { "state_ensures": { "minItems": 1 } } },
         { "properties": { "ensures": { "minItems": 1 } } }

@@ -53,6 +53,7 @@ pub const INFORMATION_FLOW_ANALYSIS_SCHEMA: &str =
 pub const INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the information-flow analyzer.
 pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.0";
+const NATIVE_FLOW_VERSION: &str = "2.1.0";
 /// Stable analyzer identity.
 pub const INFORMATION_FLOW_ANALYZER_ID: &str = "fortress-information-flow";
 /// Normative information-flow rule identity.
@@ -555,11 +556,38 @@ pub fn analyze_information_flow_with_selection(
     diagnostics.dedup();
 
     let mut iterations = 0;
-    let limit = psm.symbols().len().saturating_mul(4).max(16);
+    let native_count = psm
+        .native_graphs()
+        .into_iter()
+        .flatten()
+        .map(|graph| graph.symbols.len())
+        .sum::<usize>();
+    let functions = psm.symbols().len() + native_count;
+    let limit = functions.saturating_mul(4).max(16);
+    let mut budget = (native_count > 0)
+        .then(|| operation::FactBudget::new(&facts))
+        .transpose()?;
     loop {
         iterations += 1;
-        let mut changed = propagate_edges(&edges, &barriers, &mut facts);
-        changed |= apply_trusted_transitions(contracts, &mut facts);
+        let changed = if let Some(budget) = budget.as_mut() {
+            let mut changed = propagate_edges_using(
+                &edges,
+                &barriers,
+                &mut facts,
+                None,
+                &mut |facts, node, fact| budget.insert(facts, node, fact),
+            )?;
+            changed |= apply_trusted_transitions_using(
+                contracts,
+                &mut facts,
+                &mut |facts, node, fact| budget.insert(facts, node, fact),
+            )?;
+            changed
+        } else {
+            let mut changed = propagate_edges(&edges, &barriers, &mut facts);
+            changed |= apply_trusted_transitions(contracts, &mut facts);
+            changed
+        };
         if !changed || iterations >= limit {
             break;
         }
@@ -654,7 +682,15 @@ pub fn analyze_information_flow_with_selection(
     violations.dedup();
     let findings = violations
         .iter()
-        .map(|violation| finding(violation, standard_edition))
+        .map(|violation| {
+            finding(
+                violation,
+                standard_edition,
+                contracts
+                    .get(&violation.symbol)
+                    .and_then(|c| c.native_subject.as_ref()),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let summaries = summaries(psm, contracts, &facts, &violations, field_edge_count);
     let interprocedural_flow_facts = edges
@@ -668,7 +704,7 @@ pub fn analyze_information_flow_with_selection(
         .count();
     let declassifications = diagnostics.len() - endorsements;
     let coverage = InformationFlowCoverageSummary {
-        functions: psm.symbols().len(),
+        functions,
         classified_sources,
         declared_sinks,
         sink_checks,
@@ -679,20 +715,26 @@ pub fn analyze_information_flow_with_selection(
         declassifications,
         unknown_sinks,
         fixed_point_iterations: iterations,
-        explicit_value_propagation: InformationFlowCoverage::Proven,
+        explicit_value_propagation: if native_count > 0 {
+            InformationFlowCoverage::Partial
+        } else {
+            InformationFlowCoverage::Proven
+        },
         field_propagation: if psm.mutations().is_empty() {
             InformationFlowCoverage::Unknown
         } else {
             InformationFlowCoverage::Partial
         },
-        interprocedural_propagation: if psm.calls().iter().any(|call| call.callee().is_none()) {
+        interprocedural_propagation: if native_count > 0
+            || psm.calls().iter().any(|call| call.callee().is_none())
+        {
             InformationFlowCoverage::Partial
         } else {
             InformationFlowCoverage::Proven
         },
         sink_verification: if declared_sinks == 0 {
             InformationFlowCoverage::Unknown
-        } else if unknown_sinks == 0 {
+        } else if unknown_sinks == 0 && native_count == 0 {
             InformationFlowCoverage::Proven
         } else {
             InformationFlowCoverage::Partial
@@ -716,7 +758,12 @@ pub fn analyze_information_flow_with_selection(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: INFORMATION_FLOW_ANALYSIS_SCHEMA.into(),
         schema_version: INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: INFORMATION_FLOW_ANALYSIS_VERSION.into(),
+        semantic_version: if native_count > 0 {
+            NATIVE_FLOW_VERSION
+        } else {
+            INFORMATION_FLOW_ANALYSIS_VERSION
+        }
+        .into(),
         project_id: psm.project_id().map(str::to_owned),
         psm_digest: psm.digest()?,
         semantic_analysis_digest: semantic.model().digest()?,
@@ -875,6 +922,22 @@ fn flow_edges(psm: &ProgramSemanticModel, legacy_body_projection: bool) -> (Vec<
     for edge in &edges {
         nodes.insert(edge.producer.clone());
         nodes.insert(edge.consumer.clone());
+    }
+    for graph in psm.native_graphs().into_iter().flatten() {
+        for call in graph.effect_calls().filter(|call| call.forwards_result) {
+            let Some(target) = call.callee.as_deref() else {
+                continue;
+            };
+            let (path, line, column) = native_flow_site(&call.site);
+            edges.push(FlowEdge {
+                producer: FlowNode::new(target, "return", "return"),
+                consumer: FlowNode::new(&call.caller, "return", "return"),
+                kind: "psm:returntoconsumer".into(),
+                path: path.into(),
+                line,
+                column,
+            });
+        }
     }
     add_parameter_identity_edges(psm, &mut edges);
     add_binding_identity_edges(&nodes, &mut edges);
@@ -1323,6 +1386,25 @@ where
     Ok(changed)
 }
 
+fn native_flow_site(
+    site: &crate::program_semantics::native_graph::NativeGraphSpan,
+) -> (&str, u32, u32) {
+    // Physical positions are bounded by the verified source byte limit.
+    (
+        &site.path,
+        u32::try_from(site.start_line).expect("verified line"),
+        u32::try_from(site.start_byte_column).expect("verified column"),
+    )
+}
+
+fn flow_site(provenance: &ProgramProvenance) -> (&str, u32, u32) {
+    (
+        provenance.path(),
+        provenance.location().line(),
+        provenance.location().column(),
+    )
+}
+
 fn check_sinks(
     psm: &ProgramSemanticModel,
     policy: &InformationFlowPolicy,
@@ -1332,7 +1414,14 @@ fn check_sinks(
     let symbols = psm
         .symbols()
         .iter()
-        .map(|symbol| (symbol.id(), symbol))
+        .map(|symbol| (symbol.id(), flow_site(symbol.provenance())))
+        .chain(
+            psm.native_graphs()
+                .into_iter()
+                .flatten()
+                .flat_map(|graph| &graph.symbols)
+                .map(|symbol| (symbol.id.as_str(), native_flow_site(&symbol.declaration))),
+        )
         .collect::<BTreeMap<_, _>>();
     let mut violations = Vec::new();
     let mut checks = 0;
@@ -1376,10 +1465,7 @@ fn check_sinks(
             if contradicting.is_empty() {
                 continue;
             }
-            let provenance = symbols
-                .get(contract.symbol())
-                .map(|symbol| symbol.provenance())
-                .expect("contract symbol exists");
+            let provenance = symbols[contract.symbol()];
             let required = requirement.minimum().map_or_else(
                 || format!("<= {}", requirement.maximum().unwrap_or("?")),
                 |value| format!(">= {value}"),
@@ -1412,7 +1498,7 @@ fn information_flow_violation(
     target: &str,
     required: &str,
     contradicting: &[LabelFact],
-    provenance: &ProgramProvenance,
+    (path, line, column): (&str, u32, u32),
 ) -> InformationFlowViolation {
     let levels = contradicting
         .iter()
@@ -1452,11 +1538,26 @@ fn information_flow_violation(
         contradicting_levels: levels,
         source_chain: chain,
         message,
-        path: provenance.path().into(),
-        line: provenance.location().line(),
-        column: provenance.location().column(),
+        path: path.into(),
+        line,
+        column,
         advisory: false,
     }
+}
+
+fn transition_descriptions(flow: Option<&FunctionInformationFlow>) -> Vec<String> {
+    flow.into_iter()
+        .flat_map(FunctionInformationFlow::transforms)
+        .map(|transform| {
+            format!(
+                "{:?}:{}:{}->{}",
+                transform.kind(),
+                transform.facet(),
+                transform.from(),
+                transform.to()
+            )
+        })
+        .collect()
 }
 
 fn summaries(
@@ -1469,12 +1570,20 @@ fn summaries(
     let mut result = psm
         .symbols()
         .iter()
-        .map(|symbol| {
+        .map(|symbol| (symbol.id(), Some(symbol)))
+        .chain(
+            psm.native_graphs()
+                .into_iter()
+                .flatten()
+                .flat_map(|graph| &graph.symbols)
+                .map(|symbol| (symbol.id.as_str(), None)),
+        )
+        .map(|(id, symbol)| {
             let flow = contracts
-                .get(symbol.id())
+                .get(id)
                 .and_then(FunctionContract::information_flow);
             let return_labels = facts
-                .get(&FlowNode::new(symbol.id(), "return", "return"))
+                .get(&FlowNode::new(id, "return", "return"))
                 .into_iter()
                 .flat_map(BTreeMap::values)
                 .flatten()
@@ -1503,45 +1612,37 @@ fn summaries(
                     )
                 })
                 .collect::<Vec<_>>();
-            let trusted_transitions = flow
-                .into_iter()
-                .flat_map(FunctionInformationFlow::transforms)
-                .map(|transform| {
-                    format!(
-                        "{:?}:{}:{}->{}",
-                        transform.kind(),
-                        transform.facet(),
-                        transform.from(),
-                        transform.to()
-                    )
-                })
-                .collect();
-            let has_unknown_calls = symbol_has_unknown_calls(psm, symbol);
-            let sink_verification = if violations.iter().any(|item| item.symbol == symbol.id()) {
+            let trusted_transitions = transition_descriptions(flow);
+            let has_unknown_calls = symbol.is_none_or(|s| symbol_has_unknown_calls(psm, s));
+            let sink_verification = if violations.iter().any(|item| item.symbol == id) {
                 InformationFlowCoverage::Partial
-            } else if sinks.is_empty() {
+            } else if sinks.is_empty() || symbol.is_none() {
                 InformationFlowCoverage::Unknown
             } else {
                 InformationFlowCoverage::Proven
             };
             InformationFlowSummary {
-                symbol: symbol.id().into(),
+                symbol: id.into(),
                 sources,
                 sinks,
                 return_labels,
-                field_flows: symbol_field_flows(psm, symbol, field_edge_count),
+                field_flows: symbol
+                    .map(|s| symbol_field_flows(psm, s, field_edge_count))
+                    .unwrap_or_default(),
                 trusted_transitions,
-                uncertainty: if has_unknown_calls {
+                uncertainty: if symbol.is_none() {
+                    vec!["native_flow_only_exact_return_transfers".into()]
+                } else if has_unknown_calls {
                     vec!["opaque_or_unresolved_call_flow".into()]
                 } else {
                     Vec::new()
                 },
-                explicit_value_propagation: InformationFlowCoverage::Proven,
-                field_propagation: if psm
-                    .state_reads()
-                    .iter()
-                    .any(|read| read.symbol() == symbol.id())
-                {
+                explicit_value_propagation: if symbol.is_some() {
+                    InformationFlowCoverage::Proven
+                } else {
+                    InformationFlowCoverage::Partial
+                },
+                field_propagation: if psm.state_reads().iter().any(|read| read.symbol() == id) {
                     InformationFlowCoverage::Partial
                 } else {
                     InformationFlowCoverage::Unknown
@@ -1620,6 +1721,7 @@ fn trusted_transition_diagnostic(
 fn finding(
     violation: &InformationFlowViolation,
     edition: &str,
+    native: Option<&(String, String)>,
 ) -> Result<CanonicalFinding, FindingError> {
     let definition = RuleFindingDefinition::new(
         PROGRAM_INFOFLOW_RULE_ID,
@@ -1635,13 +1737,33 @@ fn finding(
             violation.column.max(1),
         )?)
         .with_symbol(&violation.symbol)?;
-    let occurrence = FindingOccurrence::new(Vec::new(), location, &violation.message)?;
+    let occurrence = if let Some((owner, reference)) = native {
+        let material = serde_json::to_vec(&(
+            reference,
+            &violation.facet,
+            &violation.sink_target,
+            &violation.required,
+            &violation.contradicting_levels,
+        ))
+        .map_err(FindingError::Serialization)?;
+        FindingOccurrence::new(vec![owner.clone()], location, &violation.message)?
+            .with_discriminator(format!(
+                "FORBIDDEN_FLOW:v1:sha256:{:x}",
+                Sha256::digest(material)
+            ))?
+    } else {
+        FindingOccurrence::new(Vec::new(), location, &violation.message)?
+    };
     let result = CanonicalFinding::failure(
         definition,
         occurrence,
         EvaluatorProvenance::new(
             INFORMATION_FLOW_ANALYZER_ID,
-            INFORMATION_FLOW_ANALYSIS_VERSION,
+            if native.is_some() {
+                NATIVE_FLOW_VERSION
+            } else {
+                INFORMATION_FLOW_ANALYSIS_VERSION
+            },
         )?,
         edition,
     )?;

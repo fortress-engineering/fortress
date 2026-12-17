@@ -494,6 +494,7 @@ func Divide(x int) int { return 10 / x }
 func Shift(x int) int { return 1 << x }
 func Load(p *int) int { return *p }
 func Panic() { panic("stop") }
+func Negated() bool { return !Agree() }
 ''')
     functions = [
         dict(symbol=f"go_function:v1:example.test/sample#*{typ}#{name}", requires=[], ensures=[],
@@ -507,6 +508,22 @@ func Panic() { panic("stop") }
         functions.append(dict(symbol="go_function:v1:example.test/sample##" + name,
                               requires=[], ensures=[], state_requires=[], state_ensures=[],
                               effects={"allowed": []}))
+    functions.append(dict(symbol="go_function:v1:example.test/sample##Negated", requires=[],
+                          ensures=[], state_requires=[], state_ensures=[], effects=None))
+    facet = "FLOW-CONFIDENTIALITY"
+    policy_path = project / "__fortress/governance/information_flow_policy.json"
+    policy_path.parent.mkdir(parents=True, exist_ok=True)
+    policy = {"$schema": "urn:fortress:schema:v1:information-flow-policy", "schema_version": 1,
+              "facets": [dict(id=facet, direction="higher_is_more_restricted", levels=["PUBLIC", "SECRET"])]}
+    policy_path.write_bytes((json.dumps(policy, indent=2) + "\n").encode())
+    target = dict(target={"kind": "return"}, facet=facet)
+    for function in functions:
+        name = function["symbol"].split("#")[-1]
+        if name in ("Agree", "Wrapped", "Negated"):
+            function["information_flow"] = dict(
+                sources=[dict(target, level="SECRET")] if name == "Agree" else [],
+                requires=[] if name == "Agree" else [dict(target, maximum="PUBLIC")],
+                ensures=[], transforms=[])
     document("function_contracts", 6, functions=sorted(functions, key=lambda row: row["symbol"]))
     before = snapshot(project)
     semantic = json.loads(run(exe, "semantic", project, "--go-host", registration,
@@ -535,6 +552,16 @@ func Panic() { panic("stop") }
         summary = summaries[results[name]]
         assert (summary["effects"] == "PROVEN") == (name in proved), (name, summary)
         assert bool(summary["uncertainty"]) == (name in opaque), (name, summary)
+    flow = json.loads(run(exe, "information-flow", project, "--go-host", registration,
+                          "--format", "json", success=(1,)))
+    [failure] = flow["violations"]
+    assert failure["symbol"] == results["Wrapped"] and failure["contradicting_levels"] == ["SECRET"]
+    assert failure["path"] == "src/results.go" and failure["line"] == 7
+    coverage = flow["coverage"]
+    assert coverage["declared_sinks"] == 2 and coverage["sink_checks"] == coverage["unknown_sinks"] == 1
+    summaries = {row["symbol"]: row for row in flow["summaries"]}
+    assert summaries[results["Negated"]]["sink_verification"] == "UNKNOWN"
+    assert not summaries[results["Negated"]]["return_labels"]
     assert snapshot(project) == before
 
 

@@ -1594,6 +1594,43 @@ pub fn compile_repository_state_effect_with_go_workspace_version(
     )
 }
 
+/// Projects the ordinary policy over the registered compiler graph.
+///
+/// # Errors
+/// Rejects incomplete workspaces and invalid contracts, policy or source evidence.
+pub fn compile_repository_information_flow_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<InformationFlowEvaluation, AuditError> {
+    require_complete_workspace(version)?;
+    with_workspace_program(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        |prepared, psm| {
+            let (contracts, semantic) = analyze_prepared_domains(prepared, &psm)?;
+            let effects = analyze_prepared_effects(prepared, &psm, &contracts, &semantic)?;
+            analyze_prepared_flow(
+                &prepared.observed_files,
+                &prepared.profiles,
+                prepared.standard.bundle.edition(),
+                &psm,
+                &semantic,
+                &effects,
+                &contracts,
+            )
+            .map(|(_, flow)| flow)
+        },
+    )
+}
+
 /// Derives ordinary domain checks from the same selected graph as state analysis.
 ///
 /// # Errors
@@ -3361,6 +3398,15 @@ fn analyze_observation_state_effect(
     psm: &ProgramSemanticModel,
 ) -> Result<StateEffectAnalysisEvaluation, AuditError> {
     let (contracts, semantic) = analyze_prepared_domains(prepared, psm)?;
+    analyze_prepared_effects(prepared, psm, &contracts, &semantic)
+}
+
+fn analyze_prepared_effects(
+    prepared: &PreparedAnalysis,
+    psm: &ProgramSemanticModel,
+    contracts: &ResolvedFunctionContracts,
+    semantic: &SemanticAnalysisEvaluation,
+) -> Result<StateEffectAnalysisEvaluation, AuditError> {
     let state_sources = prepared
         .ccg()
         .map(|ccg| state_contract_sources(ccg, &prepared.observed_files))
@@ -3371,14 +3417,44 @@ fn analyze_observation_state_effect(
     let summary_catalog = operation_summary_catalog(&prepared.observed_files)?;
     analyze_state_effects_with_summaries(
         psm,
-        &semantic,
+        semantic,
         &state_contracts,
-        &contracts,
+        contracts,
         prepared.standard.bundle.edition(),
         &summary_catalog,
         &BTreeMap::new(),
     )
     .map_err(AuditError::StateEffectAnalysis)
+}
+
+fn analyze_prepared_flow(
+    files: &BTreeMap<String, Vec<u8>>,
+    profiles: &ResolvedProfiles,
+    edition: &str,
+    psm: &ProgramSemanticModel,
+    semantic: &SemanticAnalysisEvaluation,
+    state_effect: &StateEffectAnalysisEvaluation,
+    contracts: &ResolvedFunctionContracts,
+) -> Result<
+    (
+        crate::information_flow::InformationFlowPolicy,
+        InformationFlowEvaluation,
+    ),
+    AuditError,
+> {
+    let policy = load_information_flow_policy(information_flow_policy_sources(files)?)
+        .map_err(AuditError::InformationFlowPolicy)?;
+    let flow = analyze_information_flow_with_selection(
+        psm,
+        semantic,
+        state_effect,
+        &policy,
+        contracts,
+        edition,
+        &selected_flow_scope(profiles),
+    )
+    .map_err(AuditError::InformationFlowAnalysis)?;
+    Ok((policy, flow))
 }
 
 fn analyze_prepared_domains(
@@ -6252,19 +6328,15 @@ fn compile_analysis_models_prepared_from_observed(
         }
     };
     measurements.record("state_effects");
-    let policy =
-        load_information_flow_policy(information_flow_policy_sources(&prepared.observed_files)?)
-            .map_err(AuditError::InformationFlowPolicy)?;
-    let information_flow = analyze_information_flow_with_selection(
+    let (policy, information_flow) = analyze_prepared_flow(
+        &prepared.observed_files,
+        &prepared.profiles,
+        prepared.standard.bundle.edition(),
         &psm,
         &semantic,
         &state_effect,
-        &policy,
         &contracts,
-        prepared.standard.bundle.edition(),
-        &selected_flow_scope(&prepared.profiles),
-    )
-    .map_err(AuditError::InformationFlowAnalysis)?;
+    )?;
     measurements.record("information_flow");
     let environment_sources = environment_contract_sources(ccg, &prepared.observed_files)?;
     let environment_contracts =

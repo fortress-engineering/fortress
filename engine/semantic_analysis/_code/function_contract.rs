@@ -836,6 +836,14 @@ fn bind_go_contract<'a>(
             detail: "multiple compiler declarations".into(),
         })?;
     let owner = native.fortress_module.as_str();
+    if let Some(flow) = contract.information_flow() {
+        if !go_boolean_function(native) {
+            return Err(FunctionContractError::UnsupportedSchema(
+                source.path.clone(),
+            ));
+        }
+        validate_flow_bounds(flow, contract, &source.path)?;
+    }
     if !contract.state_ensures.is_empty()
         && (native.kind != "METHOD"
             || !native
@@ -1033,7 +1041,8 @@ fn validate_effect_schema(
             if document.schema_version != 6
                 || (contract.effects.is_none()
                     && contract.ensures.is_empty()
-                    && contract.state_ensures.is_empty())
+                    && contract.state_ensures.is_empty()
+                    && contract.information_flow.is_none())
                 || !contract.requires.is_empty()
                 || (!contract.ensures.is_empty() && contract.go_boolean_requirement().is_none())
                 || !contract.state_requires.is_empty()
@@ -1042,7 +1051,19 @@ fn validate_effect_schema(
                     .state_ensures
                     .iter()
                     .any(|item| item.target() != "self")
-                || contract.information_flow.is_some()
+                || contract.information_flow.as_ref().is_some_and(|flow| {
+                    (flow.sources.is_empty() && flow.requires.is_empty())
+                        || !flow.transforms.is_empty()
+                        || !flow.ensures.is_empty()
+                        || flow
+                            .sources
+                            .iter()
+                            .any(|source| source.target != InformationFlowTarget::Return)
+                        || flow
+                            .requires
+                            .iter()
+                            .any(|sink| sink.target != InformationFlowTarget::Return)
+                })
             {
                 return Err(FunctionContractError::UnsupportedSchema(path.into()));
             }
@@ -1346,15 +1367,24 @@ fn validate_contract_domains(
         {
             validate_information_flow_target(target, symbol, &parameters, path)?;
         }
-        for requirement in &flow.requires {
-            if requirement.minimum.is_some() == requirement.maximum.is_some() {
-                return Err(FunctionContractError::InvalidInformationFlow {
-                    path: path.into(),
-                    symbol: contract.symbol.clone(),
-                    detail: "each flow requirement must declare exactly one of minimum or maximum"
-                        .into(),
-                });
-            }
+        validate_flow_bounds(flow, contract, path)?;
+    }
+    Ok(())
+}
+
+fn validate_flow_bounds(
+    flow: &FunctionInformationFlow,
+    contract: &FunctionContract,
+    path: &str,
+) -> Result<(), FunctionContractError> {
+    for requirement in &flow.requires {
+        if requirement.minimum.is_some() == requirement.maximum.is_some() {
+            return Err(FunctionContractError::InvalidInformationFlow {
+                path: path.into(),
+                symbol: contract.symbol.clone(),
+                detail: "each flow requirement must declare exactly one of minimum or maximum"
+                    .into(),
+            });
         }
     }
     Ok(())

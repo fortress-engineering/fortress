@@ -1043,10 +1043,10 @@ pub(super) fn claims(
                     &format!("{:?}", sink.input_slot),
                     &sink.bound,
                     &contradicting,
-                    &binding.provenance,
+                    super::flow_site(&binding.provenance),
                 );
                 violation.advisory = !contradicting.iter().any(|v| v.production_witness);
-                findings.push(finding(&violation, edition)?.finding_id().into());
+                findings.push(finding(&violation, edition, None)?.finding_id().into());
                 violations.push(violation);
             }
             if !selected {

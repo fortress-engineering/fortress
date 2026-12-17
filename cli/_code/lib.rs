@@ -1639,14 +1639,32 @@ fn run_information_flow<O: Write, E: Write>(
     {
         return native_program_command::run(mode, remaining, output, error);
     }
-    let (root, destination, human) = match parse_information_flow_arguments(arguments) {
+    let AnalysisArguments {
+        root,
+        destination,
+        human,
+        go_host,
+    } = match parse_projection_arguments(
+        arguments,
+        "usage: fortress information-flow [path] [--go-host registration] [--format human|json] [--output path]",
+        true,
+    ) {
         Ok(parsed) => parsed,
         Err(message) => {
             writeln!(error, "{message}")?;
             return Ok(EXIT_USAGE);
         }
     };
-    let evaluation = match compile_repository_information_flow_analysis(&root) {
+    let analysis = if let Some(host) = go_host {
+        go_observation_command::collect_workspace_projection(
+            &root,
+            &host,
+            fortress_core::audit::compile_repository_information_flow_with_go_workspace_version,
+        )
+    } else {
+        compile_repository_information_flow_analysis(&root).map_err(|error| error.to_string())
+    };
+    let evaluation = match analysis {
         Ok(evaluation) => evaluation,
         Err(analysis_error) => {
             writeln!(error, "information-flow analysis failed: {analysis_error}")?;
@@ -1674,57 +1692,11 @@ fn run_information_flow<O: Write, E: Write>(
     })
 }
 
-fn parse_information_flow_arguments(
-    arguments: &[String],
-) -> Result<(PathBuf, Option<PathBuf>, bool), &'static str> {
-    let mut root = None;
-    let mut human = false;
-    let mut destination = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
-        if argument == "--format" {
-            index += 1;
-            human = arguments.get(index).map(String::as_str) == Some("human");
-            if !matches!(
-                arguments.get(index).map(String::as_str),
-                Some("json" | "human")
-            ) {
-                return Err(
-                    "usage: fortress information-flow [path] [--format human|json] [--output path]",
-                );
-            }
-        } else if let Some(value) = argument.strip_prefix("--format=") {
-            human = value == "human";
-            if !matches!(value, "json" | "human") {
-                return Err("information-flow format must be `json` or `human`");
-            }
-        } else if argument == "--output" {
-            index += 1;
-            let Some(value) = arguments.get(index) else {
-                return Err(
-                    "usage: fortress information-flow [path] [--format human|json] [--output path]",
-                );
-            };
-            if destination.replace(PathBuf::from(value)).is_some() {
-                return Err(
-                    "usage: fortress information-flow [path] [--format human|json] [--output path]",
-                );
-            }
-        } else if argument.starts_with('-') || root.is_some() {
-            return Err(
-                "usage: fortress information-flow [path] [--format human|json] [--output path]",
-            );
-        } else {
-            root = Some(PathBuf::from(argument));
-        }
-        index += 1;
-    }
-    Ok((
-        root.unwrap_or_else(|| PathBuf::from(".")),
-        destination,
-        human,
-    ))
+struct AnalysisArguments {
+    root: PathBuf,
+    destination: Option<PathBuf>,
+    go_host: Option<PathBuf>,
+    human: bool,
 }
 
 fn run_state_effect<O: Write, E: Write>(
@@ -1798,21 +1770,40 @@ fn parse_analysis_arguments(
     arguments: &[String],
     usage: &'static str,
 ) -> Result<(PathBuf, Option<PathBuf>, Option<PathBuf>), &'static str> {
+    let AnalysisArguments {
+        root,
+        destination,
+        go_host,
+        ..
+    } = parse_projection_arguments(arguments, usage, false)?;
+    Ok((root, destination, go_host))
+}
+
+fn parse_projection_arguments(
+    arguments: &[String],
+    usage: &'static str,
+    allow_human: bool,
+) -> Result<AnalysisArguments, &'static str> {
+    let mut human = false;
     let mut go_host = None;
     let mut root = None;
     let mut destination = None;
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
-        if argument == "--format" {
-            index += 1;
-            if arguments.get(index).map(String::as_str) != Some("json") {
-                return Err(usage);
-            }
-        } else if let Some(value) = argument.strip_prefix("--format=") {
-            if value != "json" {
-                return Err(usage);
-            }
+
+        if argument == "--format" || argument.starts_with("--format=") {
+            let value = if let Some(format) = argument.strip_prefix("--format=") {
+                format
+            } else {
+                index += 1;
+                arguments.get(index).ok_or(usage)?.as_str()
+            };
+            human = match value {
+                "json" => false,
+                "human" if allow_human => true,
+                _ => return Err(usage),
+            };
         } else if argument == "--go-host" {
             index += 1;
             let value = arguments
@@ -1837,11 +1828,13 @@ fn parse_analysis_arguments(
         }
         index += 1;
     }
-    Ok((
-        root.unwrap_or_else(|| PathBuf::from(".")),
+
+    Ok(AnalysisArguments {
+        root: root.unwrap_or_else(|| PathBuf::from(".")),
         destination,
         go_host,
-    ))
+        human,
+    })
 }
 
 #[allow(clippy::too_many_lines)]
