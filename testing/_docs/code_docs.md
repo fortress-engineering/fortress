@@ -32,7 +32,7 @@ Checks manifest, archive, installation ownership, replacement, interrupted remov
 
 ### [`go_call_gate.py`](../_code/go_call_gate.py)
 
-Builds the pinned Go 1.22 workspace observer from exact repository source and checks native cross-package call resolution, conservative residual calls, and compiler rejection of an invalid generic call.
+Checks v8 cross-package calls and compiler rejection of invalid generics. With `GO --worker-v9 WORKER SHA256`, checks the pinned worker against fixed expectations and executes the same source with Go 1.22 for dispatch, Boolean results, state updates and effect controls.
 
 ### [`installed_distribution.py`](../_code/installed_distribution.py)
 

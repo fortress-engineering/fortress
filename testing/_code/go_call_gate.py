@@ -1,4 +1,4 @@
-"""Native Go 1.22 call-resolution integration gate for the v8 workspace worker."""
+"""Compare Go 1.22 workspace observations with frozen calls and native execution."""
 
 import base64
 import hashlib
@@ -79,15 +79,135 @@ def request_with_source(beta_source: str, sources: dict[str, str] = SOURCES) -> 
     return json.dumps(request, separators=(",", ":")).encode("utf-8")
 
 
-def observe(worker: Path, wire: bytes, environment: dict[str, str]) -> dict:
+def observe(worker: Path, wire: bytes, environment: dict[str, str], version=8) -> dict:
     process = subprocess.run(
-        [str(worker), "--observe-go-workspace-v8"],
+        [str(worker), f"--observe-go-workspace-v{version}"],
+        timeout=60,
         input=wire,
         capture_output=True,
         env=environment,
         check=True,
     )
     return json.loads(process.stdout)
+
+
+SSA_SOURCES = {
+    "alpha/alpha.go": """package alpha
+type Stepper interface { Step() int }
+type Switch struct { On bool }
+func (s *Switch) Step() int { s.On = true; return 3 }
+type Other struct{}
+func (Other) Step() int { return 7 }
+func (s *Switch) Reset(b bool) int { s.On = false; if b { return 1 }; return 0 }
+func (s *Switch) Maybe(b bool) { if b { return }; s.On = false }
+func (s *Switch) ViaAlias(t *Switch) { s.On = false; t.On = true }
+var Choice bool
+func Same() bool { if Choice { return false }; return 7 == 8 }
+func Diff() bool { if Choice { return false }; return true }
+func Flag() bool { x := 3 < 4; return x }
+func Calc(x int) int { if x > 0 { return 2*x }; return -x }
+func Divide(x int) int { return 7/x }
+func Shift(x int) int { return 1<<x }
+func Read(p *int) int { return *p }
+""",
+    "beta/beta.go": """package beta
+import "example.test/alpha"
+func Exact(s *alpha.Switch) int { var a alpha.Stepper = s; return a.Step() }
+func Union(s *alpha.Switch, b bool) int { var a alpha.Stepper = s; if b { a = alpha.Other{} }; return a.Step() }
+func Unknown(a alpha.Stepper) int { return a.Step() }
+func Relay() bool { return alpha.Flag() }
+func Invert() bool { return !alpha.Flag() }
+""",
+}
+
+RUNTIME = """package beta
+import (
+ "testing"
+ "example.test/alpha"
+)
+func TestWitnesses(t *testing.T) {
+ for _, b := range []bool{false, true} {
+  alpha.Choice = b
+  if alpha.Same() || alpha.Diff() == b || !Relay() || Invert() { t.Fatal("returns", b) }
+  for _, initial := range []bool{false, true} {
+   s := &alpha.Switch{On:initial}
+   n := 0
+   if b { n = 1 }
+   if s.Reset(b) != n || s.On { t.Fatal("reset", initial, b) }
+   s.On = initial
+   s.Maybe(b)
+   if s.On != (initial && b) { t.Fatal("early return") }
+   s.ViaAlias(s)
+   if !s.On { t.Fatal("alias") }
+   s.ViaAlias(&alpha.Switch{})
+   if s.On { t.Fatal("disjoint") }
+   if Exact(s) != 3 || !s.On { t.Fatal("concrete receiver") }
+   s.On = false
+   if Union(s, b) != 3+4*n || s.On == b { t.Fatal("conditional receiver") }
+   if Unknown(s) != 3 || Unknown(alpha.Other{}) != 7 { t.Fatal("parameter receiver") }
+  }
+ }
+ if alpha.Calc(-2) != 2 || alpha.Calc(3) != 6 { t.Fatal("integer arithmetic") }
+ for _, operation := range []func(){func(){alpha.Divide(0)}, func(){alpha.Shift(-1)}, func(){alpha.Read(nil)}} {
+  func() {
+   defer func(){ if recover()==nil { t.Fatal("expected panic") } }()
+   operation()
+  }()
+ }
+}
+"""
+
+
+def check_native_results(go, request, environment, directory):
+    workspace = request["workspace"]
+    records = [workspace["definition"], *(m["definition"] for m in workspace["modules"]),
+               *request["files"]]
+    for source in records:
+        path = directory / source["path"]
+        assert path.resolve().is_relative_to(directory.resolve())
+        raw = base64.b64decode(source["source_base64"], validate=True)
+        assert "sha256:" + hashlib.sha256(raw).hexdigest() == source["sha256"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    (directory / "beta/oracle_test.go").write_bytes(RUNTIME.encode())
+    process = subprocess.run(
+        [go, "test", "-count=1", "-v", "-run", "^TestWitnesses$", "./beta"],
+        cwd=directory, capture_output=True, timeout=120,
+        env=dict(environment, GO111MODULE="on", GOWORK=str(directory / "go.work")),
+    )
+    assert process.returncode == 0 and b"--- PASS: TestWitnesses " in process.stdout, (
+        process.stdout, process.stderr)
+
+
+def check_ssa(go, worker, digest, environment, directory):
+    assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
+    request = json.loads(request_with_source(SSA_SOURCES["beta/beta.go"], SSA_SOURCES))
+    request["schema_version"] = 9
+    check_native_results(go, request, environment, directory)
+    wire = json.dumps(request, separators=(",", ":")).encode()
+    answer = observe(worker, wire, environment, version=9)
+    assert answer["request_sha256"] == "sha256:" + hashlib.sha256(wire).hexdigest()
+    assert answer["status"] == "OBSERVED", answer.get("diagnostic")
+    packages = {row["import_path"]: row for row in answer["observed_packages"]}
+    alpha, beta = (packages["example.test/" + name] for name in ("alpha", "beta"))
+    declarations = alpha["declarations"] + beta["declarations"]
+    assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag"}
+    assert {d["name"]: d["constant_bool_return"] for d in declarations
+            if "constant_bool_return" in d} == {"Same": False, "Flag": True}
+    rows = {row["caller_declaration"]["start_line"]: row for row in beta["calls"]}
+    assert set(rows) == {3, 4, 5, 6, 7}
+    assert rows[3]["resolution"] == "STATIC_INTERFACE_METHOD"
+    assert rows[3]["declaration_package"] == "example.test/alpha"
+    assert rows[3]["declaration"]["start_line"] == 4
+    for line in (4, 5):
+        assert rows[line]["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH"
+        assert rows[line].get("declaration") is None
+    assert rows[6]["forwards_result"] and not rows[7].get("forwards_result")
+    exits = [(item["caller"]["start_line"], item["name"], item["exit_bool"])
+             for item in alpha["state_accesses"] if "exit_bool" in item]
+    assert sorted(exits) == [(4, "On", True), (7, "On", False)], exits
+    assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
+    print(f"native Go v9 SSA gate passed on {request['target_os']}/amd64, worker {digest}")
 
 
 def main() -> None:
@@ -119,6 +239,11 @@ def main() -> None:
         GOWORK="off",
     )
     with tempfile.TemporaryDirectory(prefix="fortress-go-native-calls-") as directory:
+        if len(sys.argv) > 2:
+            if len(sys.argv) != 5 or sys.argv[2] != "--worker-v9":
+                raise SystemExit("usage: go_call_gate.py GO [--worker-v9 WORKER SHA256]")
+            check_ssa(go, Path(sys.argv[3]), sys.argv[4], environment, Path(directory))
+            return
         worker = Path(directory) / ("collector.exe" if sys.platform == "win32" else "collector")
         files = sorted(str(path) for path in WORKER.glob("*.go") if path.name != "go_workspace_ssa.go")
         subprocess.run(
