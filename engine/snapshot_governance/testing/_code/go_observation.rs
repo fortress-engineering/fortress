@@ -5611,6 +5611,10 @@ ROOT_ECOSYSTEM  "provides": [],
         let mut bytes = fs::read(&source).unwrap();
         bytes.extend_from_slice(b"func Ready() bool { return 2 + 3 == 4 }\n");
         fs::write(source, bytes).unwrap();
+        let caller = fixture.root.join("beta/beta.go");
+        let mut bytes = fs::read(&caller).unwrap();
+        bytes.extend_from_slice(b"func CanStart() bool { return alpha.Ready() }\n");
+        fs::write(caller, bytes).unwrap();
         let config = fixture.root.join("__fortress/.fsconfig");
         let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         let path = fixture
@@ -5632,7 +5636,7 @@ ROOT_ECOSYSTEM  "provides": [],
                 },
                 context(),
                 &GoCollectorPin {
-                    executable_sha256: "sha256:c5b1c7640b33cd15658b53c05923776d803f710e2b308c0f31ca8ec1df05e853",
+                    executable_sha256: "sha256:71682bcd1505e0035c23c344ee77948186af653b1a4e9d13cbb10b393a8bae84",
                     supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
                     go_toolchain: "go1.22.12",
                 },
@@ -5689,6 +5693,22 @@ ROOT_ECOSYSTEM  "provides": [],
                 }
             )) if owner == "AF-GO-ALPHA-0001" && declaring_module == "AF-GO-BETA-0001"
         ));
+        // The same territory may constrain its own wrapper, whose return
+        // is bound to the other module's unchanged result.
+        let mut forwarded = serde_json_canonicalizer::to_vec(&json!({
+            "$schema":"urn:fortress:schema:v1:native-function-contracts","schema_version":1,
+            "functions":[{"subject":"go_callable_slot:v1:sha256:31c884ecd62dd7b9b27176a3f80a5d6e2bf201877b329d997b165fdf897646d8","required_return":true}]
+        })).unwrap();
+        forwarded.push(b'\n');
+        fs::write(&path, forwarded).unwrap();
+        let report = serde_json::to_value(audit().unwrap()).unwrap();
+        let mut findings = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == "PROGRAM-DOMAIN-001");
+        assert_eq!(findings.next().unwrap()["location"]["path"], "beta/beta.go");
+        assert!(findings.next().is_none());
     }
 
     /// `T-GO-WORKSPACE-V9-STATE-001`

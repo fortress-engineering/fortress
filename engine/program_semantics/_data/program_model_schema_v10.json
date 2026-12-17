@@ -3310,6 +3310,7 @@
             }
           ]
         },
+        "forwards_result": { "const": true },
         "constant_unreachable": { "const": true },
         "standard_function": {
           "type": "object",

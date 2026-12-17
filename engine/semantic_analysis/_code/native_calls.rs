@@ -12,7 +12,7 @@ use super::native_sensitivity::{
 use crate::program_semantics::native_body::{NativeCallBindings, NativeScalarBody};
 
 const MAX_BODIES: usize = 64;
-const MAX_DEPTH: usize = 16;
+pub(super) const MAX_DEPTH: usize = 16;
 const MAX_CALL_SITES: usize = 256;
 
 #[derive(Debug, Eq, PartialEq, Serialize)]

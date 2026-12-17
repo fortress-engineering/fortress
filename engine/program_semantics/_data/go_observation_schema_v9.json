@@ -429,6 +429,7 @@
             { "type": "object", "required": ["static_binding"] }
           ]
         },
+        "forwards_result": { "const": true },
         "constant_unreachable": { "const": true },
         "standard_function": { "$ref": "#/$defs/function_reference" },
         "caller_kind": {

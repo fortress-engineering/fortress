@@ -119,6 +119,29 @@ func reachableBlocks(fn *ssa.Function) []bool {
 	return seen
 }
 
+// Require an exact value identity and no other control or side effects.
+// Indirect calls, conversions, deferred mutation and conditional returns
+// must not acquire an unconditional transfer.
+func (out goSSAObservations) observeForward(fn *ssa.Function) {
+	if len(fn.Blocks) != 1 || len(fn.Blocks[0].Instrs) != 2 || fn.Synthetic != "" {
+		return
+	}
+	instructions := fn.Blocks[0].Instrs
+	call, ok := instructions[0].(*ssa.Call)
+	if !ok || !call.Common().Pos().IsValid() {
+		return
+	}
+	ret, ok := instructions[1].(*ssa.Return)
+	if !ok || len(ret.Results) != 1 || ret.Results[0] != call {
+		return
+	}
+	callee := call.Common().StaticCallee()
+	if callee == nil || callee.Synthetic != "" || !nullaryBool(fn.Signature) || !nullaryBool(callee.Signature) {
+		return
+	}
+	out.forwards[call.Common().Pos()] = true
+}
+
 func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	program := ssa.NewProgram(graph.positions, ssa.BuildSerially)
 	var workspace []*ssa.Package
@@ -142,8 +165,10 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	}
 	calls := make(map[token.Pos]*types.Func)
 	out := goSSAObservations{calls: calls, fields: make(map[token.Pos]goFieldAccess), unreachable: make(map[token.Pos]bool)}
+	out.forwards = make(map[token.Pos]bool)
 	var visit func(*ssa.Function)
 	visit = func(fn *ssa.Function) {
+		out.observeForward(fn)
 		for _, nested := range fn.AnonFuncs {
 			visit(nested)
 		}

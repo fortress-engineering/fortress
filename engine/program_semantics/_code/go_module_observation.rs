@@ -144,6 +144,8 @@ struct Import {
 #[serde(deny_unknown_fields)]
 struct ModuleCall {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    forwards_result: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     constant_unreachable: bool,
     name: Option<String>,
     resolution: Resolution,
@@ -1185,6 +1187,16 @@ impl GoModuleRequest<'_> {
             self.verify_state_accesses(package)?;
         }
         for call in &package.calls {
+            if call.forwards_result
+                && (!allow_standard_library
+                    || call.constant_unreachable
+                    || !matches!(call.activation, Activation::Ordinary)
+                    || !matches!(call.caller_kind, Some(CallerKind::Function))
+                    || !matches!(call.resolution, Resolution::DirectFunction)
+                    || call.caller_body.is_none())
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
             if call.constant_unreachable && (!allow_standard_library || call.caller_body.is_none())
             {
                 return Err(GoObservationError::InvalidResponse);

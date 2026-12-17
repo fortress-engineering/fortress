@@ -97,6 +97,9 @@ pub struct NativeStandardFunction {
 /// One exact native call site with explicit resolution state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphCall {
+    /// The compiler proved this invocation produces the complete caller result unchanged.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forwards_result: bool,
     /// All observed SSA instances are excluded by constant branches.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub constant_unreachable: bool,

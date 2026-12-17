@@ -2937,18 +2937,53 @@ impl AnalysisState {
         if contracts.native_returns.is_empty() {
             return;
         }
-        for symbol in psm
+        let symbols = psm
             .native_graphs()
             .into_iter()
             .flatten()
             .flat_map(|graph| &graph.symbols)
-        {
+            .map(|symbol| (symbol.id.as_str(), symbol))
+            .collect::<BTreeMap<_, _>>();
+        let transfers = psm
+            .native_graphs()
+            .into_iter()
+            .flatten()
+            .flat_map(|graph| graph.effect_calls())
+            .filter(|call| call.forwards_result)
+            .filter_map(|call| Some((call.caller.as_str(), call.callee.as_deref()?)))
+            .collect::<BTreeMap<_, _>>();
+        for symbol in symbols.values() {
             let Some((path, required)) = contracts.native_returns.get(&symbol.id) else {
                 continue;
             };
-            let Some(value) = symbol.constant_bool_return else {
-                continue;
+            let mut flow = vec![symbol.id.clone()];
+            let mut current = *symbol;
+            while current.constant_bool_return.is_none() && flow.len() < native_calls::MAX_DEPTH {
+                let Some(next) = transfers
+                    .get(current.id.as_str())
+                    .and_then(|target| symbols.get(target))
+                else {
+                    break;
+                };
+                if flow.contains(&next.id) {
+                    break;
+                }
+                current = next;
+                flow.push(current.id.clone());
+            }
+            let (possible, coverage) = match current.constant_bool_return {
+                Some(value) => (
+                    SemanticDomain::boolean(NATIVE_BOOL, [value]),
+                    AnalysisCoverageState::Partial,
+                ),
+                None => (
+                    SemanticDomain::boolean(NATIVE_BOOL, [false, true]),
+                    AnalysisCoverageState::Unknown,
+                ),
             };
+            let mut inputs = vec![path.clone(), contracts.digest().into()];
+            inputs.extend(flow.iter().skip(1).cloned());
+            flow.push("return".into());
             let site = &symbol.declaration;
             let (Ok(line), Ok(column)) = (
                 u32::try_from(site.start_line),
@@ -2960,18 +2995,18 @@ impl AnalysisState {
                 DomainCheckKind::FunctionPostcondition,
                 &symbol.id,
                 &symbol.id,
-                SemanticDomain::boolean(NATIVE_BOOL, [value]),
+                possible,
                 SemanticDomain::boolean(NATIVE_BOOL, [*required]),
-                AnalysisCoverageState::Partial,
+                coverage,
                 SemanticProvenance {
                     path: site.path.clone(),
                     line,
                     column,
                     symbol: symbol.id.clone(),
-                    derivation: "native_constant_return".into(),
-                    inputs: vec![path.clone(), contracts.digest().into()],
+                    derivation: "native_boolean_return".into(),
+                    inputs,
                 },
-                vec![symbol.id.clone(), "return".into()],
+                flow,
             );
         }
     }

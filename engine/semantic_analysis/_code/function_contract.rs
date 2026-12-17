@@ -665,11 +665,9 @@ impl ResolvedFunctionContracts {
             .flatten()
             .filter(|g| g.language == "go")
         {
-            for symbol in graph
-                .symbols
-                .iter()
-                .filter(|s| s.constant_bool_return.is_some())
-            {
+            for symbol in graph.symbols.iter().filter(|s| {
+                s.has_body && s.kind == "FUNCTION" && s.signature.as_deref() == Some("func() bool")
+            }) {
                 let slot = go_slot(&symbol.package, &symbol.name, &[], NativeScalar::Bool);
                 if slots.insert(slot.clone(), symbol).is_some() {
                     return Err(FunctionContractError::DuplicateSymbol(slot));

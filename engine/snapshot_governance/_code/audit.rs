@@ -6924,6 +6924,7 @@ fn build_affected_snapshot(
                         target,
                         &call.standard_function,
                         call.constant_unreachable,
+                        call.forwards_result,
                         &call.resolution,
                         &call.activation,
                         &call.site,

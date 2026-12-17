@@ -311,6 +311,7 @@ impl GoNativeWorkspaceObservation {
                     None
                 };
                 calls.push(NativeGraphCall {
+                    forwards_result: call.forwards_result,
                     constant_unreachable: call.constant_unreachable,
                     standard_function,
                     id,
@@ -328,6 +329,29 @@ impl GoNativeWorkspaceObservation {
             || calls.windows(2).any(|pair| pair[0].id == pair[1].id)
         {
             return Err(GoObservationError::InvalidResponse);
+        }
+        if calls.iter().any(|call| call.forwards_result) {
+            let eligible = symbols
+                .iter()
+                .filter(|s| {
+                    s.has_body
+                        && s.kind == "FUNCTION"
+                        && s.signature.as_deref() == Some("func() bool")
+                })
+                .map(|s| (s.id.as_str(), s.constant_bool_return))
+                .collect::<BTreeMap<_, _>>();
+            let mut seen = BTreeSet::new();
+            for call in calls.iter().filter(|call| call.forwards_result) {
+                if eligible.get(call.caller.as_str()) != Some(&None)
+                    || !call
+                        .callee
+                        .as_deref()
+                        .is_some_and(|id| eligible.contains_key(id))
+                    || !seen.insert(&call.caller)
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+            }
         }
         let call_topology =
             crate::program_semantics::graph::compile_native_language_topology(&symbols, &calls);

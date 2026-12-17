@@ -67,6 +67,7 @@ type goFieldAccess struct {
 }
 
 type goSSAObservations struct {
+	forwards    map[token.Pos]bool
 	unreachable map[token.Pos]bool
 	calls       map[token.Pos]*types.Func
 	fields      map[token.Pos]goFieldAccess
@@ -87,6 +88,7 @@ type goFunctionReference struct {
 }
 
 type goModuleCall struct {
+	ForwardsResult      bool                 `json:"forwards_result,omitempty"`
 	ConstantUnreachable bool                 `json:"constant_unreachable,omitempty"`
 	StandardFunction    *goFunctionReference `json:"standard_function,omitempty"`
 	LocalFunction       *goFunctionReference `json:"local_function,omitempty"`
@@ -522,13 +524,16 @@ func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *to
 	return result, nil
 }
 
+func nullaryBool(sig *types.Signature) bool {
+	return sig.Recv() == nil && sig.TypeParams().Len() == 0 && sig.Params().Len() == 0 &&
+		sig.Results().Len() == 1 && sig.Results().At(0).Type() == types.Typ[types.Bool] &&
+		sig.Results().At(0).Name() == ""
+}
+
 // A single direct return excludes implicit result mutation by deferred calls.
 // Use the checked expression value, including Go's exact constant arithmetic.
 func constantBoolReturn(decl *ast.FuncDecl, function *types.Func, info *types.Info) *bool {
-	sig := function.Type().(*types.Signature)
-	if sig.Recv() != nil || sig.TypeParams().Len() != 0 || sig.Params().Len() != 0 ||
-		sig.Results().Len() != 1 || sig.Results().At(0).Type() != types.Typ[types.Bool] ||
-		sig.Results().At(0).Name() != "" || decl.Body == nil || len(decl.Body.List) != 1 {
+	if !nullaryBool(function.Type().(*types.Signature)) || decl.Body == nil || len(decl.Body.List) != 1 {
 		return nil
 	}
 	ret, ok := decl.Body.List[0].(*ast.ReturnStmt)
@@ -694,6 +699,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						}
 						row := classify(current, entry.info, graph.positions, activation, bindings)
 						observed := goModuleCall{callObservation: row, ConstantUnreachable: observations.unreachable[current.Lparen]}
+						observed.ForwardsResult = callerKind == "FUNCTION" && row.Resolution == "DIRECT_FUNCTION" && observations.forwards[current.Lparen]
 						fn := row.externalFunction
 						expression := goCalleeExpression(current.Fun, entry.info)
 						var binding *goStaticBinding
