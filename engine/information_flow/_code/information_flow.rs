@@ -53,7 +53,7 @@ pub const INFORMATION_FLOW_ANALYSIS_SCHEMA: &str =
 pub const INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the information-flow analyzer.
 pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.0";
-const NATIVE_FLOW_VERSION: &str = "2.1.0";
+const NATIVE_FLOW_VERSION: &str = "2.2.0";
 /// Stable analyzer identity.
 pub const INFORMATION_FLOW_ANALYZER_ID: &str = "fortress-information-flow";
 /// Normative information-flow rule identity.
@@ -299,6 +299,17 @@ pub struct InformationFlowAnalysisModel {
 }
 
 impl InformationFlowAnalysisModel {
+    pub(crate) fn proves_native_sinks(&self, psm_digest: &str) -> bool {
+        self.psm_digest == psm_digest
+            && self.semantic_version == NATIVE_FLOW_VERSION
+            && self.coverage.source_classification == InformationFlowCoverage::Proven
+            && self.coverage.sink_verification == InformationFlowCoverage::Proven
+            && self.coverage.declared_sinks > 0
+            && self.coverage.sink_checks == self.coverage.declared_sinks
+            && self.violations.is_empty()
+            && !self.operation_profile_selected
+    }
+
     /// Returns the original profile-selection fact without re-evaluation.
     #[must_use]
     pub const fn operation_profile_selected(&self) -> bool {
@@ -567,7 +578,7 @@ pub fn analyze_information_flow_with_selection(
     let mut budget = (native_count > 0)
         .then(|| operation::FactBudget::new(&facts))
         .transpose()?;
-    loop {
+    let value_converged = loop {
         iterations += 1;
         let changed = if let Some(budget) = budget.as_mut() {
             let mut changed = propagate_edges_using(
@@ -589,9 +600,9 @@ pub fn analyze_information_flow_with_selection(
             changed
         };
         if !changed || iterations >= limit {
-            break;
+            break !changed;
         }
-    }
+    };
 
     let (mut violations, sink_checks, unknown_sinks, declared_sinks) =
         check_sinks(psm, policy, contracts, &facts);
@@ -692,7 +703,23 @@ pub fn analyze_information_flow_with_selection(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let summaries = summaries(psm, contracts, &facts, &violations, field_edge_count);
+    let native_sinks_proven = native_count > 0
+        && value_converged
+        && !operation_profile_selected
+        && policy.is_authored()
+        && declared_sinks > 0
+        && unknown_sinks == 0
+        && sink_checks == declared_sinks
+        && violations.is_empty()
+        && native_return_sinks_closed(psm, contracts, &facts);
+    let summaries = summaries(
+        psm,
+        contracts,
+        &facts,
+        &violations,
+        field_edge_count,
+        native_sinks_proven,
+    );
     let interprocedural_flow_facts = edges
         .iter()
         .filter(|edge| edge.producer.symbol != edge.consumer.symbol)
@@ -734,7 +761,7 @@ pub fn analyze_information_flow_with_selection(
         },
         sink_verification: if declared_sinks == 0 {
             InformationFlowCoverage::Unknown
-        } else if unknown_sinks == 0 && native_count == 0 {
+        } else if unknown_sinks == 0 && (native_count == 0 || native_sinks_proven) {
             InformationFlowCoverage::Proven
         } else {
             InformationFlowCoverage::Partial
@@ -1560,12 +1587,131 @@ fn transition_descriptions(flow: Option<&FunctionInformationFlow>) -> Vec<String
         .collect()
 }
 
+fn exact_return_witness(
+    facts: &BTreeMap<FlowNode, BTreeMap<String, BTreeSet<LabelFact>>>,
+    symbol: &str,
+    facet: &str,
+    level: &str,
+    origin: &str,
+) -> bool {
+    let Some(labels) = facts
+        .get(&FlowNode::new(symbol, "return", "return"))
+        .and_then(|facets| facets.get(facet))
+    else {
+        return false;
+    };
+    labels.len() == 1
+        && labels.iter().all(|fact| {
+            fact.production_witness
+                && fact.supported_witness
+                && fact.level == level
+                && fact.origin == origin
+                && matches!(
+                    fact.authority,
+                    FlowAuthority::ContractSource | FlowAuthority::ProvenPropagation
+                )
+        })
+}
+
+// Only explicit return movements are eligible. A label on a wrapper cannot
+// replace the source classification of the value actually returned.
+fn native_return_sinks_closed(
+    psm: &ProgramSemanticModel,
+    contracts: &ResolvedFunctionContracts,
+    facts: &BTreeMap<FlowNode, BTreeMap<String, BTreeSet<LabelFact>>>,
+) -> bool {
+    let Some([graph]) = psm.native_graphs() else {
+        return false;
+    };
+    if !psm.symbols().is_empty() || !graph.state_accesses.is_empty() {
+        return false;
+    }
+    let symbols = graph
+        .symbols
+        .iter()
+        .filter(|s| s.test_source_ref.is_none())
+        .map(|s| (s.id.as_str(), s))
+        .collect::<BTreeMap<_, _>>();
+    let mut transfers = BTreeMap::new();
+    for call in graph
+        .effect_calls()
+        .filter(|c| symbols.contains_key(c.caller.as_str()))
+    {
+        let Some(target) = call.callee.as_deref() else {
+            return false;
+        };
+        if !call.forwards_result
+            || call.activation != "ORDINARY"
+            || transfers.insert(call.caller.as_str(), target).is_some()
+        {
+            return false;
+        }
+    }
+    let mut covered = BTreeSet::new();
+    for contract in contracts.contracts() {
+        let Some(flow) = contract.information_flow() else {
+            continue;
+        };
+        let Some(sink) = symbols.get(contract.symbol()) else {
+            return false;
+        };
+        if !flow.ensures().is_empty() || !flow.transforms().is_empty() {
+            return false;
+        }
+        if flow.requires().is_empty() {
+            continue;
+        }
+        let chain = sink.boolean_return_chain(&symbols, &transfers, 16);
+        let Some(source) = chain.last() else {
+            return false;
+        };
+        if !source.effect_free_body
+            || source.constant_bool_return.is_none()
+            || transfers.contains_key(source.id.as_str())
+            || chain
+                .iter()
+                .any(|s| !s.has_body || s.signature.as_deref() != Some("func() bool"))
+        {
+            return false;
+        }
+        let Some(classification) = contracts
+            .get(&source.id)
+            .and_then(FunctionContract::information_flow)
+        else {
+            return false;
+        };
+        let origin = format!("{}:{}", source.id, InformationFlowTarget::Return.identity());
+        for bound in flow.requires() {
+            if !matches!(bound.target(), InformationFlowTarget::Return)
+                || !classification.sources().iter().any(|label| {
+                    label.facet() == bound.facet()
+                        && matches!(label.target(), InformationFlowTarget::Return)
+                        && chain.iter().all(|s| {
+                            exact_return_witness(
+                                facts,
+                                &s.id,
+                                bound.facet(),
+                                label.level(),
+                                &origin,
+                            )
+                        })
+                })
+            {
+                return false;
+            }
+        }
+        covered.extend(chain.iter().map(|s| s.id.as_str()));
+    }
+    !covered.is_empty() && covered.len() == symbols.len()
+}
+
 fn summaries(
     psm: &ProgramSemanticModel,
     contracts: &ResolvedFunctionContracts,
     facts: &BTreeMap<FlowNode, BTreeMap<String, BTreeSet<LabelFact>>>,
     violations: &[InformationFlowViolation],
     field_edge_count: usize,
+    native_sinks_proven: bool,
 ) -> Vec<InformationFlowSummary> {
     let mut result = psm
         .symbols()
@@ -1616,7 +1762,7 @@ fn summaries(
             let has_unknown_calls = symbol.is_none_or(|s| symbol_has_unknown_calls(psm, s));
             let sink_verification = if violations.iter().any(|item| item.symbol == id) {
                 InformationFlowCoverage::Partial
-            } else if sinks.is_empty() || symbol.is_none() {
+            } else if sinks.is_empty() || (symbol.is_none() && !native_sinks_proven) {
                 InformationFlowCoverage::Unknown
             } else {
                 InformationFlowCoverage::Proven

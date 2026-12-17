@@ -571,7 +571,10 @@ fn go_rule_covered(
         SOURCE_PROFILE_RULE_ID | SOURCE_ARTIFACT_RULE_ID | ARCH_REALIZATION_RULE_ID => {
             return go_v8_source_coverage_admitted(snapshot, inputs, rule_id);
         }
-        PROGRAM_DOMAIN_RULE_ID | PROGRAM_EFFECT_RULE_ID | ARCH_SEMANTIC_RULE_ID => {}
+        PROGRAM_DOMAIN_RULE_ID
+        | PROGRAM_EFFECT_RULE_ID
+        | PROGRAM_INFOFLOW_RULE_ID
+        | ARCH_SEMANTIC_RULE_ID => {}
         _ => return false,
     }
     let (Some(graph), Some(semantic), Some(effects)) = (
@@ -618,6 +621,10 @@ fn go_rule_covered(
     match rule_id {
         PROGRAM_DOMAIN_RULE_ID => semantic.model().proves_native_returns(graph),
         PROGRAM_EFFECT_RULE_ID => true,
+        PROGRAM_INFOFLOW_RULE_ID => inputs.information_flow_analysis.is_some_and(|flow| {
+            flow.model()
+                .proves_native_sinks(semantic.model().psm_digest())
+        }),
         ARCH_SEMANTIC_RULE_ID => inputs.semantic_conformance.is_some_and(|result| {
             let summary = result.model().summary();
             summary.deny_claims_passed() > 0
