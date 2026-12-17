@@ -7748,7 +7748,7 @@ fn projection_generator_version(kind: ProjectionKind) -> String {
         }
         ProjectionKind::Audit => {
             format!(
-                "{AFFECTED_ANALYSIS_VERSION}+audit-v{AUDIT_RESULT_SCHEMA_VERSION}+semantic-{}+source-{}",
+                "{AFFECTED_ANALYSIS_VERSION}+audit-v{AUDIT_RESULT_SCHEMA_VERSION}+semantic-{}+source-{}+go-test-scope-1",
                 crate::semantic_analysis::SEMANTIC_ANALYSIS_VERSION,
                 crate::source_architecture::SOURCE_ARCHITECTURE_SEMANTIC_VERSION
             )

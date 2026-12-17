@@ -493,6 +493,13 @@ impl SnapshotRuleEngine {
             .files()
             .iter()
             .any(|file| file.path().ends_with(".go"));
+        // The native test observer admits test declarations only in _test.go
+        // files. Keep every candidate in scope, even one excluded by build tags.
+        let go_test_present = go_source_present
+            && snapshot
+                .files()
+                .iter()
+                .any(|file| file.path().ends_with("_test.go"));
         let mut rules = Vec::with_capacity(standard.rules().len());
         let mut findings = Vec::new();
         for rule in standard.rules() {
@@ -509,7 +516,7 @@ impl SnapshotRuleEngine {
                     )?
                 };
             if go_source_present
-                && go_semantic_rule(rule.id())
+                && requires_go_coverage(rule.id(), go_test_present)
                 && !(matches!(
                     rule.id(),
                     SOURCE_PROFILE_RULE_ID | SOURCE_ARTIFACT_RULE_ID | ARCH_REALIZATION_RULE_ID
@@ -570,7 +577,12 @@ fn go_v8_source_coverage_admitted(
         })
 }
 
-fn go_semantic_rule(rule_id: &str) -> bool {
+fn requires_go_coverage(rule_id: &str, go_test_present: bool) -> bool {
+    // CCG topology and source-observed tests are still mandatory in the
+    // evaluators. Ordinary Go production files cannot add tests to that inventory.
+    if matches!(rule_id, TEST_TRACEABILITY_RULE_ID | TEST_BOUNDARY_RULE_ID) {
+        return go_test_present;
+    }
     matches!(
         rule_id,
         ARCH_REALIZATION_RULE_ID
@@ -586,8 +598,6 @@ fn go_semantic_rule(rule_id: &str) -> bool {
             | PROGRAM_RECOVERY_RULE_ID
             | SOURCE_PROFILE_RULE_ID
             | SOURCE_ARTIFACT_RULE_ID
-            | TEST_TRACEABILITY_RULE_ID
-            | TEST_BOUNDARY_RULE_ID
     )
 }
 

@@ -107,10 +107,14 @@ fn audit_rejects_cache_entries_without_a_semantic_producer_binding() {
         "{legacy}+semantic-{}",
         fortress_core::semantic_analysis::SEMANTIC_ANALYSIS_VERSION
     );
+    let before_test_scope = format!(
+        "{semantic_only}+source-{}",
+        fortress_core::source_architecture::SOURCE_ARCHITECTURE_SEMANTIC_VERSION
+    );
     let storage = TestRepository::new("audit-cache-storage");
     let cache = IncrementalProjectionCache::new(storage.path(), "cache-producer-fixture")
         .expect("independent cache");
-    for version in [&legacy, &semantic_only] {
+    for version in [&legacy, &semantic_only, &before_test_scope] {
         let prior = ProjectionCacheKey::new(
             ProjectionKind::Audit,
             "fortress-core/audit",
@@ -132,11 +136,50 @@ fn audit_rejects_cache_entries_without_a_semantic_producer_binding() {
         );
     }
     let encoded = serde_json::to_value(current.key()).expect("serialize current key");
-    let version = format!(
-        "{semantic_only}+source-{}",
-        fortress_core::source_architecture::SOURCE_ARCHITECTURE_SEMANTIC_VERSION
-    );
+    let version = format!("{before_test_scope}+go-test-scope-1");
     assert_eq!(encoded["generator_version"], version);
+}
+
+/// `T-GO-SNAPSHOT-TEST-SCOPE-001`
+/// Fortress classification: infrastructure
+#[test]
+fn go_production_files_preserve_test_evidence_but_go_test_candidates_require_observation() {
+    let repository = TestRepository::new("go-test-scope");
+    repository.write(
+        "__fortress/.fsconfig",
+        &fs::read_to_string(repository_root().join("__fortress/.fsconfig")).unwrap(),
+    );
+    repository.write(
+        "contract.json",
+        &minimal_contract("PF-MIXED", "Mixed", true),
+    );
+    repository.write("_code/base.rs", "pub fn ready() -> bool { true }\n");
+    for (path, source, expected) in [
+        (
+            "_code/worker.go",
+            "package main\nfunc TestName() {}\n",
+            RuleExecutionState::Passed,
+        ),
+        (
+            "_code/worker_test.go",
+            "//go:build ignored\n\npackage main\nimport \"testing\"\nfunc TestX(t *testing.T) {}\n",
+            RuleExecutionState::Unsupported,
+        ),
+    ] {
+        repository.write(path, source);
+        let report = audit_repository(repository.path()).unwrap();
+        let state = |id: &str| {
+            report
+                .rules()
+                .iter()
+                .find(|rule| rule.rule_id() == id)
+                .unwrap()
+                .state()
+        };
+        assert_eq!(state("TEST-BOUNDARY-001"), expected);
+        assert_eq!(state("TEST-TRACEABILITY-001"), expected);
+        assert_eq!(state("PROGRAM-DOMAIN-001"), RuleExecutionState::Unsupported);
+    }
 }
 
 /// `T-LOGICAL-MODULE-INTEGRATION-001`
@@ -970,8 +1013,8 @@ fn fortress_self_audit_distinguishes_evaluated_and_nonapplicable_rules() {
     let result = audit_repository(repository_root()).expect("Fortress self-audit completes");
     assert!(result.is_success());
     assert_eq!(result.rules().len(), 23);
-    assert_eq!(result.summary().rules_evaluated(), 8);
-    assert_eq!(result.summary().passed(), 8);
+    assert_eq!(result.summary().rules_evaluated(), 10);
+    assert_eq!(result.summary().passed(), 10);
     assert_eq!(result.summary().not_applicable(), 1);
     let nonapplicable = result
         .rules()
@@ -986,7 +1029,7 @@ fn fortress_self_audit_distinguishes_evaluated_and_nonapplicable_rules() {
         Some("NO_SELECTED_DECLARED_FLOW_SINKS")
     );
     assert_eq!(result.summary().failed(), 0);
-    assert_eq!(result.summary().unsupported(), 14);
+    assert_eq!(result.summary().unsupported(), 12);
     assert!(result.findings().is_empty());
     assert!(
         result
