@@ -13,7 +13,6 @@ use crate::audit::{NativeAuthorityScope, NativeEffectPolicyBinding};
 use crate::implementation_observation::SourceOwnership;
 use crate::native_observation::NativeSource;
 use crate::portable::{canonical, digest};
-use crate::program_semantics::ContextKnowledge;
 use crate::program_semantics::go_observation::{
     ExactClosedPackage, GoFilesystemCallResolution, GoFilesystemDisposition,
     GoFilesystemLibraryPin, GoNativeFilesystemObservation, GoStandardOperation,
@@ -414,22 +413,15 @@ fn collect_effects<T>(
 // matching embedded gc export sets. A valid digest supplied by the host does
 // not extend the supported Operation Summary execution context.
 fn qualified_sdk(selection: GoPackageSelection<'_>, host: GoFilesystemHost<'_>) -> bool {
-    let (source, exports) = match (
+    GoFilesystemLibraryPin::qualified(
         selection.target_os,
         selection.target_arch,
         host.collector.go_toolchain,
-    ) {
-        ("linux", "amd64", "go1.22.2") => (
-            "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f",
-            "sha256:ad593385ff54ba4a158d464bc9d9ef87bf9a13f3ad26d63f5f5f26c2452aa377",
-        ),
-        ("windows", "amd64", "go1.22.12") => (
-            "sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226",
-            "sha256:4ff2871ac521be941d7da0eaef51d1a90a6e30a504774a8b043a03943e1798bc",
-        ),
-        _ => return false,
-    };
-    source == host.library.package_source_ref && exports == host.library.export_set_ref
+    )
+    .is_some_and(|sdk| {
+        sdk.package_source_ref == host.library.package_source_ref
+            && sdk.export_set_ref == host.library.export_set_ref
+    })
 }
 
 fn project_sites<T>(
@@ -444,16 +436,11 @@ fn project_sites<T>(
     let declaration_sha256 = native
         .declaration_ref()
         .ok_or(GoObservationError::InvalidResponse)?;
-    let context = SummaryContext {
-        source_digest: ContextKnowledge::Known(host.library.package_source_ref.into()),
-        version: ContextKnowledge::Known(host.collector.go_toolchain.into()),
-        target: ContextKnowledge::Known(format!(
-            "{}/{}",
-            selection.target_os, selection.target_arch
-        )),
-        features: ContextKnowledge::Known(vec!["cgo-disabled".into(), "local-stdlib".into()]),
-        type_bindings: ContextKnowledge::Known(Vec::new()),
-    };
+    let context = SummaryContext::go_standard(
+        host.library.package_source_ref,
+        host.collector.go_toolchain,
+        &format!("{}/{}", selection.target_os, selection.target_arch),
+    );
     let calls: Vec<_> = native
         .calls()
         .iter()

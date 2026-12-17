@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::implementation_observation::{SourceOwnership, SourceOwnershipAuthority};
 use crate::program_semantics::native_graph::{
     NativeGraphCall, NativeGraphDeclaration, NativeGraphPackage, NativeGraphSpan,
-    NativeGraphSymbol, NativeLanguageGraph,
+    NativeGraphSymbol, NativeLanguageGraph, NativeStandardFunction,
 };
 
 use sha2::{Digest, Sha256};
@@ -266,7 +266,30 @@ impl GoNativeWorkspaceObservation {
                     &call.span.path,
                     &call.span.start_byte.to_string(),
                 ]);
+                let standard_function = if let Some(target) = &call.standard_function {
+                    let context = self
+                        .observation
+                        .context
+                        .as_ref()
+                        .ok_or(GoObservationError::InvalidResponse)?;
+                    Some(NativeStandardFunction {
+                        package: target.package.clone(),
+                        name: call
+                            .name
+                            .clone()
+                            .ok_or(GoObservationError::InvalidResponse)?,
+                        target: format!("{}/{}", context.target_os, context.target_arch),
+                        export_set_ref: self
+                            .observation
+                            .standard_export_set_ref
+                            .clone()
+                            .ok_or(GoObservationError::InvalidResponse)?,
+                    })
+                } else {
+                    None
+                };
                 calls.push(NativeGraphCall {
+                    standard_function,
                     id,
                     caller,
                     callee,

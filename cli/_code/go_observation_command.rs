@@ -415,6 +415,89 @@ pub(super) fn collect_workspace_affected_snapshot(
     registration: &Path,
     version: u16,
 ) -> Result<fortress_core::affected_analysis::AffectedSnapshot, String> {
+    let mode = match version {
+        7 => Mode::WorkspaceV7,
+        8 => Mode::WorkspaceV8,
+        9 => Mode::WorkspaceV9,
+        _ => return Err("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION".into()),
+    };
+    with_workspace_selection(
+        root,
+        registration,
+        mode,
+        |root, selection, context, pin, command| {
+            fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_version(
+                root,
+                selection,
+                context,
+                pin,
+                |bytes| run_collector(command, bytes, pin.executable_sha256),
+                version,
+            )
+            .map_err(|error| error.to_string())
+        },
+    )
+}
+
+/// Captures selected Go findings and comparison state through the shared lifecycle stack.
+pub(super) fn collect_workspace_finding_adoption(
+    root: &Path,
+    registration: &Path,
+) -> Result<fortress_core::audit::FindingCapture, String> {
+    let mode = complete_workspace_mode(registration)?;
+    with_workspace_selection(
+        root,
+        registration,
+        mode,
+        |root, selection, context, pin, command| {
+            fortress_core::audit::capture_finding_adoption_with_go_workspace_version(
+                root,
+                selection,
+                context,
+                pin,
+                |bytes| run_collector(command, bytes, pin.executable_sha256),
+                mode.workspace_version()?,
+            )
+            .map_err(|error| error.to_string())
+        },
+    )
+}
+
+pub(super) fn collect_workspace_state_effect(
+    root: &Path,
+    registration: &Path,
+) -> Result<fortress_core::state_effect_analysis::StateEffectAnalysisEvaluation, String> {
+    let mode = complete_workspace_mode(registration)?;
+    with_workspace_selection(
+        root,
+        registration,
+        mode,
+        |root, selection, context, pin, command| {
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                root,
+                selection,
+                context,
+                pin,
+                |bytes| run_collector(command, bytes, pin.executable_sha256),
+                mode.workspace_version()?,
+            )
+            .map_err(|error| error.to_string())
+        },
+    )
+}
+
+fn with_workspace_selection<T>(
+    root: &Path,
+    registration: &Path,
+    mode: Mode,
+    project: impl FnOnce(
+        &Path,
+        GoWorkspaceSelection<'_>,
+        GoBuildContext,
+        &GoCollectorPin<'_>,
+        Command,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let members = selected_workspace_members(&root)?;
     let entry = members
@@ -433,12 +516,6 @@ pub(super) fn collect_workspace_affected_snapshot(
         "amd64"
     } else {
         "unsupported"
-    };
-    let mode = match version {
-        7 => Mode::WorkspaceV7,
-        8 => Mode::WorkspaceV8,
-        9 => Mode::WorkspaceV9,
-        _ => return Err("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION".into()),
     };
     with_registered_collector(&root, registration, mode, |context, pin, command| {
         let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
@@ -450,62 +527,7 @@ pub(super) fn collect_workspace_affected_snapshot(
             target_arch,
             comparison: None,
         };
-        let snapshot =
-            fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_version(
-                &root,
-                selection,
-                context,
-                pin,
-                |bytes| run_collector(command, bytes, pin.executable_sha256),
-                mode.workspace_version()?,
-            );
-        snapshot.map_err(|error| error.to_string())
-    })
-}
-
-/// Captures selected Go findings and comparison state through the shared lifecycle stack.
-pub(super) fn collect_workspace_finding_adoption(
-    root: &Path,
-    registration: &Path,
-) -> Result<fortress_core::audit::FindingCapture, String> {
-    let mode = complete_workspace_mode(registration)?;
-    let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let members = selected_workspace_members(&root)?;
-    let entry = members
-        .iter()
-        .map(|(_, module_path)| module_path.as_str())
-        .min()
-        .ok_or("No supported root go.work members")?;
-    let selected_members = members
-        .iter()
-        .map(|(directory, module_path)| GoWorkspaceMember {
-            directory,
-            module_path,
-        })
-        .collect::<Vec<_>>();
-    let target_arch = if std::env::consts::ARCH == "x86_64" {
-        "amd64"
-    } else {
-        "unsupported"
-    };
-    with_registered_collector(&root, registration, mode, |context, pin, command| {
-        let context = context.ok_or("COMPLETE_GO_WORKSPACE_REGISTRATION_REQUIRED")?;
-        fortress_core::audit::capture_finding_adoption_with_go_workspace_version(
-            &root,
-            GoWorkspaceSelection {
-                workspace_path: "go.work",
-                members: &selected_members,
-                entry_path: entry,
-                target_os: std::env::consts::OS,
-                target_arch,
-                comparison: None,
-            },
-            context,
-            pin,
-            |bytes| run_collector(command, bytes, pin.executable_sha256),
-            mode.workspace_version()?,
-        )
-        .map_err(|error| error.to_string())
+        project(&root, selection, context, pin, command)
     })
 }
 

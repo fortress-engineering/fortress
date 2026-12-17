@@ -1716,22 +1716,35 @@ fn run_state_effect<O: Write, E: Write>(
     {
         return native_environment_command::run(rest, output, error);
     }
-    let (root, destination) = match parse_state_effect_arguments(arguments) {
+    let (root, destination, go_host) = match parse_state_effect_arguments(arguments) {
         Ok(parsed) => parsed,
         Err(message) => {
             writeln!(error, "{message}")?;
             return Ok(EXIT_USAGE);
         }
     };
-    let cache = projection_cache(&root, ProjectionKind::StateEffect);
+    // Registrations select external compiler evidence outside the Rust cache key.
+    let cache = if go_host.is_none() {
+        projection_cache(&root, ProjectionKind::StateEffect)
+    } else {
+        None
+    };
     if let Some((bytes, exit_code)) = cached_projection(cache.as_ref()) {
         write_projection(destination, output, &bytes)?;
         return Ok(exit_code);
     }
-    let evaluation = match cache.as_ref().map_or_else(
-        || compile_repository_state_effect_analysis(&root),
-        RepositoryProjectionCache::compile_state_effect,
-    ) {
+    let analysis = if let Some(host) = go_host {
+        go_observation_command::collect_workspace_state_effect(&root, &host)
+    } else {
+        cache
+            .as_ref()
+            .map_or_else(
+                || compile_repository_state_effect_analysis(&root),
+                RepositoryProjectionCache::compile_state_effect,
+            )
+            .map_err(|error| error.to_string())
+    };
+    let evaluation = match analysis {
         Ok(evaluation) => evaluation,
         Err(analysis_error) => {
             writeln!(error, "state and effect analysis failed: {analysis_error}")?;
@@ -1755,7 +1768,9 @@ fn run_state_effect<O: Write, E: Write>(
 
 fn parse_state_effect_arguments(
     arguments: &[String],
-) -> Result<(PathBuf, Option<PathBuf>), &'static str> {
+) -> Result<(PathBuf, Option<PathBuf>, Option<PathBuf>), &'static str> {
+    const USAGE: &str = "usage: fortress state-effect [path] [--go-host registration] [--format json] [--output path]";
+    let mut go_host = None;
     let mut root = None;
     let mut destination = None;
     let mut index = 0;
@@ -1764,28 +1779,38 @@ fn parse_state_effect_arguments(
         if argument == "--format" {
             index += 1;
             if arguments.get(index).map(String::as_str) != Some("json") {
-                return Err("usage: fortress state-effect [path] [--format json] [--output path]");
+                return Err(USAGE);
             }
         } else if let Some(value) = argument.strip_prefix("--format=") {
             if value != "json" {
                 return Err("state-effect format must be `json`");
             }
+        } else if argument == "--go-host" {
+            index += 1;
+            let value = arguments.get(index).ok_or(USAGE)?;
+            if go_host.replace(PathBuf::from(value)).is_some() {
+                return Err(USAGE);
+            }
         } else if argument == "--output" {
             index += 1;
             let Some(value) = arguments.get(index) else {
-                return Err("usage: fortress state-effect [path] [--format json] [--output path]");
+                return Err(USAGE);
             };
             if destination.replace(PathBuf::from(value)).is_some() {
-                return Err("usage: fortress state-effect [path] [--format json] [--output path]");
+                return Err(USAGE);
             }
         } else if argument.starts_with('-') || root.is_some() {
-            return Err("usage: fortress state-effect [path] [--format json] [--output path]");
+            return Err(USAGE);
         } else {
             root = Some(PathBuf::from(argument));
         }
         index += 1;
     }
-    Ok((root.unwrap_or_else(|| PathBuf::from(".")), destination))
+    Ok((
+        root.unwrap_or_else(|| PathBuf::from(".")),
+        destination,
+        go_host,
+    ))
 }
 
 #[allow(clippy::too_many_lines)]

@@ -100,6 +100,120 @@ impl NativeFilesystemOperation {
     }
 }
 
+impl SummaryContext {
+    pub(crate) fn go_standard(source: &str, version: &str, target: &str) -> Self {
+        Self {
+            source_digest: ContextKnowledge::Known(source.into()),
+            version: ContextKnowledge::Known(version.into()),
+            target: ContextKnowledge::Known(target.into()),
+            features: ContextKnowledge::Known(vec!["cgo-disabled".into(), "local-stdlib".into()]),
+            type_bindings: ContextKnowledge::Known(Vec::new()),
+        }
+    }
+}
+
+/// A positive call-site observation leaves the caller's effect boundary open.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(super) struct NativeOperationEffect {
+    call: String,
+    caller: String,
+    declaration_sha256: String,
+    catalog_digest: String,
+    summary_id: String,
+    context: SummaryContext,
+    effects: Vec<FunctionEffect>,
+    upper_bound: SummaryEffectBound,
+    qualification_refs: Vec<String>,
+}
+
+pub(super) fn native_operation_effects(
+    psm: &crate::program_semantics::ProgramSemanticModel,
+) -> Result<Vec<NativeOperationEffect>, super::StateEffectAnalysisError> {
+    use super::StateEffectAnalysisError as Error;
+    use crate::program_semantics::go_observation::GoFilesystemLibraryPin;
+    let mut rows = Vec::new();
+    let mut filesystem = None;
+    let mut environment = None;
+    for graph in psm
+        .native_graphs()
+        .into_iter()
+        .flatten()
+        .filter(|graph| graph.language == "go")
+    {
+        for call in &graph.calls {
+            let Some(target) = &call.standard_function else {
+                continue;
+            };
+            let (operation, slot, source) = match (target.package.as_str(), target.name.as_str()) {
+                ("os", "WriteFile") => (
+                    NativeFilesystemOperation::GoOsWriteFile,
+                    &mut filesystem,
+                    CATALOG,
+                ),
+                ("os", "LookupEnv") => (
+                    NativeFilesystemOperation::GoOsLookupEnv,
+                    &mut environment,
+                    ENVIRONMENT_CATALOG,
+                ),
+                _ => continue,
+            };
+            let Some((os, arch)) = target.target.split_once('/') else {
+                continue;
+            };
+            let Some(sdk) = GoFilesystemLibraryPin::qualified(os, arch, &graph.toolchain)
+                .filter(|sdk| sdk.export_set_ref == target.export_set_ref)
+            else {
+                continue;
+            };
+            let declaration_sha256 = sdk
+                .declaration_digest(&target.name, &graph.toolchain, os, arch)
+                .map_err(|error| Error::InvalidSummaryContext(error.to_string()))?;
+            let context = SummaryContext::go_standard(
+                sdk.package_source_ref,
+                &graph.toolchain,
+                &target.target,
+            );
+            if slot.is_none() {
+                *slot = Some(
+                    OperationSummaryCatalog::from_json_str(source)
+                        .map_err(Error::OperationSummary)?,
+                );
+            }
+            let Some(catalog) = slot.as_ref() else {
+                return Err(Error::UnacceptedSummaryAuthority);
+            };
+            let disposition = classify_standard(
+                NativeFilesystemLanguage::Go,
+                catalog,
+                operation,
+                &declaration_sha256,
+                &context,
+            )
+            .map_err(|error| Error::InvalidSummaryContext(error.to_string()))?;
+            if let NativeFilesystemDisposition::ModeledOperation {
+                summary_id,
+                effects,
+                qualification_refs,
+                ..
+            } = disposition
+            {
+                rows.push(NativeOperationEffect {
+                    call: call.id.clone(),
+                    caller: call.caller.clone(),
+                    declaration_sha256,
+                    catalog_digest: catalog.digest().into(),
+                    summary_id,
+                    context,
+                    effects,
+                    upper_bound: SummaryEffectBound::Unknown,
+                    qualification_refs,
+                });
+            }
+        }
+    }
+    Ok(rows)
+}
+
 /// Exact context of the source-side call observation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeFilesystemBinding<'a> {

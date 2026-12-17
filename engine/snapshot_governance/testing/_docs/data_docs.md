@@ -318,3 +318,7 @@ Retains the pinned native reply after a Go variable changes compiler type; the m
 ### [`go_profile_response_v9.json`](../_data/go_profile_response_v9.json)
 
 Retains the pinned Go worker reply for a workspace using a compiler-typed standard-library import and a local import.
+
+### [`go_operation_response_v9.json`](../_data/go_operation_response_v9.json)
+
+Retains the compiler-bound Go calls for direct, indirect and shadowed standard-operation controls.

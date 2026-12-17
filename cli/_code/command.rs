@@ -252,7 +252,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "state-effect",
         aliases: &[],
         description: "Compile and render deterministic state and effect analysis.",
-        usage: "fortress state-effect [path] [--format json] [--output path]; fortress state-effect --compose-environment-effects project registration sha256",
+        usage: "fortress state-effect [path] [--go-host registration] [--format json] [--output path]; fortress state-effect --compose-environment-effects project registration sha256",
     },
     CommandDescriptor {
         id: "CMD-SEMANTIC-CONFORMANCE",

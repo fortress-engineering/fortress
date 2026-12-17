@@ -106,6 +106,14 @@ struct ModuleIdentity {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct StandardFunction {
+    package: String,
+    identifier: Span,
+    qualifier: Option<Span>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Selection {
     path: String,
     sha256: String,
@@ -132,6 +140,8 @@ struct ModuleCall {
     span: Span,
     declaration: Option<Span>,
     declaration_package: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standard_function: Option<StandardFunction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     caller_kind: Option<CallerKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1054,6 +1064,43 @@ impl GoModuleRequest<'_> {
             })
         {
             return Err(GoObservationError::InvalidResponse);
+        }
+        for call in &package.calls {
+            let Some(target) = &call.standard_function else {
+                continue;
+            };
+            let id = &target.identifier;
+            let within = |span: &Span| {
+                span.path == call.span.path
+                    && call.span.start_byte <= span.start_byte
+                    && span.end_byte < call.span.end_byte
+            };
+            if !allow_standard_library
+                || !matches!(call.resolution, Resolution::UnresolvedDeclaration)
+                || call.declaration.is_some()
+                || !within(id)
+                || call.name.as_deref() != Some(self.base.span(id)?)
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            let alias = match &target.qualifier {
+                Some(span) if within(span) && span.end_byte < id.start_byte => {
+                    self.base.span(span)?
+                }
+                Some(_) => return Err(GoObservationError::InvalidResponse),
+                None => ".",
+            };
+            if alias == "_"
+                || !package.imports.iter().any(|import| {
+                    import.standard_library
+                        && import.target_package == target.package
+                        && import.span.path == call.span.path
+                        && import.alias == alias
+                        && import.span.end_byte < call.span.start_byte
+                })
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
         }
         let mut sites = BTreeSet::new();
         for row in &package.imports {

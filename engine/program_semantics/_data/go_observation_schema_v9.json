@@ -402,6 +402,16 @@
           "minLength": 1,
           "maxLength": 240
         },
+        "standard_function": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["package", "identifier"],
+          "properties": {
+            "package": { "type": "string", "minLength": 1 },
+            "identifier": { "$ref": "#/$defs/span" },
+            "qualifier": { "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }] }
+          }
+        },
         "caller_kind": {
           "enum": [
             "FUNCTION",

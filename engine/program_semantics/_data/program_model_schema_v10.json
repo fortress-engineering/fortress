@@ -3309,6 +3309,17 @@
             }
           ]
         },
+        "standard_function": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["package", "name", "target", "export_set_ref"],
+          "properties": {
+            "package": { "type": "string", "minLength": 1 },
+            "name": { "type": "string", "minLength": 1 },
+            "target": { "type": "string", "minLength": 1 },
+            "export_set_ref": { "$ref": "#/$defs/digest" }
+          }
+        },
         "resolution": {
           "type": "string",
           "minLength": 1

@@ -702,6 +702,8 @@ pub struct StateEffectAnalysisModel {
     operation_summary_catalog_digest: String,
     effect_catalog: Vec<EffectDescriptor>,
     summaries: Vec<StateEffectSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    native_operation_effects: Vec<native_filesystem::NativeOperationEffect>,
     violations: Vec<StateEffectViolation>,
     direct_effect_counts: BTreeMap<String, usize>,
     transitive_effect_counts: BTreeMap<String, usize>,
@@ -1573,6 +1575,7 @@ fn analyze_state_effects_with_summaries_core(
         operation_summary_catalog_digest: catalog.digest().into(),
         effect_catalog: effect_catalog(),
         summaries,
+        native_operation_effects: native_filesystem::native_operation_effects(psm)?,
         violations,
         direct_effect_counts,
         transitive_effect_counts,

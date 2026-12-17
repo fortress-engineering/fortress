@@ -18,6 +18,50 @@ pub(crate) enum GoStandardOperation {
     LookupEnv,
 }
 
+impl GoFilesystemLibraryPin<'static> {
+    pub(crate) fn qualified(os: &str, arch: &str, toolchain: &str) -> Option<Self> {
+        let (package_source_ref, export_set_ref) = match (os, arch, toolchain) {
+            ("linux", "amd64", "go1.22.2") => (
+                "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f",
+                "sha256:ad593385ff54ba4a158d464bc9d9ef87bf9a13f3ad26d63f5f5f26c2452aa377",
+            ),
+            ("windows", "amd64", "go1.22.12") => (
+                "sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226",
+                "sha256:4ff2871ac521be941d7da0eaef51d1a90a6e30a504774a8b043a03943e1798bc",
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            package_source_ref,
+            export_set_ref,
+        })
+    }
+}
+
+impl GoFilesystemLibraryPin<'_> {
+    pub(crate) fn declaration_digest(
+        self,
+        symbol: &str,
+        toolchain: &str,
+        os: &str,
+        arch: &str,
+    ) -> Result<String, GoObservationError> {
+        let declaration = [
+            "os",
+            symbol,
+            self.package_source_ref,
+            self.export_set_ref,
+            toolchain,
+            os,
+            arch,
+        ];
+        // All fields are admitted ASCII strings with identical Go and Rust escaping.
+        let bytes =
+            serde_json::to_vec(&declaration).map_err(|_| GoObservationError::WireEncoding)?;
+        Ok(sha256(&bytes))
+    }
+}
+
 impl GoStandardOperation {
     const fn symbol(self) -> &'static str {
         match self {
@@ -255,18 +299,12 @@ pub(crate) fn admit_go_standard_call<'a>(
     if base.context.source_inventory.len() != 1 {
         return Err(GoObservationError::UnsupportedContext);
     }
-    let declaration = [
-        "os",
+    let declaration_ref = library.declaration_digest(
         operation.symbol(),
-        library.package_source_ref,
-        library.export_set_ref,
         process.go_toolchain,
         selection.target_os,
         selection.target_arch,
-    ];
-    // All fields are admitted ASCII strings with identical Go and Rust escaping.
-    let declaration_bytes =
-        serde_json::to_vec(&declaration).map_err(|_| GoObservationError::WireEncoding)?;
+    )?;
     let binding_bytes = serde_json_canonicalizer::to_vec(&(
         operation.producer(),
         &base.binding_sha256,
@@ -279,7 +317,7 @@ pub(crate) fn admit_go_standard_call<'a>(
         library,
         operation,
         binding_ref: sha256(&binding_bytes),
-        declaration_ref: sha256(&declaration_bytes),
+        declaration_ref,
     })
 }
 

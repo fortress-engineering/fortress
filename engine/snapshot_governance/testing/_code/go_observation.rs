@@ -5549,20 +5549,10 @@ ROOT_ECOSYSTEM  "provides": [],
         assert!(matches!(stale, Err(GoObservationError::InvalidResponse)));
     }
 
-    /// `T-GO-WORKSPACE-V8-SOURCE-001`
-    /// Fortress classification: infrastructure
-    #[test]
-    fn v8_source_declarations_are_pinned_and_source_bound() {
+    fn profile_workspace(name: &str) -> Fixture {
         use base64::Engine as _;
         const REQUEST: &[u8] = include_bytes!("../_data/go_profile_request_v8.json");
-        const RESPONSE: &[u8] = include_bytes!("../_data/go_profile_response_v8.json");
-        const AFTER_RESPONSE: &[u8] = include_bytes!("../_data/go_profile_changed_v8.json");
-        const PIN_V8: GoCollectorPin<'static> = GoCollectorPin {
-            executable_sha256: "sha256:c84ad459e1b4ba0f036b1c86444cec791fdc58357a406864d4c5151ec9e004d4",
-            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000008",
-            go_toolchain: "go1.22.12",
-        };
-        let fixture = project_named("workspace-v8-source-profile");
+        let fixture = project_named(name);
         declare_owners(&fixture);
         let request: Value = serde_json::from_slice(REQUEST).unwrap();
         let write = |file: &Value| {
@@ -5609,6 +5599,132 @@ ROOT_ECOSYSTEM  "provides": [],
                 "bindings": [{"path": "gamma", "kind": "directory"}],
             }));
         fs::write(config, serde_json::to_vec(&declaration).unwrap()).unwrap();
+        fixture
+    }
+
+    /// `T-GO-WORKSPACE-V9-OPERATIONS-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn go_workspace_effects_require_exact_standard_function_objects() {
+        let fixture = profile_workspace("workspace-v9-operations");
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            "package alpha\nfunc Keep() bool { return true }\n",
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            r#"package beta
+import sys "os"
+import "example.test/alpha"
+func Use(v int) int { if alpha.Keep() { return v*2 }; return v }
+func Save(path string) error {
+    if value, ok := sys.LookupEnv("FORTRESS_TEST"); ok {
+        return sys.WriteFile(path, []byte(value), 0600)
+    }
+    return nil
+}
+func Indirect(path string) error {
+    write := sys.WriteFile
+    return write(path, nil, 0600)
+}
+type fake struct{}
+func (fake) LookupEnv(key string) (string, bool) { return key, true }
+func Shadow() (string, bool) {
+    sys := fake{}
+    return sys.LookupEnv("X")
+}
+"#,
+        )
+        .unwrap();
+        let selection = || GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &MEMBERS_V7,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        };
+        let pin = GoCollectorPin {
+            executable_sha256: "sha256:8d5bb5d831022b74b578d938c65fcc9f34524707460c492072abfea46b849119",
+            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
+            go_toolchain: "go1.22.12",
+        };
+        let wire = include_bytes!("../_data/go_operation_response_v9.json");
+        let response: Value = serde_json::from_slice(wire).unwrap();
+        let analyze = |bytes: &[u8]| {
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                |request| {
+                    assert_eq!(
+                        response["request_sha256"],
+                        fortress_core::portable::digest(request)
+                    );
+                    Ok(bytes.to_vec())
+                },
+                9,
+            )
+        };
+        let observed = analyze(wire).unwrap();
+        let model = serde_json::to_value(observed.model()).unwrap();
+        jsonschema::draft202012::validate(
+            &registered_schema_path(
+                "engine/state_effect_analysis/_data/state_effect_schema_v5.json",
+            ),
+            &model,
+        )
+        .unwrap();
+        let sites = model["native_operation_effects"].as_array().unwrap();
+        assert_eq!(
+            sites.len(),
+            2,
+            "indirect calls and shadowed methods receive no catalog credit"
+        );
+        assert_eq!(sites[0]["caller"], sites[1]["caller"]);
+        assert_ne!(sites[0]["call"], sites[1]["call"]);
+        for effect in ["environment.read", "filesystem.write"] {
+            let site = sites
+                .iter()
+                .find(|site| site["effects"] == json!([effect]))
+                .unwrap();
+            assert_eq!(site["upper_bound"], json!({"state":"UNKNOWN"}));
+            assert!(
+                site["summary_id"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(":windows-amd64")
+            );
+        }
+        for (field, replacement) in [
+            ("package", json!("example.test/alpha")),
+            ("identifier/start_byte", json!(178)),
+            ("qualifier/path", json!("alpha/alpha.go")),
+        ] {
+            let mut altered = response.clone();
+            *altered["observed_packages"][1]["calls"][1]["standard_function"]
+                .pointer_mut(&format!("/{field}"))
+                .unwrap() = replacement;
+            let mut bytes = serde_json::to_vec(&altered).unwrap();
+            bytes.push(b'\n');
+            assert!(analyze(&bytes).is_err(), "{field}");
+        }
+    }
+
+    /// `T-GO-WORKSPACE-V8-SOURCE-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn v8_source_declarations_are_pinned_and_source_bound() {
+        const RESPONSE: &[u8] = include_bytes!("../_data/go_profile_response_v8.json");
+        const AFTER_RESPONSE: &[u8] = include_bytes!("../_data/go_profile_changed_v8.json");
+        const PIN_V8: GoCollectorPin<'static> = GoCollectorPin {
+            executable_sha256: "sha256:c84ad459e1b4ba0f036b1c86444cec791fdc58357a406864d4c5151ec9e004d4",
+            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000008",
+            go_toolchain: "go1.22.12",
+        };
+        let fixture = profile_workspace("workspace-v8-source-profile");
         let selection = || GoWorkspaceSelection {
             workspace_path: "go.work",
             members: &MEMBERS_V7,

@@ -93,6 +93,8 @@ type callObservation struct {
 	Activation  string      `json:"activation"`
 	Span        sourceSpan  `json:"span"`
 	Declaration *sourceSpan `json:"declaration,omitempty"`
+	// Only the workspace adapter can authenticate this object against pinned exports.
+	externalFunction *types.Func
 }
 
 type response struct {
@@ -419,6 +421,9 @@ func classify(expr *ast.CallExpr, info *types.Info, positions *token.FileSet, ac
 		binding, found := bindings[target.Origin()]
 		if !found {
 			out.Resolution = "UNRESOLVED_DECLARATION"
+			if signature.Recv() == nil && target.Pkg() != nil && target.Pkg().Scope().Lookup(target.Name()) == target.Origin() {
+				out.externalFunction = target.Origin()
+			}
 		} else {
 			out.Declaration = &binding.Span
 			if binding.Implementation != "SOURCE_BODY" {

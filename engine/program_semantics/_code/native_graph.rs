@@ -78,6 +78,19 @@ pub struct NativeGraphDeclaration {
     pub declaration: NativeGraphSpan,
 }
 
+/// A compiler-resolved standard function outside the local executable inventory.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeStandardFunction {
+    /// Canonical import path independent of local aliases.
+    pub package: String,
+    /// Native package-level function name.
+    pub name: String,
+    /// Selected compiler target.
+    pub target: String,
+    /// Exact library export set used for type checking.
+    pub export_set_ref: String,
+}
+
 /// One exact native call site with explicit resolution state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphCall {
@@ -87,6 +100,9 @@ pub struct NativeGraphCall {
     pub caller: String,
     /// Statically resolved local declaration, if proven.
     pub callee: Option<String>,
+    /// Positive external binding. No workspace body is implied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standard_function: Option<NativeStandardFunction>,
     /// Native resolution classification.
     pub resolution: String,
     /// Invocation mode such as ordinary, deferred, or concurrent.

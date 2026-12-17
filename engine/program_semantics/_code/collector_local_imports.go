@@ -60,7 +60,14 @@ type goModuleIdentity struct {
 	Packages      []goModulePackage `json:"packages"`
 }
 
+type goStandardFunction struct {
+	Package    string      `json:"package"`
+	Identifier sourceSpan  `json:"identifier"`
+	Qualifier  *sourceSpan `json:"qualifier,omitempty"`
+}
+
 type goModuleCall struct {
+	StandardFunction *goStandardFunction `json:"standard_function,omitempty"`
 	callObservation
 	DeclarationPackage string      `json:"declaration_package,omitempty"`
 	CallerKind         string      `json:"caller_kind,omitempty"`
@@ -587,6 +594,22 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						}
 						row := classify(current, entry.info, graph.positions, activation, bindings)
 						observed := goModuleCall{callObservation: row}
+						if fn := row.externalFunction; fn != nil && graph.standardNames[fn.Pkg().Path()] {
+							// Only credit the exact package object loaded from the selected export set.
+							pkg, err := graph.standardImporter.Import(fn.Pkg().Path())
+							if err == nil && pkg == fn.Pkg() && pkg.Scope().Lookup(fn.Name()) == fn {
+								target := &goStandardFunction{Package: pkg.Path()}
+								switch callee := goCalleeExpression(current.Fun, entry.info).(type) {
+								case *ast.Ident:
+									target.Identifier = span(graph.positions, callee.Pos(), callee.End())
+								case *ast.SelectorExpr:
+									qualifier := span(graph.positions, callee.X.Pos(), callee.X.End())
+									target.Qualifier = &qualifier
+									target.Identifier = span(graph.positions, callee.Sel.Pos(), callee.Sel.End())
+								}
+								observed.StandardFunction = target
+							}
+						}
 						if graph.callOwnership {
 							observed.CallerKind = callerKind
 							observed.CallerDeclaration = callerDeclaration

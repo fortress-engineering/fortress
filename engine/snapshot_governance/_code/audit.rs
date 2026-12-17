@@ -1523,6 +1523,54 @@ pub fn compile_repository_psm_with_go_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<ProgramSemanticModel, AuditError> {
+    with_workspace_program(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        |_, psm| Ok(psm),
+    )
+}
+
+/// Analyze the selected Go workspace and ordinary Rust inputs in one source view.
+///
+/// # Errors
+/// Refuses incomplete selections, stale source, invalid worker evidence or contracts.
+pub fn compile_repository_state_effect_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<StateEffectAnalysisEvaluation, AuditError> {
+    if !(8..=9).contains(&version) {
+        return Err(AuditError::InputMismatch(
+            "complete Go workspace required".into(),
+        ));
+    }
+    with_workspace_program(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        |prepared, psm| analyze_observation_state_effect(prepared, &psm),
+    )
+}
+
+fn with_workspace_program<T>(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    project: impl FnOnce(&PreparedAnalysis, ProgramSemanticModel) -> Result<T, AuditError>,
+) -> Result<T, AuditError> {
     if !(5..=9).contains(&version) {
         return Err(AuditError::InputMismatch(
             "unsupported Go graph protocol".into(),
@@ -1569,11 +1617,12 @@ pub fn compile_repository_psm_with_go_workspace_version(
     let psm = psm
         .with_go_workspace_graph(&evidence.receipt, &evidence.native_ownerships, &edges)
         .map_err(AuditError::ProgramSemantics)?;
+    let result = project(&analysis, psm)?;
     evidence
         .source
         .revalidate()
         .map_err(native_program_capture_error)?;
-    Ok(psm)
+    Ok(result)
 }
 
 fn compile_prepared_rust_program(
@@ -1764,23 +1813,18 @@ pub fn compile_repository_affected_snapshot_with_go_workspace_version(
             "complete Go package inventory required".into(),
         ));
     }
-    let before = prepare_analysis(root)?;
-    let psm = compile_repository_psm_with_go_workspace_version(
+    with_workspace_program(
         root,
         selected,
         build_context,
         collector,
         launch,
         version,
-    )?;
-    let prepared = prepare_analysis(root)?;
-    if before.source_identity != prepared.source_identity {
-        return Err(AuditError::InputMismatch(
-            "Go PSM and affected snapshot differ".into(),
-        ));
-    }
-    let state_effect = analyze_observation_state_effect(&prepared, &psm)?;
-    build_affected_snapshot(&prepared, &psm, &state_effect, None)
+        |prepared, psm| {
+            let state_effect = analyze_observation_state_effect(prepared, &psm)?;
+            build_affected_snapshot(prepared, &psm, &state_effect, None)
+        },
+    )
 }
 
 /// Compiles and compares two complete, pinned Go workspace snapshots.
