@@ -71,9 +71,7 @@ use crate::finding_governance::{
 use crate::go_observation::{
     GoBuildContext, GoBuildTestMode, GoCollectorPin, GoNativeWorkspaceObservation,
     GoObservationError, GoWorkspaceSelection, GoWorkspaceSnapshotEvidence,
-    observe_go_workspace_snapshot_evidence, observe_go_workspace_snapshot_evidence_v5,
-    observe_go_workspace_snapshot_evidence_v6, observe_go_workspace_snapshot_evidence_v7,
-    observe_go_workspace_snapshot_evidence_v8, observe_go_workspace_snapshot_evidence_version,
+    observe_go_workspace_snapshot_evidence_version,
 };
 use crate::heavy_admission::DirectoryIdentity;
 use crate::implementation_observation::{
@@ -756,44 +754,14 @@ fn prepare_selected_go_workspace_audit<'a>(
     ),
     AuditError,
 > {
-    let evidence = match version {
-        4 => {
-            observe_go_workspace_snapshot_evidence(root, selected, build_context, collector, launch)
-        }
-        5 => observe_go_workspace_snapshot_evidence_v5(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        6 => observe_go_workspace_snapshot_evidence_v6(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        7 => observe_go_workspace_snapshot_evidence_v7(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        8 => observe_go_workspace_snapshot_evidence_v8(
-            root,
-            selected,
-            build_context,
-            collector,
-            launch,
-        ),
-        _ => {
-            return Err(AuditError::InputMismatch(
-                "unsupported Go workspace receipt version".into(),
-            ));
-        }
-    }
+    let evidence = observe_go_workspace_snapshot_evidence_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )
     .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     let analysis = prepare_analysis(root)?;
     let authority = prepared_authority_binding(&analysis)?.digest();
@@ -835,7 +803,11 @@ fn prepare_selected_go_workspace_audit<'a>(
     Ok((evidence, prepared, native))
 }
 
-fn audit_repository_with_go_workspace_version(
+/// Uses the selected Go worker protocol with the shared Snapshot pipeline.
+///
+/// # Errors
+/// Refuses unknown protocols, mismatched source or invalid worker evidence.
+pub fn audit_repository_with_go_workspace_version(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
     build_context: GoBuildContext,
@@ -1539,7 +1511,11 @@ pub fn compile_repository_psm_with_go_workspace_v9(
     )
 }
 
-fn compile_repository_psm_with_go_workspace_version(
+/// Uses the selected Go worker protocol with the shared Snapshot pipeline.
+///
+/// # Errors
+/// Refuses unknown protocols, mismatched source or invalid worker evidence.
+pub fn compile_repository_psm_with_go_workspace_version(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
     build_context: GoBuildContext,
@@ -1547,6 +1523,11 @@ fn compile_repository_psm_with_go_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<ProgramSemanticModel, AuditError> {
+    if !(5..=9).contains(&version) {
+        return Err(AuditError::InputMismatch(
+            "unsupported Go graph protocol".into(),
+        ));
+    }
     let evidence = observe_go_workspace_snapshot_evidence_version(
         root,
         selected,
@@ -1766,7 +1747,11 @@ pub fn compile_repository_affected_snapshot_with_go_workspace_v8(
     )
 }
 
-fn compile_repository_affected_snapshot_with_go_workspace_version(
+/// Uses the selected Go worker protocol with the shared Snapshot pipeline.
+///
+/// # Errors
+/// Refuses unknown protocols, mismatched source or invalid worker evidence.
+pub fn compile_repository_affected_snapshot_with_go_workspace_version(
     root: &Path,
     selected: GoWorkspaceSelection<'_>,
     build_context: GoBuildContext,
@@ -1774,6 +1759,11 @@ fn compile_repository_affected_snapshot_with_go_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<AffectedSnapshot, AuditError> {
+    if !(7..=9).contains(&version) {
+        return Err(AuditError::InputMismatch(
+            "complete Go package inventory required".into(),
+        ));
+    }
     let before = prepare_analysis(root)?;
     let psm = compile_repository_psm_with_go_workspace_version(
         root,
@@ -3968,6 +3958,39 @@ pub fn compile_repository_go_certification_bundle_with_workspace_v8(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    compile_repository_go_certification_bundle_with_workspace_version(
+        root,
+        go_ccg,
+        suite_execution,
+        test_inventories,
+        selected,
+        build_context,
+        collector,
+        launch,
+        8,
+    )
+}
+
+/// Applies the selected complete workspace protocol to the same governed source.
+///
+/// # Errors
+/// Refuses incomplete coverage, invalid evidence or source drift.
+pub fn compile_repository_go_certification_bundle_with_workspace_version(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    suite_execution: GoSuiteExecution,
+    test_inventories: &[GoSelectedTestInventory],
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<RepositoryCertificationBundle, AuditError> {
+    if !matches!(version, 8 | 9) {
+        return Err(AuditError::InputMismatch(
+            "complete Go workspace protocol required".into(),
+        ));
+    }
     suite_execution
         .validate()
         .map_err(AuditError::Certification)?;
@@ -3986,9 +4009,15 @@ pub fn compile_repository_go_certification_bundle_with_workspace_v8(
             "Go analysis build context differs from the native suite context".into(),
         ));
     }
-    let mut evidence =
-        observe_go_workspace_snapshot_evidence_v8(root, selected, build_context, collector, launch)
-            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    let mut evidence = observe_go_workspace_snapshot_evidence_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )
+    .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     if evidence.observed.is_none()
         || !evidence
             .receipt
@@ -4693,7 +4722,9 @@ fn compile_certification_stack_from_prepared(
         ),
     )
     .with_rust_test_observations(&prepared.rust_test_observations)
-    .with_go_workspace_receipt_v8(go_program.is_some_and(|go| go.receipt.schema_version() == 8));
+    .with_go_workspace_receipt_v8(
+        go_program.is_some_and(|go| matches!(go.receipt.schema_version(), 8 | 9)),
+    );
     let evaluation = evaluate_certification_rules(
         &prepared.standard.bundle,
         &prepared.snapshot,
@@ -6374,7 +6405,9 @@ fn audit_repository_with_prepared_selected(
         ),
     )
     .with_rust_test_observations(&prepared.rust_test_observations)
-    .with_go_workspace_receipt_v8(go_program.is_some_and(|go| go.receipt.schema_version() == 8));
+    .with_go_workspace_receipt_v8(
+        go_program.is_some_and(|go| matches!(go.receipt.schema_version(), 8 | 9)),
+    );
     let evaluation = evaluate_snapshot_rules(
         standard,
         &prepared.snapshot,
@@ -9413,8 +9446,41 @@ pub fn capture_finding_adoption_with_go_workspace_v8(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<FindingCapture, AuditError> {
-    let (evidence, prepared, native) =
-        prepare_selected_go_workspace_audit(root, selected, build_context, collector, launch, 8)?;
+    capture_finding_adoption_with_go_workspace_version(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        8,
+    )
+}
+
+/// Applies the selected complete workspace protocol to the same governed source.
+///
+/// # Errors
+/// Refuses incomplete coverage, invalid evidence or source drift.
+pub fn capture_finding_adoption_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<FindingCapture, AuditError> {
+    if !matches!(version, 8 | 9) {
+        return Err(AuditError::InputMismatch(
+            "complete Go workspace protocol required".into(),
+        ));
+    }
+    let (evidence, prepared, native) = prepare_selected_go_workspace_audit(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )?;
     let ownerships = prepared.ownerships.clone();
     let mut measurements = EvaluationPhaseRecorder::new();
     let stack = compile_transient_certification_stack_selected(

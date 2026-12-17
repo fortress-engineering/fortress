@@ -1273,7 +1273,7 @@ fn compile_go_certification_request<E: Write>(
     .map_err(|error| error.to_string())?;
     let execution = run.certification_suite_execution()?;
     if let Some(registration) = &host.analysis_registration {
-        go_observation_command::compile_certification_with_go_workspace_v8(
+        go_observation_command::compile_certification_with_go_workspace(
             &root,
             &go_ccg,
             execution,
@@ -1344,7 +1344,7 @@ fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::
 fn parse_certification_arguments(
     arguments: &[String],
 ) -> Result<CertificationArguments, &'static str> {
-    const USAGE: &str = "usage: fortress certify [path] [--format human|json] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory [--go-analysis-host v8-registration]]";
+    const USAGE: &str = "usage: fortress certify [path] [--format human|json] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory [--go-analysis-host v8-or-v9-registration]]";
     let mut root = None;
     let mut format = CertificationOutputFormat::Human;
     let mut evidence_output = None;
@@ -2043,6 +2043,11 @@ fn run_psm<O: Write, E: Write>(
         && first == "--compile-go-workspace-v8"
     {
         return go_observation_command::run_workspace_model_v8(rest, output, error);
+    }
+    if let Some((first, rest)) = arguments.split_first()
+        && first == "--compile-go-workspace-v9"
+    {
+        return go_observation_command::run_workspace_model_v9(rest, output, error);
     }
     if let Some((first, rest)) = arguments.split_first()
         && first == "--observe-go-workspace-v5"

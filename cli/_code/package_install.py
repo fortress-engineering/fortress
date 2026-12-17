@@ -65,6 +65,11 @@ GO_FILESYSTEM_RECIPE = "INSTALLED_STDLIB_GC_NO_CGO_V1"
 GO_FILESYSTEM_BASE = "bin/fortress-go-filesystem"
 GO_FILESYSTEM_NOTICES = "share/fortress/native/go-filesystem/"
 GO_FILESYSTEM_SOURCES = ("collector.go", "go_fs_collector.go")
+GO_WORKSPACE_EDITION = "workspace-v9"
+GO_WORKSPACE_FORMAT = "fortress-native-go-standard-operations-v3"
+GO_WORKSPACE_PROTOCOLS = (*GO_STANDARD_OPERATION_PROTOCOLS, "observe-go-workspace-v9")
+GO_WORKSPACE_SOURCES = (*GO_FILESYSTEM_SOURCES, "collector_build_context.go",
+                        "collector_local_imports.go", "collector_workspace.go")
 # SDK inventory, SDK executable, os package source, export set, generated source,
 # then exact archive count and byte population for the reviewed target.
 GO_FILESYSTEM_PINS = {
@@ -245,12 +250,14 @@ def native_go_filesystem_members(manifest, files):
     fields = {"format", "target", "source_commit", "source_fingerprint", "build_flags",
               "environment", "sdk", "worker", "sources", "notices", "library"}
     edition = details.get("format")
-    if edition == GO_STANDARD_OPERATION_FORMAT:
+    workspace = edition == GO_WORKSPACE_FORMAT
+    if edition == GO_STANDARD_OPERATION_FORMAT or workspace:
         fields.add("protocols")
-        if details.get("protocols") != list(GO_STANDARD_OPERATION_PROTOCOLS):
+        protocols = GO_WORKSPACE_PROTOCOLS if workspace else GO_STANDARD_OPERATION_PROTOCOLS
+        if details.get("protocols") != list(protocols):
             raise PackageError("invalid Go standard-operation protocols")
     if (set(details) != fields
-            or edition not in (GO_FILESYSTEM_FORMAT, GO_STANDARD_OPERATION_FORMAT)
+            or edition not in (GO_FILESYSTEM_FORMAT, GO_STANDARD_OPERATION_FORMAT, GO_WORKSPACE_FORMAT)
             or target not in GO_FILESYSTEM_PINS or details["target"] != target
             or details["source_commit"] != manifest["source_commit"]
             or details["source_fingerprint"] != manifest["source_fingerprint"]
@@ -269,9 +276,10 @@ def native_go_filesystem_members(manifest, files):
     }:
         raise PackageError("Go filesystem library qualification does not match the target")
     sources = details["sources"]
-    if not isinstance(sources, list) or len(sources) != len(GO_FILESYSTEM_SOURCES):
+    ingredients = GO_WORKSPACE_SOURCES if workspace else GO_FILESYSTEM_SOURCES
+    if not isinstance(sources, list) or len(sources) != len(ingredients):
         raise PackageError("invalid Go filesystem source inventory")
-    for source, name in zip(sources, GO_FILESYSTEM_SOURCES, strict=True):
+    for source, name in zip(sources, ingredients, strict=True):
         if (not isinstance(source, dict) or set(source) != {"path", "sha256"}
                 or source["path"] != GO_WORKER_SOURCE_ROOT + name or not HEX.fullmatch(source["sha256"])):
             raise PackageError("invalid Go filesystem source identity")

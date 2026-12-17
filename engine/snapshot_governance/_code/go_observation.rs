@@ -598,7 +598,7 @@ impl GoWorkspaceSnapshotEvidence<'_> {
         inventories: &[GoSelectedTestInventory],
         workspace_modules: &[&str],
     ) -> Result<(), GoObservationError> {
-        if self.receipt.schema_version() != 8 || !self.receipt.is_observed() {
+        if !matches!(self.receipt.schema_version(), 8 | 9) || !self.receipt.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
         }
         let packages = inventories
@@ -755,74 +755,6 @@ pub(crate) fn observe_go_workspace_snapshot_evidence<'a>(
         collector,
         launch,
         4,
-    )
-}
-
-pub(crate) fn observe_go_workspace_snapshot_evidence_v5<'a>(
-    project_root: &'a Path,
-    selected: GoWorkspaceSelection<'_>,
-    build_context: GoBuildContext,
-    collector: &GoCollectorPin<'_>,
-    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
-) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
-    observe_go_workspace_snapshot_evidence_version(
-        project_root,
-        selected,
-        build_context,
-        collector,
-        launch,
-        5,
-    )
-}
-
-pub(crate) fn observe_go_workspace_snapshot_evidence_v6<'a>(
-    project_root: &'a Path,
-    selected: GoWorkspaceSelection<'_>,
-    build_context: GoBuildContext,
-    collector: &GoCollectorPin<'_>,
-    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
-) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
-    observe_go_workspace_snapshot_evidence_version(
-        project_root,
-        selected,
-        build_context,
-        collector,
-        launch,
-        6,
-    )
-}
-
-pub(crate) fn observe_go_workspace_snapshot_evidence_v7<'a>(
-    project_root: &'a Path,
-    selected: GoWorkspaceSelection<'_>,
-    build_context: GoBuildContext,
-    collector: &GoCollectorPin<'_>,
-    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
-) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
-    observe_go_workspace_snapshot_evidence_version(
-        project_root,
-        selected,
-        build_context,
-        collector,
-        launch,
-        7,
-    )
-}
-
-pub(crate) fn observe_go_workspace_snapshot_evidence_v8<'a>(
-    project_root: &'a Path,
-    selected: GoWorkspaceSelection<'_>,
-    build_context: GoBuildContext,
-    collector: &GoCollectorPin<'_>,
-    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
-) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
-    observe_go_workspace_snapshot_evidence_version(
-        project_root,
-        selected,
-        build_context,
-        collector,
-        launch,
-        8,
     )
 }
 

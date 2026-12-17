@@ -13,13 +13,14 @@ from bounded_io import strict_json
 from package_install import (
     GO_FILESYSTEM_EDITION, GO_FILESYSTEM_PINS, GO_FILESYSTEM_RECIPE, GO_FILESYSTEM_SOURCES,
     GO_STANDARD_OPERATION_FORMAT, GO_STANDARD_OPERATION_PROTOCOLS,
+    GO_WORKSPACE_EDITION, GO_WORKSPACE_FORMAT, GO_WORKSPACE_PROTOCOLS, GO_WORKSPACE_SOURCES,
     GO_NOTICE_BYTES_LIMIT, GO_SDK_BYTES_LIMIT, GO_SDK_FILES_LIMIT, GO_WORKER_BUILD_FLAGS, GO_WORKER_BYTES_LIMIT,
     GO_WORKER_FORMAT, GO_WORKER_SOURCE_ROOT, GO_WORKER_VERSIONS, GO_WORKERS, HEX,
     PackageError, canonical, digest, directories, hash_file, native_go_environment, native_go_path,
     native_go_filesystem_notices, native_go_filesystem_path, native_go_notice_paths, open_file, ordinary, verify_machine,
 )
 
-WORKER_EDITIONS = (*GO_WORKERS, GO_FILESYSTEM_EDITION)
+WORKER_EDITIONS = (*GO_WORKERS, GO_FILESYSTEM_EDITION, GO_WORKSPACE_EDITION)
 _MAX_PATH_BYTES = 512
 _GO_EXPORT_ROWS = 160
 _GO_EXPORT_BYTES = 128 << 20
@@ -215,7 +216,7 @@ def stage_filesystem_library(work, sdk, target, executable, env, cache, owner, r
 
 def build_workers(project, sdk, expected, editions, target, source, owner, run_command):
     """Build the original optional Go attachment for existing preparation callers."""
-    if GO_FILESYSTEM_EDITION in editions:
+    if GO_FILESYSTEM_EDITION in editions or GO_WORKSPACE_EDITION in editions:
         raise PackageError("use the complete native artifact builder for filesystem workers")
     members, attachments = build_artifacts(project, sdk, expected, editions, target, source, owner, run_command)
     return members, attachments.get("native_go")
@@ -228,7 +229,9 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         return {}, {}
 
     tool = inspect_sdk(sdk, target, project)
-    filesystem = GO_FILESYSTEM_EDITION in editions
+    workspace = GO_WORKSPACE_EDITION in editions
+    filesystem = GO_FILESYSTEM_EDITION in editions or workspace
+    standard_sources = GO_WORKSPACE_SOURCES if workspace else GO_FILESYSTEM_SOURCES
     if filesystem and (tool["digest"], tool["go_executable_digest"]) != GO_FILESYSTEM_PINS[target][:2]:
         raise PackageError("Go filesystem worker requires the independently qualified SDK inventory")
     if tool["digest"] != expected:
@@ -256,7 +259,7 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         raise PackageError("the trusted Go tool does not match the requested native host")
 
     members, workers = {}, []
-    for edition in sorted(edition for edition in editions if edition != GO_FILESYSTEM_EDITION):
+    for edition in sorted(edition for edition in editions if edition in GO_WORKERS):
         ingredients, protocols = GO_WORKERS[edition]
         work = stage / edition
         work.mkdir()
@@ -277,14 +280,14 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
     if filesystem:
         work = stage / GO_FILESYSTEM_EDITION
         work.mkdir()
-        filesystem_sources = stage_sources(project, work, GO_FILESYSTEM_SOURCES)
+        filesystem_sources = stage_sources(project, work, standard_sources)
         filesystem_library = stage_filesystem_library(
             work, sdk, target, executable, env, compiler / "cache", owner, run_command,
         )
         path = native_go_filesystem_path(target)
         binary = work / Path(path).name
         run_command(work, [str(executable), "build", *GO_WORKER_BUILD_FLAGS, "-o", binary.name,
-                           *GO_FILESYSTEM_SOURCES, "go_fs_assets.go"],
+                           *standard_sources, "go_fs_assets.go"],
                     env, workspace=owner, timeout_seconds=_TIMEOUT)
         size, sha = hash_file(binary, GO_WORKER_BYTES_LIMIT)
         with binary.open("rb") as stream:
@@ -327,7 +330,8 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         attachments["native_go"] = common | {"format": GO_WORKER_FORMAT, "workers": workers, "notices": notices}
     if filesystem:
         attachments["native_go_filesystem"] = common | {
-            "format": GO_STANDARD_OPERATION_FORMAT, "protocols": list(GO_STANDARD_OPERATION_PROTOCOLS),
+            "format": GO_WORKSPACE_FORMAT if workspace else GO_STANDARD_OPERATION_FORMAT,
+            "protocols": list(GO_WORKSPACE_PROTOCOLS if workspace else GO_STANDARD_OPERATION_PROTOCOLS),
             "worker": filesystem_worker, "sources": filesystem_sources,
             "notices": filesystem_notices, "library": filesystem_library,
         }

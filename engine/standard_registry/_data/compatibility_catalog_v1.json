@@ -1807,6 +1807,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:host:v9:go-workspace-collector-registration",
+      "schema_path": "cli/_data/go_collector_schema_v9.json",
+      "version": 9,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "cli/_code/go_observation_command.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "cli/_code/go_observation_command.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:derived:v2:go-native-build-observation",
       "schema_path": "engine/program_semantics/_data/go_observation_schema_v2.json",
       "version": 2,

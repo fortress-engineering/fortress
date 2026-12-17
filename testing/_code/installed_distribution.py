@@ -351,9 +351,10 @@ def inspect_installed_python_closed_environment(run, exe, args, results):
 def selected_go_environment_worker(run, exe, slot, manifest, results):
     """Exercise the exact packaged environment-read protocol in a clean working directory."""
     attachment = manifest["build"].get("native_go_filesystem")
-    if attachment is None or attachment.get("format") != "fortress-native-go-standard-operations-v2":
+    if attachment is None or attachment.get("format") not in (
+            distribution.GO_STANDARD_OPERATION_FORMAT, distribution.GO_WORKSPACE_FORMAT):
         return {"status": "UNAVAILABLE", "reason": "Packaged environment-read protocol unavailable"}
-    assert attachment["protocols"] == ["observe-go-filesystem-v1", "observe-go-environment-read-v1"]
+    assert attachment["protocols"][:2] == ["observe-go-filesystem-v1", "observe-go-environment-read-v1"]
     worker = attachment["worker"]
     path = slot / worker["path"]
     size, stamp = distribution.hash_file(path)
@@ -402,6 +403,49 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
     return {"status": "PASS", "worker": "sha256:" + stamp, "protocol": attachment["protocols"][1],
             "observation": "sha256:" + distribution.digest(observed), "source_unchanged": True,
             "stale_exports_refused": True}
+
+
+def selected_go_workspace_worker(run, exe, slot, manifest, results):
+    """Check compiler-bound Go calls alongside the installed Rust fixture."""
+    attachment = manifest["build"].get("native_go_filesystem")
+    if attachment is None or attachment["format"] != distribution.GO_WORKSPACE_FORMAT:
+        return {"status": "UNAVAILABLE", "reason": "No packaged workspace collector"}
+    worker = attachment["worker"]
+    path = slot / worker["path"]
+    assert distribution.hash_file(path) == (worker["bytes"], worker["sha256"])
+    project = results / "go workspace project"
+    sample(project)
+    config = project / "__fortress/.fsconfig"
+    policy = json.loads(config.read_bytes())
+    policy["observation_exclusions"] = []
+    config.write_bytes(distribution.canonical(policy))
+    (project / "go.work").write_bytes(b"go 1.22\n\nuse (\n ./src\n)\n")
+    (project / "src/go.mod").write_bytes(b"module example.test/sample\n\ngo 1.22\n")
+    source = project / "src/sample.go"
+    source.write_bytes(b'package sample\nimport "errors"\nfunc Failure() error { return errors.New("x") }\n')
+    before = snapshot(project)
+    registration = results / "workspace-registration.json"
+    registration.write_text(json.dumps({
+        "$schema": "urn:fortress:host:v9:go-workspace-collector-registration",
+        "schema_version": 9, "executable": str(path), "executable_sha256": "sha256:" + worker["sha256"],
+        "toolchain": attachment["sdk"]["version"],
+        "build_context": {"compiler": "gc", "release_minor": 22, "cgo_enabled": False,
+                          "test_mode": "PRODUCTION_ONLY", "custom_tags": [], "tool_tags": ["amd64.v1"]},
+    }), encoding="utf-8")
+    args = ("psm", "--compile-go-workspace-v9", project, registration, "go.work",
+            "example.test/sample", attachment["target"].split("-")[0], "amd64")
+    data = run(exe, *args)
+    model = json.loads(data)
+    assert set(model["languages"]) == {"rust", "go"}
+    [graph] = model["native_graphs"]
+    [call] = graph["calls"]
+    assert call["resolution"] == "UNRESOLVED_DECLARATION" and call["callee"] is None
+    assert "STANDARD_LIBRARY_IMPORTS_TYPED_FROM_PINNED_EXPORTS" in graph["limitations"]
+    assert snapshot(project) == before
+    source.write_bytes(source.read_bytes().replace(b'New("x")', b'New(1)'))
+    assert run(exe, *args, success=(2,)) == b""
+    return {"status": "PASS", "model": "sha256:" + distribution.digest(data),
+            "worker": "sha256:" + worker["sha256"], "invalid_call_refused": True}
 
 
 def execute(package, results, history=None):
@@ -499,6 +543,7 @@ def execute(package, results, history=None):
     python_scalar = selected_python_scalar_worker(run, exe, slot, m, results, python_worker)
     python_environment = selected_python_environment_worker(run, exe, slot, m, results, python_worker)
     go_environment = selected_go_environment_worker(run, exe, slot, m, results)
+    go_workspace = selected_go_workspace_worker(run, exe, slot, m, results)
     native = results / "uninitialized project"
     (native/"src").mkdir(parents=True)
     (native/"src/lib.rs").write_bytes(b"pub fn original() -> u8 { 7 }\n")
@@ -520,7 +565,8 @@ def execute(package, results, history=None):
         "source_unchanged":True,"bootstrap_preserved_source":True,"mcp":"PASS","optional_verifier":evidence_state,
         "extension_kits":extensions,"external_evidence":external_evidence,
         "python_lexical_worker":python_worker,"python_scalar_worker":python_scalar,
-        "python_environment_worker":python_environment,"go_environment_worker":go_environment},indent=2),encoding="utf-8")
+        "python_environment_worker":python_environment,"go_environment_worker":go_environment,
+        "go_workspace_worker":go_workspace},indent=2),encoding="utf-8")
     return slot
 
 

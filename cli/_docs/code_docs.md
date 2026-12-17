@@ -82,10 +82,9 @@ whole-repository source bracket, retaining raw native outputs. An authored-sourc
 wrapper derives module paths from exact `go.work` and `go.mod` bytes, verifies
 native module and package directories and selected files against the same
 physical Snapshot source view, and revalidates source and authority after
-listing. Package facts and native results still require ordinary Snapshot and
-Certification integration. The lower-level observer with caller-supplied
-module paths still requires authored workspace and Snapshot reconciliation.
-The v8 production receipt can bind projects containing test-only directories, but its governed suite runner rejects a native package closure larger than the v8 production set until those packages reach the complete test path. An authored-workspace declaration entry point selects tests for every pinned native package, including test-only packages, under the same source and toolchain binding. Individual declarations can be reconciled with native selected-file lists; a complete authored-workspace suite runner now binds all native package binaries and outcomes to the same Snapshot and Certification source, then applies the shared governed Test reconciler. Ordinary Certification admission remains open.
+listing. Ordinary Certification reconciles the authored workspace suite,
+including Test-only packages, with the shared Test inventory. A production
+workspace receipt alone cannot establish complete Test source coverage.
 
 ### [`go_suite_join.rs`](../_code/go_suite_join.rs)
 
@@ -99,6 +98,12 @@ A live two-module listing regression proves native module patterns discover
 production and test-only packages together.
 
 ### [`go_observation_command.rs`](../_code/go_observation_command.rs)
+
+For pinned standard exports, select `--go-worker workspace-v9` during packaging.
+Register the resulting standard operations executable with the v9 host schema.
+Use that registration with `--go-host` for audit, affected analysis and baseline
+capture, or `--go-analysis-host` alongside the separate Test host for certify.
+Only public packages in the pinned export set are available for type checking.
 
 Select the original Go module and target context using the existing module
 inspection arguments. Append `--authored-return FUNCTION BODY_REGISTRATION`

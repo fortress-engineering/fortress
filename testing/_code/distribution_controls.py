@@ -402,6 +402,21 @@ class GoFilesystemTransport(unittest.TestCase):
         with self.assertRaisesRegex(installer.PackageError, "no matching build attachment"):
             installer.verify(self.archive, installer.canonical(original))
 
+    def test_workspace_worker_requires_bound_sources_and_protocols(self):
+        manifest = self.filesystem_manifest()
+        attachment = manifest["build"]["native_go_filesystem"]
+        attachment["format"] = "fortress-native-go-standard-operations-v3"
+        attachment["protocols"] = ["observe-go-filesystem-v1", "observe-go-environment-read-v1",
+                                   "observe-go-workspace-v9"]
+        with self.assertRaisesRegex(installer.PackageError, "source inventory"):
+            installer.verify(self.archive, installer.canonical(manifest))
+        for name in ("collector_build_context.go", "collector_local_imports.go", "collector_workspace.go"):
+            attachment["sources"].append({"path": "engine/program_semantics/_code/" + name, "sha256": "c"*64})
+        self.assertEqual(installer.verify(self.archive, installer.canonical(manifest)), manifest)
+        attachment["protocols"].pop()
+        with self.assertRaisesRegex(installer.PackageError, "invalid Go standard-operation protocols"):
+            installer.verify(self.archive, installer.canonical(manifest))
+
     def test_standard_operation_attachment_requires_exact_protocols(self):
         manifest = self.filesystem_manifest()
         legacy = deepcopy(manifest)
