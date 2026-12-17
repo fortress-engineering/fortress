@@ -326,3 +326,7 @@ Retains the compiler-bound Go calls for direct, indirect and shadowed standard-o
 ### [`go_alias_response_v9.json`](../_data/go_alias_response_v9.json)
 
 Replays same-package and cross-module function values with compiler-bound declarations and source spans.
+
+### [`go_state_response_v9.json`](../_data/go_state_response_v9.json)
+
+Replays compiler-bound package and receiver field accesses, a local shadow and a constant-dead call.

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::implementation_observation::{SourceOwnership, SourceOwnershipAuthority};
 use crate::program_semantics::native_graph::{
     NativeGraphCall, NativeGraphDeclaration, NativeGraphPackage, NativeGraphSpan,
-    NativeGraphSymbol, NativeLanguageGraph, NativeStandardFunction,
+    NativeGraphSymbol, NativeLanguageGraph, NativeStandardFunction, NativeStateAccess,
 };
 
 use sha2::{Digest, Sha256};
@@ -170,7 +170,22 @@ impl GoNativeWorkspaceObservation {
         }
         let mut synthetic = BTreeMap::<(String, String, usize), String>::new();
         let mut calls = Vec::new();
+        let mut state_accesses = Vec::new();
         for package in &self.observation.observed_packages {
+            for access in &package.state_accesses {
+                let symbol = declarations
+                    .get(&(package.import_path.clone(), access.caller.clone()))
+                    .ok_or(GoObservationError::InvalidResponse)?;
+                state_accesses.push(NativeStateAccess {
+                    symbol: symbol.clone(),
+                    root: graph_span(&access.root),
+                    field: access.name.clone(),
+                    site: graph_span(&access.field),
+                    receiver: access.receiver,
+                    read: access.read,
+                    write: access.write,
+                });
+            }
             for call in &package.calls {
                 let caller_kind = call
                     .caller_kind
@@ -294,6 +309,7 @@ impl GoNativeWorkspaceObservation {
                     None
                 };
                 calls.push(NativeGraphCall {
+                    constant_unreachable: call.constant_unreachable,
                     standard_function,
                     id,
                     caller,
@@ -321,6 +337,7 @@ impl GoNativeWorkspaceObservation {
             packages,
             symbols,
             source_declarations: (self.schema_version >= 8).then_some(source_declarations),
+            state_accesses,
             calls,
             call_topology,
             limitations: self.observation.limitations.clone(),

@@ -428,6 +428,7 @@
             { "type": "object", "required": ["static_binding"] }
           ]
         },
+        "constant_unreachable": { "const": true },
         "standard_function": { "$ref": "#/$defs/function_reference" },
         "caller_kind": {
           "enum": [
@@ -773,6 +774,30 @@
           "maxItems": 4096,
           "items": {
             "$ref": "#/$defs/declaration"
+          }
+        },
+        "state_accesses": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["caller", "body", "root", "base", "field", "name", "receiver", "read", "write"],
+            "properties": {
+              "caller": {"$ref": "#/$defs/span"},
+              "body": {"$ref": "#/$defs/span"},
+              "root": {"$ref": "#/$defs/span"},
+              "base": {"$ref": "#/$defs/span"},
+              "field": {"$ref": "#/$defs/span"},
+              "name": {"type": "string", "minLength": 1},
+              "receiver": {"type": "boolean"},
+              "read": {"type": "boolean"},
+              "write": {"type": "boolean"}
+            },
+            "anyOf": [
+              { "properties": { "read": { "const": true } } },
+              { "properties": { "write": { "const": true } } }
+            ]
           }
         },
         "source_declarations": {

@@ -5602,6 +5602,197 @@ ROOT_ECOSYSTEM  "provides": [],
         fixture
     }
 
+    /// `T-GO-WORKSPACE-V9-STATE-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn workspace_field_effects_require_bound_storage_and_executable_owners() {
+        let fixture = profile_workspace("workspace-v9-state");
+        fs::write(
+            fixture.root.join("alpha/alpha.go"),
+            r#"package alpha
+type Record struct{ Count int }
+var Current Record
+func Twice(v int) int { return v*2 }
+func (r *Record) Set(v int) { r.Count = v }
+func (r *Record) Get() int { return r.Count }
+func Save(v int) { Current.Count = v }
+func Load() int { return Current.Count }
+func Local(v int) int { Current := v; return Current }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            r#"package beta
+import "example.test/alpha"
+func Use(v int) int { return alpha.Twice(v) }
+func Top(v int) int { alpha.Save(v); return alpha.Load() }
+func Update(r *alpha.Record,v int) int { r.Set(v); return r.Get() }
+"#,
+        )
+        .unwrap();
+        fs::write(
+            fixture.root.join("gamma/gamma.go"),
+            r#"package gamma
+import "example.test/alpha"
+func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
+"#,
+        )
+        .unwrap();
+        let selection = || GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &MEMBERS_V7,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        };
+        let pin = GoCollectorPin {
+            executable_sha256: "sha256:ad877ceff4dfcfe429dc7969d6eb74423e2b07d62c3a91aa68d5d8d6fe79fcfb",
+            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
+            go_toolchain: "go1.22.12",
+        };
+        let wire = include_bytes!("../_data/go_state_response_v9.json");
+        let response: Value = serde_json::from_slice(wire).unwrap();
+        let replay = |request: &[u8]| {
+            assert_eq!(
+                response["request_sha256"],
+                fortress_core::portable::digest(request)
+            );
+            Ok(wire.to_vec())
+        };
+        let receipt =
+            observe_go_native_workspace_v9(&fixture.root, selection(), context(), &pin, replay)
+                .unwrap();
+        jsonschema::draft202012::validate(
+            &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v9.json"),
+            &serde_json::to_value(receipt).unwrap(),
+        )
+        .unwrap();
+        let model = fortress_core::audit::compile_repository_psm_with_go_workspace_v9(
+            &fixture.root,
+            selection(),
+            context(),
+            &pin,
+            replay,
+        )
+        .unwrap();
+        let model = serde_json::to_value(model).unwrap();
+        jsonschema::draft202012::validate(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v10.json"),
+            &model,
+        )
+        .unwrap();
+        let graph = &model["native_graphs"][0];
+        assert_eq!(graph["state_accesses"].as_array().unwrap().len(), 4);
+        let mut dead = graph["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|call| call["constant_unreachable"] == true);
+        assert!(dead.next().unwrap()["callee"].is_string());
+        assert!(dead.next().is_none());
+        let result =
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                replay,
+                9,
+            )
+            .unwrap();
+        let effects = serde_json::to_value(result.model()).unwrap();
+        assert_eq!(effects["semantic_version"], "5.1.0");
+        for (name, direct, transitive) in [
+            (
+                "Set",
+                json!(["receiver_state_write"]),
+                json!(["receiver_state_write"]),
+            ),
+            (
+                "Get",
+                json!(["receiver_state_read"]),
+                json!(["receiver_state_read"]),
+            ),
+            (
+                "Save",
+                json!(["owned_state_write"]),
+                json!(["owned_state_write"]),
+            ),
+            (
+                "Load",
+                json!(["owned_state_read"]),
+                json!(["owned_state_read"]),
+            ),
+            (
+                "Top",
+                json!([]),
+                json!(["owned_state_read", "owned_state_write"]),
+            ),
+            (
+                "Update",
+                json!([]),
+                json!(["receiver_state_read", "receiver_state_write"]),
+            ),
+            ("Relay", json!([]), json!(["owned_state_read"])),
+            ("Local", json!([]), json!([])),
+        ] {
+            let symbol = graph["symbols"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == name)
+                .unwrap();
+            let summary = effects["summaries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["symbol"] == symbol["id"])
+                .unwrap();
+            assert_eq!(summary["direct_effects"], direct, "{name}");
+            assert_eq!(summary["transitive_effects"], transitive, "{name}");
+            assert_eq!(
+                summary["effects"],
+                if name == "Local" {
+                    "UNSUPPORTED"
+                } else {
+                    "PARTIAL"
+                }
+            );
+        }
+        let sites = &response["observed_packages"][0]["state_accesses"];
+        for (field, replacement) in [
+            ("0/name", json!("Other")),
+            ("0/receiver", json!(false)),
+            ("0/write", json!(false)),
+            ("0/field/path", json!("beta/beta.go")),
+            ("1/root", sites[0]["root"].clone()),
+            ("1/caller", sites[0]["caller"].clone()),
+            ("2/root", sites[2]["base"].clone()),
+            ("2/receiver", json!(true)),
+            ("3", sites[2].clone()),
+        ] {
+            let mut tampered = response.clone();
+            *tampered["observed_packages"][0]["state_accesses"]
+                .pointer_mut(&format!("/{field}"))
+                .unwrap() = replacement;
+            let mut bytes = serde_json::to_vec(&tampered).unwrap();
+            bytes.push(b'\n');
+            assert!(
+                observe_go_native_workspace_v9(
+                    &fixture.root,
+                    selection(),
+                    context(),
+                    &pin,
+                    |_| Ok(bytes)
+                )
+                .is_err(),
+                "{field}"
+            );
+        }
+    }
+
     /// `T-GO-WORKSPACE-V9-OPERATIONS-001`
     /// Fortress classification: infrastructure
     #[test]

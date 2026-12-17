@@ -433,6 +433,16 @@ func Dynamic(other func(string) error, choose bool) error {
     if choose { makeError = other }
     return makeError("x")
 }
+type Counter struct { N int }
+var Current Counter
+func Inc() { Current.N++ }
+func (c Counter) Read() int { return c.N }
+func (c Counter) CopyOnly() { c.N = 1 }
+func (c *Counter) Write() { c.N = 2 }
+func (c *Counter) Replace(p *Counter) { c = p; c.N = 3 }
+func Address() *int { return &Current.N }
+func Unreachable() { if false { Current.N = 4 } }
+func UnreachableCall() { if false { Inc() } }
 ''')
     before = snapshot(project)
     registration = results / "workspace-registration.json"
@@ -451,10 +461,17 @@ func Dynamic(other func(string) error, choose bool) error {
     [graph] = model["native_graphs"]
     ordered = sorted(graph["calls"], key=lambda row: row["site"]["start_line"])
     if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
-        call, bound, dynamic = ordered
+        call, bound, dynamic, dead = ordered
+        assert dead["constant_unreachable"] and dead["callee"]
+        assert all("constant_unreachable" not in row for row in (call, bound, dynamic))
         assert bound["standard_function"] == call["standard_function"]
         assert bound["standard_function"]["name"] == "New"
         assert dynamic.get("standard_function") is None
+        names = {symbol["id"]: symbol["name"] for symbol in graph["symbols"]}
+        accesses = sorted((names[row["symbol"]], row["field"], row["receiver"], row["read"], row["write"])
+                          for row in graph["state_accesses"])
+        assert accesses == [("Inc", "N", False, True, True), ("Read", "N", True, True, False),
+                            ("Write", "N", True, False, True)]
     else:
         [call] = ordered
     assert call["resolution"] == "UNRESOLVED_DECLARATION" and call["callee"] is None

@@ -94,6 +94,9 @@ pub struct NativeStandardFunction {
 /// One exact native call site with explicit resolution state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphCall {
+    /// All observed SSA instances are excluded by constant branches.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub constant_unreachable: bool,
     /// Exact-snapshot deterministic call identity.
     pub id: String,
     /// Enclosing executable identity.
@@ -112,6 +115,11 @@ pub struct NativeGraphCall {
 }
 
 impl NativeLanguageGraph {
+    /// Keep source references for architecture checks even when effects cannot flow.
+    pub fn effect_calls(&self) -> impl Iterator<Item = &NativeGraphCall> {
+        self.calls.iter().filter(|call| !call.constant_unreachable)
+    }
+
     pub(crate) fn execution_provenance(&self) -> super::ExecutionProvenance {
         // Go workspace admission rejects SelectedGoSource for every Test file.
         // Separate Test inventories never enter this executable graph.
@@ -120,6 +128,25 @@ impl NativeLanguageGraph {
             _ => super::ExecutionProvenance::Unknown,
         }
     }
+}
+
+/// Field access supported by a compiler memory operation and an exact source binding.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NativeStateAccess {
+    /// Executable symbol containing the access.
+    pub symbol: String,
+    /// Declaration of the accessed storage or receiver.
+    pub root: NativeGraphSpan,
+    /// Native field name.
+    pub field: String,
+    /// Physical selector identifier.
+    pub site: NativeGraphSpan,
+    /// True for the current method receiver, false for owned storage.
+    pub receiver: bool,
+    /// Observed load.
+    pub read: bool,
+    /// Observed store.
+    pub write: bool,
 }
 
 /// Exact source-bound graph from one qualified language frontend.
@@ -140,6 +167,9 @@ pub struct NativeLanguageGraph {
     /// Compiler-bound top-level noncallable declarations in v8 and later Go receipts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_declarations: Option<Vec<NativeGraphDeclaration>>,
+    /// Positive memory evidence. An empty inventory does not prove purity.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub state_accesses: Vec<NativeStateAccess>,
     /// Complete observed call inventory, including unresolved sites.
     pub calls: Vec<NativeGraphCall>,
     /// Shared deterministic topology over proven static edges.

@@ -60,7 +60,18 @@ type goModuleIdentity struct {
 	Packages      []goModulePackage `json:"packages"`
 }
 
-var workspaceStaticCalls func(*goModuleImporter) map[token.Pos]*types.Func
+type goFieldAccess struct {
+	root        *types.Var
+	read, write bool
+}
+
+type goSSAObservations struct {
+	unreachable map[token.Pos]bool
+	calls       map[token.Pos]*types.Func
+	fields      map[token.Pos]goFieldAccess
+}
+
+var workspaceSSA func(*goModuleImporter) goSSAObservations
 
 type goStaticBinding struct {
 	Name     string     `json:"name"`
@@ -75,8 +86,9 @@ type goFunctionReference struct {
 }
 
 type goModuleCall struct {
-	StandardFunction *goFunctionReference `json:"standard_function,omitempty"`
-	LocalFunction    *goFunctionReference `json:"local_function,omitempty"`
+	ConstantUnreachable bool                 `json:"constant_unreachable,omitempty"`
+	StandardFunction    *goFunctionReference `json:"standard_function,omitempty"`
+	LocalFunction       *goFunctionReference `json:"local_function,omitempty"`
 	callObservation
 	DeclarationPackage string      `json:"declaration_package,omitempty"`
 	CallerKind         string      `json:"caller_kind,omitempty"`
@@ -100,7 +112,20 @@ type goSourceDeclaration struct {
 	Span       sourceSpan `json:"span"`
 }
 
+type goStateAccess struct {
+	Caller   sourceSpan `json:"caller"`
+	Body     sourceSpan `json:"body"`
+	Root     sourceSpan `json:"root"`
+	Base     sourceSpan `json:"base"`
+	Field    sourceSpan `json:"field"`
+	Name     string     `json:"name"`
+	Receiver bool       `json:"receiver"`
+	Read     bool       `json:"read"`
+	Write    bool       `json:"write"`
+}
+
 type goModuleFacts struct {
+	StateAccesses      []goStateAccess        `json:"state_accesses,omitempty"`
 	ImportPath         string                 `json:"import_path"`
 	PackageName        string                 `json:"package_name"`
 	Imports            []goModuleImport       `json:"imports"`
@@ -418,7 +443,7 @@ func (graph *goModuleImporter) load(name string) *goModuleRefusal {
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
 		Instances:  make(map[*ast.Ident]types.Instance),
 	}
-	if graph.standardImporter != nil && workspaceStaticCalls != nil {
+	if graph.standardImporter != nil && workspaceSSA != nil {
 		member.info.Types = make(map[ast.Expr]types.TypeAndValue)
 		member.info.Implicits = make(map[ast.Node]types.Object)
 		member.info.Scopes = make(map[ast.Node]*types.Scope)
@@ -498,10 +523,11 @@ func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *to
 
 func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 	packages := []goModuleFacts{}
-	var staticCalls map[token.Pos]*types.Func
-	if graph.standardImporter != nil && workspaceStaticCalls != nil && len(graph.standardNames) != 0 {
-		staticCalls = workspaceStaticCalls(graph)
+	var observations goSSAObservations
+	if graph.standardImporter != nil && workspaceSSA != nil {
+		observations = workspaceSSA(graph)
 	}
+	staticCalls := observations.calls
 	bindings := make(map[*types.Func]declaration)
 	sources := make(map[string]string)
 	total := 0
@@ -600,6 +626,23 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 					}
 					switch current := node.(type) {
 					case *ast.SelectorExpr:
+						if access, ok := observations.fields[current.Sel.Pos()]; ok && callerKind == "FUNCTION" {
+							base, simple := ast.Unparen(current.X).(*ast.Ident)
+							sel := entry.info.Selections[current]
+							if simple && sel != nil && sel.Kind() == types.FieldVal && len(sel.Index()) == 1 &&
+								entry.info.Uses[base] == access.root && access.root.Pkg() == entry.pkg {
+								total++
+								root := access.root
+								facts.StateAccesses = append(facts.StateAccesses, goStateAccess{
+									Caller: *callerDeclaration, Body: *callerBody,
+									Root:  span(graph.positions, root.Pos(), root.Pos()+token.Pos(len(root.Name()))),
+									Base:  span(graph.positions, base.Pos(), base.End()),
+									Field: span(graph.positions, current.Sel.Pos(), current.Sel.End()),
+									Name:  current.Sel.Name, Receiver: root.Parent() != entry.pkg.Scope(),
+									Read: access.read, Write: access.write,
+								})
+							}
+						}
 						if staticCalls != nil && entry.info.Selections[current] == nil {
 							if fn, ok := entry.info.Uses[current.Sel].(*types.Func); ok {
 								origins[fn] = current
@@ -625,7 +668,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 							activation = "ORDINARY"
 						}
 						row := classify(current, entry.info, graph.positions, activation, bindings)
-						observed := goModuleCall{callObservation: row}
+						observed := goModuleCall{callObservation: row, ConstantUnreachable: observations.unreachable[current.Lparen]}
 						fn := row.externalFunction
 						expression := goCalleeExpression(current.Fun, entry.info)
 						var binding *goStaticBinding

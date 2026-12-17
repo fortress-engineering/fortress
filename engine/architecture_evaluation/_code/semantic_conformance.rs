@@ -398,7 +398,7 @@ fn resolved_callers(psm: &ProgramSemanticModel) -> BTreeMap<String, BTreeSet<Str
         }
     }
     for graph in psm.native_graphs().into_iter().flatten() {
-        for call in &graph.calls {
+        for call in graph.effect_calls() {
             if let Some(callee) = &call.callee {
                 callers
                     .entry(callee.clone())

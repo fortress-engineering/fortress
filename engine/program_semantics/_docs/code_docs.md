@@ -169,7 +169,7 @@ Adds the separately selected v4 workspace worker mode to the pinned Go collector
 
 ### [`go_workspace_ssa.go`](../_code/go_workspace_ssa.go)
 
-The v9 worker uses Go SSA static callees from the checked workspace to bind function values to standard package functions. Credit requires a matching compiler object and an earlier source reference in the same function. Dynamic targets remain open.
+The v9 worker uses Go SSA to bind static function values and observe field loads and stores on package variables and receivers. It follows compiler-constant branches and distinguishes value copies from pointer receivers. Dynamic targets and unknown aliases remain open.
 
 ### [`go_build_selection.rs`](../_code/go_build_selection.rs)
 

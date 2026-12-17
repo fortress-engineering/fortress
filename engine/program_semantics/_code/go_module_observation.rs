@@ -143,6 +143,8 @@ struct Import {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ModuleCall {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    constant_unreachable: bool,
     name: Option<String>,
     resolution: Resolution,
     activation: Activation,
@@ -207,7 +209,23 @@ struct SourceDeclaration {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct StateAccess {
+    caller: Span,
+    body: Span,
+    root: Span,
+    base: Span,
+    field: Span,
+    name: String,
+    receiver: bool,
+    read: bool,
+    write: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Facts {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    state_accesses: Vec<StateAccess>,
     import_path: String,
     package_name: String,
     imports: Vec<Import>,
@@ -1016,7 +1034,7 @@ impl GoModuleRequest<'_> {
                 .any(|row| row.disposition.failure().is_some())
             || packages
                 .iter()
-                .map(|p| p.calls.len() + p.declarations.len())
+                .map(|p| p.calls.len() + p.declarations.len() + p.state_accesses.len())
                 .sum::<usize>()
                 > MAX_RECORDS
             || packages.iter().map(|p| p.imports.len()).sum::<usize>() > MAX_IMPORTS
@@ -1060,6 +1078,70 @@ impl GoModuleRequest<'_> {
         self.verify_comparison(answer.type_comparison.as_ref(), selected)
     }
 
+    fn verify_state_accesses(&self, package: &Facts) -> Result<(), GoObservationError> {
+        let declarations = package
+            .declarations
+            .iter()
+            .map(|decl| ((decl.span.path.as_str(), decl.span.start_byte), decl))
+            .collect::<BTreeMap<_, _>>();
+        let variables = package
+            .source_declarations
+            .iter()
+            .flatten()
+            .filter(|decl| decl.kind == "VARIABLE")
+            .map(|decl| (&decl.span, decl.name.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        let mut sites = BTreeSet::new();
+        for access in &package.state_accesses {
+            let path = access.field.path.as_str();
+            let mut enclosing = declarations
+                .range((path, 0)..(path, access.field.start_byte))
+                .rev();
+            let caller = enclosing
+                .next()
+                .map(|(_, decl)| *decl)
+                .filter(|decl| {
+                    decl.span == access.caller && decl.implementation == Implementation::SourceBody
+                })
+                .ok_or(GoObservationError::InvalidResponse)?;
+            let body = self.base.span(&access.body)?;
+            let base = self.base.span(&access.base)?;
+            if !(access.read || access.write)
+                || !sites.insert(&access.field)
+                || access.body.path != access.caller.path
+                || access.base.path != access.body.path
+                || access.field.path != access.body.path
+                || access.caller.end_byte > access.body.start_byte
+                || access.body.start_byte >= access.base.start_byte
+                || access.base.end_byte >= access.field.start_byte
+                || access.field.end_byte >= access.body.end_byte
+                || !body.starts_with('{')
+                || !body.ends_with('}')
+                || !display_name(base)
+                || base != self.base.span(&access.root)?
+                || !display_name(&access.name)
+                || access.name != self.base.span(&access.field)?
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            if access.receiver {
+                if caller.kind != DeclarationKind::Method
+                    || caller.receiver_type.is_none()
+                    || access.root.path != access.caller.path
+                    || access.root.end_byte >= access.caller.start_byte
+                    || enclosing
+                        .next()
+                        .is_some_and(|(_, prev)| prev.span.end_byte > access.root.start_byte)
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+            } else if variables.get(&access.root).copied() != Some(base) {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        Ok(())
+    }
+
     fn verify_package(
         &self,
         package: &Facts,
@@ -1088,7 +1170,17 @@ impl GoModuleRequest<'_> {
         {
             return Err(GoObservationError::InvalidResponse);
         }
+        if !package.state_accesses.is_empty() {
+            if !allow_standard_library {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            self.verify_state_accesses(package)?;
+        }
         for call in &package.calls {
+            if call.constant_unreachable && (!allow_standard_library || call.caller_body.is_none())
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
             let (target, local) = match (&call.standard_function, &call.local_function) {
                 (None, None) => continue,
                 (Some(target), None) if call.declaration.is_none() => (target, false),

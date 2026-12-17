@@ -146,7 +146,7 @@ pub(super) fn native_operation_effects(
             .iter()
             .map(|symbol| (symbol.id.as_str(), symbol))
             .collect::<BTreeMap<_, _>>();
-        let mut calls = graph.calls.iter().collect::<Vec<_>>();
+        let mut calls = graph.effect_calls().collect::<Vec<_>>();
         calls.sort_by_key(|call| &call.site);
         let mut ordinals = BTreeMap::new();
         for call in calls {

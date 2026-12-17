@@ -1,6 +1,7 @@
 package main
 
 import (
+	"go/constant"
 	"go/token"
 	"go/types"
 
@@ -10,11 +11,115 @@ import (
 // Named-file builds of the older observers do not link x/tools. Register
 // before any worker init function dispatches the selected protocol.
 var _ = func() bool {
-	workspaceStaticCalls = staticFunctionValues
+	workspaceSSA = observeWorkspaceSSA
 	return true
 }()
 
-func staticFunctionValues(graph *goModuleImporter) map[token.Pos]*types.Func {
+// Field selection alone does not establish a read or write. Follow actual
+// SSA memory operations only when their root still has a unique identity.
+func (out goSSAObservations) observeField(fn *ssa.Function, inst ssa.Instruction) {
+	var addr ssa.Value
+	var write bool
+	switch op := inst.(type) {
+	case *ssa.Store:
+		addr, write = op.Addr, true
+	case *ssa.UnOp:
+		if op.Op != token.MUL {
+			return
+		}
+		addr = op.X
+	case *ssa.Field:
+		addr = op
+	default:
+		return
+	}
+	var root ssa.Value
+	switch field := addr.(type) {
+	case *ssa.FieldAddr:
+		root = field.X
+	case *ssa.Field:
+		if inst != field {
+			return
+		}
+		root = field.X
+		if load, ok := root.(*ssa.UnOp); ok && load.Op == token.MUL {
+			root = load.X
+		}
+	default:
+		return
+	}
+	var object types.Object
+	switch value := root.(type) {
+	case *ssa.Global:
+		object = value.Object()
+	case *ssa.Parameter:
+		if fn.Signature.Recv() == nil || value != fn.Params[0] {
+			return
+		}
+		object = value.Object()
+	case *ssa.Alloc:
+		// Go copies a value receiver to local storage. Reads inspect that
+		// copy, but writes to it do not mutate the caller's receiver.
+		if write || fn.Signature.Recv() == nil || value.Heap || value.Referrers() == nil {
+			return
+		}
+		if _, ok := fn.Signature.Recv().Type().Underlying().(*types.Struct); !ok {
+			return
+		}
+		for _, use := range *value.Referrers() {
+			if store, ok := use.(*ssa.Store); ok && store.Addr == value && store.Val == fn.Params[0] {
+				object = fn.Params[0].Object()
+				break
+			}
+		}
+	}
+	if variable, ok := object.(*types.Var); ok && variable.Pos().IsValid() && addr.Pos().IsValid() {
+		record := out.fields[addr.Pos()]
+		record.root = variable
+		record.read = record.read || !write
+		record.write = record.write || write
+		out.fields[addr.Pos()] = record
+	}
+}
+
+// The builder retains both successors of a constant If. Follow only the
+// selected edge when the compiler supplies a constant Boolean condition.
+func reachableBlocks(fn *ssa.Function) []bool {
+	if len(fn.Blocks) == 0 {
+		return nil
+	}
+	blocks := []*ssa.BasicBlock{fn.Blocks[0]}
+	seen := make([]bool, len(fn.Blocks))
+	seen[0] = true
+	if fn.Recover != nil {
+		seen[fn.Recover.Index] = true
+		blocks = append(blocks, fn.Recover)
+	}
+	for i := 0; i < len(blocks); i++ {
+		b := blocks[i]
+		next := b.Succs
+		if len(next) == 2 {
+			if branch, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If); ok {
+				if c, ok := branch.Cond.(*ssa.Const); ok && c.Value != nil && c.Value.Kind() == constant.Bool {
+					if constant.BoolVal(c.Value) {
+						next = next[:1]
+					} else {
+						next = next[1:]
+					}
+				}
+			}
+		}
+		for _, succ := range next {
+			if !seen[succ.Index] {
+				seen[succ.Index] = true
+				blocks = append(blocks, succ)
+			}
+		}
+	}
+	return seen
+}
+
+func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	program := ssa.NewProgram(graph.positions, ssa.BuildSerially)
 	var workspace []*ssa.Package
 	for _, identity := range graph.packages {
@@ -36,22 +141,36 @@ func staticFunctionValues(graph *goModuleImporter) map[token.Pos]*types.Func {
 		dependencies(pkg.Pkg)
 	}
 	calls := make(map[token.Pos]*types.Func)
+	out := goSSAObservations{calls: calls, fields: make(map[token.Pos]goFieldAccess), unreachable: make(map[token.Pos]bool)}
 	var visit func(*ssa.Function)
 	visit = func(fn *ssa.Function) {
 		for _, nested := range fn.AnonFuncs {
 			visit(nested)
 		}
+		reachable := reachableBlocks(fn)
 		for _, block := range fn.Blocks {
 			for _, instruction := range block.Instrs {
+				if reachable[block.Index] {
+					out.observeField(fn, instruction)
+				}
 				call, ok := instruction.(ssa.CallInstruction)
 				if !ok || !call.Common().Pos().IsValid() {
 					continue
 				}
+				// Only suppress a source call with explicit dead SSA evidence.
+				// Any reachable instance at the same position takes precedence.
+				pos := call.Common().Pos()
+				if !reachable[block.Index] {
+					if _, live := calls[pos]; !live {
+						out.unreachable[pos] = true
+					}
+					continue
+				}
+				delete(out.unreachable, pos)
 				var object *types.Func
 				if callee := call.Common().StaticCallee(); callee != nil {
 					object, _ = callee.Object().(*types.Func)
 				}
-				pos := call.Common().Pos()
 				if old, seen := calls[pos]; seen && old != object {
 					object = nil
 				}
@@ -69,5 +188,5 @@ func staticFunctionValues(graph *goModuleImporter) map[token.Pos]*types.Func {
 			}
 		}
 	}
-	return calls
+	return out
 }

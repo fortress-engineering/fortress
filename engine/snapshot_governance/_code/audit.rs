@@ -6849,6 +6849,14 @@ fn build_affected_snapshot(
                     vec![format!("source:{}", symbol.declaration.path)],
                 )?);
             }
+            for access in &graph.state_accesses {
+                if native_owned_paths.contains(access.root.path.as_str()) {
+                    native_effect_dependencies
+                        .entry(access.symbol.as_str())
+                        .or_default()
+                        .push(format!("source:{}", access.root.path));
+                }
+            }
             for call in &graph.calls {
                 let Some(caller_key) = stable_symbols.get(call.caller.as_str()) else {
                     continue;
@@ -6870,7 +6878,9 @@ fn build_affected_snapshot(
                     .entry(call.caller.as_str())
                     .or_default();
                 links.push(format!("call:native:{identity}"));
-                if let Some(key) = callee_key.filter(|key| *key != caller_key) {
+                if let Some(key) =
+                    callee_key.filter(|key| !call.constant_unreachable && *key != caller_key)
+                {
                     links.push(format!("effect:{}", key.trim_start_matches("symbol:")));
                 }
                 let target = callee_key.map(String::as_str).or(call.callee.as_deref());
@@ -6881,6 +6891,7 @@ fn build_affected_snapshot(
                         caller_key,
                         target,
                         &call.standard_function,
+                        call.constant_unreachable,
                         &call.resolution,
                         &call.activation,
                         &call.site,

@@ -71,8 +71,11 @@ pub use state_contract::{
 pub const STATE_EFFECT_ANALYSIS_SCHEMA: &str = "urn:fortress:schema:v5:state-effect-analysis";
 /// Canonical State & Effect Analysis schema version.
 pub const STATE_EFFECT_ANALYSIS_SCHEMA_VERSION: u16 = 5;
-/// Semantic version of the state/effect analyzer.
+/// Semantic version of the shared state/effect analyzer.
 pub const STATE_EFFECT_ANALYSIS_VERSION: &str = "5.0.1";
+/// Native field operations extend the shared analysis without changing
+/// the producer of existing Rust-only evidence.
+const NATIVE_FIELD_EFFECT_VERSION: &str = "5.1.0";
 /// Stable analyzer identity.
 pub const STATE_EFFECT_ANALYZER_ID: &str = "fortress-state-effect-analysis";
 /// Normative typestate rule identity.
@@ -1555,7 +1558,17 @@ fn analyze_state_effects_with_summaries_core(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: STATE_EFFECT_ANALYSIS_SCHEMA.into(),
         schema_version: STATE_EFFECT_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: STATE_EFFECT_ANALYSIS_VERSION.into(),
+        semantic_version: if psm
+            .native_graphs()
+            .into_iter()
+            .flatten()
+            .any(|graph| !graph.state_accesses.is_empty())
+        {
+            NATIVE_FIELD_EFFECT_VERSION
+        } else {
+            STATE_EFFECT_ANALYSIS_VERSION
+        }
+        .into(),
         project_id: psm.project_id().map(str::to_owned),
         psm_digest: psm.digest()?,
         semantic_analysis_digest: semantic.model().digest()?,
@@ -1621,6 +1634,15 @@ fn effect_summary(symbol: &str, work: EffectWork, has_policy: bool) -> StateEffe
 
 /// The native graphs have disjoint symbol identities and no cross-language
 /// edges. Use the same closure and evidence budgets as ordinary PSM calls.
+fn state_access_effect(receiver: bool, write: bool) -> FunctionEffect {
+    match (receiver, write) {
+        (true, true) => FunctionEffect::ReceiverStateWrite,
+        (true, false) => FunctionEffect::ReceiverStateRead,
+        (false, true) => FunctionEffect::OwnedStateWrite,
+        (false, false) => FunctionEffect::OwnedStateRead,
+    }
+}
+
 fn append_native_effects(
     psm: &ProgramSemanticModel,
     operations: &[native_filesystem::NativeOperationEffect],
@@ -1644,7 +1666,60 @@ fn append_native_effects(
             work.insert(symbol.id.clone(), seed);
             provenance.insert(symbol.id.clone(), graph.execution_provenance());
         }
-        for call in &graph.calls {
+        let symbols = graph
+            .symbols
+            .iter()
+            .map(|symbol| (symbol.id.as_str(), symbol))
+            .collect::<BTreeMap<_, _>>();
+        let mut ordinals = BTreeMap::new();
+        for access in &graph.state_accesses {
+            let symbol = symbols.get(access.symbol.as_str()).ok_or_else(|| {
+                StateEffectAnalysisError::InvalidSummarySite(access.symbol.clone())
+            })?;
+            let site = &access.site;
+            for (observed, write, operation) in [
+                (access.read, false, "psm.state_read"),
+                (access.write, true, "psm.state_mutation"),
+            ] {
+                if !observed {
+                    continue;
+                }
+                let effect = state_access_effect(access.receiver, write);
+                let key = (
+                    &graph.language,
+                    &symbol.package,
+                    &site.path,
+                    &symbol.receiver_type,
+                    &symbol.name,
+                    &access.field,
+                    effect,
+                );
+                let ordinal = ordinals.entry(key).or_insert(0usize);
+                let identity = serde_json::to_vec(&(key, *ordinal))?;
+                *ordinal += 1;
+                let site_id = format!(
+                    "native_operation_site:v1:sha256:{:x}",
+                    Sha256::digest(identity)
+                );
+                add_effect(
+                    &mut work,
+                    &access.symbol,
+                    graph.execution_provenance(),
+                    effect,
+                    operation,
+                    &site_id,
+                    "program_semantics.state_observation",
+                    &site.path,
+                    u32::try_from(site.start_line).map_err(|_| {
+                        StateEffectAnalysisError::InvalidSummarySite(site_id.clone())
+                    })?,
+                    u32::try_from(site.start_byte_column).map_err(|_| {
+                        StateEffectAnalysisError::InvalidSummarySite(site_id.clone())
+                    })?,
+                );
+            }
+        }
+        for call in graph.effect_calls() {
             if let Some(callee) = &call.callee {
                 edges.insert((call.caller.clone(), callee.clone()));
                 continue;
@@ -1979,11 +2054,7 @@ fn direct_effects_selected(
         )
     });
     for read in state_reads {
-        let effect = if read.place().is_receiver() {
-            FunctionEffect::ReceiverStateRead
-        } else {
-            FunctionEffect::OwnedStateRead
-        };
+        let effect = state_access_effect(read.place().is_receiver(), false);
         let site_id = site_ordinals.next(read.symbol(), "state_read", "psm.state_read");
         add_effect(
             &mut result,
@@ -2015,11 +2086,7 @@ fn direct_effects_selected(
         if mutation.target().field_name().is_none() {
             continue;
         }
-        let effect = if mutation.target().is_receiver() {
-            FunctionEffect::ReceiverStateWrite
-        } else {
-            FunctionEffect::OwnedStateWrite
-        };
+        let effect = state_access_effect(mutation.target().is_receiver(), true);
         let site_id = site_ordinals.next(mutation.symbol(), "state_mutation", "psm.state_mutation");
         add_effect(
             &mut result,

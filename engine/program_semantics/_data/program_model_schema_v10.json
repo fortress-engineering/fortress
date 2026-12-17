@@ -3309,6 +3309,7 @@
             }
           ]
         },
+        "constant_unreachable": { "const": true },
         "standard_function": {
           "type": "object",
           "additionalProperties": false,
@@ -3389,6 +3390,28 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "state_accesses": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["root", "site", "symbol", "field", "receiver", "read", "write"],
+            "properties": {
+              "root": {"$ref": "#/$defs/native_graph_span"},
+              "site": {"$ref": "#/$defs/native_graph_span"},
+              "symbol": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+              "field": {"type": "string", "minLength": 1},
+              "receiver": {"type": "boolean"},
+              "read": {"type": "boolean"},
+              "write": {"type": "boolean"}
+            },
+            "anyOf": [
+              { "properties": { "read": { "const": true } } },
+              { "properties": { "write": { "const": true } } }
+            ]
           }
         },
         "source_declarations": {
