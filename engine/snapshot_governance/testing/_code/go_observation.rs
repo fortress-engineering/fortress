@@ -5694,7 +5694,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
         assert_eq!(
             sites.len(),
             2,
-            "indirect calls and shadowed methods receive no catalog credit"
+            "legacy workers supply no indirect call evidence"
         );
         assert_eq!(sites[0]["caller"], sites[1]["caller"]);
         assert_ne!(sites[0]["call"], sites[1]["call"]);
@@ -5763,6 +5763,47 @@ func Isolated() (string, bool) { return beta.Shadow() }
             let mut bytes = serde_json::to_vec(&altered).unwrap();
             bytes.push(b'\n');
             assert!(analyze(&bytes).is_err(), "{field}");
+        }
+
+        // The same request with the pinned SSA worker adds one binding.
+        let mut linked = response.clone();
+        let call = &mut linked["observed_packages"][1]["calls"][4];
+        assert_eq!(call["name"], "write");
+        let span = |start: u32, end: u32, line: u32, column: u32| {
+            json!({"path":"beta/beta.go","start_byte":start,"end_byte":end,
+                   "start_line":line,"start_byte_column":column})
+        };
+        call["standard_function"] = json!({
+            "package":"os", "identifier":span(341,350,12,18), "qualifier":span(337,340,12,14),
+            "static_binding":{"name":"WriteFile", "variable":span(362,367,13,12)}
+        });
+        let encode = |value: &Value| {
+            let mut bytes = serde_json::to_vec(value).unwrap();
+            bytes.push(b'\n');
+            bytes
+        };
+        let resolved = analyze(&encode(&linked)).unwrap();
+        let model = serde_json::to_value(resolved.model()).unwrap();
+        let sites = model["native_operation_effects"].as_array().unwrap();
+        assert_eq!(sites.len(), 3);
+        assert_eq!(
+            sites
+                .iter()
+                .filter(|site| site["effects"] == json!(["filesystem.write"]))
+                .count(),
+            2
+        );
+        for (field, replacement) in [
+            ("static_binding/name", json!("LookupEnv")),
+            ("static_binding/variable", span(341, 350, 12, 18)),
+            ("identifier", span(362, 367, 13, 12)),
+            ("qualifier/path", json!("alpha/alpha.go")),
+        ] {
+            let mut altered = linked.clone();
+            *altered["observed_packages"][1]["calls"][4]["standard_function"]
+                .pointer_mut(&format!("/{field}"))
+                .unwrap() = replacement;
+            assert!(analyze(&encode(&altered)).is_err(), "{field}");
         }
 
         let path = fixture

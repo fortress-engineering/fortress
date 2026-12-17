@@ -100,6 +100,8 @@ production and test-only packages together.
 ### [`go_observation_command.rs`](../_code/go_observation_command.rs)
 
 For pinned standard exports, select `--go-worker workspace-v9` during packaging.
+Provide the pinned `golang.org/x/tools` v0.22.0 module zip in the Go module cache
+or set `FORTRESS_GO_TOOLS_ZIP` to its path. Packaging checks its digest offline.
 Register the resulting standard operations executable with the v9 host schema.
 Use that registration with `--go-host` for audit, affected analysis and baseline
 capture, or `--go-analysis-host` alongside the separate Test host for certify.

@@ -352,7 +352,8 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
     """Exercise the exact packaged environment-read protocol in a clean working directory."""
     attachment = manifest["build"].get("native_go_filesystem")
     if attachment is None or attachment.get("format") not in (
-            distribution.GO_STANDARD_OPERATION_FORMAT, distribution.GO_WORKSPACE_FORMAT):
+            distribution.GO_STANDARD_OPERATION_FORMAT, distribution.GO_WORKSPACE_LEGACY,
+            distribution.GO_WORKSPACE_FORMAT):
         return {"status": "UNAVAILABLE", "reason": "Packaged environment-read protocol unavailable"}
     assert attachment["protocols"][:2] == ["observe-go-filesystem-v1", "observe-go-environment-read-v1"]
     worker = attachment["worker"]
@@ -408,7 +409,8 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
 def selected_go_workspace_worker(run, exe, slot, manifest, results):
     """Check compiler-bound Go calls alongside the installed Rust fixture."""
     attachment = manifest["build"].get("native_go_filesystem")
-    if attachment is None or attachment["format"] != distribution.GO_WORKSPACE_FORMAT:
+    if attachment is None or attachment["format"] not in (
+            distribution.GO_WORKSPACE_LEGACY, distribution.GO_WORKSPACE_FORMAT):
         return {"status": "UNAVAILABLE", "reason": "No packaged workspace collector"}
     worker = attachment["worker"]
     path = slot / worker["path"]
@@ -423,6 +425,15 @@ def selected_go_workspace_worker(run, exe, slot, manifest, results):
     (project / "src/go.mod").write_bytes(b"module example.test/sample\n\ngo 1.22\n")
     source = project / "src/sample.go"
     source.write_bytes(b'package sample\nimport "errors"\nfunc Failure() error { return errors.New("x") }\n')
+    if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
+        source.write_bytes(source.read_bytes() + b'''
+func Bound() error { makeError := errors.New; return makeError("x") }
+func Dynamic(other func(string) error, choose bool) error {
+    makeError := errors.New
+    if choose { makeError = other }
+    return makeError("x")
+}
+''')
     before = snapshot(project)
     registration = results / "workspace-registration.json"
     registration.write_text(json.dumps({
@@ -438,7 +449,14 @@ def selected_go_workspace_worker(run, exe, slot, manifest, results):
     model = json.loads(data)
     assert set(model["languages"]) == {"rust", "go"}
     [graph] = model["native_graphs"]
-    [call] = graph["calls"]
+    ordered = sorted(graph["calls"], key=lambda row: row["site"]["start_line"])
+    if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
+        call, bound, dynamic = ordered
+        assert bound["standard_function"] == call["standard_function"]
+        assert bound["standard_function"]["name"] == "New"
+        assert dynamic.get("standard_function") is None
+    else:
+        [call] = ordered
     assert call["resolution"] == "UNRESOLVED_DECLARATION" and call["callee"] is None
     assert "STANDARD_LIBRARY_IMPORTS_TYPED_FROM_PINNED_EXPORTS" in graph["limitations"]
     assert snapshot(project) == before

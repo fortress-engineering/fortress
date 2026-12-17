@@ -167,6 +167,10 @@ A successful result gives per-package lexical import occurrences, aliases, decla
 
 Adds the separately selected v4 workspace worker mode to the pinned Go collector. It accepts exact `go.work` and member `go.mod` bytes, a complete bounded package map, immutable source bytes and an explicit build context. The shared `go/types` package loader resolves imports across observed member modules and records exact package, declaration, import and call facts. Invalid source and forged or unsupported inputs remain distinct. This initial worker requires Go 1.22 library packages under a simple `use` block; standard library/external imports, cgo, generated source, tests and full runtime semantics still require additional evidence. The admitted receipt exposes typed selected-file, declaration and import facts for the shared source-region adapter while retaining its exact source and authority binding.
 
+### [`go_workspace_ssa.go`](../_code/go_workspace_ssa.go)
+
+The v9 worker uses Go SSA static callees from the checked workspace to bind function values to standard package functions. Credit requires a matching compiler object and an earlier source reference in the same function. Dynamic targets remain open.
+
 ### [`go_build_selection.rs`](../_code/go_build_selection.rs)
 
 Shares legacy native response admission and verifies the explicit Go build-context receipt. Every returned source path and digest must match the complete admitted inventory in order. Physical declaration, call and diagnostic spans can reference only selected files.

@@ -409,6 +409,15 @@
           "properties": {
             "package": { "type": "string", "minLength": 1 },
             "identifier": { "$ref": "#/$defs/span" },
+            "static_binding": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "variable"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "variable": { "$ref": "#/$defs/span" }
+              }
+            },
             "qualifier": { "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }] }
           }
         },

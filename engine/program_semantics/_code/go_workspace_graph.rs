@@ -274,9 +274,12 @@ impl GoNativeWorkspaceObservation {
                         .ok_or(GoObservationError::InvalidResponse)?;
                     Some(NativeStandardFunction {
                         package: target.package.clone(),
-                        name: call
-                            .name
-                            .clone()
+                        name: target
+                            .static_binding
+                            .as_ref()
+                            .map(|binding| &binding.name)
+                            .or(call.name.as_ref())
+                            .cloned()
                             .ok_or(GoObservationError::InvalidResponse)?,
                         target: format!("{}/{}", context.target_os, context.target_arch),
                         export_set_ref: self

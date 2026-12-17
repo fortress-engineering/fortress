@@ -60,10 +60,18 @@ type goModuleIdentity struct {
 	Packages      []goModulePackage `json:"packages"`
 }
 
+var workspaceStaticCalls func(*goModuleImporter) map[token.Pos]*types.Func
+
+type goStaticBinding struct {
+	Name     string     `json:"name"`
+	Variable sourceSpan `json:"variable"`
+}
+
 type goStandardFunction struct {
-	Package    string      `json:"package"`
-	Identifier sourceSpan  `json:"identifier"`
-	Qualifier  *sourceSpan `json:"qualifier,omitempty"`
+	StaticBinding *goStaticBinding `json:"static_binding,omitempty"`
+	Package       string           `json:"package"`
+	Identifier    sourceSpan       `json:"identifier"`
+	Qualifier     *sourceSpan      `json:"qualifier,omitempty"`
 }
 
 type goModuleCall struct {
@@ -409,6 +417,12 @@ func (graph *goModuleImporter) load(name string) *goModuleRefusal {
 		Selections: make(map[*ast.SelectorExpr]*types.Selection),
 		Instances:  make(map[*ast.Ident]types.Instance),
 	}
+	if graph.standardImporter != nil && workspaceStaticCalls != nil {
+		member.info.Types = make(map[ast.Expr]types.TypeAndValue)
+		member.info.Implicits = make(map[ast.Node]types.Object)
+		member.info.Scopes = make(map[ast.Node]*types.Scope)
+		member.info.FileVersions = make(map[*ast.File]string)
+	}
 	config := types.Config{GoVersion: graph.request.GoVersion, Sizes: types.SizesFor("gc", graph.request.TargetArch),
 		Importer: graph}
 	pkg, err := config.Check(name, graph.positions, member.files, member.info)
@@ -483,6 +497,10 @@ func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *to
 
 func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 	packages := []goModuleFacts{}
+	var staticCalls map[token.Pos]*types.Func
+	if graph.standardImporter != nil && workspaceStaticCalls != nil && len(graph.standardNames) != 0 {
+		staticCalls = workspaceStaticCalls(graph)
+	}
 	bindings := make(map[*types.Func]declaration)
 	sources := make(map[string]string)
 	total := 0
@@ -568,6 +586,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 			var walkCalls func(ast.Node, string, *sourceSpan, *sourceSpan)
 			walkCalls = func(root ast.Node, callerKind string, callerDeclaration, callerBody *sourceSpan) {
 				activations := make(map[*ast.CallExpr]string)
+				origins := make(map[*types.Func]ast.Expr)
 				ast.Inspect(root, func(node ast.Node) bool {
 					if total > maxRecords {
 						return false
@@ -579,6 +598,18 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						return false
 					}
 					switch current := node.(type) {
+					case *ast.SelectorExpr:
+						if staticCalls != nil && entry.info.Selections[current] == nil {
+							if fn, ok := entry.info.Uses[current.Sel].(*types.Func); ok {
+								origins[fn] = current
+							}
+						}
+					case *ast.Ident:
+						if fn, ok := entry.info.Uses[current].(*types.Func); staticCalls != nil && ok {
+							if _, seen := origins[fn]; !seen {
+								origins[fn] = current
+							}
+						}
 					case *ast.GoStmt:
 						activations[current.Call] = "GOROUTINE"
 					case *ast.DeferStmt:
@@ -594,12 +625,21 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						}
 						row := classify(current, entry.info, graph.positions, activation, bindings)
 						observed := goModuleCall{callObservation: row}
-						if fn := row.externalFunction; fn != nil && graph.standardNames[fn.Pkg().Path()] {
+						fn := row.externalFunction
+						expression := goCalleeExpression(current.Fun, entry.info)
+						var binding *goStaticBinding
+						if variable, ok := expression.(*ast.Ident); ok && row.Resolution == "UNRESOLVED_FUNCTION_VALUE" {
+							if target := staticCalls[current.Lparen]; target != nil && origins[target] != nil && target.Pkg() != nil {
+								fn, expression = target, origins[target]
+								binding = &goStaticBinding{Name: fn.Name(), Variable: span(graph.positions, variable.Pos(), variable.End())}
+							}
+						}
+						if fn != nil && graph.standardNames[fn.Pkg().Path()] {
 							// Only credit the exact package object loaded from the selected export set.
 							pkg, err := graph.standardImporter.Import(fn.Pkg().Path())
 							if err == nil && pkg == fn.Pkg() && pkg.Scope().Lookup(fn.Name()) == fn {
-								target := &goStandardFunction{Package: pkg.Path()}
-								switch callee := goCalleeExpression(current.Fun, entry.info).(type) {
+								target := &goStandardFunction{Package: pkg.Path(), StaticBinding: binding}
+								switch callee := expression.(type) {
 								case *ast.Ident:
 									target.Identifier = span(graph.positions, callee.Pos(), callee.End())
 								case *ast.SelectorExpr:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 import json
+from zipfile import ZipFile
 import os
 from pathlib import Path
 import re
@@ -14,11 +16,37 @@ from package_install import (
     GO_FILESYSTEM_EDITION, GO_FILESYSTEM_PINS, GO_FILESYSTEM_RECIPE, GO_FILESYSTEM_SOURCES,
     GO_STANDARD_OPERATION_FORMAT, GO_STANDARD_OPERATION_PROTOCOLS,
     GO_WORKSPACE_EDITION, GO_WORKSPACE_FORMAT, GO_WORKSPACE_PROTOCOLS, GO_WORKSPACE_SOURCES,
+    GO_FILESYSTEM_NOTICES, GO_TOOLS_SHA256, GO_TOOLS_NOTICES,
     GO_NOTICE_BYTES_LIMIT, GO_SDK_BYTES_LIMIT, GO_SDK_FILES_LIMIT, GO_WORKER_BUILD_FLAGS, GO_WORKER_BYTES_LIMIT,
     GO_WORKER_FORMAT, GO_WORKER_SOURCE_ROOT, GO_WORKER_VERSIONS, GO_WORKERS, HEX,
     PackageError, canonical, digest, directories, hash_file, native_go_environment, native_go_path,
     native_go_filesystem_notices, native_go_filesystem_path, native_go_notice_paths, open_file, ordinary, verify_machine,
 )
+
+def stage_ssa(home):
+    default = Path(os.environ.get("GOMODCACHE") or Path.home() / "go/pkg/mod")
+    archive = Path(os.environ.get("FORTRESS_GO_TOOLS_ZIP") or
+                   default / "cache/download/golang.org/x/tools/@v/v0.22.0.zip")
+    with open_file(archive) as stream:
+        data = stream.read(3175436)
+    if digest(data) != GO_TOOLS_SHA256:
+        raise PackageError("Go analysis archive differs from pinned x/tools v0.22.0")
+    root = home / "src/golang.org/x/tools"
+    packages = {"go/ssa", "go/ast/astutil", "go/types/typeutil", "internal/aliases",
+                "internal/typeparams", "internal/stdlib", "internal/versions", "internal/typesinternal"}
+    prefix = "golang.org/x/tools@v0.22.0/"
+    with ZipFile(BytesIO(data)) as module:
+        for name in module.namelist():
+            relative = name.removeprefix(prefix)
+            if (relative.rpartition("/")[0] in packages and relative.endswith(".go")
+                    and not relative.endswith("_test.go")):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(module.read(name))
+        for name in ("LICENSE", "PATENTS"):
+            (root / name).write_bytes(module.read(prefix + name))
+    return root
+
 
 WORKER_EDITIONS = (*GO_WORKERS, GO_FILESYSTEM_EDITION, GO_WORKSPACE_EDITION)
 _MAX_PATH_BYTES = 512
@@ -245,6 +273,9 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         (compiler / key).mkdir()
     for key in ("home", "isolated-path"):
         (stage / key).mkdir()
+    if workspace:
+        tools = stage_ssa(stage / "home")
+        standard_sources += ("go_workspace_ssa.go",)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
     selected_environment = native_go_environment(target)
     env.update(selected_environment)
@@ -315,6 +346,15 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
                           if Path(path).name == destination.name)
             members[member] = destination
             filesystem_notices.append({"path": member, "bytes": size, "sha256": sha})
+    if workspace:
+        for name, expected_sha in GO_TOOLS_NOTICES.items():
+            member = GO_FILESYSTEM_NOTICES + "tools-" + name
+            size, sha = hash_file(tools / name, GO_NOTICE_BYTES_LIMIT)
+            if sha != expected_sha:
+                raise PackageError("Go analysis notice changed during staging")
+            members[member] = tools / name
+            filesystem_notices.append({"path": member, "bytes": size, "sha256": sha})
+        filesystem_notices.sort(key=lambda notice: notice["path"])
 
     recorded_sources = [item for worker in workers for item in worker["sources"]] + (filesystem_sources or [])
     if (inspect_sdk(sdk, target, project) != tool
@@ -335,4 +375,6 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
             "worker": filesystem_worker, "sources": filesystem_sources,
             "notices": filesystem_notices, "library": filesystem_library,
         }
+        if workspace:
+            attachments["native_go_filesystem"]["tools_archive_sha256"] = GO_TOOLS_SHA256
     return members, attachments

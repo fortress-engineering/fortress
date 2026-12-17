@@ -106,7 +106,16 @@ struct ModuleIdentity {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct StaticBinding {
+    name: String,
+    variable: Span,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct StandardFunction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    static_binding: Option<StaticBinding>,
     package: String,
     identifier: Span,
     qualifier: Option<Span>,
@@ -1075,16 +1084,40 @@ impl GoModuleRequest<'_> {
                     && call.span.start_byte <= span.start_byte
                     && span.end_byte < call.span.end_byte
             };
-            if !allow_standard_library
-                || !matches!(call.resolution, Resolution::UnresolvedDeclaration)
-                || call.declaration.is_some()
-                || !within(id)
-                || call.name.as_deref() != Some(self.base.span(id)?)
-            {
+            if !allow_standard_library || call.declaration.is_some() {
                 return Err(GoObservationError::InvalidResponse);
             }
+            let origin = if let Some(binding) = &target.static_binding {
+                let body = call
+                    .caller_body
+                    .as_ref()
+                    .ok_or(GoObservationError::InvalidResponse)?;
+                if !matches!(call.resolution, Resolution::UnresolvedFunctionValue)
+                    || !within(&binding.variable)
+                    || call.name.as_deref() != Some(self.base.span(&binding.variable)?)
+                    || binding.name != self.base.span(id)?
+                    || id.path != call.span.path
+                    || id.start_byte <= body.start_byte
+                    || id.end_byte > call.span.start_byte
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                body.start_byte
+            } else {
+                if !matches!(call.resolution, Resolution::UnresolvedDeclaration)
+                    || !within(id)
+                    || call.name.as_deref() != Some(self.base.span(id)?)
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                call.span.start_byte
+            };
             let alias = match &target.qualifier {
-                Some(span) if within(span) && span.end_byte < id.start_byte => {
+                Some(span)
+                    if span.path == id.path
+                        && origin <= span.start_byte
+                        && span.end_byte < id.start_byte =>
+                {
                     self.base.span(span)?
                 }
                 Some(_) => return Err(GoObservationError::InvalidResponse),

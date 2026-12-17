@@ -417,6 +417,28 @@ class GoFilesystemTransport(unittest.TestCase):
         with self.assertRaisesRegex(installer.PackageError, "invalid Go standard-operation protocols"):
             installer.verify(self.archive, installer.canonical(manifest))
 
+    def test_workspace_analysis_requires_pinned_archive_and_notices(self):
+        manifest = self.filesystem_manifest()
+        attachment = manifest["build"]["native_go_filesystem"]
+        attachment.update(format=installer.GO_WORKSPACE_FORMAT, protocols=list(installer.GO_WORKSPACE_PROTOCOLS))
+        files = {item["path"]: item for item in manifest["files"]}
+        check = installer.native_go_filesystem_members
+        with self.assertRaisesRegex(installer.PackageError, "analysis archive"):
+            check(manifest, files)
+        attachment["tools_archive_sha256"] = installer.GO_TOOLS_SHA256
+        attachment["sources"] = [{"path": installer.GO_WORKER_SOURCE_ROOT + name, "sha256": "c"*64}
+                                 for name in (*installer.GO_WORKSPACE_SOURCES, "go_workspace_ssa.go")]
+        with self.assertRaisesRegex(installer.PackageError, "analysis notice"):
+            check(manifest, files)
+        for name, sha in installer.GO_TOOLS_NOTICES.items():
+            member = installer.GO_FILESYSTEM_NOTICES + "tools-" + name
+            files[member] = {"path": member, "bytes": 100, "sha256": sha}
+            attachment["notices"].append(files[member])
+        self.assertEqual(check(manifest, files), [attachment["worker"]["path"]])
+        files[member]["sha256"] = "0"*64
+        with self.assertRaisesRegex(installer.PackageError, "analysis notice"):
+            check(manifest, files)
+
     def test_standard_operation_attachment_requires_exact_protocols(self):
         manifest = self.filesystem_manifest()
         legacy = deepcopy(manifest)

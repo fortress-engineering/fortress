@@ -120,7 +120,7 @@ def main() -> None:
     )
     with tempfile.TemporaryDirectory(prefix="fortress-go-native-calls-") as directory:
         worker = Path(directory) / ("collector.exe" if sys.platform == "win32" else "collector")
-        files = sorted(str(path) for path in WORKER.glob("*.go"))
+        files = sorted(str(path) for path in WORKER.glob("*.go") if path.name != "go_workspace_ssa.go")
         subprocess.run(
             [go, "build", "-trimpath", "-buildvcs=false", "-p=1", "-ldflags=-buildid=", "-o", str(worker), *files],
             cwd=directory,

@@ -66,7 +66,13 @@ GO_FILESYSTEM_BASE = "bin/fortress-go-filesystem"
 GO_FILESYSTEM_NOTICES = "share/fortress/native/go-filesystem/"
 GO_FILESYSTEM_SOURCES = ("collector.go", "go_fs_collector.go")
 GO_WORKSPACE_EDITION = "workspace-v9"
-GO_WORKSPACE_FORMAT = "fortress-native-go-standard-operations-v3"
+GO_WORKSPACE_LEGACY = "fortress-native-go-standard-operations-v3"
+GO_WORKSPACE_FORMAT = "fortress-native-go-standard-operations-v4"
+GO_TOOLS_SHA256 = "6c12cd419d997290febb441698d0e52cab5a71be959ac7c4dd023f86b2d01d1e"
+GO_TOOLS_NOTICES = {
+    "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+    "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
+}
 GO_WORKSPACE_PROTOCOLS = (*GO_STANDARD_OPERATION_PROTOCOLS, "observe-go-workspace-v9")
 GO_WORKSPACE_SOURCES = (*GO_FILESYSTEM_SOURCES, "collector_build_context.go",
                         "collector_local_imports.go", "collector_workspace.go")
@@ -250,14 +256,18 @@ def native_go_filesystem_members(manifest, files):
     fields = {"format", "target", "source_commit", "source_fingerprint", "build_flags",
               "environment", "sdk", "worker", "sources", "notices", "library"}
     edition = details.get("format")
-    workspace = edition == GO_WORKSPACE_FORMAT
+    workspace = edition in (GO_WORKSPACE_LEGACY, GO_WORKSPACE_FORMAT)
+    if edition == GO_WORKSPACE_FORMAT:
+        fields.add("tools_archive_sha256")
+        if details.get("tools_archive_sha256") != GO_TOOLS_SHA256:
+            raise PackageError("invalid Go analysis archive")
     if edition == GO_STANDARD_OPERATION_FORMAT or workspace:
         fields.add("protocols")
         protocols = GO_WORKSPACE_PROTOCOLS if workspace else GO_STANDARD_OPERATION_PROTOCOLS
         if details.get("protocols") != list(protocols):
             raise PackageError("invalid Go standard-operation protocols")
     if (set(details) != fields
-            or edition not in (GO_FILESYSTEM_FORMAT, GO_STANDARD_OPERATION_FORMAT, GO_WORKSPACE_FORMAT)
+            or not workspace and edition not in (GO_FILESYSTEM_FORMAT, GO_STANDARD_OPERATION_FORMAT)
             or target not in GO_FILESYSTEM_PINS or details["target"] != target
             or details["source_commit"] != manifest["source_commit"]
             or details["source_fingerprint"] != manifest["source_fingerprint"]
@@ -277,6 +287,8 @@ def native_go_filesystem_members(manifest, files):
         raise PackageError("Go filesystem library qualification does not match the target")
     sources = details["sources"]
     ingredients = GO_WORKSPACE_SOURCES if workspace else GO_FILESYSTEM_SOURCES
+    if edition == GO_WORKSPACE_FORMAT:
+        ingredients += ("go_workspace_ssa.go",)
     if not isinstance(sources, list) or len(sources) != len(ingredients):
         raise PackageError("invalid Go filesystem source inventory")
     for source, name in zip(sources, ingredients, strict=True):
@@ -288,6 +300,13 @@ def native_go_filesystem_members(manifest, files):
             or not 64 <= files[path]["bytes"] <= GO_WORKER_BYTES_LIMIT):
         raise PackageError("Go filesystem worker differs from package membership")
     expected_notices = native_go_filesystem_notices(sdk["layout"])
+    if edition == GO_WORKSPACE_FORMAT:
+        for name, sha in GO_TOOLS_NOTICES.items():
+            member = GO_FILESYSTEM_NOTICES + "tools-" + name
+            if files.get(member, {}).get("sha256") != sha:
+                raise PackageError("invalid Go analysis notice")
+            expected_notices.append(member)
+        expected_notices.sort()
     if (notices != expected_notices or details["notices"] != [files[name] for name in expected_notices]
             or any(not 1 <= files[name]["bytes"] <= GO_NOTICE_BYTES_LIMIT for name in expected_notices)):
         raise PackageError("Go filesystem notices differ from package membership")
