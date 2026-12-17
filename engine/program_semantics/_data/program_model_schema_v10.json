@@ -3252,6 +3252,7 @@
             }
           ]
         },
+        "constant_bool_return": { "type": "boolean" },
         "receiver_type": {
           "type": "string",
           "minLength": 1,

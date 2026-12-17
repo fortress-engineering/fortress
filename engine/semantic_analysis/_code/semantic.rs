@@ -578,6 +578,7 @@ fn assemble_program_domains(
         .values()
         .map(|symbol| context.summarize(symbol, outputs, &mut state))
         .collect::<Vec<_>>();
+    state.check_native_returns(psm, contracts);
     summaries.sort();
     state.checks.sort();
     state.checks.dedup();
@@ -603,7 +604,7 @@ fn assemble_program_domains(
         .count();
     let coverage = aggregate_coverage(
         &summaries,
-        contracts.len(),
+        contracts.len() + contracts.native_returns.len(),
         fixed_point_iterations,
         recursive_components,
         interprocedural_transfers,
@@ -2926,6 +2927,55 @@ struct ViolationIdentity<'a> {
 }
 
 impl AnalysisState {
+    // A constant return establishes a postcondition only. It does not supply
+    // a complete function summary or admit execution and control-flow events.
+    fn check_native_returns(
+        &mut self,
+        psm: &ProgramSemanticModel,
+        contracts: &ResolvedFunctionContracts,
+    ) {
+        if contracts.native_returns.is_empty() {
+            return;
+        }
+        for symbol in psm
+            .native_graphs()
+            .into_iter()
+            .flatten()
+            .flat_map(|graph| &graph.symbols)
+        {
+            let Some((path, required)) = contracts.native_returns.get(&symbol.id) else {
+                continue;
+            };
+            let Some(value) = symbol.constant_bool_return else {
+                continue;
+            };
+            let site = &symbol.declaration;
+            let (Ok(line), Ok(column)) = (
+                u32::try_from(site.start_line),
+                u32::try_from(site.start_byte_column),
+            ) else {
+                continue;
+            };
+            self.add_check(
+                DomainCheckKind::FunctionPostcondition,
+                &symbol.id,
+                &symbol.id,
+                SemanticDomain::boolean(NATIVE_BOOL, [value]),
+                SemanticDomain::boolean(NATIVE_BOOL, [*required]),
+                AnalysisCoverageState::Partial,
+                SemanticProvenance {
+                    path: site.path.clone(),
+                    line,
+                    column,
+                    symbol: symbol.id.clone(),
+                    derivation: "native_constant_return".into(),
+                    inputs: vec![path.clone(), contracts.digest().into()],
+                },
+                vec![symbol.id.clone(), "return".into()],
+            );
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn add_check(
         &mut self,

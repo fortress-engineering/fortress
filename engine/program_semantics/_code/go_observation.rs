@@ -238,6 +238,8 @@ enum DeclarationKind {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Declaration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    constant_bool_return: Option<bool>,
     name: String,
     kind: DeclarationKind,
     declared_signature: String,
@@ -771,6 +773,13 @@ impl GoRequest<'_> {
     }
 
     fn verify_records(&self, answer: &Response) -> Result<(), GoObservationError> {
+        if answer
+            .declarations
+            .iter()
+            .any(|d| d.constant_bool_return.is_some())
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
         self.verify_record_lists(&answer.declarations, &answer.calls)
     }
 

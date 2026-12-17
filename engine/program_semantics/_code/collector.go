@@ -79,12 +79,13 @@ type diagnostic struct {
 }
 
 type declaration struct {
-	Implementation string     `json:"implementation"`
-	Name           string     `json:"name"`
-	Kind           string     `json:"kind"`
-	Signature      string     `json:"declared_signature"`
-	ReceiverType   string     `json:"receiver_type,omitempty"`
-	Span           sourceSpan `json:"span"`
+	ConstantBoolReturn *bool      `json:"constant_bool_return,omitempty"`
+	Implementation     string     `json:"implementation"`
+	Name               string     `json:"name"`
+	Kind               string     `json:"kind"`
+	Signature          string     `json:"declared_signature"`
+	ReceiverType       string     `json:"receiver_type,omitempty"`
+	Span               sourceSpan `json:"span"`
 }
 
 type callObservation struct {

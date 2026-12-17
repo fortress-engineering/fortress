@@ -322,10 +322,7 @@ impl VerifiedCallableLink<'_> {
                         NativeCallableLimitation::UnsupportedScope,
                     );
                 }
-                canonical_fact_id(
-                    slot_namespace(self.language),
-                    &(self.namespace, self.function, parameters, body.result()),
-                )
+                go_slot(self.namespace, self.function, &parameters, body.result())
             }
             NativeBodyLanguage::Python if body.parameters().is_empty() => canonical_fact_id(
                 slot_namespace(self.language),
@@ -370,6 +367,18 @@ impl VerifiedCallableLink<'_> {
             declared_owner: None,
         }))
     }
+}
+
+pub(crate) fn go_slot(
+    namespace: &str,
+    function: &str,
+    parameters: &[NativeScalar],
+    result: NativeScalar,
+) -> String {
+    canonical_fact_id(
+        slot_namespace(NativeBodyLanguage::Go),
+        &(namespace, function, parameters, result),
+    )
 }
 
 fn go_scalar(value: NativeScalar) -> bool {

@@ -641,6 +641,7 @@ struct FunctionContractDocument {
 /// A validated distributed Function Contract set.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ResolvedFunctionContracts {
+    pub(super) native_returns: BTreeMap<String, (String, bool)>,
     contracts: BTreeMap<String, FunctionContract>,
     source_paths: Vec<String>,
     legacy_symbol_references: Vec<LegacySymbolReferenceUse>,
@@ -648,6 +649,76 @@ pub struct ResolvedFunctionContracts {
 }
 
 impl ResolvedFunctionContracts {
+    pub(crate) fn bind_native_returns(
+        &mut self,
+        psm: &ProgramSemanticModel,
+        mut sources: Vec<FunctionContractSource>,
+    ) -> Result<(), FunctionContractError> {
+        use crate::program_semantics::{native_body::NativeScalar, native_callable::go_slot};
+        if sources.is_empty() {
+            return Ok(());
+        }
+        let mut slots = BTreeMap::new();
+        for graph in psm
+            .native_graphs()
+            .into_iter()
+            .flatten()
+            .filter(|g| g.language == "go")
+        {
+            for symbol in graph
+                .symbols
+                .iter()
+                .filter(|s| s.constant_bool_return.is_some())
+            {
+                let slot = go_slot(&symbol.package, &symbol.name, &[], NativeScalar::Bool);
+                if slots.insert(slot.clone(), symbol).is_some() {
+                    return Err(FunctionContractError::DuplicateSymbol(slot));
+                }
+            }
+        }
+        sources.sort_by(|left, right| left.path.cmp(&right.path));
+        for source in &sources {
+            let document =
+                super::NativeReturnContracts::from_canonical_bytes(source.source.as_bytes())
+                    .map_err(|error| match error {
+                        super::NativeReturnContractError::Invalid => {
+                            FunctionContractError::UnsupportedSchema(source.path.clone())
+                        }
+                        super::NativeReturnContractError::Noncanonical => {
+                            FunctionContractError::NonCanonical(source.path.clone())
+                        }
+                    })?;
+            for (slot, required) in document.requirements() {
+                // Other signatures and unevaluated bodies remain outside the proven subset.
+                let Some(symbol) = slots.get(slot) else {
+                    continue;
+                };
+                if symbol.fortress_module != source.module_id {
+                    return Err(FunctionContractError::ForeignSymbol {
+                        path: source.path.clone(),
+                        symbol: slot.into(),
+                        owner: symbol.fortress_module.clone(),
+                        declaring_module: source.module_id.clone(),
+                    });
+                }
+                if self
+                    .native_returns
+                    .insert(symbol.id.clone(), (source.path.clone(), required))
+                    .is_some()
+                {
+                    return Err(FunctionContractError::DuplicateSymbol(slot.into()));
+                }
+            }
+            self.source_paths.push(source.path.clone());
+        }
+        self.source_paths.sort();
+        let mut digest = Sha256::new();
+        update_digest(&mut digest, self.digest.as_bytes());
+        update_digest(&mut digest, distributed_digest(&sources).as_bytes());
+        self.digest = format!("sha256:{:x}", digest.finalize());
+        Ok(())
+    }
+
     /// Returns one contract by PSM symbol identity.
     #[must_use]
     pub fn get(&self, symbol: &str) -> Option<&FunctionContract> {
@@ -765,6 +836,7 @@ pub fn load_function_contracts(
     legacy_symbol_references.sort();
     legacy_symbol_references.dedup();
     Ok(ResolvedFunctionContracts {
+        native_returns: BTreeMap::new(),
         contracts,
         source_paths,
         legacy_symbol_references,

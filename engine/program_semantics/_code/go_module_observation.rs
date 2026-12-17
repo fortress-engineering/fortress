@@ -1155,7 +1155,15 @@ impl GoModuleRequest<'_> {
         };
         if !display_name(&package.package_name)
             || package.package_name == "main"
-            || package.declarations.iter().any(|d| !owns(&d.span))
+            || package.declarations.iter().any(|d| {
+                !owns(&d.span)
+                    || (d.constant_bool_return.is_some()
+                        && (!allow_standard_library
+                            || d.kind != DeclarationKind::Function
+                            || d.implementation != Implementation::SourceBody
+                            || d.receiver_type.is_some()
+                            || d.declared_signature != "func() bool"))
+            })
             || package.calls.iter().any(|c| {
                 !owns(&c.span)
                     || match (&c.declaration, &c.declaration_package) {

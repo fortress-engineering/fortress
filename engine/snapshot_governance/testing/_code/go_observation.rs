@@ -5602,6 +5602,95 @@ ROOT_ECOSYSTEM  "provides": [],
         fixture
     }
 
+    /// `T-GO-WORKSPACE-V9-RETURN-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn workspace_constant_returns_require_owned_boolean_contracts() {
+        let fixture = profile_workspace("workspace-v9-return");
+        let source = fixture.root.join("alpha/alpha.go");
+        let mut bytes = fs::read(&source).unwrap();
+        bytes.extend_from_slice(b"func Ready() bool { return 2 + 3 == 4 }\n");
+        fs::write(source, bytes).unwrap();
+        let config = fixture.root.join("__fortress/.fsconfig");
+        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        let path = fixture
+            .root
+            .join("authoring/alpha/data/native_function_contracts.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let wire = include_bytes!("../_data/go_constant_response_v9.json");
+        let response: Value = serde_json::from_slice(wire).unwrap();
+        let audit = || {
+            fortress_core::audit::audit_repository_with_go_workspace_version(
+                &fixture.root,
+                GoWorkspaceSelection {
+                    workspace_path: "go.work",
+                    members: &MEMBERS_V7,
+                    entry_path: "example.test/alpha",
+                    target_os: "windows",
+                    target_arch: "amd64",
+                    comparison: None,
+                },
+                context(),
+                &GoCollectorPin {
+                    executable_sha256: "sha256:c5b1c7640b33cd15658b53c05923776d803f710e2b308c0f31ca8ec1df05e853",
+                    supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
+                    go_toolchain: "go1.22.12",
+                },
+                |request| {
+                    assert_eq!(
+                        response["request_sha256"],
+                        fortress_core::portable::digest(request)
+                    );
+                    Ok(wire.to_vec())
+                },
+                9,
+            )
+        };
+        let binding = json!({"kind":"directory","path":"authoring/alpha"});
+        settings["logical_modules"][0]["bindings"]
+            .as_array_mut()
+            .unwrap()
+            .push(binding.clone());
+        fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
+        for required in [false, true] {
+            let mut authored = serde_json_canonicalizer::to_vec(&json!({
+                "$schema":"urn:fortress:schema:v1:native-function-contracts","schema_version":1,
+                "functions":[{"subject":"go_callable_slot:v1:sha256:5cb42617439eec4ba05ea788ef73011071d6f84989bb451c2c513dbdb95480f3","required_return":required}]
+            })).unwrap();
+            authored.push(b'\n');
+            fs::write(&path, authored).unwrap();
+            let report = serde_json::to_value(audit().unwrap()).unwrap();
+            let rule = report["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["rule_id"] == "PROGRAM-DOMAIN-001")
+                .unwrap();
+            assert_eq!(rule["findings"], usize::from(required));
+            assert_eq!(
+                rule["state"],
+                if required { "FAILED" } else { "UNSUPPORTED" }
+            );
+        }
+        settings["logical_modules"][0]["bindings"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        settings["logical_modules"][1]["bindings"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, binding);
+        fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert!(matches!(
+            audit(),
+            Err(fortress_core::audit::AuditError::FunctionContracts(
+                fortress_core::semantic_analysis::FunctionContractError::ForeignSymbol {
+                    owner, declaring_module, ..
+                }
+            )) if owner == "AF-GO-ALPHA-0001" && declaring_module == "AF-GO-BETA-0001"
+        ));
+    }
+
     /// `T-GO-WORKSPACE-V9-STATE-001`
     /// Fortress classification: infrastructure
     #[test]

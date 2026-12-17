@@ -3352,8 +3352,11 @@ fn analyze_prepared_rust_domains(
         .map(|ccg| function_contract_sources(ccg, &prepared.observed_files))
         .transpose()?
         .unwrap_or_default();
-    let contracts =
+    let mut contracts =
         load_function_contracts(psm, function_sources).map_err(AuditError::FunctionContracts)?;
+    if let Some(ccg) = prepared.ccg() {
+        bind_native_returns(ccg, &prepared.observed_files, psm, &mut contracts)?;
+    }
     let semantic = analyze_program_domains(psm, &contracts, prepared.standard.bundle.edition())
         .map_err(AuditError::SemanticAnalysis)?;
     Ok((contracts, semantic))
@@ -6099,8 +6102,9 @@ fn compile_analysis_models_prepared_from_observed(
     };
     measurements.record("program_semantics");
     let sources = function_contract_sources(ccg, &prepared.observed_files)?;
-    let contracts: ResolvedFunctionContracts =
+    let mut contracts: ResolvedFunctionContracts =
         load_function_contracts(&psm, sources).map_err(AuditError::FunctionContracts)?;
+    bind_native_returns(ccg, &prepared.observed_files, &psm, &mut contracts)?;
     measurements.record("function_contracts");
     let (semantic, semantic_preparation, semantic_work) = match preparation {
         PreparationRequest::Transient => (
@@ -6268,6 +6272,34 @@ fn information_flow_policy_sources(
             Ok(InformationFlowPolicySource::new(path, source))
         })
         .collect()
+}
+
+fn bind_native_returns(
+    ccg: &ContractCoherencyGraph,
+    files: &BTreeMap<String, Vec<u8>>,
+    psm: &ProgramSemanticModel,
+    contracts: &mut ResolvedFunctionContracts,
+) -> Result<(), AuditError> {
+    if psm
+        .native_graphs()
+        .is_some_and(|graphs| graphs.iter().any(|graph| graph.language == "go"))
+    {
+        let mut sources = distributed_contract_sources(
+            ccg,
+            files,
+            "native_function_contracts.json",
+            FunctionContractSource::new,
+        )?;
+        sources.retain(|source| {
+            source
+                .path()
+                .ends_with("/data/native_function_contracts.json")
+        });
+        contracts
+            .bind_native_returns(psm, sources)
+            .map_err(AuditError::FunctionContracts)?;
+    }
+    Ok(())
 }
 
 fn function_contract_sources(
@@ -7229,8 +7261,11 @@ fn build_affected_snapshot(
             .map(|path| format!("authority:{path}"))
             .collect::<Vec<_>>()
     };
-    let function_contract_units =
+    let mut function_contract_units =
         authority_units(crate::affected_analysis::AuthorityInputKind::FunctionContract);
+    function_contract_units.extend(authority_units(
+        crate::affected_analysis::AuthorityInputKind::NativeFunctionContract,
+    ));
     let summary_authority_units =
         authority_units(crate::affected_analysis::AuthorityInputKind::EffectSummary);
     let state_contract_units =
@@ -7864,6 +7899,7 @@ fn projection_file_digest(
                 | crate::affected_analysis::AuthorityInputKind::ProjectConfiguration
                 | crate::affected_analysis::AuthorityInputKind::ModuleContract
                 | crate::affected_analysis::AuthorityInputKind::FunctionContract
+                | crate::affected_analysis::AuthorityInputKind::NativeFunctionContract
         ),
         ProjectionKind::StateEffect => matches!(
             authority,
@@ -7872,6 +7908,7 @@ fn projection_file_digest(
                 | crate::affected_analysis::AuthorityInputKind::ProjectConfiguration
                 | crate::affected_analysis::AuthorityInputKind::ModuleContract
                 | crate::affected_analysis::AuthorityInputKind::FunctionContract
+                | crate::affected_analysis::AuthorityInputKind::NativeFunctionContract
                 | crate::affected_analysis::AuthorityInputKind::StateContract
                 | crate::affected_analysis::AuthorityInputKind::EffectSummary
         ),
@@ -7882,6 +7919,7 @@ fn projection_file_digest(
                 | crate::affected_analysis::AuthorityInputKind::ProjectConfiguration
                 | crate::affected_analysis::AuthorityInputKind::ModuleContract
                 | crate::affected_analysis::AuthorityInputKind::FunctionContract
+                | crate::affected_analysis::AuthorityInputKind::NativeFunctionContract
                 | crate::affected_analysis::AuthorityInputKind::StateContract
                 | crate::affected_analysis::AuthorityInputKind::EffectSummary
         ),
@@ -7892,6 +7930,7 @@ fn projection_file_digest(
                 | crate::affected_analysis::AuthorityInputKind::ProjectConfiguration
                 | crate::affected_analysis::AuthorityInputKind::ModuleContract
                 | crate::affected_analysis::AuthorityInputKind::FunctionContract
+                | crate::affected_analysis::AuthorityInputKind::NativeFunctionContract
                 | crate::affected_analysis::AuthorityInputKind::StateContract
                 | crate::affected_analysis::AuthorityInputKind::EffectSummary
                 | crate::affected_analysis::AuthorityInputKind::InformationFlowPolicy

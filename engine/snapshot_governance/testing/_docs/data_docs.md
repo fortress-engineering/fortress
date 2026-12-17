@@ -330,3 +330,7 @@ Replays same-package and cross-module function values with compiler-bound declar
 ### [`go_state_response_v9.json`](../_data/go_state_response_v9.json)
 
 Replays compiler-bound package and receiver field accesses, a local shadow and a constant-dead call.
+
+### [`go_constant_response_v9.json`](../_data/go_constant_response_v9.json)
+
+Replays a Go constant comparison for the owned Boolean postcondition test.

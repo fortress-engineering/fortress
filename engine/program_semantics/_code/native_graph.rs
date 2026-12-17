@@ -33,6 +33,9 @@ pub struct NativeGraphPackage {
 /// One function, method, closure, or initializer in a verified native graph.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphSymbol {
+    /// Exact Boolean result of a compiler-constant return in a nullary function.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constant_bool_return: Option<bool>,
     /// Exact-snapshot deterministic symbol identity.
     pub id: String,
     /// Compiler package identity.
