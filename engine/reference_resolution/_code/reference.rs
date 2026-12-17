@@ -31,7 +31,7 @@ pub const RESOLUTION_INDEX_SCHEMA: &str = "urn:fortress:schema:v1:component-reso
 /// Current resolution projection schema version.
 pub const RESOLUTION_INDEX_SCHEMA_VERSION: u16 = 1;
 /// Semantic version of the resolver's interpretation.
-pub const REFERENCE_RESOLVER_SEMANTIC_VERSION: &str = "1.0.0";
+pub const REFERENCE_RESOLVER_SEMANTIC_VERSION: &str = "1.1.0";
 
 const REMEDIATION: &str = "Replace cross-Module physical coupling with the target's stable Fortress identity or native package surface, keep unavoidable paths inside a registered resolution boundary, and regenerate derived navigation from the current CCG.";
 
@@ -687,6 +687,15 @@ pub fn evaluate_reference_resolution(
     files: &BTreeMap<String, Vec<u8>>,
     standard_edition: &str,
 ) -> Result<ReferenceResolutionEvaluation, ReferenceResolutionError> {
+    evaluate_reference_resolution_with_owners(ccg, files, standard_edition, &BTreeMap::new())
+}
+
+pub(crate) fn evaluate_reference_resolution_with_owners(
+    ccg: &ContractCoherencyGraph,
+    files: &BTreeMap<String, Vec<u8>>,
+    standard_edition: &str,
+    source_owners: &BTreeMap<&str, &str>,
+) -> Result<ReferenceResolutionEvaluation, ReferenceResolutionError> {
     let mut findings = Vec::new();
     let mut references = semantic_references(ccg);
     let mut boundaries = Vec::new();
@@ -720,6 +729,7 @@ pub fn evaluate_reference_resolution(
         ccg,
         files,
         standard_edition,
+        source_owners,
         &mut references,
         &mut boundaries,
         &mut findings,
@@ -799,6 +809,7 @@ fn inspect_markdown(
     ccg: &ContractCoherencyGraph,
     files: &BTreeMap<String, Vec<u8>>,
     edition: &str,
+    source_owners: &BTreeMap<&str, &str>,
     references: &mut Vec<ReferenceFact>,
     boundaries: &mut Vec<ResolutionBoundary>,
     findings: &mut Vec<CanonicalFinding>,
@@ -815,6 +826,7 @@ fn inspect_markdown(
     MarkdownInspection {
         ccg,
         edition,
+        source_owners,
         expected_relationships: &expected_relationships,
         references,
         boundaries,
@@ -826,6 +838,7 @@ fn inspect_markdown(
 struct MarkdownInspection<'a> {
     ccg: &'a ContractCoherencyGraph,
     edition: &'a str,
+    source_owners: &'a BTreeMap<&'a str, &'a str>,
     expected_relationships: &'a BTreeSet<(String, String)>,
     references: &'a mut Vec<ReferenceFact>,
     boundaries: &'a mut Vec<ResolutionBoundary>,
@@ -911,7 +924,14 @@ impl MarkdownInspection<'_> {
             )?);
             return Ok(());
         };
-        match deepest_owner(self.ccg, &resolved) {
+        // Exact declared source bindings take precedence over physical
+        // containment. A link itself can never confer ownership.
+        let owner = self
+            .source_owners
+            .get(resolved.as_str())
+            .map(|owner| (*owner).to_owned())
+            .or_else(|| deepest_owner(self.ccg, &resolved));
+        match owner {
             Some(target) if target == source_owner => self.references.push(ReferenceFact::new(
                 ReferenceClass::Local,
                 source_owner,
@@ -956,12 +976,29 @@ impl MarkdownInspection<'_> {
                 Some(destination.to_owned()),
                 path,
             ));
-            self.findings.push(reference_finding(
-                self.edition,
+            let mut occurrence = FindingOccurrence::new(
                 vec![source_owner.to_owned(), target],
-                path,
-                format!("Cross-Module Markdown path `{destination}` is outside a registered generated projection boundary."),
-            )?);
+                FindingLocation::at_path(path)?,
+                format!(
+                    "Cross-Module Markdown path `{destination}` is outside a registered generated projection boundary."
+                ),
+            )?;
+            if self.source_owners.contains_key(resolved.as_str()) {
+                // Distinct forbidden references to logical sources can share
+                // the same module pair and catalog. Keep each independently actionable.
+                let catalog = self
+                    .ccg
+                    .modules()
+                    .get(source_owner)
+                    .and_then(|module| path.strip_prefix(module.path()))
+                    .unwrap_or(path)
+                    .trim_start_matches('/');
+                let key = Sha256::digest(format!("{catalog}\0{resolved}").as_bytes());
+                occurrence =
+                    occurrence.with_discriminator(format!("LOGICAL_SOURCE_LINK:{key:x}"))?;
+            }
+            self.findings
+                .push(reference_violation(self.edition, occurrence)?);
             return Ok(());
         }
         let canonical_target = self
@@ -1758,6 +1795,16 @@ fn reference_finding(
     path: &str,
     message: String,
 ) -> Result<CanonicalFinding, FindingError> {
+    reference_violation(
+        edition,
+        FindingOccurrence::new(entities, FindingLocation::at_path(path)?, message)?,
+    )
+}
+
+fn reference_violation(
+    edition: &str,
+    occurrence: FindingOccurrence,
+) -> Result<CanonicalFinding, FindingError> {
     CanonicalFinding::failure(
         RuleFindingDefinition::new(
             REPO_REFERENCE_RULE_ID,
@@ -1765,7 +1812,7 @@ fn reference_finding(
             FindingCategory::Repository,
             REMEDIATION,
         )?,
-        FindingOccurrence::new(entities, FindingLocation::at_path(path)?, message)?,
+        occurrence,
         EvaluatorProvenance::new(
             "fortress-core/reference-resolution",
             REFERENCE_RESOLVER_SEMANTIC_VERSION,

@@ -115,7 +115,7 @@ impl CodeFileResponsibility {
     }
 }
 /// Semantic implementation version of Source Architecture.
-pub const SOURCE_ARCHITECTURE_SEMANTIC_VERSION: &str = "1.5.1";
+pub const SOURCE_ARCHITECTURE_SEMANTIC_VERSION: &str = "1.6.0";
 
 const PROFILE_REMEDIATION: &str = "Correct the registered language profile so its identity, adapter, extensions, semantic-region mapping, archetypes, composition constraints, and coverage limitations conform to Source Profile v1.";
 const ARTIFACT_REMEDIATION: &str = "Document the file's single architectural responsibility in canonical code_docs.md, register or correct the applicable language profile, and align observed composition with exactly one permitted archetype without suppressing unsupported coverage.";
@@ -917,6 +917,12 @@ impl SourceArtifact {
         &self.content_digest
     }
 
+    /// Whether the owning Module supplied an authoritative file responsibility.
+    #[must_use]
+    pub const fn has_authored_responsibility(&self) -> bool {
+        self.authored_responsibility.is_some()
+    }
+
     /// Returns profile/archetype resolution.
     #[must_use]
     pub const fn profile(&self) -> &SourceProfileEvaluation {
@@ -1299,13 +1305,15 @@ pub fn evaluate_source_architecture(
         let artifact_id = artifact_identity(module_id, &module_relative_path);
         let bytes = input.files.get(path).map(Vec::as_slice);
         let content_digest = sha256(bytes.unwrap_or_default());
-        let authored_responsibility =
-            responsibilities
-                .get(path)
-                .map(|entry| AuthoredResponsibility {
-                    text: entry.responsibility().to_owned(),
-                    authority: entry.documentation_path().to_owned(),
-                });
+        let authored_responsibility = responsibilities
+            .get(path)
+            .filter(|entry| {
+                entry.module_id() == module_id && !entry.responsibility().trim().is_empty()
+            })
+            .map(|entry| AuthoredResponsibility {
+                text: entry.responsibility().to_owned(),
+                authority: entry.documentation_path().to_owned(),
+            });
         let extension = path.rsplit_once('.').map_or("", |(_, value)| value);
         let language_result = if let Some(candidates) = sources.get(path) {
             source_language(candidates, bytes.map(|_| content_digest.as_str()))

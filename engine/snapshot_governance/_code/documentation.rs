@@ -23,6 +23,7 @@ use crate::finding::{
     CanonicalFinding, EvaluatorProvenance, FindingCategory, FindingError, FindingLocation,
     FindingOccurrence, RuleFindingDefinition,
 };
+use crate::implementation_observation::{SourceOwnership, SourceOwnershipBasis};
 use crate::module_index::CanonicalModuleIndex;
 use crate::snapshot::RepositorySnapshot;
 use crate::source_architecture::CodeFileResponsibility;
@@ -236,6 +237,24 @@ pub fn code_file_responsibilities(
     files: &BTreeMap<String, Vec<u8>>,
     ccg: &ContractCoherencyGraph,
 ) -> Result<Vec<CodeFileResponsibility>, String> {
+    owned_code_file_responsibilities(files, ccg, &[])
+}
+
+pub(crate) fn owned_code_file_responsibilities(
+    files: &BTreeMap<String, Vec<u8>>,
+    ccg: &ContractCoherencyGraph,
+    owners: &[SourceOwnership],
+) -> Result<Vec<CodeFileResponsibility>, String> {
+    let mut logical = BTreeMap::<&str, BTreeSet<&str>>::new();
+    for owner in owners
+        .iter()
+        .filter(|owner| owner.basis() == SourceOwnershipBasis::LogicalPathBinding)
+    {
+        logical
+            .entry(owner.owner())
+            .or_default()
+            .insert(owner.source_path());
+    }
     let mut entries = Vec::new();
     for (module_id, module) in ccg.modules() {
         let module_path = module.path();
@@ -247,11 +266,38 @@ pub fn code_file_responsibilities(
             .map_err(|_| format!("canonical Markdown `{documentation_path}` is not UTF-8"))?;
         let document = MarkdownDocument::parse(source)
             .map_err(|detail| format!("{documentation_path}: {detail}"))?;
-        for heading in document
+        let headings = document
             .headings
             .iter()
             .filter(|heading| heading.level == 3 && heading.parent_h2.as_deref() == Some("Files"))
-        {
+            .collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        let duplicates = headings
+            .iter()
+            .filter_map(|heading| {
+                let name = heading.text.as_str();
+                (!seen.insert(name)).then_some(name)
+            })
+            .collect::<BTreeSet<_>>();
+        for heading in headings {
+            // Logical modules own project-relative sources via declared bindings.
+            // Markdown may describe those paths, but cannot assign ownership.
+            let path = if let Some(paths) = logical.get(module_id.as_str()) {
+                if !paths.contains(heading.text.as_str()) {
+                    continue;
+                }
+                heading.text.clone()
+            } else {
+                child_path(&child_path(module_path, "_code"), &heading.text)
+            };
+            if duplicates.contains(heading.text.as_str())
+                || heading.links.len() != 1
+                || heading.codes.as_slice() != [heading.text.as_str()]
+                || resolve_relative(&documentation_path, &heading.links[0]).as_deref()
+                    != Some(path.as_str())
+            {
+                continue;
+            }
             let responsibility = document
                 .paragraphs_for_h3(heading.index)
                 .iter()
@@ -259,8 +305,11 @@ pub fn code_file_responsibilities(
                 .filter(|text| is_substantive(text))
                 .collect::<Vec<_>>()
                 .join("\n\n");
+            if responsibility.is_empty() {
+                continue;
+            }
             entries.push(CodeFileResponsibility::new(
-                child_path(&child_path(module_path, "_code"), &heading.text),
+                path,
                 module_id,
                 &documentation_path,
                 responsibility,

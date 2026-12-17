@@ -52,8 +52,8 @@ use crate::control_layout::{
     LEGACY_PROJECT_CONFIGURATION_PATH, PROJECT_CONFIGURATION_PATH,
 };
 use crate::documentation::{
-    DocumentationEvaluationError, code_file_responsibilities,
-    evaluate_documentation_snapshot_files, evaluate_repository_documentation,
+    DocumentationEvaluationError, evaluate_documentation_snapshot_files,
+    evaluate_repository_documentation, owned_code_file_responsibilities,
 };
 use crate::environmental_semantics::{
     EnvironmentContractError, EnvironmentContractSource, EnvironmentalAnalysisError,
@@ -115,7 +115,8 @@ use crate::project::{
     SourcePathBindingKind,
 };
 use crate::reference_resolution::{
-    ReferenceResolutionError, ReferenceResolutionEvaluation, evaluate_reference_resolution,
+    ReferenceResolutionError, ReferenceResolutionEvaluation,
+    evaluate_reference_resolution_with_owners,
 };
 use crate::rust_test_analyzer::{
     RustAnalyzerError, RustTestEligibility, RustTestObservation, observe_observed_rust_tests,
@@ -1373,6 +1374,20 @@ pub fn compile_repository_bfg(
     audit_repository_with_models(root.as_ref(), false).map(|(_, _, bfg)| bfg)
 }
 
+fn snapshot_references(
+    ccg: &ContractCoherencyGraph,
+    files: &BTreeMap<String, Vec<u8>>,
+    edition: &str,
+    ownerships: &[SourceOwnership],
+) -> Result<ReferenceResolutionEvaluation, ReferenceResolutionError> {
+    let owners = ownerships
+        .iter()
+        .filter(|owner| owner.basis() == SourceOwnershipBasis::LogicalPathBinding)
+        .map(|owner| (owner.source_path(), owner.owner()))
+        .collect();
+    evaluate_reference_resolution_with_owners(ccg, files, edition, &owners)
+}
+
 /// Compiles the canonical CCG-bound component reference resolution projection.
 ///
 /// The projection maps stable identities to current repository locations and
@@ -1389,10 +1404,11 @@ pub fn compile_repository_reference_resolution(
         .ccg_compilation
         .graph()
         .ok_or_else(|| AuditError::ContractState("prepared audit did not contain a CCG".into()))?;
-    evaluate_reference_resolution(
+    snapshot_references(
         ccg,
         &prepared.observed_files,
         prepared.standard.bundle.edition(),
+        &prepared.native_source_ownerships,
     )
     .map_err(AuditError::ReferenceResolution)
 }
@@ -3093,8 +3109,12 @@ fn compile_source_architecture_from_native(
     psm: Option<&ProgramSemanticModel>,
     native: &NativeArtifactProjection,
 ) -> Result<SourceArchitectureEvaluation, AuditError> {
-    let responsibilities = code_file_responsibilities(&prepared.observed_files, ccg)
-        .map_err(|error| AuditError::ContractState(error.into()))?;
+    let responsibilities = owned_code_file_responsibilities(
+        &prepared.observed_files,
+        ccg,
+        &prepared.native_source_ownerships,
+    )
+    .map_err(|error| AuditError::ContractState(error.into()))?;
     let observation_input = implementation_input(
         &prepared.snapshot,
         &prepared.observed_files,
@@ -3497,7 +3517,13 @@ fn compile_analysis_source_architecture(
     let governed = prepared.project_id().is_some();
     let responsibilities = prepared
         .ccg()
-        .map(|ccg| code_file_responsibilities(&prepared.observed_files, ccg))
+        .map(|ccg| {
+            owned_code_file_responsibilities(
+                &prepared.observed_files,
+                ccg,
+                &prepared.native_source_ownerships,
+            )
+        })
         .transpose()
         .map_err(|error| AuditError::ContractState(error.into()))?
         .unwrap_or_default();
@@ -4760,10 +4786,11 @@ fn compile_certification_stack_from_prepared(
         &prepared.profiles,
     )?;
     measurements.record("behavioral_realization");
-    let reference_resolution = evaluate_reference_resolution(
+    let reference_resolution = snapshot_references(
         &ccg,
         &prepared.observed_files,
         prepared.standard.bundle.edition(),
+        &prepared.native_source_ownerships,
     )
     .map_err(AuditError::ReferenceResolution)?;
     measurements.record("reference_resolution");
@@ -6406,9 +6433,13 @@ fn audit_repository_with_prepared_selected(
     })?;
     let behavioral_semantics = evaluate_behavioral_semantics(ccg, standard.edition())
         .map_err(AuditError::BehavioralSemantics)?;
-    let reference_resolution =
-        evaluate_reference_resolution(ccg, &prepared.observed_files, standard.edition())
-            .map_err(AuditError::ReferenceResolution)?;
+    let reference_resolution = snapshot_references(
+        ccg,
+        &prepared.observed_files,
+        standard.edition(),
+        &prepared.native_source_ownerships,
+    )
+    .map_err(AuditError::ReferenceResolution)?;
     let source_architecture = compile_source_architecture_from_native(
         prepared,
         ccg,
@@ -7311,6 +7342,8 @@ fn build_affected_snapshot(
             ProjectionKind::References => {
                 let mut value = module_units.clone();
                 value.extend(source_units.clone());
+                value.extend(native_source_units.clone());
+                value.extend(responsibility_units.clone());
                 value
             }
             ProjectionKind::SourceArtifacts => {
@@ -7645,6 +7678,10 @@ fn serialized_digest(value: &impl Serialize) -> Result<String, AuditError> {
 
 fn projection_generator_version(kind: ProjectionKind) -> String {
     match kind {
+        ProjectionKind::References => format!(
+            "{AFFECTED_ANALYSIS_VERSION}+references-{}",
+            crate::reference_resolution::REFERENCE_RESOLVER_SEMANTIC_VERSION
+        ),
         ProjectionKind::Psm => crate::program_semantics::PROGRAM_SEMANTIC_MODEL_VERSION.into(),
         ProjectionKind::Semantic => crate::semantic_analysis::SEMANTIC_ANALYSIS_VERSION.into(),
         ProjectionKind::StateEffect => {
@@ -7964,10 +8001,11 @@ pub(crate) fn prepare_query_input(
     input.ccg = prepared.ccg().cloned();
     if let Some(ccg) = prepared.ccg() {
         input.references = Some(
-            evaluate_reference_resolution(
+            snapshot_references(
                 ccg,
                 &prepared.observed_files,
                 prepared.standard.bundle.edition(),
+                &prepared.native_source_ownerships,
             )
             .map_err(AuditError::ReferenceResolution)?
             .index()

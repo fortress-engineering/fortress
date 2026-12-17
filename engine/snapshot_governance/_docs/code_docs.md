@@ -183,6 +183,7 @@ Performs the narrow one-time move of registered active authority and archives ex
 ### [`documentation.rs`](../_code/documentation.rs)
 
 Parses canonical Markdown structurally and reconciles Module contracts, catalogs, child decomposition, and links.
+For a logical Module, the Files section of `_docs/code_docs.md` beside its contract uses the project-relative source path as the linked code heading. The relative link must resolve to that exact file under the Module's declared ownership. Duplicate headings and empty descriptions supply no responsibility evidence.
 
 ### [`evaluation.rs`](../_code/evaluation.rs)
 

@@ -6395,5 +6395,105 @@ func Isolated() (string, bool) { return beta.Shadow() }
                     && call["callee"].is_null())
         );
         assert_eq!(model["analyzer_coherency"]["checked_cross_module_calls"], 1);
+
+        // Catalog edits do not change the Go request. Reuse the exact native
+        // response while checking the independently authored ownership evidence.
+        let artifact_state = |foreign_link: bool| {
+            let report = fortress_core::audit::audit_repository_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &PIN_V9,
+                |wire| replay(wire, ""),
+                9,
+            )
+            .unwrap();
+            let report = serde_json::to_value(report).unwrap();
+            let rejected = report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|finding| {
+                    finding["rule_id"] == "REPO-REFERENCE-001"
+                        && finding["message"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("Cross-Module Markdown"))
+                });
+            assert_eq!(rejected, foreign_link);
+            report["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|rule| rule["rule_id"] == "SOURCE-ARTIFACT-001")
+                .unwrap()["state"]
+                .clone()
+        };
+        let catalog = |owner: &str, entries: &str| {
+            let dir = fixture
+                .root
+                .join(format!("_data/logical_modules/{owner}/_docs"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("code_docs.md"),
+                format!("# Code\n\n## Files\n\n{entries}"),
+            )
+            .unwrap();
+        };
+        let entry = |name: &str| {
+            format!(
+                "### [`{name}/{name}.go`](../../../../{name}/{name}.go)\n\nOwns {name} package declarations.\n\n"
+            )
+        };
+        let alpha = entry("alpha");
+        assert_eq!(artifact_state(false), "UNSUPPORTED");
+        catalog("beta", &entry("beta"));
+        catalog("gamma", &entry("gamma"));
+        catalog("alpha", &alpha);
+        assert_eq!(artifact_state(false), "PASSED");
+        let affected =
+            fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &PIN_V9,
+                |wire| replay(wire, ""),
+                9,
+            )
+            .unwrap();
+        let dependencies = |id: &str| {
+            affected
+                .units()
+                .iter()
+                .find(|unit| unit.id() == id)
+                .unwrap()
+                .dependencies()
+        };
+        for id in ["projection:references", "projection:source-artifacts"] {
+            assert!(dependencies(id).iter().any(|path| {
+                path == "authority:_data/logical_modules/alpha/_docs/code_docs.md"
+            }));
+            assert!(
+                dependencies(id)
+                    .iter()
+                    .any(|path| path == "source:alpha/alpha.go")
+            );
+        }
+        assert!(
+            !dependencies("projection:psm")
+                .iter()
+                .any(|path| path.ends_with("/code_docs.md"))
+        );
+        for (invalid, foreign_link) in [
+            (alpha.repeat(2), false),
+            (
+                alpha.replace("../../../../alpha/alpha.go", "../../../../beta/beta.go"),
+                true,
+            ),
+            (alpha.replace("Owns alpha package declarations.", ""), false),
+            (entry("beta"), true),
+        ] {
+            catalog("alpha", &invalid);
+            assert_eq!(artifact_state(foreign_link), "UNSUPPORTED", "{invalid}");
+        }
     }
 }

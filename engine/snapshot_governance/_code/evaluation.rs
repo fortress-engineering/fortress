@@ -32,8 +32,8 @@ use crate::semantic_analysis::{PROGRAM_DOMAIN_RULE_ID, SemanticAnalysisEvaluatio
 use crate::semantic_conformance::{ARCH_SEMANTIC_RULE_ID, SemanticConformanceEvaluation};
 use crate::snapshot::RepositorySnapshot;
 use crate::source_architecture::{
-    ArchetypeResolution, GO_SOURCE_PROFILE_ID, SOURCE_ARTIFACT_RULE_ID, SOURCE_PROFILE_RULE_ID,
-    SourceArchitectureEvaluation,
+    ArchetypeResolution, GO_SOURCE_PROFILE_ID, RegionCoverage, SOURCE_ARTIFACT_RULE_ID,
+    SOURCE_PROFILE_RULE_ID, SourceArchitectureEvaluation,
 };
 use crate::standard::StandardBundle;
 use crate::state_effect_analysis::{
@@ -510,8 +510,10 @@ impl SnapshotRuleEngine {
                 };
             if go_source_present
                 && go_semantic_rule(rule.id())
-                && !(matches!(rule.id(), SOURCE_PROFILE_RULE_ID | ARCH_REALIZATION_RULE_ID)
-                    && go_v8_source_coverage_admitted(snapshot, inputs))
+                && !(matches!(
+                    rule.id(),
+                    SOURCE_PROFILE_RULE_ID | SOURCE_ARTIFACT_RULE_ID | ARCH_REALIZATION_RULE_ID
+                ) && go_v8_source_coverage_admitted(snapshot, inputs, rule.id()))
                 && execution.state == RuleExecutionState::Passed
             {
                 execution.state = RuleExecutionState::Unsupported;
@@ -538,6 +540,7 @@ impl SnapshotRuleEngine {
 fn go_v8_source_coverage_admitted(
     snapshot: &RepositorySnapshot,
     inputs: EvaluationInputs<'_>,
+    rule_id: &str,
 ) -> bool {
     if !inputs.go_workspace_receipt_v8 {
         return false;
@@ -556,6 +559,13 @@ fn go_v8_source_coverage_admitted(
                     && artifact.profile().profile_version()
                         == Some(QUALIFIED_GO_SOURCE_PROFILE_VERSION)
                     && artifact.profile().status() == ArchetypeResolution::Resolved
+                    && (rule_id != SOURCE_ARTIFACT_RULE_ID
+                        || (artifact.has_authored_responsibility()
+                            && artifact.profile().archetype_id() == Some("GO_PACKAGE_SOURCE")
+                            && artifact.profile().structural_facts().iter().any(|fact| {
+                                fact.kind() == "PACKAGE_CLAUSE"
+                                    && fact.coverage() == RegionCoverage::Observed
+                            })))
             })
         })
 }
