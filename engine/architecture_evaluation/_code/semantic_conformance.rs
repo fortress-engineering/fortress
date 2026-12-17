@@ -320,17 +320,20 @@ pub fn compute_semantic_source_coverage(
             .insert(ownership.source_path().to_owned());
     }
     let mut analysed_paths = BTreeMap::<String, BTreeSet<String>>::new();
-    // Selected test declarations identify executable sites but supply no body analysis.
-    let declarations_only = psm
-        .native_graphs()
-        .into_iter()
-        .flatten()
-        .flat_map(|graph| &graph.symbols)
-        .filter(|symbol| symbol.test_source_ref.is_some())
-        .map(|symbol| symbol.id.as_str())
-        .collect::<BTreeSet<_>>();
+    // Require every selected test body in a file to have a closed bound.
+    let mut partial_tests = BTreeSet::new();
+    for graph in psm.native_graphs().into_iter().flatten() {
+        let closed = graph.closed_test_files();
+        for symbol in &graph.symbols {
+            if symbol.test_source_ref.is_some()
+                && !closed.contains(symbol.declaration.path.as_str())
+            {
+                partial_tests.insert(symbol.id.as_str());
+            }
+        }
+    }
     for (id, owner, path) in psm.executable_origins() {
-        if declarations_only.contains(id) {
+        if partial_tests.contains(id) {
             continue;
         }
         if governed_paths

@@ -1,6 +1,7 @@
 //! Language-neutral executable graph facts from verified native frontends.
 
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::CallTopology;
 
@@ -129,7 +130,54 @@ pub struct NativeGraphCall {
     pub site: NativeGraphSpan,
 }
 
+impl NativeGraphSymbol {
+    /// Trace only complete, unchanged native return transfers. Cycles, missing
+    /// declarations and the caller's depth bound leave the result unknown.
+    pub(crate) fn boolean_return_chain<'a>(
+        &'a self,
+        symbols: &BTreeMap<&str, &'a Self>,
+        transfers: &BTreeMap<&str, &str>,
+        depth: usize,
+    ) -> Vec<&'a Self> {
+        let mut path = vec![self];
+        let mut current = self;
+        while current.constant_bool_return.is_none() && path.len() < depth {
+            let Some(&next) = transfers
+                .get(current.id.as_str())
+                .and_then(|id| symbols.get(id))
+            else {
+                break;
+            };
+            if path.iter().any(|s| s.id == next.id) {
+                break;
+            }
+            path.push(next);
+            current = next;
+        }
+        path
+    }
+}
+
 impl NativeLanguageGraph {
+    /// The frontend must close the whole selected file before its test
+    /// functions can support a favorable architecture coverage decision.
+    pub(crate) fn closed_test_files(&self) -> BTreeSet<&str> {
+        let mut paths = BTreeMap::new();
+        for symbol in self.symbols.iter().filter(|s| s.test_source_ref.is_some()) {
+            let closed = symbol.kind == "TEST_FUNCTION"
+                && symbol.has_body
+                && symbol.test_body_ref.is_some()
+                && symbol.effect_free_body;
+            *paths
+                .entry(symbol.declaration.path.as_str())
+                .or_insert(true) &= closed;
+        }
+        paths
+            .into_iter()
+            .filter_map(|(path, closed)| closed.then_some(path))
+            .collect()
+    }
+
     /// Keep source references for architecture checks even when effects cannot flow.
     pub fn effect_calls(&self) -> impl Iterator<Item = &NativeGraphCall> {
         self.calls.iter().filter(|call| !call.constant_unreachable)

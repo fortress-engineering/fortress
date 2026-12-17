@@ -2982,22 +2982,9 @@ impl AnalysisState {
             let Some(requirement) = contracts.native_returns.get(&symbol.id) else {
                 continue;
             };
-            let mut flow = vec![symbol.id.clone()];
-            let mut current = *symbol;
-            while current.constant_bool_return.is_none() && flow.len() < native_calls::MAX_DEPTH {
-                let Some(next) = transfers
-                    .get(current.id.as_str())
-                    .and_then(|target| symbols.get(target))
-                else {
-                    break;
-                };
-                if flow.contains(&next.id) {
-                    break;
-                }
-                current = next;
-                flow.push(current.id.clone());
-            }
-            let (possible, coverage) = match current.constant_bool_return {
+            let chain = symbol.boolean_return_chain(&symbols, &transfers, native_calls::MAX_DEPTH);
+            let mut flow = chain.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+            let (possible, coverage) = match chain.last().and_then(|s| s.constant_bool_return) {
                 Some(value) => (
                     SemanticDomain::boolean(NATIVE_BOOL, [value]),
                     AnalysisCoverageState::Partial,

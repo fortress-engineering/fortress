@@ -500,6 +500,122 @@ impl GoNativeWorkspaceObservation {
         Ok(())
     }
 
+    // The compiler identifies a sole predicate and the branch that returns
+    // immediately. Its result must follow from an effect-free implementation,
+    // never from a contract, a passing test or an unresolved external call.
+    fn close_test_paths(
+        tests: &[GoSelectedTestInventory],
+        packages: &[NativeGraphPackage],
+        symbols: &mut [NativeGraphSymbol],
+        calls: &mut [NativeGraphCall],
+        state: &[NativeStateAccess],
+    ) {
+        let declarations = symbols
+            .iter()
+            .map(|s| (s.id.as_str(), s))
+            .collect::<BTreeMap<_, _>>();
+        let mut transfers = BTreeMap::new();
+        let mut opaque = state
+            .iter()
+            .map(|a| a.symbol.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut predicates = BTreeMap::new();
+        for call in calls.iter().filter(|c| !c.constant_unreachable) {
+            let caller = call.caller.as_str();
+            if let (true, Some(id)) = (call.forwards_result, call.callee.as_deref()) {
+                transfers.insert(caller, id);
+            } else {
+                opaque.insert(caller);
+            }
+            if let ("STATIC_TEST_CALL", "ORDINARY", Some(id)) = (
+                call.resolution.as_str(),
+                call.activation.as_str(),
+                call.callee.as_deref(),
+            ) {
+                predicates.insert(
+                    (call.site.path.as_str(), call.site.start_byte),
+                    (caller, id),
+                );
+            }
+        }
+        let authorized = packages
+            .iter()
+            .map(|p| p.import_path.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut closed = BTreeMap::new();
+        for file in tests.iter().flat_map(|i| &i.profiles) {
+            if !file.functions_only
+                || file
+                    .imports
+                    .iter()
+                    .any(|(_, name, _)| name != "testing" && !authorized.contains(name.as_str()))
+            {
+                continue;
+            }
+            for (offset, body) in &file.bodies {
+                if !body.state_accesses.is_empty() {
+                    continue;
+                }
+                let key = (file.path.as_str(), *offset);
+                if body.scalar_leaf && body.calls.is_empty() {
+                    closed.insert(key, None);
+                }
+                for path in &body.conditional_returns {
+                    let Some(&(caller, id)) = predicates.get(&(file.path.as_str(), path.predicate))
+                    else {
+                        continue;
+                    };
+                    let Some(start) = declarations.get(id) else {
+                        continue;
+                    };
+                    let chain = start.boolean_return_chain(&declarations, &transfers, 16);
+                    if declarations
+                        .get(caller)
+                        .is_some_and(|s| s.declaration.start_byte == *offset)
+                        && chain.iter().all(|s| {
+                            s.kind == "FUNCTION"
+                                && s.signature.as_deref() == Some("func() bool")
+                                && !opaque.contains(s.id.as_str())
+                        })
+                        && chain.last().is_some_and(|s| {
+                            s.effect_free_body && s.constant_bool_return == Some(path.result)
+                        })
+                    {
+                        closed.insert(key, Some(path.predicate));
+                    }
+                }
+            }
+        }
+        Self::mark_closed_test_paths(symbols, calls, &closed);
+    }
+
+    fn mark_closed_test_paths(
+        symbols: &mut [NativeGraphSymbol],
+        calls: &mut [NativeGraphCall],
+        closed: &BTreeMap<(&str, usize), Option<usize>>,
+    ) {
+        let mut retained = BTreeMap::new();
+        for symbol in symbols.iter_mut().filter(|s| s.test_body_ref.is_some()) {
+            if let Some(predicate) = closed.get(&(
+                symbol.declaration.path.as_str(),
+                symbol.declaration.start_byte,
+            )) {
+                symbol.effect_free_body = true;
+                if let Some(offset) = predicate {
+                    retained.insert(symbol.id.as_str(), *offset);
+                }
+            }
+        }
+        for call in calls {
+            if retained
+                .get(call.caller.as_str())
+                .is_some_and(|offset| *offset != call.site.start_byte)
+            {
+                call.constant_unreachable = true;
+            }
+        }
+    }
+
     fn append_test_symbols(
         &self,
         tests: &[GoSelectedTestInventory],
@@ -602,7 +718,19 @@ impl GoNativeWorkspaceObservation {
                     if previous < state_accesses.len() {
                         limitations.push("SELECTED_TEST_FIELD_OPERATIONS_PARTIAL".into());
                     }
-                    limitations.push("TEST_SSA_CALLS_DO_NOT_ESTABLISH_EFFECT_BOUNDS".into());
+                    Self::close_test_paths(
+                        tests,
+                        &packages,
+                        &mut symbols,
+                        &mut calls,
+                        &state_accesses,
+                    );
+                    if symbols[production_count..]
+                        .iter()
+                        .any(|s| !s.effect_free_body)
+                    {
+                        limitations.push("SELECTED_TEST_EFFECT_BOUNDS_PARTIAL".into());
+                    }
                 } else {
                     limitations.push("SELECTED_TEST_DECLARATIONS_ONLY".into());
                 }

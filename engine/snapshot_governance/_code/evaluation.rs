@@ -581,19 +581,26 @@ fn go_rule_covered(
     ) else {
         return false;
     };
-    // A resolved source profile alone does not prove executable coverage.
-    // In particular, separate Test inventories do not supply body proofs.
-    let selected = graph
+    // A complete test effect bound can support architecture policy. Domain
+    // and Function Contract coverage still require their own evidence.
+    let mut selected = graph
         .packages
         .iter()
         .flat_map(|package| &package.source_files)
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
+    let closed = graph.closed_test_files();
+    if rule_id == ARCH_SEMANTIC_RULE_ID {
+        selected.extend(closed.iter().copied());
+    }
     if graph.symbols.is_empty()
-        || graph
-            .symbols
-            .iter()
-            .any(|symbol| !symbol.has_body || symbol.kind != "FUNCTION")
+        || graph.symbols.iter().any(|symbol| {
+            !symbol.has_body
+                || !(symbol.kind == "FUNCTION"
+                    || (rule_id == ARCH_SEMANTIC_RULE_ID
+                        && symbol.kind == "TEST_FUNCTION"
+                        && closed.contains(symbol.declaration.path.as_str())))
+        })
         || !graph.source_declarations.as_ref().is_some_and(|items| {
             items
                 .iter()

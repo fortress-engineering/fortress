@@ -30,20 +30,94 @@ var _ = func() bool {
 // diagnostics, or a successful build. Only structured files in fresh host
 // scratch are candidates for reconciliation with the selected inventory.
 type testSSAFile struct {
-	Version int           `json:"schema_version"`
-	Package string        `json:"package"`
-	File    string        `json:"file"`
-	Digest  string        `json:"sha256"`
-	Bodies  []testSSABody `json:"bodies"`
+	Version       int           `json:"schema_version"`
+	Package       string        `json:"package"`
+	File          string        `json:"file"`
+	Digest        string        `json:"sha256"`
+	Bodies        []testSSABody `json:"bodies"`
+	FunctionsOnly bool          `json:"functions_only,omitempty"`
 }
 
 type testSSABody struct {
-	Name      string          `json:"name"`
-	Offset    int             `json:"offset"`
-	Signature string          `json:"signature"`
-	Receiver  string          `json:"receiver,omitempty"`
-	Calls     []testSSACall   `json:"calls"`
-	State     []goStateAccess `json:"state_accesses,omitempty"`
+	Name       string          `json:"name"`
+	Offset     int             `json:"offset"`
+	Signature  string          `json:"signature"`
+	Receiver   string          `json:"receiver,omitempty"`
+	Calls      []testSSACall   `json:"calls"`
+	State      []goStateAccess `json:"state_accesses,omitempty"`
+	Returns    []testSSAReturn `json:"conditional_returns,omitempty"`
+	ScalarLeaf bool            `json:"scalar_leaf,omitempty"`
+}
+
+// A conditional normal return is a witness, not a proof that the condition
+// holds. The shared graph must independently close the predicate's value and
+// effects over the selected production declarations before excluding any call.
+type testSSAReturn struct {
+	Predicate int  `json:"predicate"`
+	Result    bool `json:"result"`
+}
+
+func testReturnPaths(fn *ssa.Function, file *token.File) []testSSAReturn {
+	if fn.Synthetic != "" || fn.Signature.Recv() != nil || fn.Signature.Results().Len() != 0 ||
+		fn.Signature.TypeParams().Len() != 0 || fn.Recover != nil || len(fn.FreeVars) != 0 || len(fn.AnonFuncs) != 0 {
+		return nil
+	}
+	entry := fn.Blocks[0]
+	if len(entry.Instrs) != 2 || len(entry.Succs) != 2 {
+		return nil
+	}
+	call, ok := entry.Instrs[0].(*ssa.Call)
+	if !ok || !call.Common().Pos().IsValid() || fn.Prog.Fset.File(call.Common().Pos()) != file {
+		return nil
+	}
+	callee, ok := call.Common().Value.(*ssa.Function)
+	if !ok || !nullaryBool(callee.Signature) || len(call.Common().Args) != 0 {
+		return nil
+	}
+	// Imported functions have no local syntax. Require the actual package
+	// declaration object; wrappers and instantiated adapters do not qualify.
+	obj, ok := callee.Object().(*types.Func)
+	if !ok || obj.Pkg() == nil || obj.Pkg().Scope().Lookup(obj.Name()) != obj || !types.Identical(obj.Type(), callee.Signature) {
+		return nil
+	}
+	branch, ok := entry.Instrs[1].(*ssa.If)
+	if !ok || branch.Cond != call {
+		return nil
+	}
+	var paths []testSSAReturn
+	for index, block := range entry.Succs {
+		if len(block.Instrs) == 1 {
+			if ret, ok := block.Instrs[0].(*ssa.Return); ok && len(ret.Results) == 0 {
+				paths = append(paths, testSSAReturn{file.Offset(call.Common().Pos()), index == 0})
+			}
+		}
+	}
+	return paths
+}
+
+// Declarations that can initialize storage or execute outside the reported
+// functions require separate evidence, including blank imports and init.
+func onlyTestFunctions(file *ast.File) bool {
+	for _, node := range file.Decls {
+		switch d := node.(type) {
+		case *ast.GenDecl:
+			if d.Tok != token.IMPORT {
+				return false
+			}
+			for _, spec := range d.Specs {
+				if name := spec.(*ast.ImportSpec).Name; name != nil && (name.Name == "_" || name.Name == ".") {
+					return false
+				}
+			}
+		case *ast.FuncDecl:
+			if d.Recv != nil || d.Body == nil || d.Name.Name == "init" || d.Name.Name == "_" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 type testSSACall struct {
@@ -158,7 +232,7 @@ func observeTestSSA(pass *analysis.Pass) (any, error) {
 		if err != nil || len(data) != file.Size() {
 			return nil, errors.New("test file changed while reading")
 		}
-		rows[file] = &testSSAFile{1, pass.Pkg.Path(), filepath.Base(file.Name()), sha(data), []testSSABody{}}
+		rows[file] = &testSSAFile{1, pass.Pkg.Path(), filepath.Base(file.Name()), sha(data), []testSSABody{}, onlyTestFunctions(syntax)}
 	}
 	for _, fn := range pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA).SrcFuncs {
 		file := pass.Fset.File(fn.Pos())
@@ -178,7 +252,8 @@ func observeTestSSA(pass *analysis.Pass) (any, error) {
 			return nil, err
 		}
 		row.Bodies = append(row.Bodies, testSSABody{
-			obj.Name(), file.Offset(fn.Pos()), types.TypeString(fn.Signature, nil), testSSAReceiver(obj), calls, accesses,
+			obj.Name(), file.Offset(fn.Pos()), types.TypeString(fn.Signature, nil), testSSAReceiver(obj),
+			calls, accesses, testReturnPaths(fn, file), len(fn.AnonFuncs) == 0 && scalarLeaf(fn),
 		})
 	}
 	for _, row := range rows {

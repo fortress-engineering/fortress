@@ -75,6 +75,7 @@ impl TestSourceDeclaration {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GoTestSourceProfile {
+    pub(super) functions_only: bool,
     pub(super) body_ref: Option<String>,
     pub(super) bodies: BTreeMap<usize, TestBodyEvidence>,
     pub(super) storage: BTreeMap<Span, String>,
@@ -257,6 +258,8 @@ struct TestFileEvidence {
     file: String,
     sha256: String,
     bodies: Vec<TestBodyEvidence>,
+    #[serde(default)]
+    functions_only: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -269,6 +272,47 @@ pub(super) struct TestBodyEvidence {
     pub(super) calls: Vec<TestCallEvidence>,
     #[serde(default)]
     pub(super) state_accesses: Vec<super::module_observation::StateAccess>,
+    #[serde(default)]
+    pub(super) scalar_leaf: bool,
+    #[serde(default)]
+    pub(super) conditional_returns: Vec<TestReturnPath>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TestReturnPath {
+    pub(super) predicate: usize,
+    pub(super) result: bool,
+}
+
+impl TestBodyEvidence {
+    fn verify_return_paths(&self) -> Result<(), GoObservationError> {
+        if self.scalar_leaf
+            && (!self.conditional_returns.is_empty()
+                || self.receiver.is_some()
+                || !self.state_accesses.is_empty())
+            || self.conditional_returns.len() > 2
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        let mut results = BTreeSet::new();
+        for path in &self.conditional_returns {
+            if !results.insert(path.result)
+                || self.receiver.is_some()
+                || self.conditional_returns[0].predicate != path.predicate
+                || !self.calls.iter().any(|c| {
+                    c.offset == path.predicate
+                        && c.activation == "ORDINARY"
+                        && c.receiver.is_none()
+                        && c.package.is_some()
+                        && c.name.is_some()
+                })
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -303,6 +347,15 @@ impl GoTestSourceProfile {
             || file.sha256 != self.digest
             || sha256(source) != self.digest
             || file.bodies.len() != self.declarations.iter().filter(|d| d.has_body()).count()
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        self.functions_only = file.functions_only;
+        if self.functions_only
+            && self
+                .declarations
+                .iter()
+                .any(|d| d.kind != "FUNCTION_DECLARATION" || d.name == "init" || !d.has_body())
         {
             return Err(GoObservationError::InvalidResponse);
         }
@@ -354,6 +407,7 @@ impl GoTestSourceProfile {
                 call.line = lines.partition_point(|start| *start <= call.offset);
                 call.column = 1 + call.offset - lines[call.line - 1];
             }
+            body.verify_return_paths()?;
             let mut exits = BTreeSet::new();
             for access in &mut body.state_accesses {
                 let base =
@@ -757,6 +811,7 @@ impl GoNativeTestObservation {
                 profiles.insert(
                     &file.path,
                     GoTestSourceProfile {
+                        functions_only: false,
                         body_ref: None,
                         bodies: BTreeMap::new(),
                         storage: BTreeMap::new(),

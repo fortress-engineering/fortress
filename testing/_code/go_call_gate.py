@@ -251,9 +251,16 @@ func (s Switch) copyOnly() { s.On = false }
 func shadow() { var state Switch; state.On = true }
 func dead() { if false { state.On = true; Flag() } }
 func nested() { _ = func() { state.On = true } }
+func inverted(t *testing.T) { if Flag() { t.Fatal("opposite") } }
+func prior(t *testing.T) { state.On=true; if !Flag() { t.Fatal("prior") } }
+func after(t *testing.T) { if !Flag() { t.Fatal("after") }; state.On=true }
+func indirect(t *testing.T, p func() bool) { if !p() { t.Fatal("dynamic") } }
+func trivial() int { return 2+3 }
 """
     external = b"""package beta_test
 import "example.test/beta"
+import "testing"
+func TestImported(t *testing.T) { if !beta.Copied() { t.Fatal("copied") } }
 func copied() bool { f := beta.Copied; return f() }
 func mixed(b bool) bool { f := beta.Copied; if b { f = beta.Typed }; return f() }
 func parameter(f func() bool) bool { return f() }
@@ -261,7 +268,8 @@ type runner struct{}
 func (runner) helper() bool { return copied() }
 func init() { panic("must never run") }
 """
-    selected = {"alpha/flag_test.go": internal, "beta/other_test.go": external}
+    selected = {"alpha/flag_test.go": internal, "beta/other_test.go": external,
+                "alpha/leaf_test.go": b"package alpha\nfunc leaf() bool { return true }\n"}
     for name, raw in selected.items():
         (directory / name).write_bytes(raw)
     result = subprocess.run(
@@ -273,7 +281,10 @@ func init() { panic("must never run") }
     assert result.returncode == 0, result.stderr[-1000:]
     files = {row["file"]: row for path in scratch.glob("*.json")
              for row in [json.loads(path.read_bytes())]}
-    assert set(files) == {"flag_test.go", "other_test.go", "oracle_test.go"}
+    assert set(files) == {"flag_test.go", "other_test.go", "oracle_test.go", "leaf_test.go"}
+    assert files["leaf_test.go"]["functions_only"] is True
+    assert files["leaf_test.go"]["bodies"][0]["scalar_leaf"] is True
+    assert "functions_only" not in files["other_test.go"]
     for name, raw in selected.items():
         row = files[Path(name).name]
         assert row["schema_version"] == 1 and row["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
@@ -286,6 +297,13 @@ func init() { panic("must never run") }
     assert [(c["package"], c["name"]) for c in calls] == [
         ("example.test/alpha", "Flag"), ("testing", "Fatal")]
     local = {body["name"]: body for body in files["flag_test.go"]["bodies"]}
+    assert "functions_only" not in files["flag_test.go"]
+    for name, value in (("TestFlag", True), ("inverted", False)):
+        predicate = local[name]["calls"][0]["offset"]
+        assert local[name]["conditional_returns"] == [{"predicate": predicate, "result": value}]
+    assert local["trivial"]["scalar_leaf"] is True
+    for name in ("prior", "after", "indirect", "nested", "update"):
+        assert not local[name].get("conditional_returns") and not local[name].get("scalar_leaf")
     writes = local["update"]["state_accesses"]
     assert [(a["name"], a["read"], a["write"], a["receiver"]) for a in writes] == [
         ("On", False, True, False), ("On", True, False, False)]
@@ -295,7 +313,9 @@ func init() { panic("must never run") }
     assert not local["dead"]["calls"]
     assert files["other_test.go"]["package"] == "example.test/beta_test"
     bodies = {body["name"]: body for body in files["other_test.go"]["bodies"]}
-    assert set(bodies) == {"copied", "mixed", "parameter", "helper", "init"}
+    assert set(bodies) == {"TestImported", "copied", "mixed", "parameter", "helper", "init"}
+    imported = bodies["TestImported"]
+    assert imported["conditional_returns"] == [{"predicate": imported["calls"][0]["offset"], "result": True}]
     assert bodies["helper"]["receiver"] == "example.test/beta_test.runner"
     assert bodies["helper"]["calls"][0]["name"] == "copied"
     target, = bodies["copied"]["calls"]
