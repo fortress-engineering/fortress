@@ -119,6 +119,59 @@ func reachableBlocks(fn *ssa.Function) []bool {
 	return seen
 }
 
+func basicScalar(t types.Type) bool {
+	basic, ok := t.(*types.Basic)
+	return ok && basic.Info()&(types.IsBoolean|types.IsInteger) != 0
+}
+
+// An empty effect bound requires positive coverage of every SSA instruction.
+// Restrict scalar operators to those that cannot panic. No loads, stores,
+// conversions, escaping addresses, calls, defer or channel operations.
+func scalarLeaf(fn *ssa.Function) bool {
+	sig := fn.Signature
+	if fn.Synthetic != "" || sig.Recv() != nil || sig.TypeParams().Len() != 0 || fn.Recover != nil || len(fn.FreeVars) != 0 {
+		return false
+	}
+	for _, tuple := range []*types.Tuple{sig.Params(), sig.Results()} {
+		for i := 0; i < tuple.Len(); i++ {
+			if !basicScalar(tuple.At(i).Type()) {
+				return false
+			}
+		}
+	}
+	returned := false
+	for _, block := range fn.Blocks {
+		for _, inst := range block.Instrs {
+			switch op := inst.(type) {
+			case *ssa.Return:
+				returned = true
+			case *ssa.If, *ssa.Jump:
+			case *ssa.Phi:
+				if !basicScalar(op.Type()) {
+					return false
+				}
+			case *ssa.UnOp:
+				if !basicScalar(op.X.Type()) || (op.Op != token.NOT && op.Op != token.SUB && op.Op != token.XOR) {
+					return false
+				}
+			case *ssa.BinOp:
+				if !basicScalar(op.X.Type()) || !basicScalar(op.Y.Type()) {
+					return false
+				}
+				switch op.Op {
+				case token.ADD, token.SUB, token.MUL, token.AND, token.OR, token.XOR, token.AND_NOT,
+					token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+				default:
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return returned
+}
+
 func exactBool(value ssa.Value) (bool, bool) {
 	c, ok := value.(*ssa.Const)
 	if !ok || c.Value == nil || c.Value.Kind() != constant.Bool || !types.Identical(c.Type(), types.Typ[types.Bool]) {
@@ -298,6 +351,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	out := goSSAObservations{calls: calls, fields: make(map[token.Pos]goFieldAccess), unreachable: make(map[token.Pos]bool)}
 	out.forwards = make(map[token.Pos]bool)
 	out.returns = make(map[*types.Func]*bool)
+	out.effectFree = make(map[*types.Func]bool)
 	var visit func(*ssa.Function)
 	visit = func(fn *ssa.Function) {
 		out.observeForward(fn)
@@ -339,6 +393,9 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 		for id, obj := range graph.members[pkg.Pkg.Path()].info.Defs {
 			if f, ok := obj.(*types.Func); ok && id.Name != "_" {
 				if fn := program.FuncValue(f); fn != nil {
+					if scalarLeaf(fn) {
+						out.effectFree[f] = true
+					}
 					visit(fn)
 				}
 			}

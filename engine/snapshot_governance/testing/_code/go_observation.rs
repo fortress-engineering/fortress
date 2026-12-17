@@ -6055,6 +6055,34 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         assert!(evaluate("go_function:v1:example.test/beta##Absent", json!([])).is_err());
         fs::remove_file(&path).unwrap();
         let sites = &response["observed_packages"][0]["state_accesses"];
+        for (package, name, marker) in [
+            (0, "Save", true),
+            (1, "Top", true),
+            (0, "Set", true),
+            (0, "Twice", false),
+        ] {
+            let mut forged = response.clone();
+            let declaration = forged["observed_packages"][package]["declarations"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["name"] == name)
+                .unwrap();
+            declaration["effect_free_body"] = json!(marker);
+            let mut bytes = serde_json::to_vec(&forged).unwrap();
+            bytes.push(b'\n');
+            assert!(
+                fortress_core::audit::compile_repository_psm_with_go_workspace_v9(
+                    &fixture.root,
+                    selection(),
+                    context(),
+                    &pin,
+                    |_| Ok(bytes)
+                )
+                .is_err(),
+                "{name}"
+            );
+        }
         let mut untyped = response.clone();
         untyped["observed_packages"][0]["state_accesses"][0]["exit_bool"] = json!(true);
         let mut bytes = serde_json::to_vec(&untyped).unwrap();

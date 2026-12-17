@@ -211,12 +211,14 @@ struct SourceDeclaration {
     span: Span,
 }
 
-fn boolean_marker<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+pub(super) fn boolean_marker<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<bool>, D::Error> {
     if bool::deserialize(input)? {
         Ok(Some(true))
     } else {
         Err(serde::de::Error::custom(
-            "boolean_field must be true when present",
+            "compiler marker must be true when present",
         ))
     }
 }
@@ -1305,16 +1307,23 @@ impl GoModuleRequest<'_> {
             selected.contains(span.path.as_str())
                 && self.owners[span.path.as_str()] == package.import_path
         };
+        let occupied = package
+            .calls
+            .iter()
+            .filter_map(|call| call.caller_declaration.as_ref())
+            .chain(package.state_accesses.iter().map(|access| &access.caller))
+            .collect::<BTreeSet<_>>();
         if !display_name(&package.package_name)
             || package.package_name == "main"
             || package.declarations.iter().any(|d| {
                 !owns(&d.span)
-                    || (d.constant_bool_return.is_some()
+                    || ((d.constant_bool_return.is_some() || d.effect_free_body.is_some())
                         && (!allow_standard_library
                             || d.kind != DeclarationKind::Function
                             || d.implementation != Implementation::SourceBody
-                            || d.receiver_type.is_some()
-                            || d.declared_signature != "func() bool"))
+                            || d.receiver_type.is_some()))
+                    || (d.constant_bool_return.is_some() && d.declared_signature != "func() bool")
+                    || (d.effect_free_body.is_some() && occupied.contains(&d.span))
             })
             || package.calls.iter().any(|c| {
                 !owns(&c.span)

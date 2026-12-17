@@ -67,6 +67,7 @@ type goFieldAccess struct {
 }
 
 type goSSAObservations struct {
+	effectFree  map[*types.Func]bool
 	returns     map[*types.Func]*bool
 	forwards    map[token.Pos]bool
 	unreachable map[token.Pos]bool
@@ -601,6 +602,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				}
 				fact := goModuleDeclaration(decl, function, graph.positions, graph.receiverIdentity)
 				fact.ConstantBoolReturn = observations.returns[function]
+				fact.EffectFreeBody = observations.effectFree[function]
 				total++
 				if total > maxRecords || len(fact.Signature) > maxTypeBytes {
 					return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)
@@ -616,6 +618,24 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				}
 				return left.Span.StartByte - right.Span.StartByte
 			})
+		}
+		// The source graph can retain calls folded away before SSA. Never
+		// issue a leaf proof alongside a source call or field witness.
+		if observations.effectFree != nil {
+			occupied := make(map[sourceSpan]bool)
+			for _, call := range facts.Calls {
+				if call.CallerDeclaration != nil {
+					occupied[*call.CallerDeclaration] = true
+				}
+			}
+			for _, access := range facts.StateAccesses {
+				occupied[access.Caller] = true
+			}
+			for i, decl := range facts.Declarations {
+				if occupied[decl.Span] {
+					facts.Declarations[i].EffectFreeBody = false
+				}
+			}
 		}
 		packages = append(packages, facts)
 	}

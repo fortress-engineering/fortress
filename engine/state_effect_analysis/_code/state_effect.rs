@@ -75,6 +75,7 @@ pub const STATE_EFFECT_ANALYSIS_SCHEMA_VERSION: u16 = 5;
 pub const STATE_EFFECT_ANALYSIS_VERSION: &str = "5.0.1";
 /// Shared field membership and policy checks from native graph observations.
 const NATIVE_FIELD_EFFECT_VERSION: &str = "5.2.0";
+const NATIVE_SCALAR_EFFECT_VERSION: &str = "5.3.0";
 /// Stable analyzer identity.
 pub const STATE_EFFECT_ANALYZER_ID: &str = "fortress-state-effect-analysis";
 /// Normative typestate rule identity.
@@ -1593,6 +1594,16 @@ fn analyze_state_effects_with_summaries_core(
             .native_graphs()
             .into_iter()
             .flatten()
+            .any(|graph| {
+                graph.symbols.iter().any(|symbol| symbol.effect_free_body)
+                    || graph.effect_calls().any(|call| call.forwards_result)
+            })
+        {
+            NATIVE_SCALAR_EFFECT_VERSION
+        } else if psm
+            .native_graphs()
+            .into_iter()
+            .flatten()
             .any(|graph| !graph.state_accesses.is_empty())
             || function_contracts
                 .contracts()
@@ -1738,6 +1749,36 @@ fn native_state_exits<'a>(
     Ok(exits)
 }
 
+// The admitted forwarding witness covers the complete body (ordinary call,
+// unchanged result, return). Only the local bound is closed here. The shared
+// effect closure propagates the callee's effects and uncertainty.
+fn native_forwarders(
+    graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
+) -> BTreeSet<&str> {
+    let mut wrappers = graph
+        .effect_calls()
+        .filter(|call| call.forwards_result && call.callee.is_some())
+        .map(|call| call.caller.as_str())
+        .collect::<BTreeSet<_>>();
+    for call in graph.effect_calls().filter(|call| !call.forwards_result) {
+        wrappers.remove(call.caller.as_str());
+    }
+    for access in &graph.state_accesses {
+        wrappers.remove(access.symbol.as_str());
+    }
+    for component in graph
+        .call_topology
+        .strongly_connected_components()
+        .iter()
+        .filter(|component| component.is_recursive())
+    {
+        for symbol in component.symbols() {
+            wrappers.remove(symbol.as_str());
+        }
+    }
+    wrappers
+}
+
 fn append_native_effects(
     psm: &ProgramSemanticModel,
     operations: &[native_filesystem::NativeOperationEffect],
@@ -1755,12 +1796,13 @@ fn append_native_effects(
         let mut work = BTreeMap::new();
         let mut provenance = BTreeMap::new();
         let mut edges = BTreeSet::new();
+        let wrappers = native_forwarders(graph);
         for symbol in &graph.symbols {
             let mut seed = empty_effect_work();
-            // Native operation catalogs provide positive facts only. Even
-            // a function with no visible call cannot prove an effect absent.
-            seed.uncertain
-                .insert_borrowed("unsupported_construct:native_effect_upper_bound");
+            if !symbol.effect_free_body && !wrappers.contains(symbol.id.as_str()) {
+                seed.uncertain
+                    .insert_borrowed("unsupported_construct:native_effect_upper_bound");
+            }
             work.insert(symbol.id.clone(), seed);
             provenance.insert(symbol.id.clone(), graph.execution_provenance());
         }

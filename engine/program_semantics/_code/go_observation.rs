@@ -238,6 +238,12 @@ enum DeclarationKind {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Declaration {
+    #[serde(
+        default,
+        deserialize_with = "module_observation::boolean_marker",
+        skip_serializing_if = "Option::is_none"
+    )]
+    effect_free_body: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     constant_bool_return: Option<bool>,
     name: String,
@@ -782,7 +788,7 @@ impl GoRequest<'_> {
         if answer
             .declarations
             .iter()
-            .any(|d| d.constant_bool_return.is_some())
+            .any(|d| d.constant_bool_return.is_some() || d.effect_free_body.is_some())
         {
             return Err(GoObservationError::InvalidResponse);
         }

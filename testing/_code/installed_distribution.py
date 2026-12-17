@@ -438,7 +438,7 @@ func Adapted() int { var action Action = &FixedAction{}; return action.Apply() }
     assert snapshot(project) == before
 
 
-def check_go_receiver_states(run, exe, project, registration):
+def check_go_receiver_states(run, exe, project, registration, args):
     """Exercise final stores, incomplete evidence and receiver alias controls."""
     config = project / "__fortress/.fsconfig"
     policy = json.loads(config.read_bytes())
@@ -487,6 +487,13 @@ func Deferred() bool { defer func() {}(); return true }
 func Wrapped() bool { return Agree() }
 func Dead() bool { if false { return false }; return true }
 func DynamicResult() bool { return Branch }
+func PureWrapper() bool { return Lifted() }
+func Cycle() bool { return Cycle() }
+func Arithmetic(x int) int { if x < 0 { return -x }; return x * 2 }
+func Divide(x int) int { return 10 / x }
+func Shift(x int) int { return 1 << x }
+func Load(p *int) int { return *p }
+func Panic() { panic("stop") }
 ''')
     functions = [
         dict(symbol=f"go_function:v1:example.test/sample#*{typ}#{name}", requires=[], ensures=[],
@@ -495,7 +502,11 @@ func DynamicResult() bool { return Branch }
     for name in ["Agree", "Dead", "Deferred", "Disagree", "DynamicResult", "Lifted", "Wrapped"]:
         functions.append(dict(symbol="go_function:v1:example.test/sample##" + name, requires=[],
                               ensures=[{"return": True, "domain": {"kind": "boolean", "include": [True]}}],
-                              state_requires=[], state_ensures=[], effects=None))
+                              state_requires=[], state_ensures=[], effects={"allowed": []}))
+    for name in ["Arithmetic", "Cycle", "Divide", "Load", "Panic", "PureWrapper", "Shift"]:
+        functions.append(dict(symbol="go_function:v1:example.test/sample##" + name,
+                              requires=[], ensures=[], state_requires=[], state_ensures=[],
+                              effects={"allowed": []}))
     document("function_contracts", 6, functions=sorted(functions, key=lambda row: row["symbol"]))
     before = snapshot(project)
     semantic = json.loads(run(exe, "semantic", project, "--go-host", registration,
@@ -512,6 +523,18 @@ func DynamicResult() bool { return Branch }
         assert failure["path"] == "src/gate.go"
     assert report["coverage"]["exact_states"] == 5 and report["coverage"]["unknown_states"] == 8
     assert report["coverage"]["state_postcondition_checks"] == 5
+    [graph] = json.loads(run(exe, *args))["native_graphs"]
+    results = {row["name"]: row["id"] for row in graph["symbols"]
+               if row["declaration"]["path"] == "src/results.go"}
+    summaries = {row["symbol"]: row for row in report["summaries"]}
+    proved = {"Arithmetic", "Lifted", "Dead", "PureWrapper"}
+    opaque = {"Agree", "Deferred", "Disagree", "DynamicResult", "Wrapped", "Cycle",
+              "Divide", "Load", "Panic", "Shift"}
+    assert report["semantic_version"] == "5.3.0"
+    for name in proved | opaque:
+        summary = summaries[results[name]]
+        assert (summary["effects"] == "PROVEN") == (name in proved), (name, summary)
+        assert bool(summary["uncertainty"]) == (name in opaque), (name, summary)
     assert snapshot(project) == before
 
 
@@ -636,7 +659,7 @@ func Dead(path string) { if false { os.ReadFile(path) } }
     assert "STANDARD_LIBRARY_IMPORTS_TYPED_FROM_PINNED_EXPORTS" in graph["limitations"]
     assert snapshot(project) == before
     if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
-        check_go_receiver_states(run, exe, project, registration)
+        check_go_receiver_states(run, exe, project, registration, args)
         check_go_interface_calls(run, exe, project, args)
     source.write_bytes(source.read_bytes().replace(b'New("x")', b'New(1)'))
     assert run(exe, *args, success=(2,)) == b""

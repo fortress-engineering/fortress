@@ -3253,6 +3253,7 @@
           ]
         },
         "constant_bool_return": { "type": "boolean" },
+        "effect_free_body": { "const": true },
         "receiver_type": {
           "type": "string",
           "minLength": 1,
