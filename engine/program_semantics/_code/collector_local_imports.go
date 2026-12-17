@@ -67,7 +67,7 @@ type goStaticBinding struct {
 	Variable sourceSpan `json:"variable"`
 }
 
-type goStandardFunction struct {
+type goFunctionReference struct {
 	StaticBinding *goStaticBinding `json:"static_binding,omitempty"`
 	Package       string           `json:"package"`
 	Identifier    sourceSpan       `json:"identifier"`
@@ -75,7 +75,8 @@ type goStandardFunction struct {
 }
 
 type goModuleCall struct {
-	StandardFunction *goStandardFunction `json:"standard_function,omitempty"`
+	StandardFunction *goFunctionReference `json:"standard_function,omitempty"`
+	LocalFunction    *goFunctionReference `json:"local_function,omitempty"`
 	callObservation
 	DeclarationPackage string      `json:"declaration_package,omitempty"`
 	CallerKind         string      `json:"caller_kind,omitempty"`
@@ -634,20 +635,26 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 								binding = &goStaticBinding{Name: fn.Name(), Variable: span(graph.positions, variable.Pos(), variable.End())}
 							}
 						}
-						if fn != nil && graph.standardNames[fn.Pkg().Path()] {
-							// Only credit the exact package object loaded from the selected export set.
-							pkg, err := graph.standardImporter.Import(fn.Pkg().Path())
-							if err == nil && pkg == fn.Pkg() && pkg.Scope().Lookup(fn.Name()) == fn {
-								target := &goStandardFunction{Package: pkg.Path(), StaticBinding: binding}
-								switch callee := expression.(type) {
-								case *ast.Ident:
-									target.Identifier = span(graph.positions, callee.Pos(), callee.End())
-								case *ast.SelectorExpr:
-									qualifier := span(graph.positions, callee.X.Pos(), callee.X.End())
-									target.Qualifier = &qualifier
-									target.Identifier = span(graph.positions, callee.Sel.Pos(), callee.Sel.End())
+						if fn != nil && fn.Pkg().Scope().Lookup(fn.Name()) == fn {
+							target := &goFunctionReference{Package: fn.Pkg().Path(), StaticBinding: binding}
+							switch callee := expression.(type) {
+							case *ast.Ident:
+								target.Identifier = span(graph.positions, callee.Pos(), callee.End())
+							case *ast.SelectorExpr:
+								qualifier := span(graph.positions, callee.X.Pos(), callee.X.End())
+								target.Qualifier = &qualifier
+								target.Identifier = span(graph.positions, callee.Sel.Pos(), callee.Sel.End())
+							}
+							if local, ok := bindings[fn]; ok && binding != nil && local.Implementation == "SOURCE_BODY" {
+								observed.LocalFunction = target
+								observed.Resolution = "STATIC_FUNCTION_VALUE"
+								observed.Declaration = &local.Span
+							} else if graph.standardNames[target.Package] {
+								// Only credit the exact package object loaded from the selected export set.
+								pkg, err := graph.standardImporter.Import(target.Package)
+								if err == nil && pkg == fn.Pkg() {
+									observed.StandardFunction = target
 								}
-								observed.StandardFunction = target
 							}
 						}
 						if graph.callOwnership {
@@ -655,8 +662,8 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 							observed.CallerDeclaration = callerDeclaration
 							observed.CallerBody = callerBody
 						}
-						if row.Declaration != nil {
-							observed.DeclarationPackage = sources[row.Declaration.Path]
+						if observed.Declaration != nil {
+							observed.DeclarationPackage = sources[observed.Declaration.Path]
 						}
 						facts.Calls = append(facts.Calls, observed)
 					}

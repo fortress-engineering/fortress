@@ -5850,6 +5850,79 @@ func Isolated() (string, bool) { return beta.Shadow() }
             "{}",
             report["findings"]
         );
+
+        let gamma = fixture.root.join("gamma/gamma.go");
+        let source = fs::read_to_string(&gamma)
+            .unwrap()
+            .replace(
+                "return Relay(path, 1)",
+                "relay := Relay; return relay(path, 1)",
+            )
+            .replace(
+                "return beta.Save(path)",
+                "save := beta.Save; return save(path)",
+            );
+        fs::write(gamma, source).unwrap();
+        let pin = GoCollectorPin {
+            executable_sha256: "sha256:412dd2e00e3e72d0aabb9c15601153c5825c5140ae111df8a90b0a23a212019a",
+            ..pin
+        };
+        let wire = include_bytes!("../_data/go_alias_response_v9.json");
+        let response: Value = serde_json::from_slice(wire).unwrap();
+        let observe = |data: &[u8]| {
+            observe_go_native_workspace_v9(&fixture.root, selection(), context(), &pin, |request| {
+                assert_eq!(
+                    response["request_sha256"],
+                    fortress_core::portable::digest(request)
+                );
+                Ok(data.to_vec())
+            })
+        };
+        let receipt = serde_json::to_value(observe(wire).unwrap()).unwrap();
+        jsonschema::draft202012::validate(
+            &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v9.json"),
+            &receipt,
+        )
+        .unwrap();
+        for (field, replacement) in [
+            ("local_function/package", json!("example.test/alpha")),
+            ("local_function/static_binding/name", json!("Indirect")),
+            ("local_function/qualifier/path", json!("beta/beta.go")),
+            (
+                "declaration",
+                response["observed_packages"][2]["calls"][3]["declaration"].clone(),
+            ),
+            ("resolution", json!("DIRECT_FUNCTION")),
+            ("local_function", Value::Null),
+        ] {
+            let mut altered = response.clone();
+            *altered["observed_packages"][2]["calls"][2]
+                .pointer_mut(&format!("/{field}"))
+                .unwrap() = replacement;
+            assert!(observe(&encode(&altered)).is_err(), "{field}");
+        }
+        let resolved =
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                |_| Ok(wire.to_vec()),
+                9,
+            )
+            .unwrap();
+        let model = serde_json::to_value(resolved.model()).unwrap();
+        let chains = model["summaries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|summary| summary["effect_evidence"].as_array().unwrap())
+            .filter(|item| item["call_chain"].as_array().unwrap().len() == 3)
+            .count();
+        assert_eq!(
+            chains, 2,
+            "both effects reach Top through two function values"
+        );
     }
 
     /// `T-GO-WORKSPACE-V8-SOURCE-001`

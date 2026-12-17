@@ -322,3 +322,7 @@ Retains the pinned Go worker reply for a workspace using a compiler-typed standa
 ### [`go_operation_response_v9.json`](../_data/go_operation_response_v9.json)
 
 Retains the compiler-bound Go calls for direct, indirect and shadowed standard-operation controls.
+
+### [`go_alias_response_v9.json`](../_data/go_alias_response_v9.json)
+
+Replays same-package and cross-module function values with compiler-bound declarations and source spans.

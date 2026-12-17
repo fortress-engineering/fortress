@@ -32,6 +32,25 @@
     }
   },
   "$defs": {
+    "function_reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package", "identifier"],
+      "properties": {
+        "package": { "type": "string", "minLength": 1 },
+        "identifier": { "$ref": "#/$defs/span" },
+        "static_binding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "variable"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "variable": { "$ref": "#/$defs/span" }
+          }
+        },
+        "qualifier": { "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }] }
+      }
+    },
     "sha256": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$"
@@ -365,6 +384,7 @@
           "enum": [
             "DIRECT_FUNCTION",
             "DIRECT_METHOD",
+            "STATIC_FUNCTION_VALUE",
             "EXTERNAL_BODY_UNOBSERVED",
             "TYPE_CONVERSION",
             "BUILTIN",
@@ -402,25 +422,13 @@
           "minLength": 1,
           "maxLength": 240
         },
-        "standard_function": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["package", "identifier"],
-          "properties": {
-            "package": { "type": "string", "minLength": 1 },
-            "identifier": { "$ref": "#/$defs/span" },
-            "static_binding": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["name", "variable"],
-              "properties": {
-                "name": { "type": "string", "minLength": 1 },
-                "variable": { "$ref": "#/$defs/span" }
-              }
-            },
-            "qualifier": { "anyOf": [{ "$ref": "#/$defs/span" }, { "type": "null" }] }
-          }
+        "local_function": {
+          "allOf": [
+            { "$ref": "#/$defs/function_reference" },
+            { "type": "object", "required": ["static_binding"] }
+          ]
         },
+        "standard_function": { "$ref": "#/$defs/function_reference" },
         "caller_kind": {
           "enum": [
             "FUNCTION",

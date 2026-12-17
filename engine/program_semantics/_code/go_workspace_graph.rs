@@ -240,7 +240,9 @@ impl GoNativeWorkspaceObservation {
                 let resolution = label(&call.resolution)?;
                 let callee = if matches!(
                     call.resolution,
-                    Resolution::DirectFunction | Resolution::DirectMethod
+                    Resolution::DirectFunction
+                        | Resolution::DirectMethod
+                        | Resolution::StaticFunctionValue
                 ) {
                     let target_package = call
                         .declaration_package

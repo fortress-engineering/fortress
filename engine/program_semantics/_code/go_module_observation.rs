@@ -113,7 +113,7 @@ struct StaticBinding {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct StandardFunction {
+struct FunctionReference {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     static_binding: Option<StaticBinding>,
     package: String,
@@ -150,7 +150,9 @@ struct ModuleCall {
     declaration: Option<Span>,
     declaration_package: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    standard_function: Option<StandardFunction>,
+    standard_function: Option<FunctionReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_function: Option<FunctionReference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     caller_kind: Option<CallerKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,9 +171,21 @@ enum CallerKind {
 
 impl ModuleCall {
     fn observed(&self) -> Call {
+        // Check the proved target against the same declaration inventory as a
+        // direct call. The wire and native graph retain the dispatch kind.
+        let binding = self
+            .local_function
+            .as_ref()
+            .and_then(|target| target.static_binding.as_ref());
         Call {
-            name: self.name.clone(),
-            resolution: self.resolution.clone(),
+            name: binding
+                .map(|item| item.name.clone())
+                .or_else(|| self.name.clone()),
+            resolution: if binding.is_some() {
+                Resolution::DirectFunction
+            } else {
+                self.resolution.clone()
+            },
             activation: self.activation.clone(),
             span: self.span.clone(),
             declaration: self.declaration.clone(),
@@ -1075,8 +1089,17 @@ impl GoModuleRequest<'_> {
             return Err(GoObservationError::InvalidResponse);
         }
         for call in &package.calls {
-            let Some(target) = &call.standard_function else {
-                continue;
+            let (target, local) = match (&call.standard_function, &call.local_function) {
+                (None, None) => continue,
+                (Some(target), None) if call.declaration.is_none() => (target, false),
+                (None, Some(target))
+                    if target.static_binding.is_some()
+                        && call.declaration_package.as_ref() == Some(&target.package)
+                        && matches!(call.resolution, Resolution::StaticFunctionValue) =>
+                {
+                    (target, true)
+                }
+                _ => return Err(GoObservationError::InvalidResponse),
             };
             let id = &target.identifier;
             let within = |span: &Span| {
@@ -1084,7 +1107,7 @@ impl GoModuleRequest<'_> {
                     && call.span.start_byte <= span.start_byte
                     && span.end_byte < call.span.end_byte
             };
-            if !allow_standard_library || call.declaration.is_some() {
+            if !allow_standard_library {
                 return Err(GoObservationError::InvalidResponse);
             }
             let origin = if let Some(binding) = &target.static_binding {
@@ -1092,7 +1115,8 @@ impl GoModuleRequest<'_> {
                     .caller_body
                     .as_ref()
                     .ok_or(GoObservationError::InvalidResponse)?;
-                if !matches!(call.resolution, Resolution::UnresolvedFunctionValue)
+                if (!local && !matches!(call.resolution, Resolution::UnresolvedFunctionValue))
+                    || !call.name.as_deref().is_some_and(display_name)
                     || !within(&binding.variable)
                     || call.name.as_deref() != Some(self.base.span(&binding.variable)?)
                     || binding.name != self.base.span(id)?
@@ -1123,9 +1147,15 @@ impl GoModuleRequest<'_> {
                 Some(_) => return Err(GoObservationError::InvalidResponse),
                 None => ".",
             };
+            if local && package.import_path == target.package {
+                if target.qualifier.is_some() {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                continue;
+            }
             if alias == "_"
                 || !package.imports.iter().any(|import| {
-                    import.standard_library
+                    import.standard_library != local
                         && import.target_package == target.package
                         && import.span.path == call.span.path
                         && import.alias == alias

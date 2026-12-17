@@ -251,6 +251,7 @@ struct Declaration {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum Resolution {
     DirectFunction,
+    StaticFunctionValue,
     DirectMethod,
     ExternalBodyUnobserved,
     TypeConversion,
