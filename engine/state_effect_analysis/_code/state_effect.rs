@@ -747,16 +747,26 @@ impl StateEffectAnalysisModel {
         let covered = self
             .summaries
             .iter()
-            .filter(|summary| {
-                summary.uncertainty.is_empty()
-                    && (!require_policy || summary.effects == StateEffectCoverage::Proven)
-            })
-            .map(StateEffectSummary::symbol)
-            .collect::<BTreeSet<_>>();
-        graph
-            .symbols
-            .iter()
-            .all(|symbol| covered.contains(symbol.id.as_str()))
+            .map(|summary| (summary.symbol(), summary))
+            .collect::<BTreeMap<_, _>>();
+        graph.symbols.iter().all(|symbol| {
+            let Some(summary) = covered.get(symbol.id.as_str()) else {
+                return false;
+            };
+            if !summary.uncertainty.is_empty() {
+                return false;
+            }
+            if let Some(predicate) = &symbol.test_predicate {
+                // Selected tests have no authored purity policy. Require a closed
+                // empty bound and check the actual production policy separately.
+                return summary.direct_effects.is_empty()
+                    && summary.transitive_effects.is_empty()
+                    && covered.get(predicate.as_str()).is_some_and(|target| {
+                        !require_policy || target.effects == StateEffectCoverage::Proven
+                    });
+            }
+            !require_policy || summary.effects == StateEffectCoverage::Proven
+        })
     }
 
     /// Binds each modeled native caller to the exact catalog supplying its evidence.

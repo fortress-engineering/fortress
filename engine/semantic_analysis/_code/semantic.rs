@@ -338,10 +338,12 @@ impl SemanticAnalysisModel {
             })
             .map(|check| check.producer_symbol.as_str())
             .collect::<BTreeSet<_>>();
-        graph
-            .symbols
-            .iter()
-            .all(|symbol| proved.contains(symbol.id.as_str()))
+        graph.symbols.iter().all(|symbol| {
+            // The test returns no value. Its only reachable operation consumes
+            // the predicate's result, whose authored guarantee must be proved.
+            let producer = symbol.test_predicate.as_deref().unwrap_or(&symbol.id);
+            proved.contains(producer)
+        })
     }
 
     /// Returns function summaries in canonical symbol order.

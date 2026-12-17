@@ -581,8 +581,8 @@ fn go_rule_covered(
     ) else {
         return false;
     };
-    // A complete test effect bound can support architecture policy. Domain
-    // and Function Contract coverage still require their own evidence.
+    // Only selected tests with a proved predicate can discharge contract
+    // checks. Architecture also accepts other completely effect-free bodies.
     let mut selected = graph
         .packages
         .iter()
@@ -590,15 +590,13 @@ fn go_rule_covered(
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
     let closed = graph.closed_test_files();
-    if rule_id == ARCH_SEMANTIC_RULE_ID {
-        selected.extend(closed.iter().copied());
-    }
-    if graph.symbols.is_empty()
+    selected.extend(closed.iter().copied());
+    if !graph.symbols.iter().any(|symbol| symbol.kind == "FUNCTION")
         || graph.symbols.iter().any(|symbol| {
             !symbol.has_body
                 || !(symbol.kind == "FUNCTION"
-                    || (rule_id == ARCH_SEMANTIC_RULE_ID
-                        && symbol.kind == "TEST_FUNCTION"
+                    || (symbol.kind == "TEST_FUNCTION"
+                        && (rule_id == ARCH_SEMANTIC_RULE_ID || symbol.test_predicate.is_some())
                         && closed.contains(symbol.declaration.path.as_str())))
         })
         || !graph.source_declarations.as_ref().is_some_and(|items| {

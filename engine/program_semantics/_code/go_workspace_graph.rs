@@ -174,6 +174,7 @@ impl GoNativeWorkspaceObservation {
                 symbols.push(NativeGraphSymbol {
                     test_source_ref: None,
                     test_body_ref: None,
+                    test_predicate: None,
                     id,
                     package: package.import_path.clone(),
                     fortress_module: (*owner).to_owned(),
@@ -259,6 +260,7 @@ impl GoNativeWorkspaceObservation {
                             symbols.push(NativeGraphSymbol {
                                 test_source_ref: None,
                                 test_body_ref: None,
+                                test_predicate: None,
                                 id: id.clone(),
                                 package: package.import_path.clone(),
                                 fortress_module: (*owner).to_owned(),
@@ -581,19 +583,25 @@ impl GoNativeWorkspaceObservation {
                             s.effect_free_body && s.constant_bool_return == Some(path.result)
                         })
                     {
-                        closed.insert(key, Some(path.predicate));
+                        closed.insert(key, Some((path.predicate, id.to_owned())));
                     }
                 }
             }
         }
-        Self::mark_closed_test_paths(symbols, calls, &closed);
+        Self::mark_closed_test_paths(tests, symbols, calls, &closed);
     }
 
     fn mark_closed_test_paths(
+        tests: &[GoSelectedTestInventory],
         symbols: &mut [NativeGraphSymbol],
         calls: &mut [NativeGraphCall],
-        closed: &BTreeMap<(&str, usize), Option<usize>>,
+        closed: &BTreeMap<(&str, usize), Option<(usize, String)>>,
     ) {
+        let selected = tests
+            .iter()
+            .flat_map(GoSelectedTestInventory::tests)
+            .map(|test| (test.path(), test.name()))
+            .collect::<BTreeSet<_>>();
         let mut retained = BTreeMap::new();
         for symbol in symbols.iter_mut().filter(|s| s.test_body_ref.is_some()) {
             if let Some(predicate) = closed.get(&(
@@ -601,8 +609,14 @@ impl GoNativeWorkspaceObservation {
                 symbol.declaration.start_byte,
             )) {
                 symbol.effect_free_body = true;
-                if let Some(offset) = predicate {
+                if let Some((offset, callee)) = predicate {
                     retained.insert(symbol.id.as_str(), *offset);
+                    if symbol.kind == "TEST_FUNCTION"
+                        && selected
+                            .contains(&(symbol.declaration.path.as_str(), symbol.name.as_str()))
+                    {
+                        symbol.test_predicate = Some(callee.clone());
+                    }
                 }
             }
         }
@@ -664,6 +678,7 @@ impl GoNativeWorkspaceObservation {
                         id,
                         test_source_ref: Some(file.reference.clone()),
                         test_body_ref: body.and(file.body_ref.clone()),
+                        test_predicate: None,
                         package: package.clone(),
                         fortress_module: (*owner).to_owned(),
                         name: declaration.name.clone(),
