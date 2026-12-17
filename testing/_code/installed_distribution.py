@@ -446,11 +446,32 @@ func (g *Gate) Close(v bool) int { g.Open = false; g.Dirty = false; if v { retur
              states=[state("STATE-CLOSED", False), state("STATE-OPEN", True)])])
     names = ["Choose", "Close", "Early", "Incomplete", "Indirect", "Join", "Later", "Lock",
              "Replace", "Rewrite", "Split", "Toggle", "Unlock"]
-    document("function_contracts", 6, functions=[
+    (project / "src/results.go").write_bytes(b'''package sample
+var Branch bool
+func Agree() bool { if Branch { return false }; return 2 + 3 == 4 }
+func Disagree() bool { if Branch { return true }; return false }
+func Lifted() bool { result := 2 + 3 == 5; return result }
+func Deferred() bool { defer func() {}(); return true }
+func Wrapped() bool { return Agree() }
+func Dead() bool { if false { return false }; return true }
+func DynamicResult() bool { return Branch }
+''')
+    functions = [
         dict(symbol=f"go_function:v1:example.test/sample#*{typ}#{name}", requires=[], ensures=[],
              state_requires=[], state_ensures=[dict(target="self", state="STATE-OPEN")], effects=None)
-        for name in names])
+        for name in names]
+    for name in ["Agree", "Dead", "Deferred", "Disagree", "DynamicResult", "Lifted", "Wrapped"]:
+        functions.append(dict(symbol="go_function:v1:example.test/sample##" + name, requires=[],
+                              ensures=[{"return": True, "domain": {"kind": "boolean", "include": [True]}}],
+                              state_requires=[], state_ensures=[], effects=None))
+    document("function_contracts", 6, functions=sorted(functions, key=lambda row: row["symbol"]))
     before = snapshot(project)
+    semantic = json.loads(run(exe, "semantic", project, "--go-host", registration,
+                              "--format", "json", success=(1,)))
+    returns = {row["provenance"]["line"]: row["possible_domain"]["values"]
+               for row in semantic["checks"] if row["provenance"]["path"] == "src/results.go"}
+    both = [False, True]
+    assert returns == {3: [False], 4: both, 5: [True], 6: both, 7: [False], 8: [True], 9: both}
     report = json.loads(run(exe, "state-effect", project, "--go-host", registration,
                             "--format", "json", success=(1,)))
     assert sorted(f["line"] for f in report["violations"]) == [4, 16]

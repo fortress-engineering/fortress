@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"go/ast"
-	"go/constant"
 	"go/token"
 	"go/types"
 	"io"
@@ -68,6 +67,7 @@ type goFieldAccess struct {
 }
 
 type goSSAObservations struct {
+	returns     map[*types.Func]*bool
 	forwards    map[token.Pos]bool
 	unreachable map[token.Pos]bool
 	calls       map[token.Pos]*types.Func
@@ -533,24 +533,6 @@ func nullaryBool(sig *types.Signature) bool {
 		sig.Results().At(0).Name() == ""
 }
 
-// A single direct return excludes implicit result mutation by deferred calls.
-// Use the checked expression value, including Go's exact constant arithmetic.
-func constantBoolReturn(decl *ast.FuncDecl, function *types.Func, info *types.Info) *bool {
-	if !nullaryBool(function.Type().(*types.Signature)) || decl.Body == nil || len(decl.Body.List) != 1 {
-		return nil
-	}
-	ret, ok := decl.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) != 1 {
-		return nil
-	}
-	v := info.Types[ret.Results[0]].Value
-	if v == nil || v.Kind() != constant.Bool {
-		return nil
-	}
-	result := constant.BoolVal(v)
-	return &result
-}
-
 func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 	packages := []goModuleFacts{}
 	var observations goSSAObservations
@@ -618,9 +600,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 					return nil, refuseGoModule("GO_UNRESOLVED_DECLARATION", "UNSUPPORTED", nil)
 				}
 				fact := goModuleDeclaration(decl, function, graph.positions, graph.receiverIdentity)
-				if graph.standardImporter != nil && workspaceSSA != nil {
-					fact.ConstantBoolReturn = constantBoolReturn(decl, function, entry.info)
-				}
+				fact.ConstantBoolReturn = observations.returns[function]
 				total++
 				if total > maxRecords || len(fact.Signature) > maxTypeBytes {
 					return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)

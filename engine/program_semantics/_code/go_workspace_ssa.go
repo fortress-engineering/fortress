@@ -119,6 +119,44 @@ func reachableBlocks(fn *ssa.Function) []bool {
 	return seen
 }
 
+func exactBool(value ssa.Value) (bool, bool) {
+	c, ok := value.(*ssa.Const)
+	if !ok || c.Value == nil || c.Value.Kind() != constant.Bool || !types.Identical(c.Type(), types.Typ[types.Bool]) {
+		return false, false
+	}
+	return constant.BoolVal(c.Value), true
+}
+
+// Use the compiler's lifted values. A missing or disagreeing normal exit
+// cannot establish a singleton domain. Do not infer termination or purity.
+func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []bool) {
+	object, ok := fn.Object().(*types.Func)
+	if !ok || fn.Synthetic != "" || fn.Recover != nil || !nullaryBool(fn.Signature) {
+		return
+	}
+	var result *bool
+	for _, block := range fn.Blocks {
+		if !reachable[block.Index] {
+			continue
+		}
+		for _, inst := range block.Instrs {
+			switch op := inst.(type) {
+			case ssa.CallInstruction, *ssa.RunDefers, *ssa.Panic:
+				return
+			case *ssa.Return:
+				value, known := exactBool(op.Results[0])
+				if !known || (result != nil && *result != value) {
+					return
+				}
+				result = &value
+			}
+		}
+	}
+	if result != nil {
+		out.returns[object] = result
+	}
+}
+
 // Require an exact value identity and no other control or side effects.
 // Indirect calls, conversions, deferred mutation and conditional returns
 // must not acquire an unconditional transfer.
@@ -194,14 +232,13 @@ func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []b
 		if store == nil || !store.Block().Dominates(common) {
 			continue
 		}
-		value, ok := store.Val.(*ssa.Const)
-		if !ok || value.Value == nil || value.Value.Kind() != constant.Bool || !types.Identical(value.Type(), types.Typ[types.Bool]) {
+		result, ok := exactBool(store.Val)
+		if !ok {
 			continue
 		}
 		pos := store.Addr.Pos()
 		access := out.fields[pos]
 		if access.write && access.root == recv {
-			result := constant.BoolVal(value.Value)
 			access.exitBool = &result
 			out.fields[pos] = access
 		}
@@ -232,6 +269,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	calls := make(map[token.Pos]*types.Func)
 	out := goSSAObservations{calls: calls, fields: make(map[token.Pos]goFieldAccess), unreachable: make(map[token.Pos]bool)}
 	out.forwards = make(map[token.Pos]bool)
+	out.returns = make(map[*types.Func]*bool)
 	var visit func(*ssa.Function)
 	visit = func(fn *ssa.Function) {
 		out.observeForward(fn)
@@ -239,6 +277,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 			visit(nested)
 		}
 		reachable := reachableBlocks(fn)
+		out.observeBoolReturn(fn, reachable)
 		for _, block := range fn.Blocks {
 			for _, instruction := range block.Instrs {
 				if reachable[block.Index] {
