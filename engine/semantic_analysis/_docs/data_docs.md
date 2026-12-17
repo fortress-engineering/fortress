@@ -36,7 +36,7 @@ Defines strict distributed Function Contract v4 documents, supported authored do
 
 ### [`function_contract_schema_v6.json`](../_data/function_contract_schema_v6.json)
 
-Retains v5 Rust contracts and admits Go effect policies by `go_function:v1:<import path>#<compiler receiver type>#<name>`. Free functions use an empty receiver. For example, `go_function:v1:example.test/sample##Read` selects the package function. Resolution requires one observed body in the declaring Module. Other Go obligations remain unsupported in this document.
+Retains v5 Rust contracts and admits Go effects and Boolean return guarantees by `go_function:v1:<import path>#<compiler receiver type>#<name>`. Free functions use an empty receiver. For example, `go_function:v1:example.test/sample##Read` selects the package function. Resolution requires one observed body in the declaring Module. A singleton Boolean return guarantee requires a package function with signature `func() bool`. Both authoring formats bind that requirement to the same callable slot and reject duplicate guarantees.
 
 ### [`function_contract_schema_v5.json`](../_data/function_contract_schema_v5.json)
 

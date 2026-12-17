@@ -13,27 +13,43 @@
       "items": {
         "oneOf": [
           { "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/function" },
-          { "$ref": "#/$defs/go_effects" }
+          { "$ref": "#/$defs/go_function" }
         ]
       }
     }
   },
   "$defs": {
-    "go_effects": {
+    "go_function": {
       "type": "object",
       "additionalProperties": false,
       "required": ["symbol", "requires", "ensures", "state_requires", "state_ensures", "effects"],
       "properties": {
         "symbol": { "type": "string", "pattern": "^go_function:v1:[^#]+#[^#]*#[^#]+$" },
         "requires": { "const": [] },
-        "ensures": { "const": [] },
+        "ensures": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["return", "domain"],
+            "properties": {
+              "return": { "const": true },
+              "domain": {
+                "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/boolean",
+                "properties": { "include": { "minItems": 1, "maxItems": 1 } }
+              }
+            }
+          }
+        },
         "state_requires": { "const": [] },
         "state_ensures": { "const": [] },
-        "effects": {
-          "type": "object",
-          "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/effect_policy"
-        }
-      }
+        "effects": { "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/effect_policy" }
+      },
+      "anyOf": [
+        { "properties": { "effects": { "type": "object" } } },
+        { "properties": { "ensures": { "minItems": 1 } } }
+      ]
     }
   }
 }

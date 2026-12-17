@@ -604,7 +604,12 @@ fn assemble_program_domains(
         .count();
     let coverage = aggregate_coverage(
         &summaries,
-        contracts.len() + contracts.native_returns.len(),
+        contracts.len()
+            + contracts
+                .native_returns
+                .keys()
+                .filter(|id| contracts.get(id).is_none())
+                .count(),
         fixed_point_iterations,
         recursive_components,
         interprocedural_transfers,
@@ -635,7 +640,7 @@ fn assemble_program_domains(
     let findings = model
         .violations
         .iter()
-        .map(|violation| finding_from_violation(violation, standard_edition))
+        .map(|violation| finding_from_violation(violation, standard_edition, contracts))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(SemanticAnalysisEvaluation { model, findings })
 }
@@ -2953,7 +2958,7 @@ impl AnalysisState {
             .filter_map(|call| Some((call.caller.as_str(), call.callee.as_deref()?)))
             .collect::<BTreeMap<_, _>>();
         for symbol in symbols.values() {
-            let Some((path, required)) = contracts.native_returns.get(&symbol.id) else {
+            let Some(requirement) = contracts.native_returns.get(&symbol.id) else {
                 continue;
             };
             let mut flow = vec![symbol.id.clone()];
@@ -2981,7 +2986,7 @@ impl AnalysisState {
                     AnalysisCoverageState::Unknown,
                 ),
             };
-            let mut inputs = vec![path.clone(), contracts.digest().into()];
+            let mut inputs = vec![requirement.path.clone(), contracts.digest().into()];
             inputs.extend(flow.iter().skip(1).cloned());
             flow.push("return".into());
             let site = &symbol.declaration;
@@ -2996,7 +3001,7 @@ impl AnalysisState {
                 &symbol.id,
                 &symbol.id,
                 possible,
-                SemanticDomain::boolean(NATIVE_BOOL, [*required]),
+                SemanticDomain::boolean(NATIVE_BOOL, [requirement.required]),
                 coverage,
                 SemanticProvenance {
                     path: site.path.clone(),
@@ -3700,6 +3705,7 @@ fn coverage_for_checks<'a>(
 fn finding_from_violation(
     violation: &SemanticViolation,
     standard_edition: &str,
+    contracts: &ResolvedFunctionContracts,
 ) -> Result<CanonicalFinding, FindingError> {
     let definition = RuleFindingDefinition::new(
         PROGRAM_DOMAIN_RULE_ID,
@@ -3715,8 +3721,11 @@ fn finding_from_violation(
             violation.provenance.column,
         )?)
         .with_symbol(&violation.producer_symbol)?;
+    let native = contracts.native_returns.get(&violation.producer_symbol);
     let occurrence = FindingOccurrence::new(
-        Vec::new(),
+        native
+            .map(|binding| vec![binding.owner.clone()])
+            .unwrap_or_default(),
         location,
         format!(
             "{}; abstract counter-domain: {}",
@@ -3728,6 +3737,14 @@ fn finding_from_violation(
             )
         ),
     )?;
+    let occurrence = if let Some(binding) = native {
+        occurrence.with_discriminator(fact_id(
+            "BOOLEAN_RETURN:v1",
+            &(&binding.slot, binding.required),
+        ))?
+    } else {
+        occurrence
+    };
     CanonicalFinding::failure(
         definition,
         occurrence,

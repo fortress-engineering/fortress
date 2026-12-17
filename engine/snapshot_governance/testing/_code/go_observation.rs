@@ -5768,8 +5768,53 @@ ROOT_ECOSYSTEM  "provides": [],
             .unwrap()
             .iter()
             .filter(|f| f["rule_id"] == "PROGRAM-DOMAIN-001");
-        assert_eq!(findings.next().unwrap()["location"]["path"], "beta/beta.go");
+        let legacy = findings.next().unwrap();
+        assert_eq!(legacy["location"]["path"], "beta/beta.go");
         assert!(findings.next().is_none());
+        let ordinary = path.with_file_name("function_contracts.json");
+        let write = |name: &str, required: bool, effects: Value| {
+            let draft = json!({
+                "$schema":"urn:fortress:schema:v6:function-contracts", "schema_version":6,
+                "functions":[{
+                    "symbol":format!("go_function:v1:example.test/beta##{name}"),
+                    "requires":[], "state_requires":[], "state_ensures":[], "effects":effects,
+                    "ensures":[{"return":true,"domain":{"kind":"boolean","include":[required]}}]
+                }]
+            });
+            let text = fortress_core::semantic_analysis::canonicalize_function_contract_json(
+                "function_contracts.json",
+                &draft.to_string(),
+            )
+            .unwrap();
+            fs::write(&ordinary, text).unwrap();
+        };
+        write("CanStart", true, Value::Null);
+        assert!(matches!(
+            audit(),
+            Err(fortress_core::audit::AuditError::FunctionContracts(
+                fortress_core::semantic_analysis::FunctionContractError::DuplicateSymbol(_)
+            ))
+        ));
+        fs::remove_file(&path).unwrap();
+        let report = serde_json::to_value(audit().unwrap()).unwrap();
+        let finding = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["rule_id"] == "PROGRAM-DOMAIN-001")
+            .unwrap();
+        assert_eq!(finding["finding_id"], legacy["finding_id"]);
+        write("CanStart", false, json!({"allowed":[]}));
+        let report = serde_json::to_value(audit().unwrap()).unwrap();
+        assert!(
+            !report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["rule_id"] == "PROGRAM-DOMAIN-001")
+        );
+        write("Use", true, Value::Null);
+        assert!(audit().is_err());
     }
 
     /// `T-GO-WORKSPACE-V9-STATE-001`

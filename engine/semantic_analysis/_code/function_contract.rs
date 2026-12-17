@@ -644,10 +644,18 @@ struct FunctionContractDocument {
     functions: Vec<FunctionContract>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(super) struct NativeBooleanRequirement {
+    pub(super) path: String,
+    pub(super) owner: String,
+    pub(super) slot: String,
+    pub(super) required: bool,
+}
+
 /// A validated distributed Function Contract set.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ResolvedFunctionContracts {
-    pub(super) native_returns: BTreeMap<String, (String, bool)>,
+    pub(super) native_returns: BTreeMap<String, NativeBooleanRequirement>,
     contracts: BTreeMap<String, FunctionContract>,
     source_paths: Vec<String>,
     legacy_symbol_references: Vec<LegacySymbolReferenceUse>,
@@ -671,9 +679,7 @@ impl ResolvedFunctionContracts {
             .flatten()
             .filter(|g| g.language == "go")
         {
-            for symbol in graph.symbols.iter().filter(|s| {
-                s.has_body && s.kind == "FUNCTION" && s.signature.as_deref() == Some("func() bool")
-            }) {
+            for symbol in graph.symbols.iter().filter(|s| go_boolean_function(s)) {
                 let slot = go_slot(&symbol.package, &symbol.name, &[], NativeScalar::Bool);
                 if slots.insert(slot.clone(), symbol).is_some() {
                     return Err(FunctionContractError::DuplicateSymbol(slot));
@@ -707,7 +713,15 @@ impl ResolvedFunctionContracts {
                 }
                 if self
                     .native_returns
-                    .insert(symbol.id.clone(), (source.path.clone(), required))
+                    .insert(
+                        symbol.id.clone(),
+                        NativeBooleanRequirement {
+                            path: source.path.clone(),
+                            owner: source.module_id.clone(),
+                            slot: slot.into(),
+                            required,
+                        },
+                    )
                     .is_some()
                 {
                     return Err(FunctionContractError::DuplicateSymbol(slot.into()));
@@ -759,9 +773,17 @@ impl ResolvedFunctionContracts {
     }
 }
 
+fn go_boolean_function(symbol: &crate::program_semantics::native_graph::NativeGraphSymbol) -> bool {
+    symbol.has_body
+        && symbol.kind == "FUNCTION"
+        && symbol.signature.as_deref() == Some("func() bool")
+}
+
 // Use compiler identities directly. Exact graph IDs include the source digest,
 // so authors cannot put those IDs into the same source view they identify.
-fn go_function_index(psm: &ProgramSemanticModel) -> BTreeMap<String, Option<(&str, &str)>> {
+fn go_function_index(
+    psm: &ProgramSemanticModel,
+) -> BTreeMap<String, Option<&crate::program_semantics::native_graph::NativeGraphSymbol>> {
     let mut index = BTreeMap::new();
     for graph in psm
         .native_graphs()
@@ -788,7 +810,7 @@ fn go_function_index(psm: &ProgramSemanticModel) -> BTreeMap<String, Option<(&st
             index
                 .entry(reference)
                 .and_modify(|value| *value = None)
-                .or_insert(Some((symbol.id.as_str(), symbol.fortress_module.as_str())));
+                .or_insert(Some(symbol));
         }
     }
     index
@@ -808,6 +830,7 @@ pub fn load_function_contracts(
     sources.sort_by(|left, right| left.path.cmp(&right.path));
     let symbol_references = psm.symbol_reference_index();
     let mut go_functions = None;
+    let mut native_returns = BTreeMap::new();
     let types = psm
         .types()
         .iter()
@@ -836,7 +859,7 @@ pub fn load_function_contracts(
             let authored_symbol = contract.symbol.clone();
             let (owner, typed_symbol) = if authored_symbol.starts_with(GO_FUNCTION_PREFIX) {
                 let index = go_functions.get_or_insert_with(|| go_function_index(psm));
-                let &(id, owner) = index
+                let &native = index
                     .get(&authored_symbol)
                     .ok_or_else(|| FunctionContractError::UnknownSymbol {
                         path: source.path.clone(),
@@ -848,7 +871,27 @@ pub fn load_function_contracts(
                         reference: authored_symbol.clone(),
                         detail: "multiple compiler declarations".into(),
                     })?;
-                contract.symbol = id.into();
+                let owner = native.fortress_module.as_str();
+                if let Some(required) = contract.go_boolean_requirement() {
+                    use crate::program_semantics::{
+                        native_body::NativeScalar, native_callable::go_slot,
+                    };
+                    if !go_boolean_function(native) {
+                        return Err(FunctionContractError::UnsupportedSchema(
+                            source.path.clone(),
+                        ));
+                    }
+                    native_returns.insert(
+                        native.id.clone(),
+                        NativeBooleanRequirement {
+                            path: source.path.clone(),
+                            owner: owner.into(),
+                            slot: go_slot(&native.package, &native.name, &[], NativeScalar::Bool),
+                            required,
+                        },
+                    );
+                }
+                contract.symbol.clone_from(&native.id);
                 contract.native_subject = Some((owner.into(), authored_symbol.clone()));
                 (owner, None)
             } else {
@@ -898,7 +941,7 @@ pub fn load_function_contracts(
     legacy_symbol_references.sort();
     legacy_symbol_references.dedup();
     Ok(ResolvedFunctionContracts {
-        native_returns: BTreeMap::new(),
+        native_returns,
         contracts,
         source_paths,
         legacy_symbol_references,
@@ -941,6 +984,24 @@ fn supported_document_schema(document: &FunctionContractDocument) -> bool {
             && document.schema_version == LEGACY_FUNCTION_CONTRACT_SCHEMA_VERSION)
 }
 
+impl FunctionContract {
+    fn go_boolean_requirement(&self) -> Option<bool> {
+        let [
+            FunctionGuarantee {
+                is_return: true,
+                domain: DomainSpecification::Boolean { include },
+            },
+        ] = self.ensures.as_slice()
+        else {
+            return None;
+        };
+        let [required] = include.as_slice() else {
+            return None;
+        };
+        Some(*required)
+    }
+}
+
 fn validate_effect_schema(
     document: &FunctionContractDocument,
     path: &str,
@@ -948,9 +1009,9 @@ fn validate_effect_schema(
     for contract in &document.functions {
         if contract.symbol.starts_with(GO_FUNCTION_PREFIX) {
             if document.schema_version != 6
-                || contract.effects.is_none()
+                || (contract.effects.is_none() && contract.ensures.is_empty())
                 || !contract.requires.is_empty()
-                || !contract.ensures.is_empty()
+                || (!contract.ensures.is_empty() && contract.go_boolean_requirement().is_none())
                 || !contract.state_requires.is_empty()
                 || !contract.state_ensures.is_empty()
                 || contract.information_flow.is_some()

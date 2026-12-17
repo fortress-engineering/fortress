@@ -214,6 +214,14 @@ fn go_effect_contracts_use_registered_policy_vocabulary() {
         assert!(!validator.is_valid(&doc));
         doc["functions"][0][field] = original;
     }
+    doc["functions"][0]["effects"] = Value::Null;
+    doc["functions"][0]["ensures"] =
+        json!([{"return":true,"domain":{"kind":"boolean","include":[false]}}]);
+    validator.validate(&doc).unwrap();
+    for invalid in [json!([]), json!([false, true]), json!([0])] {
+        doc["functions"][0]["ensures"][0]["domain"]["include"] = invalid;
+        assert!(!validator.is_valid(&doc));
+    }
 }
 
 #[allow(clippy::too_many_lines)]
