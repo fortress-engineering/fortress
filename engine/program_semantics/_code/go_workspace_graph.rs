@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::implementation_observation::{SourceOwnership, SourceOwnershipAuthority};
+use crate::program_semantics::go_observation::GoSelectedTestInventory;
 use crate::program_semantics::native_graph::{
     NativeGraphCall, NativeGraphDeclaration, NativeGraphPackage, NativeGraphSpan,
     NativeGraphSymbol, NativeLanguageGraph, NativeStandardFunction, NativeStateAccess,
@@ -157,6 +158,7 @@ impl GoNativeWorkspaceObservation {
                     return Err(GoObservationError::InvalidResponse);
                 }
                 symbols.push(NativeGraphSymbol {
+                    test_source_ref: None,
                     id,
                     package: package.import_path.clone(),
                     fortress_module: (*owner).to_owned(),
@@ -250,6 +252,7 @@ impl GoNativeWorkspaceObservation {
                                 &key.2.to_string(),
                             ]);
                             symbols.push(NativeGraphSymbol {
+                                test_source_ref: None,
                                 id: id.clone(),
                                 package: package.import_path.clone(),
                                 fortress_module: (*owner).to_owned(),
@@ -349,6 +352,74 @@ impl GoNativeWorkspaceObservation {
         })
     }
 
+    // Test profiles establish executable declarations, not typed signatures,
+    // call targets or closed effect bounds. Keep their identities disjoint.
+    fn append_test_symbols(
+        &self,
+        tests: &[GoSelectedTestInventory],
+        owners: &BTreeMap<&str, &str>,
+        symbols: &mut Vec<NativeGraphSymbol>,
+    ) -> Result<(), GoObservationError> {
+        let selected = self
+            .observation
+            .selection
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.sha256.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        for inventory in tests {
+            for file in &inventory.profiles {
+                if !file.path.ends_with("_test.go")
+                    || selected.get(file.path.as_str()).copied() != Some(file.digest.as_str())
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                let owner = owners
+                    .get(file.path.as_str())
+                    .ok_or(GoObservationError::UnsupportedContext)?;
+                let mut package = inventory.package_path().to_owned();
+                if file.external {
+                    package.push_str("_test");
+                }
+                for declaration in &file.declarations {
+                    let kind = match declaration.kind.as_str() {
+                        "FUNCTION_DECLARATION" => "TEST_FUNCTION",
+                        "METHOD_DECLARATION" => "TEST_METHOD",
+                        _ => continue,
+                    };
+                    if symbols.len() >= super::MAX_RECORDS {
+                        return Err(GoObservationError::InvalidResponse);
+                    }
+                    let site = &declaration.span;
+                    let id = fact_id(&[
+                        "go-selected-test-symbol-v1",
+                        &self.binding_sha256,
+                        &file.reference,
+                        &package,
+                        kind,
+                        &declaration.name,
+                        &file.path,
+                        &site.start_byte.to_string(),
+                    ]);
+                    symbols.push(NativeGraphSymbol {
+                        id,
+                        test_source_ref: Some(file.reference.clone()),
+                        package: package.clone(),
+                        fortress_module: (*owner).to_owned(),
+                        name: declaration.name.clone(),
+                        kind: kind.into(),
+                        signature: None,
+                        receiver_type: None,
+                        declaration: graph_span(site),
+                        has_body: declaration.has_body(),
+                        constant_bool_return: None,
+                        effect_free_body: false,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Lowers verified caller and callee facts to one language-neutral graph.
     ///
     /// The exact snapshot's declared source ownership is required for every
@@ -356,6 +427,7 @@ impl GoNativeWorkspaceObservation {
     pub(crate) fn native_program_graph(
         &self,
         ownerships: &[SourceOwnership],
+        tests: &[GoSelectedTestInventory],
     ) -> Result<NativeLanguageGraph, GoObservationError> {
         if !matches!(self.schema_version, 5..=9) || !self.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
@@ -369,6 +441,15 @@ impl GoNativeWorkspaceObservation {
         let source_declarations = self.graph_declarations(&owners)?;
         let (mut symbols, declarations) = self.graph_symbols(&owners)?;
         let (mut calls, state_accesses) = self.graph_calls(&owners, &declarations, &mut symbols)?;
+        let mut limitations = self.observation.limitations.clone();
+        if self.schema_version == 9 && !tests.is_empty() {
+            let production_count = symbols.len();
+            self.append_test_symbols(tests, &owners, &mut symbols)?;
+            if symbols.len() > production_count {
+                limitations.push("SELECTED_TEST_DECLARATIONS_ONLY".into());
+                limitations.sort();
+            }
+        }
         symbols.sort_by(|left, right| left.id.cmp(&right.id));
         calls.sort_by(|left, right| left.id.cmp(&right.id));
         if symbols.windows(2).any(|pair| pair[0].id == pair[1].id)
@@ -412,7 +493,7 @@ impl GoNativeWorkspaceObservation {
             state_accesses,
             calls,
             call_topology,
-            limitations: self.observation.limitations.clone(),
+            limitations,
         })
     }
 }

@@ -320,7 +320,19 @@ pub fn compute_semantic_source_coverage(
             .insert(ownership.source_path().to_owned());
     }
     let mut analysed_paths = BTreeMap::<String, BTreeSet<String>>::new();
-    for (_, owner, path) in psm.executable_origins() {
+    // Selected test declarations identify executable sites but supply no body analysis.
+    let declarations_only = psm
+        .native_graphs()
+        .into_iter()
+        .flatten()
+        .flat_map(|graph| &graph.symbols)
+        .filter(|symbol| symbol.test_source_ref.is_some())
+        .map(|symbol| symbol.id.as_str())
+        .collect::<BTreeSet<_>>();
+    for (id, owner, path) in psm.executable_origins() {
+        if declarations_only.contains(id) {
+            continue;
+        }
         if governed_paths
             .get(owner)
             .is_some_and(|paths| paths.contains(path))

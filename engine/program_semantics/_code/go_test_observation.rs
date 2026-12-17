@@ -59,7 +59,7 @@ pub(crate) struct TestSourceDeclaration {
     pub(crate) name: String,
     pub(crate) kind: String,
     pub(crate) exported: bool,
-    span: Span,
+    pub(super) span: Span,
     #[serde(skip_serializing_if = "Option::is_none")]
     body: Option<Span>,
 }
@@ -75,6 +75,7 @@ impl TestSourceDeclaration {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GoTestSourceProfile {
+    pub(crate) external: bool,
     pub(crate) path: String,
     pub(crate) digest: String,
     pub(crate) reference: String,
@@ -534,6 +535,19 @@ impl GoNativeTestObservation {
         if tests.windows(2).any(|pair| pair[0].name == pair[1].name) {
             return Err(GoObservationError::UnsupportedContext);
         }
+        Ok(GoSelectedTestInventory {
+            profiles: self.selected_source_profiles()?,
+            package_path: context.package_path.clone(),
+            source_binding: self.binding_sha256.clone(),
+            native_list_digest: sha256(raw),
+            tests,
+            test_main_hook,
+            imports,
+            production_files,
+        })
+    }
+
+    fn selected_source_profiles(&self) -> Result<Vec<GoTestSourceProfile>, GoObservationError> {
         let receipt = sha256(
             &serde_json_canonicalizer::to_vec(self)
                 .map_err(|_| GoObservationError::WireEncoding)?,
@@ -544,6 +558,7 @@ impl GoNativeTestObservation {
                 profiles.insert(
                     &file.path,
                     GoTestSourceProfile {
+                        external: file.package_role == Some(PackageRole::ExternalTest),
                         path: file.path.clone(),
                         digest: file.sha256.clone(),
                         reference: format!("{receipt}#/observation/selection/{index}"),
@@ -562,16 +577,7 @@ impl GoNativeTestObservation {
                 ));
             }
         }
-        Ok(GoSelectedTestInventory {
-            profiles: profiles.into_values().collect(),
-            package_path: context.package_path.clone(),
-            source_binding: self.binding_sha256.clone(),
-            native_list_digest: sha256(raw),
-            tests,
-            test_main_hook,
-            imports,
-            production_files,
-        })
+        Ok(profiles.into_values().collect())
     }
 }
 

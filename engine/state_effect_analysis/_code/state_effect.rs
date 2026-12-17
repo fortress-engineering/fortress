@@ -1755,7 +1755,7 @@ fn native_state_exits<'a>(
             add_effect(
                 work,
                 &access.symbol,
-                graph.execution_provenance(),
+                graph.execution_provenance(symbol),
                 effect,
                 operation,
                 &site_id,
@@ -1826,7 +1826,7 @@ fn append_native_effects(
                     .insert_borrowed("unsupported_construct:native_effect_upper_bound");
             }
             work.insert(symbol.id.clone(), seed);
-            provenance.insert(symbol.id.clone(), graph.execution_provenance());
+            provenance.insert(symbol.id.clone(), graph.execution_provenance(symbol));
         }
         let symbols = graph
             .symbols

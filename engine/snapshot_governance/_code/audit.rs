@@ -660,6 +660,7 @@ pub fn audit_repository(root: impl AsRef<Path>) -> Result<AuditResult, AuditErro
 struct GoProgramSelection<'a> {
     receipt: &'a GoNativeWorkspaceObservation,
     ownerships: &'a [SourceOwnership],
+    tests: &'a [GoSelectedTestInventory],
 }
 
 fn conformance_ownerships<'a>(
@@ -853,6 +854,7 @@ pub fn audit_repository_with_go_workspace_version(
         (version >= 5).then_some(GoProgramSelection {
             receipt: &evidence.receipt,
             ownerships: &evidence.native_ownerships,
+            tests: &[],
         }),
         &native,
     )?
@@ -3820,6 +3822,7 @@ pub fn compile_repository_conformance_with_go_workspace_version(
         Some(GoProgramSelection {
             receipt: &evidence.receipt,
             ownerships: &evidence.native_ownerships,
+            tests: &[],
         }),
     )?;
     evidence
@@ -4135,6 +4138,7 @@ pub fn compile_projection_bundle_with_go_workspace_version(
         Some(GoProgramSelection {
             receipt: &evidence.receipt,
             ownerships: &evidence.native_ownerships,
+            tests: &[],
         }),
         &native,
     )?;
@@ -4588,6 +4592,7 @@ fn compile_source_bound_go_stack_selected<'a>(
             Some(GoProgramSelection {
                 receipt: &evidence.receipt,
                 ownerships: &evidence.native_ownerships,
+                tests: inventories,
             }),
             &native,
         )?
@@ -6374,8 +6379,9 @@ fn compile_analysis_models_prepared_from_observed(
         }
     };
     let psm = if let Some(go) = go_program {
-        psm.with_go_workspace_graph(
+        psm.with_go_workspace_graph_and_tests(
             go.receipt,
+            go.tests,
             go.ownerships,
             input.observed_module_dependencies(),
         )
@@ -10037,6 +10043,7 @@ pub fn capture_finding_adoption_with_go_workspace_version(
         Some(GoProgramSelection {
             receipt: &evidence.receipt,
             ownerships: &evidence.native_ownerships,
+            tests: &[],
         }),
         &native,
     )?;
@@ -10586,6 +10593,7 @@ fn evaluate_declared_migration(
             Some(GoProgramSelection {
                 receipt: &facts.receipt,
                 ownerships: &facts.native_ownerships,
+                tests: &[],
             }),
             &native,
         )?

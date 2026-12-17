@@ -284,9 +284,9 @@ pub enum SymbolClassification {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ExecutionProvenance {
-    /// No supported Rust or Cargo structure restricts the symbol to test compilation.
+    /// No supported compilation context restricts the symbol to tests.
     ProductionCapable,
-    /// Cargo target or Rust attributes prove that the symbol requires test compilation.
+    /// The selected language frontend proves the symbol requires test compilation.
     TestOnly,
     /// Supported structure cannot safely determine execution provenance.
     Unknown,
@@ -2510,13 +2510,28 @@ impl ProgramSemanticModel {
     /// # Errors
     /// Refuses an unsupported receipt or missing declared source ownership.
     pub fn with_go_workspace_graph(
-        mut self,
+        self,
         receipt: &self::go_observation::GoNativeWorkspaceObservation,
         ownerships: &[crate::implementation_observation::SourceOwnership],
         observed_module_dependencies: &BTreeSet<(String, String)>,
     ) -> Result<Self, ProgramSemanticError> {
+        self.with_go_workspace_graph_and_tests(
+            receipt,
+            &[],
+            ownerships,
+            observed_module_dependencies,
+        )
+    }
+
+    pub(crate) fn with_go_workspace_graph_and_tests(
+        mut self,
+        receipt: &self::go_observation::GoNativeWorkspaceObservation,
+        tests: &[self::go_observation::GoSelectedTestInventory],
+        ownerships: &[crate::implementation_observation::SourceOwnership],
+        observed_module_dependencies: &BTreeSet<(String, String)>,
+    ) -> Result<Self, ProgramSemanticError> {
         let graph = receipt
-            .native_program_graph(ownerships)
+            .native_program_graph(ownerships, tests)
             .map_err(|error| ProgramSemanticError::NativeGraph(error.to_string()))?;
         let modules = graph
             .symbols
@@ -2557,6 +2572,9 @@ impl ProgramSemanticModel {
                 6 => (PROGRAM_SEMANTIC_MODEL_V8_SCHEMA, 8, "8.0.0", "2.0.0"),
                 7 => (PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, 9, "9.0.0", "3.0.0"),
                 8 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.0.0", "4.0.0"),
+                9 if graph.symbols.iter().any(|s| s.test_source_ref.is_some()) => {
+                    (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.2.0", "5.2.0")
+                }
                 9 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.1.0", "5.1.0"),
                 _ => {
                     return Err(ProgramSemanticError::NativeGraph(
@@ -2575,7 +2593,11 @@ impl ProgramSemanticModel {
             semantic_version: analyzer_version.into(),
             language: "go".into(),
             package_authority: format!("pinned-go-workspace-v{}", receipt.schema_version()),
-            declaration_authority: format!("go-types-source-bound-v{}", receipt.schema_version()),
+            declaration_authority: if graph.symbols.iter().any(|s| s.test_source_ref.is_some()) {
+                "go-types-source-bound-v9+go-test-selection-v1".into()
+            } else {
+                format!("go-types-source-bound-v{}", receipt.schema_version())
+            },
             call_resolution_authority: format!(
                 "go-types-static-direct-v{}",
                 receipt.schema_version()

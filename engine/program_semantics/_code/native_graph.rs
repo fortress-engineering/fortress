@@ -33,6 +33,9 @@ pub struct NativeGraphPackage {
 /// One function, method, closure, or initializer in a verified native graph.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphSymbol {
+    /// Independently selected test declaration receipt, absent for production.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_source_ref: Option<String>,
     /// The compiler covered the entire body and proved an empty effect bound.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub effect_free_body: bool,
@@ -129,10 +132,12 @@ impl NativeLanguageGraph {
         self.calls.iter().filter(|call| !call.constant_unreachable)
     }
 
-    pub(crate) fn execution_provenance(&self) -> super::ExecutionProvenance {
-        // Go workspace admission rejects SelectedGoSource for every Test file.
-        // Separate Test inventories never enter this executable graph.
+    pub(crate) fn execution_provenance(
+        &self,
+        symbol: &NativeGraphSymbol,
+    ) -> super::ExecutionProvenance {
         match self.language.as_str() {
+            "go" if symbol.test_source_ref.is_some() => super::ExecutionProvenance::TestOnly,
             "go" => super::ExecutionProvenance::ProductionCapable,
             _ => super::ExecutionProvenance::Unknown,
         }

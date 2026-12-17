@@ -3254,6 +3254,10 @@
         },
         "constant_bool_return": { "type": "boolean" },
         "effect_free_body": { "const": true },
+        "test_source_ref": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}#/observation/selection/[0-9]+$"
+        },
         "receiver_type": {
           "type": "string",
           "minLength": 1,
