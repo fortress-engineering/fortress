@@ -420,6 +420,33 @@ fn reject_unused(o: &Options, allowed: &[&str]) -> Result<(), TransitionError> {
     }
     Ok(())
 }
+fn review_exceptions(o: &Options, output: &mut impl Write) -> Result<(), TransitionError> {
+    reject_unused(o, &["--to", "--assessment-time"])?;
+    let root = root(o, 0)?;
+    let doc = load_finding_authority(&root)?;
+    let state = load_comparison_state(&root, required(o, "--to")?)?;
+    let context = current_context(&state, &doc, time(o, "--assessment-time")?)?;
+    let reviews = doc
+        .review_exceptions(&context)
+        .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
+    if o.json {
+        return print_json(output, &reviews);
+    }
+    for r in reviews {
+        writeln!(
+            output,
+            "{} -> {}: review={}, scope={}, authorization={}, applies={}",
+            r.exception_id,
+            r.finding_id,
+            r.review_state,
+            r.scope_state,
+            r.authorization_state,
+            r.applicable
+        )
+        .map_err(|e| fail("UNAVAILABLE", e.to_string()))?;
+    }
+    Ok(())
+}
 fn exception_execute(args: &[String], output: &mut impl Write) -> Result<(), TransitionError> {
     let o = parse(args)?;
     match o.operation.as_str() {
@@ -428,33 +455,7 @@ fn exception_execute(args: &[String], output: &mut impl Write) -> Result<(), Tra
             let doc = load_finding_authority(&root(&o, 0)?)?;
             print_json(output, &doc)
         }
-        "review" => {
-            reject_unused(&o, &["--to", "--assessment-time"])?;
-            let root = root(&o, 0)?;
-            let doc = load_finding_authority(&root)?;
-            let state = load_comparison_state(&root, required(&o, "--to")?)?;
-            let context = current_context(&state, &doc, time(&o, "--assessment-time")?)?;
-            let reviews = doc
-                .review_exceptions(&context)
-                .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
-            if o.json {
-                return print_json(output, &reviews);
-            }
-            for r in reviews {
-                writeln!(
-                    output,
-                    "{} -> {}: review={}, scope={}, authorization={}, applies={}",
-                    r.exception_id,
-                    r.finding_id,
-                    r.review_state,
-                    r.scope_state,
-                    r.authorization_state,
-                    r.applicable
-                )
-                .map_err(|e| fail("UNAVAILABLE", e.to_string()))?;
-            }
-            Ok(())
-        }
+        "review" => review_exceptions(&o, output),
         "create" => {
             reject_unused(
                 &o,

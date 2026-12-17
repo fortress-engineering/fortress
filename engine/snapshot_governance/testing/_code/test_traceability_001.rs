@@ -216,12 +216,7 @@ fn explicit_infrastructure_test_is_a_legitimate_unmapped_boundary() {
     assert_eq!(result.observed_behavior_test_count(), 1);
 }
 
-/// `T-GO-CERTIFICATION-BINDING-001`
-/// Fortress classification: infrastructure
-#[test]
-fn certification_binding_uses_go_tests_observed_in_its_ccg() {
-    let id = "T-AF-SAMPLE-0001-R01-001";
-    let requirement = "AF-SAMPLE-0001-R01";
+fn sample_go_contracts(id: &str, requirement: &str) -> BTreeMap<String, Vec<u8>> {
     let mut feature = empty_contract("AF-SAMPLE-MODULE-0001", "Sample", false);
     feature["features"] = json!([{
         "id": "AF-SAMPLE-0001",
@@ -238,7 +233,7 @@ fn certification_binding_uses_go_tests_observed_in_its_ccg() {
         "target": "AF-SAMPLE-MODULE-0001",
         "subjects": ["AF-SAMPLE-0001"]
     }]);
-    let contract_files = BTreeMap::from([
+    BTreeMap::from([
         (
             "contract.json".to_owned(),
             canonical(empty_contract("AF-SAMPLE-ROOT-0001", "Sample Root", true)),
@@ -248,7 +243,15 @@ fn certification_binding_uses_go_tests_observed_in_its_ccg() {
             "feature/testing/contract.json".to_owned(),
             canonical(testing),
         ),
-    ]);
+    ])
+}
+/// `T-GO-CERTIFICATION-BINDING-001`
+/// Fortress classification: infrastructure
+#[test]
+fn certification_binding_uses_go_tests_observed_in_its_ccg() {
+    let id = "T-AF-SAMPLE-0001-R01-001";
+    let requirement = "AF-SAMPLE-0001-R01";
+    let contract_files = sample_go_contracts(id, requirement);
     let observed = [CcgObservedTestFact::new(
         id,
         "feature/testing/_code/behavior_test.go",

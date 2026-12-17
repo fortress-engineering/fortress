@@ -38,7 +38,7 @@ impl Fixture {
         for (path, bytes) in [
             (
                 "contract.json",
-                &br##"{
+                &br#"{
   "$schema": "urn:fortress:schema:v2:module-contract",
   "schema_version": 2,
   "id": "PF-GO-WORKSPACE",
@@ -58,53 +58,53 @@ impl Fixture {
   "features": [],
   "behavior": []
 }
-"##[..],
+"#[..],
             ),
             (
                 "go.work",
-                &br##"go 1.22
+                &br"go 1.22
 
 use (
  ./alpha
  ./beta
 )
-"##[..],
+"[..],
             ),
             (
                 "alpha/alpha.go",
-                &br##"package alpha
+                &br"package alpha
 func Twice(v int) int { return v * 2 }
 
 type Record struct { Count int }
 const Limit = 4
 var current = Limit
-"##[..],
+"[..],
             ),
             (
                 "alpha/alpha_test.go",
-                &br##"package alpha
+                &br#"package alpha
 import "testing"
 // `T-AF-CERTIFICATION-0001-R01-101`
 // Fortress classification: infrastructure
 func TestTwice(t *testing.T) { if Twice(3) != 6 { t.Fatal("wrong") } }
-"##[..],
+"#[..],
             ),
             (
                 "alpha/go.mod",
-                &br##"module example.test/alpha
+                &br"module example.test/alpha
 
 go 1.22
-"##[..],
+"[..],
             ),
             (
                 "beta/beta.go",
-                &br##"package beta
+                &br"package beta
 func Use(v int) int { return v * 2 }
-"##[..],
+"[..],
             ),
             (
                 "beta/beta_test.go",
-                &br##"package beta_test
+                &br#"package beta_test
 import (
     "testing"
     beta "example.test/beta"
@@ -113,18 +113,18 @@ import (
 // `T-AF-CERTIFICATION-0001-R01-102`
 // Fortress classification: infrastructure
 func TestUse(t *testing.T) { if beta.Use(3) != alpha.Twice(3) { t.Fatal("wrong") } }
-"##[..],
+"#[..],
             ),
             (
                 "beta/go.mod",
-                &br##"module example.test/beta
+                &br"module example.test/beta
 
 go 1.22
-"##[..],
+"[..],
             ),
             (
                 "_data/logical_modules/alpha/contract.json",
-                &br##"{
+                &br#"{
   "$schema": "urn:fortress:schema:v2:module-contract",
   "schema_version": 2,
   "id": "AF-GO-ALPHA-0001",
@@ -137,11 +137,11 @@ go 1.22
   "features": [],
   "behavior": []
 }
-"##[..],
+"#[..],
             ),
             (
                 "_data/logical_modules/beta/contract.json",
-                &br##"{
+                &br#"{
   "$schema": "urn:fortress:schema:v2:module-contract",
   "schema_version": 2,
   "id": "AF-GO-BETA-0001",
@@ -154,11 +154,11 @@ go 1.22
   "features": [],
   "behavior": []
 }
-"##[..],
+"#[..],
             ),
             (
                 "__fortress/.fsconfig",
-                &br##"{"$schema":"urn:fortress:schema:v3:project-configuration","logical_modules":[{"bindings":[{"kind":"directory","path":"alpha"}],"contract":"_data/logical_modules/alpha/contract.json","module":"AF-GO-ALPHA-0001","parent":"PF-GO-WORKSPACE"},{"bindings":[{"kind":"directory","path":"beta"}],"contract":"_data/logical_modules/beta/contract.json","module":"AF-GO-BETA-0001","parent":"PF-GO-WORKSPACE"}],"observation_exclusions":[],"schema_version":3}"##[..],
+                &br#"{"$schema":"urn:fortress:schema:v3:project-configuration","logical_modules":[{"bindings":[{"kind":"directory","path":"alpha"}],"contract":"_data/logical_modules/alpha/contract.json","module":"AF-GO-ALPHA-0001","parent":"PF-GO-WORKSPACE"},{"bindings":[{"kind":"directory","path":"beta"}],"contract":"_data/logical_modules/beta/contract.json","module":"AF-GO-BETA-0001","parent":"PF-GO-WORKSPACE"}],"observation_exclusions":[],"schema_version":3}"#[..],
             ),
         ] {
             let destination = root.join("project").join(path);
@@ -259,12 +259,9 @@ fn build_worker(go: &Path, host: &Path) -> PathBuf {
 /// Fortress classification: infrastructure
 #[test]
 fn workspace_test_observation_reaches_governed_native_outcomes() {
-    let go = std::env::var_os("FORTRESS_TEST_GO_EXECUTABLE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Go\bin\go.exe"));
-    if !go.is_file() {
+    let Some(go) = super::test_go_executable() else {
         return;
-    }
+    };
     let version = Command::new(&go).arg("version").output().unwrap();
     assert!(version.status.success());
     assert_eq!(
@@ -400,7 +397,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .mapped()
             .tests()
             .iter()
-            .map(|test| test.id())
+            .map(fortress_core::go_suite::GoGovernedTestResult::id)
             .collect::<Vec<_>>(),
         [
             "T-AF-CERTIFICATION-0001-R01-101",
@@ -505,7 +502,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .native()
             .packages()
             .iter()
-            .map(|package| package.package())
+            .map(super::GoNativeWorkspacePackage::package)
             .collect::<Vec<_>>(),
         complete_packages
             .iter()
@@ -596,7 +593,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .selected_certification_source_digest()
             .unwrap()
     );
-    assert!(execution.canonical_unfiltered && execution.passed);
+    assert!(execution.canonical_unfiltered && execution.outcome.passed);
     let certified = fortress_core::audit::compile_repository_go_certification_bundle(
         &project,
         &go_ccg,
@@ -624,16 +621,18 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             &go_ccg,
             execution.clone(),
             full.certification_test_import_inventories().unwrap(),
-            GoWorkspaceSelection {
-                workspace_path: "go.work",
-                members: &members,
-                entry_path: "example.test/alpha",
-                target_os: "windows",
-                target_arch: "amd64",
-                comparison: None,
+            fortress_core::audit::GoCertificationWorkspace {
+                selected: GoWorkspaceSelection {
+                    workspace_path: "go.work",
+                    members: &members,
+                    entry_path: "example.test/alpha",
+                    target_os: "windows",
+                    target_arch: "amd64",
+                    comparison: None,
+                },
+                build_context: mismatched_build,
+                collector: &pin,
             },
-            mismatched_build,
-            &pin,
             |_| panic!("mismatched build context must fail before native observation"),
         )
         .is_err()
@@ -644,16 +643,18 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             &go_ccg,
             execution.clone(),
             full.certification_test_import_inventories().unwrap(),
-            GoWorkspaceSelection {
-                workspace_path: "go.work",
-                members: &members,
-                entry_path: "example.test/alpha",
-                target_os: "windows",
-                target_arch: "amd64",
-                comparison: None,
+            fortress_core::audit::GoCertificationWorkspace {
+                selected: GoWorkspaceSelection {
+                    workspace_path: "go.work",
+                    members: &members,
+                    entry_path: "example.test/alpha",
+                    target_os: "windows",
+                    target_arch: "amd64",
+                    comparison: None,
+                },
+                build_context: context.clone(),
+                collector: &pin,
             },
-            context.clone(),
-            &pin,
             |bytes| {
                 let (answer, status) = crate::verifier_process::run_pinned_input(
                     worker_command(&worker, &fixture.host()),
@@ -716,7 +717,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         only_inventory
             .tests()
             .iter()
-            .map(|test| test.name())
+            .map(fortress_core::go_observation::GoSelectedTest::name)
             .collect::<Vec<_>>(),
         ["TestOnly"]
     );
@@ -724,7 +725,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         external_inventory
             .tests()
             .iter()
-            .map(|test| test.name())
+            .map(fortress_core::go_observation::GoSelectedTest::name)
             .collect::<Vec<_>>(),
         ["TestExternal"]
     );
@@ -735,7 +736,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         full.mapped()
             .tests()
             .iter()
-            .map(|test| test.id())
+            .map(fortress_core::go_suite::GoGovernedTestResult::id)
             .collect::<Vec<_>>(),
         [
             "T-AF-CERTIFICATION-0001-R01-101",

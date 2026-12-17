@@ -766,13 +766,12 @@ fn native_go_json_requires_complete_fresh_selected_execution() {
     let failed_process = observe_go_test_json(positive, &packages, &tests, 1).unwrap();
     assert!(failed_process.complete() && !failed_process.passed());
 
-    let without_last_package = positive
-        .split_inclusive(|byte| *byte == b'\n')
-        .take(positive.iter().filter(|byte| **byte == b'\n').count() - 1)
-        .flatten()
-        .copied()
-        .collect::<Vec<_>>();
-    let partial = observe_go_test_json(&without_last_package, &packages, &tests, 0).unwrap();
+    let last_start = positive[..positive.len() - 1]
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .unwrap()
+        + 1;
+    let partial = observe_go_test_json(&positive[..last_start], &packages, &tests, 0).unwrap();
     assert!(!partial.complete() && !partial.passed());
 
     let mut truncated = positive.to_vec();

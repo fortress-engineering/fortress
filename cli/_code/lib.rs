@@ -356,6 +356,23 @@ fn run_identity_migration<O: Write, E: Write>(
     Ok(EXIT_SUCCESS)
 }
 
+fn go_affected(
+    previous: &std::path::Path,
+    root: &std::path::Path,
+    registration: &std::path::Path,
+) -> Result<fortress_core::affected_analysis::AffectedAnalysis, String> {
+    let version = go_observation_command::workspace_host_mode(registration)?;
+    let before = go_observation_command::collect_workspace_affected_snapshot(
+        previous,
+        registration,
+        version,
+    )?;
+    let after =
+        go_observation_command::collect_workspace_affected_snapshot(root, registration, version)?;
+    Ok::<_, String>(fortress_core::affected_analysis::analyze_affected(
+        &before, &after,
+    ))
+}
 fn run_affected<O: Write, E: Write>(
     arguments: &[String],
     output: &mut O,
@@ -440,22 +457,7 @@ fn run_affected<O: Write, E: Write>(
     };
     let root = root.unwrap_or_else(|| PathBuf::from("."));
     let analysis = if let Some(registration) = go_host {
-        (|| {
-            let version = go_observation_command::workspace_host_mode(&registration)?;
-            let before = go_observation_command::collect_workspace_affected_snapshot(
-                &previous,
-                &registration,
-                version,
-            )?;
-            let after = go_observation_command::collect_workspace_affected_snapshot(
-                &root,
-                &registration,
-                version,
-            )?;
-            Ok::<_, String>(fortress_core::affected_analysis::analyze_affected(
-                &before, &after,
-            ))
-        })()
+        go_affected(&previous, &root, &registration)
     } else {
         compile_repository_affected_analysis(&root, previous).map_err(|error| error.to_string())
     };
@@ -1126,7 +1128,7 @@ fn run_certify<O: Write, E: Write>(
             )?;
             return Ok(EXIT_USAGE);
         }
-        let bundle = match compile_repository_certification_bundle(
+        match compile_repository_certification_bundle(
             &request.root,
             RustSuiteExecution {
                 executor: "fortress-local-rust-executor".into(),
@@ -1148,8 +1150,7 @@ fn run_certify<O: Write, E: Write>(
                 )?;
                 return Ok(EXIT_USAGE);
             }
-        };
-        bundle
+        }
     };
     for measurement in bundle.phase_measurements() {
         writeln!(
@@ -1341,6 +1342,36 @@ fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::
     Ok(status.success())
 }
 
+fn certification_host(
+    go_registration: Option<PathBuf>,
+    go_analysis_registration: Option<PathBuf>,
+    go_tool: Option<PathBuf>,
+    go_tool_sha: Option<String>,
+    go_scratch: Option<PathBuf>,
+) -> Result<Option<GoCertificationHost>, ()> {
+    Ok(match (go_registration, go_tool, go_tool_sha, go_scratch) {
+        (None, None, None, None) if go_analysis_registration.is_none() => None,
+        (Some(registration), Some(tool), Some(tool_sha), Some(scratch)) => {
+            Some(GoCertificationHost {
+                registration,
+                analysis_registration: go_analysis_registration,
+                tool,
+                tool_sha,
+                scratch,
+            })
+        }
+        _ => return Err(()),
+    })
+}
+impl CertificationOutputFormat {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "human" => Some(Self::Human),
+            "json" => Some(Self::Json),
+            _ => None,
+        }
+    }
+}
 fn parse_certification_arguments(
     arguments: &[String],
 ) -> Result<CertificationArguments, &'static str> {
@@ -1360,19 +1391,14 @@ fn parse_certification_arguments(
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
-        if argument == "--format" {
-            index += 1;
-            format = match arguments.get(index).map(String::as_str) {
-                Some("human") => CertificationOutputFormat::Human,
-                Some("json") => CertificationOutputFormat::Json,
-                _ => return Err(USAGE),
+        if argument == "--format" || argument.starts_with("--format=") {
+            let value = if let Some(value) = argument.strip_prefix("--format=") {
+                value
+            } else {
+                index += 1;
+                arguments.get(index).ok_or(USAGE)?.as_str()
             };
-        } else if let Some(value) = argument.strip_prefix("--format=") {
-            format = match value {
-                "human" => CertificationOutputFormat::Human,
-                "json" => CertificationOutputFormat::Json,
-                _ => return Err(USAGE),
-            };
+            format = CertificationOutputFormat::parse(value).ok_or(USAGE)?;
         } else if [
             "--evidence-output",
             "--certification-output",
@@ -1428,19 +1454,14 @@ fn parse_certification_arguments(
         }
         index += 1;
     }
-    let go_host = match (go_registration, go_tool, go_tool_sha, go_scratch) {
-        (None, None, None, None) if go_analysis_registration.is_none() => None,
-        (Some(registration), Some(tool), Some(tool_sha), Some(scratch)) => {
-            Some(GoCertificationHost {
-                registration,
-                analysis_registration: go_analysis_registration,
-                tool,
-                tool_sha,
-                scratch,
-            })
-        }
-        _ => return Err(USAGE),
-    };
+    let go_host = certification_host(
+        go_registration,
+        go_analysis_registration,
+        go_tool,
+        go_tool_sha,
+        go_scratch,
+    )
+    .map_err(|()| USAGE)?;
     Ok(CertificationArguments {
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         format,
@@ -2048,75 +2069,46 @@ fn run_psm<O: Write, E: Write>(
     {
         return go_fs_command::run(effect_mode, rest, output, error);
     }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-tests"
-    {
-        return go_observation_command::run_tests(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go"
-    {
-        return go_observation_command::run(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-module"
-    {
-        return go_observation_command::run_module(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--compile-go-workspace-v5"
-    {
-        return go_observation_command::run_workspace_model_v5(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--compile-go-workspace-v6"
-    {
-        return go_observation_command::run_workspace_model_v6(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--compile-go-workspace-v7"
-    {
-        return go_observation_command::run_workspace_model_v7(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--compile-go-workspace-v8"
-    {
-        return go_observation_command::run_workspace_model_v8(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--compile-go-workspace-v9"
-    {
-        return go_observation_command::run_workspace_model_v9(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-workspace-v5"
-    {
-        return go_observation_command::run_workspace_v5(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-workspace-v6"
-    {
-        return go_observation_command::run_workspace_v6(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-workspace-v8"
-    {
-        return go_observation_command::run_workspace_v8(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-workspace-v7"
-    {
-        return go_observation_command::run_workspace_v7(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-workspace"
-    {
-        return go_observation_command::run_workspace(rest, output, error);
-    }
-    if let Some((first, rest)) = arguments.split_first()
-        && first == "--observe-go-build"
-    {
-        return go_observation_command::run_build(rest, output, error);
+    if let Some((first, rest)) = arguments.split_first() {
+        match first.as_str() {
+            "--observe-go-tests" => return go_observation_command::run_tests(rest, output, error),
+            "--observe-go" => return go_observation_command::run(rest, output, error),
+            "--observe-go-module" => {
+                return go_observation_command::run_module(rest, output, error);
+            }
+            "--compile-go-workspace-v5" => {
+                return go_observation_command::run_workspace_model_v5(rest, output, error);
+            }
+            "--compile-go-workspace-v6" => {
+                return go_observation_command::run_workspace_model_v6(rest, output, error);
+            }
+            "--compile-go-workspace-v7" => {
+                return go_observation_command::run_workspace_model_v7(rest, output, error);
+            }
+            "--compile-go-workspace-v8" => {
+                return go_observation_command::run_workspace_model_v8(rest, output, error);
+            }
+            "--compile-go-workspace-v9" => {
+                return go_observation_command::run_workspace_model_v9(rest, output, error);
+            }
+            "--observe-go-workspace-v5" => {
+                return go_observation_command::run_workspace_v5(rest, output, error);
+            }
+            "--observe-go-workspace-v6" => {
+                return go_observation_command::run_workspace_v6(rest, output, error);
+            }
+            "--observe-go-workspace-v8" => {
+                return go_observation_command::run_workspace_v8(rest, output, error);
+            }
+            "--observe-go-workspace-v7" => {
+                return go_observation_command::run_workspace_v7(rest, output, error);
+            }
+            "--observe-go-workspace" => {
+                return go_observation_command::run_workspace(rest, output, error);
+            }
+            "--observe-go-build" => return go_observation_command::run_build(rest, output, error),
+            _ => {}
+        }
     }
     let (root, destination) = match parse_psm_arguments(arguments) {
         Ok(parsed) => parsed,

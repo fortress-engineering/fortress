@@ -13,8 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fortress_core::audit::GoWorkspaceAuthoredSource;
 use fortress_core::certification::{
-    CertificationSourceIdentity, GoSuiteExecution, GoSuitePackageExecution, GoSuiteTestExecution,
-    test_inventory_digest,
+    CertificationSourceIdentity, GoSuiteExecution, GoSuiteOutcome, GoSuitePackageExecution,
+    GoSuiteTestExecution, test_inventory_digest,
 };
 use fortress_core::go_observation::{
     GoNativeTestObservation, GoNativeWorkspaceObservation, GoSelectedTestInventory,
@@ -28,7 +28,7 @@ use fortress_core::observation::{
 use fortress_core::portable::{canonical, digest, digest_reader};
 use serde::Deserialize;
 
-const PROCESS_DEADLINE: Duration = Duration::from_secs(180);
+const PROCESS_DEADLINE: Duration = Duration::from_mins(3);
 const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
 const BINARY_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -281,7 +281,7 @@ pub fn observe_authored_go_workspace_packages(
             .chain(package.internal_test_files())
             .chain(package.external_test_files())
         {
-            let path = format!("{}/{}", expected_directory, file);
+            let path = format!("{expected_directory}/{file}");
             if !authored.source_files().contains_key(&path) {
                 return Err(format!(
                     "native Go selected file is absent from captured source: {path}"
@@ -336,7 +336,7 @@ impl GoCertificationTestPreparation {
     pub const fn identity(&self) -> &CertificationSourceIdentity {
         &self.identity
     }
-    /// Exact captured Snapshot SourceView identity.
+    /// Exact captured Snapshot `SourceView` identity.
     #[must_use]
     pub fn source_view_digest(&self) -> &str {
         &self.source_view_digest
@@ -411,8 +411,12 @@ impl GoAuthoredWorkspaceTestObservations {
         }
         let mut eligible_test_ids = facts
             .iter()
-            .map(|fact| fact.id().expect("governed fact requires ID").to_owned())
-            .collect::<Vec<_>>();
+            .map(|fact| {
+                fact.id()
+                    .map(str::to_owned)
+                    .ok_or("governed Test lacks an ID")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         eligible_test_ids.sort();
         let ignored_test_ids = Vec::new();
         let identity = CertificationSourceIdentity {
@@ -525,7 +529,7 @@ fn native_list_filenames_valid(groups: [&[String]; 3]) -> bool {
         group.len() <= 4096
             && group.windows(2).all(|pair| pair[0] < pair[1])
             && group.iter().all(|name| {
-                name.ends_with(".go")
+                name.strip_suffix(".go").is_some()
                     && name.len() <= 240
                     && name
                         .bytes()
@@ -535,6 +539,95 @@ fn native_list_filenames_valid(groups: [&[String]; 3]) -> bool {
     })
 }
 
+fn checked_workspace_package(
+    root: &Path,
+    module_path: &str,
+    item: ListedGoPackage,
+    package_json: Vec<u8>,
+) -> Result<GoNativeWorkspacePackage, String> {
+    let module = item
+        .module
+        .ok_or("native Go package lacks local module identity")?;
+    let module_dir = module
+        .dir
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let package_dir = item.dir.canonicalize().map_err(|error| error.to_string())?;
+    let relative = package_dir
+        .strip_prefix(&module_dir)
+        .map_err(|_| "native Go package escapes its module")?;
+    let relative = relative
+        .iter()
+        .map(|part| part.to_str().ok_or("native Go package path is not UTF-8"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let derived = if relative.is_empty() {
+        module_path.to_owned()
+    } else {
+        format!("{module_path}/{}", relative.join("/"))
+    };
+    if !module.main
+        || module.path != module_path
+        || !module_dir.starts_with(root)
+        || !package_dir.starts_with(root)
+        || item.import_path != derived
+        || !package_names_valid(std::slice::from_ref(&item.import_path))
+        || item.name.is_empty()
+        || item.name.len() > 256
+        || item.name.chars().any(char::is_control)
+        || item.incomplete
+        || item.error.is_some()
+        || !item.deps_errors.is_empty()
+        || !item.cgo_files.is_empty()
+        || !item.c_files.is_empty()
+        || !item.s_files.is_empty()
+        || !item.syso_files.is_empty()
+        || !item.embed_files.is_empty()
+        || !native_list_filenames_valid([
+            &item.go_files,
+            &item.test_go_files,
+            &item.x_test_go_files,
+        ])
+        || item.go_files.is_empty()
+            && item.test_go_files.is_empty()
+            && item.x_test_go_files.is_empty()
+    {
+        return Err(format!(
+            "native Go package metadata is unsupported: {}",
+            item.import_path
+        ));
+    }
+    let module_directory = module_dir
+        .strip_prefix(root)
+        .map_err(|_| "native Go module escapes the project")?
+        .iter()
+        .map(|part| {
+            part.to_str()
+                .ok_or("native Go module directory is not UTF-8")
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .join("/");
+    let directory = package_dir
+        .strip_prefix(root)
+        .map_err(|_| "native Go package escapes the project")?
+        .iter()
+        .map(|part| {
+            part.to_str()
+                .ok_or("native Go package directory is not UTF-8")
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .join("/");
+    Ok(GoNativeWorkspacePackage {
+        package: item.import_path,
+        module: module_path.to_owned(),
+        module_directory,
+        directory,
+        package_name: item.name,
+        production_files: item.go_files,
+        internal_test_files: item.test_go_files,
+        external_test_files: item.x_test_go_files,
+        raw_json: package_json,
+    })
+}
 /// Discovers every native package matched by the selected local module patterns.
 ///
 /// The same pinned Go executable, offline environment, external scratch and
@@ -602,88 +695,12 @@ pub fn observe_native_go_workspace_packages(
             let end = stream.byte_offset();
             let package_json = raw_json[previous_offset..end].trim_ascii().to_vec();
             previous_offset = end;
-            let module = item
-                .module
-                .ok_or("native Go package lacks local module identity")?;
-            let module_dir = module
-                .dir
-                .canonicalize()
-                .map_err(|error| error.to_string())?;
-            let package_dir = item.dir.canonicalize().map_err(|error| error.to_string())?;
-            let relative = package_dir
-                .strip_prefix(&module_dir)
-                .map_err(|_| "native Go package escapes its module")?;
-            let relative = relative
-                .iter()
-                .map(|part| part.to_str().ok_or("native Go package path is not UTF-8"))
-                .collect::<Result<Vec<_>, _>>()?;
-            let derived = if relative.is_empty() {
-                module_path.clone()
-            } else {
-                format!("{module_path}/{}", relative.join("/"))
-            };
-            if !module.main
-                || module.path != *module_path
-                || !module_dir.starts_with(&root)
-                || !package_dir.starts_with(&root)
-                || item.import_path != derived
-                || !package_names_valid(std::slice::from_ref(&item.import_path))
-                || item.name.is_empty()
-                || item.name.len() > 256
-                || item.name.chars().any(char::is_control)
-                || item.incomplete
-                || item.error.is_some()
-                || !item.deps_errors.is_empty()
-                || !item.cgo_files.is_empty()
-                || !item.c_files.is_empty()
-                || !item.s_files.is_empty()
-                || !item.syso_files.is_empty()
-                || !item.embed_files.is_empty()
-                || !native_list_filenames_valid([
-                    &item.go_files,
-                    &item.test_go_files,
-                    &item.x_test_go_files,
-                ])
-                || item.go_files.is_empty()
-                    && item.test_go_files.is_empty()
-                    && item.x_test_go_files.is_empty()
-            {
-                return Err(format!(
-                    "native Go package metadata is unsupported: {}",
-                    item.import_path
-                ));
-            }
-            let module_directory = module_dir
-                .strip_prefix(&root)
-                .map_err(|_| "native Go module escapes the project")?
-                .iter()
-                .map(|part| {
-                    part.to_str()
-                        .ok_or("native Go module directory is not UTF-8")
-                })
-                .collect::<Result<Vec<_>, _>>()?
-                .join("/");
-            let directory = package_dir
-                .strip_prefix(&root)
-                .map_err(|_| "native Go package escapes the project")?
-                .iter()
-                .map(|part| {
-                    part.to_str()
-                        .ok_or("native Go package directory is not UTF-8")
-                })
-                .collect::<Result<Vec<_>, _>>()?
-                .join("/");
-            packages.push(GoNativeWorkspacePackage {
-                package: item.import_path,
-                module: module_path.clone(),
-                module_directory,
-                directory,
-                package_name: item.name,
-                production_files: item.go_files,
-                internal_test_files: item.test_go_files,
-                external_test_files: item.x_test_go_files,
-                raw_json: package_json,
-            });
+            packages.push(checked_workspace_package(
+                &root,
+                module_path,
+                item,
+                package_json,
+            )?);
             count += 1;
             if packages.len() > 4096 {
                 return Err("native Go workspace package count limit".into());
@@ -1085,9 +1102,11 @@ impl GoGovernedSuiteRun {
             eligible_test_ids,
             ignored_test_ids,
             canonical_unfiltered: true,
-            complete: self.mapped.complete(),
-            fresh: self.mapped.fresh(),
-            passed: self.mapped.passed() && self.controlled.exit_code() == 0,
+            outcome: GoSuiteOutcome {
+                complete: self.mapped.complete(),
+                fresh: self.mapped.fresh(),
+                passed: self.mapped.passed() && self.controlled.exit_code() == 0,
+            },
             tests,
         };
         execution.validate().map_err(|error| error.to_string())?;
@@ -1360,7 +1379,7 @@ pub fn execute_observed_go_workspace_suite(
         .native()
         .packages()
         .iter()
-        .map(|package| package.package())
+        .map(GoNativeWorkspacePackage::package)
         .collect::<Vec<_>>();
     if native_packages != packages.iter().map(String::as_str).collect::<Vec<_>>() {
         return Err("v8 workspace selection does not cover native Go package closure".into());
@@ -1485,6 +1504,14 @@ pub fn execute_selected_go_suite(
 }
 
 #[cfg(all(test, windows))]
+fn test_go_executable() -> Option<PathBuf> {
+    let go = std::env::var_os("FORTRESS_TEST_GO_EXECUTABLE").map_or_else(
+        || PathBuf::from(r"C:\Program Files\Go\bin\go.exe"),
+        PathBuf::from,
+    );
+    go.is_file().then_some(go)
+}
+#[cfg(all(test, windows))]
 mod tests {
     use std::fs::{self, File};
     use std::io::Write;
@@ -1544,12 +1571,9 @@ mod tests {
     /// Fortress classification: infrastructure
     #[test]
     fn pinned_native_go_suite_brackets_compilation_and_execution() {
-        let go = std::env::var_os("FORTRESS_TEST_GO_EXECUTABLE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Go\bin\go.exe"));
-        if !go.is_file() {
+        let Some(go) = super::test_go_executable() else {
             return;
-        }
+        };
         let fixture = Fixture::new();
         fixture.write("go.work", "go 1.22\n\nuse (\n ./alpha\n ./beta\n)\n");
         fixture.write("alpha/go.mod", "module example.test/alpha\n\ngo 1.22\n");

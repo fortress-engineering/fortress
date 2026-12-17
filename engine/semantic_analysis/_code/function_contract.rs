@@ -816,6 +816,59 @@ fn go_function_index(
     index
 }
 
+fn bind_go_contract<'a>(
+    index: &BTreeMap<String, Option<&'a crate::program_semantics::native_graph::NativeGraphSymbol>>,
+    source: &FunctionContractSource,
+    contract: &mut FunctionContract,
+    native_returns: &mut BTreeMap<String, NativeBooleanRequirement>,
+) -> Result<&'a str, FunctionContractError> {
+    let authored_symbol = contract.symbol.clone();
+    let &native = index
+        .get(&authored_symbol)
+        .ok_or_else(|| FunctionContractError::UnknownSymbol {
+            path: source.path.clone(),
+            symbol: authored_symbol.clone(),
+        })?
+        .as_ref()
+        .ok_or_else(|| FunctionContractError::AmbiguousSymbolReference {
+            path: source.path.clone(),
+            reference: authored_symbol.clone(),
+            detail: "multiple compiler declarations".into(),
+        })?;
+    let owner = native.fortress_module.as_str();
+    if !contract.state_ensures.is_empty()
+        && (native.kind != "METHOD"
+            || !native
+                .receiver_type
+                .as_deref()
+                .is_some_and(|r| r.starts_with('*')))
+    {
+        return Err(FunctionContractError::UnsupportedSchema(
+            source.path.clone(),
+        ));
+    }
+    if let Some(required) = contract.go_boolean_requirement() {
+        use crate::program_semantics::{native_body::NativeScalar, native_callable::go_slot};
+        if !go_boolean_function(native) {
+            return Err(FunctionContractError::UnsupportedSchema(
+                source.path.clone(),
+            ));
+        }
+        native_returns.insert(
+            native.id.clone(),
+            NativeBooleanRequirement {
+                path: source.path.clone(),
+                owner: owner.into(),
+                slot: go_slot(&native.package, &native.name, &[], NativeScalar::Bool),
+                required,
+            },
+        );
+    }
+    contract.symbol.clone_from(&native.id);
+    contract.native_subject = Some((owner.into(), authored_symbol));
+    Ok(owner)
+}
+
 /// Loads and resolves distributed Function Contract v3-v6 sources against a PSM.
 ///
 /// # Errors
@@ -859,52 +912,10 @@ pub fn load_function_contracts(
             let authored_symbol = contract.symbol.clone();
             let (owner, typed_symbol) = if authored_symbol.starts_with(GO_FUNCTION_PREFIX) {
                 let index = go_functions.get_or_insert_with(|| go_function_index(psm));
-                let &native = index
-                    .get(&authored_symbol)
-                    .ok_or_else(|| FunctionContractError::UnknownSymbol {
-                        path: source.path.clone(),
-                        symbol: authored_symbol.clone(),
-                    })?
-                    .as_ref()
-                    .ok_or_else(|| FunctionContractError::AmbiguousSymbolReference {
-                        path: source.path.clone(),
-                        reference: authored_symbol.clone(),
-                        detail: "multiple compiler declarations".into(),
-                    })?;
-                let owner = native.fortress_module.as_str();
-                if !contract.state_ensures.is_empty()
-                    && (native.kind != "METHOD"
-                        || !native
-                            .receiver_type
-                            .as_deref()
-                            .is_some_and(|r| r.starts_with('*')))
-                {
-                    return Err(FunctionContractError::UnsupportedSchema(
-                        source.path.clone(),
-                    ));
-                }
-                if let Some(required) = contract.go_boolean_requirement() {
-                    use crate::program_semantics::{
-                        native_body::NativeScalar, native_callable::go_slot,
-                    };
-                    if !go_boolean_function(native) {
-                        return Err(FunctionContractError::UnsupportedSchema(
-                            source.path.clone(),
-                        ));
-                    }
-                    native_returns.insert(
-                        native.id.clone(),
-                        NativeBooleanRequirement {
-                            path: source.path.clone(),
-                            owner: owner.into(),
-                            slot: go_slot(&native.package, &native.name, &[], NativeScalar::Bool),
-                            required,
-                        },
-                    );
-                }
-                contract.symbol.clone_from(&native.id);
-                contract.native_subject = Some((owner.into(), authored_symbol.clone()));
-                (owner, None)
+                (
+                    bind_go_contract(index, source, &mut contract, &mut native_returns)?,
+                    None,
+                )
             } else {
                 let resolution = symbol_references
                     .resolve(&authored_symbol)

@@ -140,8 +140,8 @@ impl NativeLanguageGraph {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeStateAccess {
     /// The receiver field has the compiler's Boolean type.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub boolean_field: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boolean_field: Option<bool>,
     /// Final receiver value on normal return under the admitted SSA conditions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_bool: Option<bool>,

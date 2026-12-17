@@ -236,8 +236,7 @@ pub fn observe_go_authored_workspace_native_tests(
     project_root: &Path,
     module_path: &str,
     package_path: &str,
-    target_os: &str,
-    target_arch: &str,
+    (target_os, target_arch): (&str, &str),
     build_context: GoBuildContext,
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
@@ -596,15 +595,10 @@ pub(crate) struct GoWorkspaceSnapshotEvidence<'a> {
 }
 
 impl GoWorkspaceSnapshotEvidence<'_> {
-    /// Adds compiler-selected Test imports through the existing native dependency adapter.
-    pub(crate) fn admit_test_imports(
-        &mut self,
-        inventories: &[GoSelectedTestInventory],
-        workspace_modules: &[&str],
-    ) -> Result<(), GoObservationError> {
-        if !matches!(self.receipt.schema_version(), 8 | 9) || !self.receipt.is_observed() {
-            return Err(GoObservationError::UnsupportedContext);
-        }
+    fn checked_test_packages<'a>(
+        &self,
+        inventories: &'a [GoSelectedTestInventory],
+    ) -> Result<BTreeMap<&'a str, Vec<NativeDependencyFile<'a>>>, GoObservationError> {
         let packages = inventories
             .iter()
             .map(|inventory| {
@@ -645,6 +639,18 @@ impl GoWorkspaceSnapshotEvidence<'_> {
                 }
             }
         }
+        Ok(packages)
+    }
+    /// Adds compiler-selected Test imports through the existing native dependency adapter.
+    pub(crate) fn admit_test_imports(
+        &mut self,
+        inventories: &[GoSelectedTestInventory],
+        workspace_modules: &[&str],
+    ) -> Result<(), GoObservationError> {
+        if !matches!(self.receipt.schema_version(), 8 | 9) || !self.receipt.is_observed() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let packages = self.checked_test_packages(inventories)?;
         let mut paths = BTreeSet::new();
         let mut endpoints = Vec::new();
         for inventory in inventories {
@@ -801,6 +807,8 @@ pub(crate) struct WorkspaceFacts {
     ownership_diagnostics: Vec<SourceOwnershipDiagnostic>,
 }
 
+type OverlayLauncher = dyn Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Send + Sync;
+
 /// Pinned compiler input for read-only Go workspace overlays. The caller
 /// supplies a trusted worker independently of the proposed source.
 pub struct GoOverlayHost {
@@ -808,7 +816,7 @@ pub struct GoOverlayHost {
     executable: String,
     supervisor: String,
     toolchain: String,
-    launch: Box<dyn Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Send + Sync>,
+    launch: Box<OverlayLauncher>,
 }
 
 impl GoOverlayHost {

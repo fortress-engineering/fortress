@@ -136,11 +136,43 @@ pub(super) struct NativeOperationEffect {
     qualification_refs: Vec<String>,
 }
 
+fn go_operation(package: &str, name: &str) -> Option<NativeFilesystemOperation> {
+    use NativeFilesystemOperation::{GoOsLookupEnv, GoOsReadDir, GoOsReadFile, GoOsWriteFile};
+    match (package, name) {
+        ("os", "ReadFile") => Some(GoOsReadFile),
+        ("os", "ReadDir") => Some(GoOsReadDir),
+        ("os", "WriteFile") => Some(GoOsWriteFile),
+        ("os", "LookupEnv") => Some(GoOsLookupEnv),
+        _ => None,
+    }
+}
+
+fn standard_context(
+    target: &crate::program_semantics::native_graph::NativeStandardFunction,
+    toolchain: &str,
+) -> Result<Option<(String, SummaryContext)>, super::StateEffectAnalysisError> {
+    use super::StateEffectAnalysisError as Error;
+    use crate::program_semantics::go_observation::GoFilesystemLibraryPin;
+    let Some((os, arch)) = target.target.split_once('/') else {
+        return Ok(None);
+    };
+    let Some(sdk) = GoFilesystemLibraryPin::qualified(os, arch, toolchain)
+        .filter(|sdk| sdk.export_set_ref == target.export_set_ref)
+    else {
+        return Ok(None);
+    };
+    let declaration_sha256 = sdk
+        .declaration_digest(&target.name, toolchain, os, arch)
+        .map_err(|error| Error::InvalidSummaryContext(error.to_string()))?;
+    let context = SummaryContext::go_standard(sdk.package_source_ref, toolchain, &target.target);
+    Ok(Some((declaration_sha256, context)))
+}
+
 pub(super) fn native_operation_effects(
     psm: &crate::program_semantics::ProgramSemanticModel,
 ) -> Result<Vec<NativeOperationEffect>, super::StateEffectAnalysisError> {
     use super::StateEffectAnalysisError as Error;
-    use crate::program_semantics::go_observation::GoFilesystemLibraryPin;
+
     let mut rows = Vec::new();
     let mut filesystem = None;
     let mut environment = None;
@@ -162,45 +194,18 @@ pub(super) fn native_operation_effects(
             let Some(target) = &call.standard_function else {
                 continue;
             };
-            let (operation, slot, source) = match (target.package.as_str(), target.name.as_str()) {
-                ("os", "ReadFile") => (
-                    NativeFilesystemOperation::GoOsReadFile,
-                    &mut filesystem,
-                    CATALOG,
-                ),
-                ("os", "ReadDir") => (
-                    NativeFilesystemOperation::GoOsReadDir,
-                    &mut filesystem,
-                    CATALOG,
-                ),
-                ("os", "WriteFile") => (
-                    NativeFilesystemOperation::GoOsWriteFile,
-                    &mut filesystem,
-                    CATALOG,
-                ),
-                ("os", "LookupEnv") => (
-                    NativeFilesystemOperation::GoOsLookupEnv,
-                    &mut environment,
-                    ENVIRONMENT_CATALOG,
-                ),
-                _ => continue,
-            };
-            let Some((os, arch)) = target.target.split_once('/') else {
+            let Some(operation) = go_operation(&target.package, &target.name) else {
                 continue;
             };
-            let Some(sdk) = GoFilesystemLibraryPin::qualified(os, arch, &graph.toolchain)
-                .filter(|sdk| sdk.export_set_ref == target.export_set_ref)
+            let (slot, source) = if operation == NativeFilesystemOperation::GoOsLookupEnv {
+                (&mut environment, ENVIRONMENT_CATALOG)
+            } else {
+                (&mut filesystem, CATALOG)
+            };
+            let Some((declaration_sha256, context)) = standard_context(target, &graph.toolchain)?
             else {
                 continue;
             };
-            let declaration_sha256 = sdk
-                .declaration_digest(&target.name, &graph.toolchain, os, arch)
-                .map_err(|error| Error::InvalidSummaryContext(error.to_string()))?;
-            let context = SummaryContext::go_standard(
-                sdk.package_source_ref,
-                &graph.toolchain,
-                &target.target,
-            );
             if slot.is_none() {
                 *slot = Some(
                     OperationSummaryCatalog::from_json_str(source)

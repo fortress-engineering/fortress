@@ -665,6 +665,16 @@ pub struct GoSuitePackageExecution {
     pub compiled_binary_digest: String,
 }
 
+/// Native execution outcome, independent of the selected inventory.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GoSuiteOutcome {
+    /// Every selected package and Test had a terminal native result.
+    pub complete: bool,
+    /// Every native control event was fresh.
+    pub fresh: bool,
+    /// Complete fresh native execution passed.
+    pub passed: bool,
+}
 /// Controlled complete Go workspace execution supplied by the host boundary.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct GoSuiteExecution {
@@ -702,12 +712,9 @@ pub struct GoSuiteExecution {
     pub test_inventory_digest: String,
     /// Host proved the complete unfiltered authored package set ran.
     pub canonical_unfiltered: bool,
-    /// Every selected package and Test had a terminal native result.
-    pub complete: bool,
-    /// Every native control event was fresh.
-    pub fresh: bool,
-    /// Complete fresh native execution passed.
-    pub passed: bool,
+    /// Terminal native execution facts.
+    #[serde(flatten)]
+    pub outcome: GoSuiteOutcome,
     /// Individual native terminal results, sorted by governed Test ID.
     pub tests: Vec<GoSuiteTestExecution>,
 }
@@ -753,8 +760,8 @@ impl GoSuiteExecution {
             || !is_strictly_sorted(&self.eligible_test_ids)
             || !self.ignored_test_ids.is_empty()
             || self.tests.len() != self.eligible_test_ids.len()
-            || !self.complete
-            || !self.fresh
+            || !self.outcome.complete
+            || !self.outcome.fresh
             || self
                 .tests
                 .iter()
@@ -765,9 +772,9 @@ impl GoSuiteExecution {
                         || test.outcome == crate::go_suite::GoTestOutcome::Missing
                         || self.package_paths.binary_search(&test.package).is_err()
                 })
-            || self.passed
-                != (self.complete
-                    && self.fresh
+            || self.outcome.passed
+                != (self.outcome.complete
+                    && self.outcome.fresh
                     && self
                         .tests
                         .iter()
@@ -906,7 +913,7 @@ impl<'a> NativeSuiteFacts<'a> {
             certification_source_digest: &suite.certification_source_digest,
             test_inventory_digest: &suite.test_inventory_digest,
             canonical_unfiltered: suite.canonical_unfiltered,
-            passed: suite.passed,
+            passed: suite.outcome.passed,
             eligible_test_ids: &suite.eligible_test_ids,
             ignored_test_ids: &suite.ignored_test_ids,
             go_execution: Some(suite),
@@ -1184,7 +1191,7 @@ pub fn compile_certification(
         input,
         None,
         &BTreeSet::new(),
-        NativeSuiteFacts::from_rust(&input.suite_execution),
+        &NativeSuiteFacts::from_rust(&input.suite_execution),
     )
 }
 
@@ -1200,7 +1207,7 @@ pub fn compile_certification_go(
         input,
         None,
         &BTreeSet::new(),
-        NativeSuiteFacts::from_go(&input.suite_execution),
+        &NativeSuiteFacts::from_go(&input.suite_execution),
     )
 }
 
@@ -1254,7 +1261,7 @@ pub(crate) fn compile_certification_go_with_pending_native(
         input,
         provider.map(|(_, _, envelope)| envelope),
         pending,
-        NativeSuiteFacts::from_go(&input.suite_execution),
+        &NativeSuiteFacts::from_go(&input.suite_execution),
     )
 }
 
@@ -1294,7 +1301,7 @@ pub(crate) fn compile_certification_go_with_reconciled_provider(
         input,
         Some(envelope),
         pending,
-        NativeSuiteFacts::from_go(&input.suite_execution),
+        &NativeSuiteFacts::from_go(&input.suite_execution),
     )
 }
 
@@ -1354,7 +1361,7 @@ pub(crate) fn compile_certification_with_pending_native(
         input,
         provider.map(|(_, _, envelope)| envelope),
         pending,
-        NativeSuiteFacts::from_rust(&input.suite_execution),
+        &NativeSuiteFacts::from_rust(&input.suite_execution),
     )
 }
 
@@ -1363,7 +1370,7 @@ fn compile_certification_internal<S: Serialize>(
     input: &CertificationInput<S>,
     provider: Option<&crate::provider::EvidenceEnvelope>,
     pending_native: &BTreeSet<String>,
-    suite_facts: NativeSuiteFacts<'_>,
+    suite_facts: &NativeSuiteFacts<'_>,
 ) -> Result<CertificationProducts, CertificationError> {
     input.profile.validate()?;
     if !input.applicable_rules.is_empty() && !is_strictly_sorted(&input.applicable_rules) {

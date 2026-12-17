@@ -1677,6 +1677,67 @@ fn state_access_effect(receiver: bool, write: bool) -> FunctionEffect {
     }
 }
 
+fn native_state_exits<'a>(
+    graph: &'a crate::program_semantics::native_graph::NativeLanguageGraph,
+    symbols: &BTreeMap<&str, &crate::program_semantics::native_graph::NativeGraphSymbol>,
+    work: &mut BTreeMap<String, EffectWork>,
+) -> Result<BTreeMap<&'a str, BTreeMap<String, SemanticDomain>>, StateEffectAnalysisError> {
+    let mut ordinals = BTreeMap::new();
+    let mut exits = BTreeMap::<&str, BTreeMap<String, SemanticDomain>>::new();
+    for access in &graph.state_accesses {
+        if let Some(value) = access.exit_bool {
+            exits.entry(&access.symbol).or_default().insert(
+                access.field.clone(),
+                SemanticDomain::boolean(crate::semantic_analysis::NATIVE_BOOL, [value]),
+            );
+        }
+        let symbol = symbols
+            .get(access.symbol.as_str())
+            .ok_or_else(|| StateEffectAnalysisError::InvalidSummarySite(access.symbol.clone()))?;
+        let site = &access.site;
+        for (observed, write, operation) in [
+            (access.read, false, "psm.state_read"),
+            (access.write, true, "psm.state_mutation"),
+        ] {
+            if !observed {
+                continue;
+            }
+            let effect = state_access_effect(access.receiver, write);
+            let key = (
+                &graph.language,
+                &symbol.package,
+                &site.path,
+                &symbol.receiver_type,
+                &symbol.name,
+                &access.field,
+                effect,
+            );
+            let ordinal = ordinals.entry(key).or_insert(0usize);
+            let identity = serde_json::to_vec(&(key, *ordinal))?;
+            *ordinal += 1;
+            let site_id = format!(
+                "native_operation_site:v1:sha256:{:x}",
+                Sha256::digest(identity)
+            );
+            add_effect(
+                work,
+                &access.symbol,
+                graph.execution_provenance(),
+                effect,
+                operation,
+                &site_id,
+                "program_semantics.state_observation",
+                &site.path,
+                u32::try_from(site.start_line)
+                    .map_err(|_| StateEffectAnalysisError::InvalidSummarySite(site_id.clone()))?,
+                u32::try_from(site.start_byte_column)
+                    .map_err(|_| StateEffectAnalysisError::InvalidSummarySite(site_id.clone()))?,
+            );
+        }
+    }
+    Ok(exits)
+}
+
 fn append_native_effects(
     psm: &ProgramSemanticModel,
     operations: &[native_filesystem::NativeOperationEffect],
@@ -1708,61 +1769,7 @@ fn append_native_effects(
             .iter()
             .map(|symbol| (symbol.id.as_str(), symbol))
             .collect::<BTreeMap<_, _>>();
-        let mut ordinals = BTreeMap::new();
-        let mut exits = BTreeMap::<&str, BTreeMap<String, SemanticDomain>>::new();
-        for access in &graph.state_accesses {
-            if let Some(value) = access.exit_bool {
-                exits.entry(&access.symbol).or_default().insert(
-                    access.field.clone(),
-                    SemanticDomain::boolean(crate::semantic_analysis::NATIVE_BOOL, [value]),
-                );
-            }
-            let symbol = symbols.get(access.symbol.as_str()).ok_or_else(|| {
-                StateEffectAnalysisError::InvalidSummarySite(access.symbol.clone())
-            })?;
-            let site = &access.site;
-            for (observed, write, operation) in [
-                (access.read, false, "psm.state_read"),
-                (access.write, true, "psm.state_mutation"),
-            ] {
-                if !observed {
-                    continue;
-                }
-                let effect = state_access_effect(access.receiver, write);
-                let key = (
-                    &graph.language,
-                    &symbol.package,
-                    &site.path,
-                    &symbol.receiver_type,
-                    &symbol.name,
-                    &access.field,
-                    effect,
-                );
-                let ordinal = ordinals.entry(key).or_insert(0usize);
-                let identity = serde_json::to_vec(&(key, *ordinal))?;
-                *ordinal += 1;
-                let site_id = format!(
-                    "native_operation_site:v1:sha256:{:x}",
-                    Sha256::digest(identity)
-                );
-                add_effect(
-                    &mut work,
-                    &access.symbol,
-                    graph.execution_provenance(),
-                    effect,
-                    operation,
-                    &site_id,
-                    "program_semantics.state_observation",
-                    &site.path,
-                    u32::try_from(site.start_line).map_err(|_| {
-                        StateEffectAnalysisError::InvalidSummarySite(site_id.clone())
-                    })?,
-                    u32::try_from(site.start_byte_column).map_err(|_| {
-                        StateEffectAnalysisError::InvalidSummarySite(site_id.clone())
-                    })?,
-                );
-            }
-        }
+        let exits = native_state_exits(graph, &symbols, &mut work)?;
         for call in graph.effect_calls() {
             if let Some(callee) = &call.callee {
                 edges.insert((call.caller.clone(), callee.clone()));
@@ -3332,7 +3339,7 @@ fn apply_receiver_state(
             if ty
                 .states()
                 .iter()
-                .flat_map(|s| s.predicates())
+                .flat_map(ResolvedState::predicates)
                 .all(|p| values.contains_key(p.field())) =>
         {
             classify_fields(ty, values)

@@ -387,7 +387,7 @@ pub(super) fn run_workspace_audit_v7<O: Write, E: Write>(
 
 /// Selects a supported pinned workspace protocol from a bounded registration.
 ///
-/// The collector is still fully verified by with_registered_collector before
+/// The collector is still fully verified by `with_registered_collector` before
 /// any native process is launched.
 pub(super) fn workspace_host_mode(registration: &Path) -> Result<u16, String> {
     let bytes = super::provider_command::read_bounded(registration, REGISTRATION_LIMIT)?;
@@ -586,16 +586,18 @@ pub(super) fn compile_certification_with_go_workspace(
             go_ccg,
             suite,
             test_inventories,
-            GoWorkspaceSelection {
-                workspace_path: "go.work",
-                members: &members,
-                entry_path: entry,
-                target_os,
-                target_arch,
-                comparison: None,
+            fortress_core::audit::GoCertificationWorkspace {
+                selected: GoWorkspaceSelection {
+                    workspace_path: "go.work",
+                    members: &members,
+                    entry_path: entry,
+                    target_os,
+                    target_arch,
+                    comparison: None,
+                },
+                build_context: context,
+                collector: pin,
             },
-            context,
-            pin,
             |bytes| run_collector(command, bytes, pin.executable_sha256),
             mode.workspace_version()?,
         )
@@ -782,6 +784,23 @@ fn collect_workspace_audit(
     Ok((result, format))
 }
 
+fn workspace_projection(
+    options: &[String],
+) -> Result<Option<(NativeSourceProjection, &str)>, String> {
+    Ok(match options {
+        [] => None,
+        [flag] if flag == "--dependencies" => None,
+        [flag, path] => {
+            let projection = NativeSourceProjection::from_flag(flag)
+                .ok_or("UNSUPPORTED_GO_WORKSPACE_PROJECTION")?;
+            if !is_canonical_relative_path(path) {
+                return Err("INVALID_GO_WORKSPACE_SOURCE_PATH".into());
+            }
+            Some((projection, path.as_str()))
+        }
+        _ => return Err("UNSUPPORTED_GO_WORKSPACE_PROJECTION".into()),
+    })
+}
 fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String> {
     let [
         root,
@@ -806,19 +825,7 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
     {
         return Err("UNSUPPORTED_GO_WORKSPACE_V5_PROJECTION".into());
     }
-    let projection = match options {
-        [] => None,
-        [flag] if flag == "--dependencies" => None,
-        [flag, path] => {
-            let projection = NativeSourceProjection::from_flag(flag)
-                .ok_or("UNSUPPORTED_GO_WORKSPACE_PROJECTION")?;
-            if !is_canonical_relative_path(path) {
-                return Err("INVALID_GO_WORKSPACE_SOURCE_PATH".into());
-            }
-            Some((projection, path.as_str()))
-        }
-        _ => return Err("UNSUPPORTED_GO_WORKSPACE_PROJECTION".into()),
-    };
+    let projection = workspace_projection(options)?;
     if workspace != "go.work" {
         return Err("The selected workspace must be the project root go.work.".into());
     }
@@ -1109,8 +1116,7 @@ pub(super) fn observe_registered_authored_workspace_tests(
             root,
             module_path,
             package_path,
-            target_os,
-            target_arch,
+            (target_os, target_arch),
             context,
             pin,
             |bytes| run_collector(command, bytes, pin.executable_sha256),

@@ -222,20 +222,45 @@ fn terminal(state: &mut State, outcome: GoTestOutcome) -> Result<(), GoSuiteErro
     }
     Ok(())
 }
+fn observe_test_event(
+    name: &str,
+    package: &str,
+    action: Action,
+    tests: &mut BTreeMap<(String, String), State>,
+    children: &mut BTreeMap<(String, String), State>,
+) -> Result<(), GoSuiteError> {
+    let root = name.split('/').next().unwrap_or("");
+    let root_state = tests
+        .get_mut(&(package.to_owned(), root.to_owned()))
+        .filter(|_| valid_test(root))
+        .ok_or(GoSuiteError::Invalid("test absent from source inventory"))?;
+    let state = if name == root {
+        root_state
+    } else {
+        if name.len() > 1024 || name.split('/').any(str::is_empty) {
+            return Err(GoSuiteError::Invalid("invalid subtest name"));
+        }
+        children
+            .entry((package.to_owned(), name.to_owned()))
+            .or_default()
+    };
+    match action {
+        Action::Run => start(state)?,
+        Action::Pass => terminal(state, GoTestOutcome::Pass)?,
+        Action::Fail => terminal(state, GoTestOutcome::Fail)?,
+        Action::Skip => terminal(state, GoTestOutcome::Skip)?,
+        Action::Pause | Action::Cont | Action::Output
+            if state.started && state.terminal.is_none() => {}
+        _ => return Err(GoSuiteError::Invalid("invalid test event sequence")),
+    }
+    Ok(())
+}
 
-/// Checks a native Go 1.22 JSON stream against independent package and test inventories.
-///
-/// The caller must separately prove the executable, `go test -json -count=1`
-/// invocation, exact source bracket, and mapping to governed Test IDs.
-///
-/// # Errors
-/// Refuses oversized, malformed, unknown, contradictory or out-of-order events.
-pub fn observe_go_test_json(
+fn check_inventory(
     raw: &[u8],
     expected_packages: &[String],
     expected_tests: &[GoTestIdentity],
-    exit_code: i32,
-) -> Result<GoSuiteObservation, GoSuiteError> {
+) -> Result<(), GoSuiteError> {
     if raw.len() > MAX_BYTES
         || expected_packages.len() > MAX_EVENTS
         || expected_tests.len() > MAX_EVENTS
@@ -258,6 +283,23 @@ pub fn observe_go_test_json(
     {
         return Err(GoSuiteError::Invalid("noncanonical selected inventory"));
     }
+    Ok(())
+}
+
+/// Checks a native Go 1.22 JSON stream against independent package and test inventories.
+///
+/// The caller must separately prove the executable, `go test -json -count=1`
+/// invocation, exact source bracket, and mapping to governed Test IDs.
+///
+/// # Errors
+/// Refuses oversized, malformed, unknown, contradictory or out-of-order events.
+pub fn observe_go_test_json(
+    raw: &[u8],
+    expected_packages: &[String],
+    expected_tests: &[GoTestIdentity],
+    exit_code: i32,
+) -> Result<GoSuiteObservation, GoSuiteError> {
+    check_inventory(raw, expected_packages, expected_tests)?;
     let mut packages = expected_packages
         .iter()
         .map(|name| (name.as_str(), State::default()))
@@ -310,35 +352,13 @@ pub fn observe_go_test_json(
         if !package.started || package.terminal.is_some() {
             return Err(GoSuiteError::Invalid("test event outside package run"));
         }
-        let root = name.split('/').next().unwrap_or("");
-        if !valid_test(root)
-            || tests
-                .get(&(event.package.clone(), root.to_owned()))
-                .is_none()
-        {
-            return Err(GoSuiteError::Invalid("test absent from source inventory"));
-        }
-        let state = if name == root {
-            tests
-                .get_mut(&(event.package.clone(), root.to_owned()))
-                .expect("checked test")
-        } else {
-            if name.len() > 1024 || name.split('/').any(str::is_empty) {
-                return Err(GoSuiteError::Invalid("invalid subtest name"));
-            }
-            children
-                .entry((event.package.clone(), name.clone()))
-                .or_default()
-        };
-        match event.action {
-            Action::Run => start(state)?,
-            Action::Pass => terminal(state, GoTestOutcome::Pass)?,
-            Action::Fail => terminal(state, GoTestOutcome::Fail)?,
-            Action::Skip => terminal(state, GoTestOutcome::Skip)?,
-            Action::Pause | Action::Cont | Action::Output
-                if state.started && state.terminal.is_none() => {}
-            _ => return Err(GoSuiteError::Invalid("invalid test event sequence")),
-        }
+        observe_test_event(
+            &name,
+            &event.package,
+            event.action,
+            &mut tests,
+            &mut children,
+        )?;
     }
     let complete = packages.values().all(|state| state.terminal.is_some())
         && tests.values().all(|state| state.terminal.is_some())

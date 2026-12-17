@@ -1244,7 +1244,7 @@ impl RepositoryGoCcgPreparation {
     pub const fn source(&self) -> &CertificationSourceIdentity {
         &self.source
     }
-    /// Physical Snapshot SourceView identity.
+    /// Physical Snapshot `SourceView` identity.
     #[must_use]
     pub fn source_view_digest(&self) -> &str {
         &self.source_view_digest
@@ -1271,7 +1271,7 @@ pub fn compile_repository_go_ccg(
     let physical = GoWorkspaceAuthoredSource::capture(root)?;
     if physical.source_view_digest() != expected_source_view
         || physical.authority_digest() != expected_authority
-        || expected.ignored_test_ids.len() != 0
+        || !expected.ignored_test_ids.is_empty()
         || facts.is_empty()
     {
         return Err(AuditError::InputMismatch(
@@ -4134,6 +4134,16 @@ pub fn compile_repository_go_certification_bundle(
     )
 }
 
+/// Compiler inputs that must match the controlled native suite.
+pub struct GoCertificationWorkspace<'a> {
+    /// Authored workspace and target.
+    pub selected: GoWorkspaceSelection<'a>,
+    /// Exact implementation build selection.
+    pub build_context: GoBuildContext,
+    /// Registered compiler worker.
+    pub collector: &'a GoCollectorPin<'a>,
+}
+
 /// Compiles shared Certification with both complete native Go Tests and pinned
 /// v8 compiler-derived implementation facts from the same physical Snapshot.
 /// The workspace observer covers production packages; the suite covers every
@@ -4147,9 +4157,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_v8(
     go_ccg: &RepositoryGoCcgPreparation,
     suite_execution: GoSuiteExecution,
     test_inventories: &[GoSelectedTestInventory],
-    selected: GoWorkspaceSelection<'_>,
-    build_context: GoBuildContext,
-    collector: &GoCollectorPin<'_>,
+    workspace: GoCertificationWorkspace<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     compile_repository_go_certification_bundle_with_workspace_version(
@@ -4157,9 +4165,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_v8(
         go_ccg,
         suite_execution,
         test_inventories,
-        selected,
-        build_context,
-        collector,
+        workspace,
         launch,
         8,
     )
@@ -4174,12 +4180,15 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
     go_ccg: &RepositoryGoCcgPreparation,
     suite_execution: GoSuiteExecution,
     test_inventories: &[GoSelectedTestInventory],
-    selected: GoWorkspaceSelection<'_>,
-    build_context: GoBuildContext,
-    collector: &GoCollectorPin<'_>,
+    workspace: GoCertificationWorkspace<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    let GoCertificationWorkspace {
+        selected,
+        build_context,
+        collector,
+    } = workspace;
     if !matches!(version, 8 | 9) {
         return Err(AuditError::InputMismatch(
             "complete Go workspace protocol required".into(),
@@ -4293,8 +4302,8 @@ fn compile_repository_go_certification_bundle_selected(
     let mut bundle = certification_bundle_from_stack_go(
         &stack,
         suite_execution,
-        go_ccg.source().clone(),
-        go_ccg.authority_digest().to_owned(),
+        go_ccg.source(),
+        go_ccg.authority_digest(),
     )?;
     physical.revalidate()?;
     measurements.record("certification_products_and_serialization");
@@ -4404,7 +4413,7 @@ fn certification_bundle_from_stack(
     certification_bundle_from_stack_with_suite(
         stack,
         suite_execution,
-        provider_source,
+        &provider_source,
         |input, source, binding, pending| {
             let common = if input.suite_execution.certification_source_digest == source.digest
                 && input.suite_execution.test_inventory_digest == source.test_inventory_digest
@@ -4436,8 +4445,8 @@ fn certification_bundle_from_stack(
 fn certification_bundle_from_stack_go(
     stack: &CertificationSemanticStack,
     suite_execution: GoSuiteExecution,
-    provider_source: CertificationSourceIdentity,
-    expected_authored_authority: String,
+    provider_source: &CertificationSourceIdentity,
+    expected_authored_authority: &str,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     let expected_application_authority = format!(
         "sha256:{:x}",
@@ -4461,7 +4470,7 @@ fn certification_bundle_from_stack_go(
                         &input.suite_execution,
                         source,
                         binding,
-                        &expected_authored_authority,
+                        expected_authored_authority,
                         &expected_application_authority,
                     )
                     .map_err(|error| AuditError::ContractState(error.to_string().into()))?
@@ -4476,7 +4485,7 @@ fn certification_bundle_from_stack_go(
                     pending,
                     source,
                     binding,
-                    &expected_authored_authority,
+                    expected_authored_authority,
                     &expected_application_authority,
                     envelope,
                 )
@@ -4494,7 +4503,7 @@ fn certification_bundle_from_stack_go(
 fn certification_bundle_from_stack_with_suite<S: Serialize>(
     stack: &CertificationSemanticStack,
     suite_execution: S,
-    provider_source: CertificationSourceIdentity,
+    provider_source: &CertificationSourceIdentity,
     compile: impl FnOnce(
         &CertificationInput<S>,
         &CertificationSourceIdentity,
@@ -4643,7 +4652,7 @@ fn certification_bundle_from_stack_with_suite<S: Serialize>(
         .collect::<BTreeSet<_>>();
     let mut products = compile(
         &certification_input,
-        &provider_source,
+        provider_source,
         &application.declaration.binding,
         &pending_native,
     )?;
@@ -6976,12 +6985,12 @@ fn build_affected_snapshot(
                 let Some(caller_key) = stable_symbols.get(call.caller.as_str()) else {
                     continue;
                 };
-                let callee_key = call
+                let target_key = call
                     .callee
                     .as_deref()
                     .and_then(|callee| stable_symbols.get(callee));
                 let mut dependencies = vec![caller_key.clone()];
-                if let Some(callee) = callee_key {
+                if let Some(callee) = target_key {
                     dependencies.push(callee.clone());
                 }
                 let identity = serialized_digest(&(
@@ -6994,11 +7003,11 @@ fn build_affected_snapshot(
                     .or_default();
                 links.push(format!("call:native:{identity}"));
                 if let Some(key) =
-                    callee_key.filter(|key| !call.constant_unreachable && *key != caller_key)
+                    target_key.filter(|key| !call.constant_unreachable && *key != caller_key)
                 {
                     links.push(format!("effect:{}", key.trim_start_matches("symbol:")));
                 }
-                let target = callee_key.map(String::as_str).or(call.callee.as_deref());
+                let target = target_key.map(String::as_str).or(call.callee.as_deref());
                 units.push(affected_unit(
                     format!("call:native:{identity}"),
                     AffectedUnitKind::CallRelationship,
@@ -7166,7 +7175,7 @@ fn build_affected_snapshot(
                 .native_source_ownerships
                 .iter()
                 .filter(|ownership| ownership.owner() == module_id)
-                .filter(|ownership| ownership.source_path().ends_with(".go"))
+                .filter(|ownership| ownership.source_path().strip_suffix(".go").is_some())
             {
                 dependencies.extend(go_source_manifest_dependencies(
                     ownership.source_path(),
@@ -7371,7 +7380,7 @@ fn build_affected_snapshot(
             format!("authority:{path}"),
             format!("authority:{PROJECT_CONFIGURATION_PATH}"),
         ];
-        if path.ends_with(".go") {
+        if path.strip_suffix(".go").is_some() {
             dependencies.extend(go_source_manifest_dependencies(
                 path,
                 &prepared.observed_files,
@@ -7390,7 +7399,7 @@ fn build_affected_snapshot(
             serialized_digest(ownership)?,
             dependencies,
         )?);
-        if path.ends_with(".go") {
+        if path.strip_suffix(".go").is_some() {
             go_native_source_units.push(id.clone());
         }
         native_source_units.push(id);
@@ -7934,38 +7943,18 @@ fn projection_dependencies_from_files(
 }
 
 fn go_semantic_input_path(path: &str) -> bool {
-    path.ends_with(".go")
+    path.strip_suffix(".go").is_some()
         || ["go.mod", "go.sum", "go.work", "go.work.sum"]
             .iter()
             .any(|name| path == *name || path.ends_with(&format!("/{name}")))
 }
 
-fn projection_file_digest(
+fn projection_uses_file(
     kind: ProjectionKind,
     path: &str,
-    bytes: &[u8],
-) -> Result<Option<String>, AuditError> {
-    if go_semantic_input_path(path)
-        && matches!(
-            kind,
-            ProjectionKind::Psm
-                | ProjectionKind::Semantic
-                | ProjectionKind::StateEffect
-                | ProjectionKind::SemanticConformance
-                | ProjectionKind::InformationFlow
-                | ProjectionKind::Environmental
-                | ProjectionKind::RealizedBfg
-        )
-    {
-        return Ok(Some(format!("sha256:{:x}", Sha256::digest(bytes))));
-    }
-    if kind == ProjectionKind::Psm {
-        return crate::program_semantics::program_input_descriptor(path, bytes)
-            .map(|descriptor| serialized_digest(&descriptor))
-            .transpose();
-    }
-    let authority = crate::affected_analysis::classify_authority_path(path);
-    let relevant = match kind {
+    authority: crate::affected_analysis::AuthorityInputKind,
+) -> bool {
+    match kind {
         ProjectionKind::Psm => matches!(
             authority,
             crate::affected_analysis::AuthorityInputKind::Source
@@ -8048,8 +8037,34 @@ fn projection_file_digest(
                 | crate::affected_analysis::AuthorityInputKind::SourceResponsibility
         ),
         ProjectionKind::Audit => true,
-    };
-    if !relevant {
+    }
+}
+fn projection_file_digest(
+    kind: ProjectionKind,
+    path: &str,
+    bytes: &[u8],
+) -> Result<Option<String>, AuditError> {
+    if go_semantic_input_path(path)
+        && matches!(
+            kind,
+            ProjectionKind::Psm
+                | ProjectionKind::Semantic
+                | ProjectionKind::StateEffect
+                | ProjectionKind::SemanticConformance
+                | ProjectionKind::InformationFlow
+                | ProjectionKind::Environmental
+                | ProjectionKind::RealizedBfg
+        )
+    {
+        return Ok(Some(format!("sha256:{:x}", Sha256::digest(bytes))));
+    }
+    if kind == ProjectionKind::Psm {
+        return crate::program_semantics::program_input_descriptor(path, bytes)
+            .map(|descriptor| serialized_digest(&descriptor))
+            .transpose();
+    }
+    let authority = crate::affected_analysis::classify_authority_path(path);
+    if !projection_uses_file(kind, path, authority) {
         return Ok(None);
     }
     let digest = if authority == crate::affected_analysis::AuthorityInputKind::ModuleContract
@@ -8782,6 +8797,21 @@ fn prepare_audit_from_analysis(
     prepare_audit_from_analysis_with_tests(root, analysis, None)
 }
 
+fn read_finding_governance(
+    observed_files: &BTreeMap<String, Vec<u8>>,
+) -> Result<Option<FindingGovernanceDocument>, AuditError> {
+    observed_files
+        .get(FINDING_GOVERNANCE_PATH)
+        .map(|bytes| {
+            std::str::from_utf8(bytes)
+                .map_err(|_| AuditError::NonUtf8(FINDING_GOVERNANCE_PATH.into()))
+                .and_then(|source| {
+                    FindingGovernanceDocument::from_json_str(source)
+                        .map_err(AuditError::FindingGovernance)
+                })
+        })
+        .transpose()
+}
 fn prepare_audit_from_analysis_with_tests(
     _root: &Path,
     analysis: PreparedAnalysis,
@@ -8865,17 +8895,7 @@ fn prepare_audit_from_analysis_with_tests(
         )?;
     }
     verify_observed_files(&snapshot, &observed_files)?;
-    let finding_governance = observed_files
-        .get(FINDING_GOVERNANCE_PATH)
-        .map(|bytes| {
-            std::str::from_utf8(bytes)
-                .map_err(|_| AuditError::NonUtf8(FINDING_GOVERNANCE_PATH.into()))
-                .and_then(|source| {
-                    FindingGovernanceDocument::from_json_str(source)
-                        .map_err(AuditError::FindingGovernance)
-                })
-        })
-        .transpose()?;
+    let finding_governance = read_finding_governance(&observed_files)?;
     Ok(PreparedAudit {
         observed_files,
         standard,

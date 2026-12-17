@@ -234,17 +234,12 @@ fn adjacent_docs<'a>(
     Ok(docs)
 }
 
-fn markers(
-    docs: &[&str],
-    name: &str,
-) -> Result<
-    (
-        Option<String>,
-        Option<CcgTestClassification>,
-        Option<String>,
-    ),
-    GoTestGovernanceError,
-> {
+type TestMarkers = (
+    Option<String>,
+    Option<CcgTestClassification>,
+    Option<String>,
+);
+fn markers(docs: &[&str], name: &str) -> Result<TestMarkers, GoTestGovernanceError> {
     let invalid = || GoTestGovernanceError::InvalidMarker(name.into());
     let ids = docs
         .iter()
@@ -273,9 +268,7 @@ fn markers(
         }
         _ => return Err(invalid()),
     };
-    let infrastructure = docs
-        .iter()
-        .any(|line| *line == "Fortress classification: infrastructure");
+    let infrastructure = docs.contains(&"Fortress classification: infrastructure");
     if infrastructure && declared_requirement.is_some() {
         return Err(invalid());
     }
@@ -343,46 +336,9 @@ fn adjacent_go_test_markers_are_exact_and_unambiguous() {
 }
 
 #[cfg(test)]
-/// `T-GO-TEST-GOVERNANCE-002`
-/// Fortress classification: infrastructure
-#[test]
-fn selected_go_tests_require_current_source_and_unique_governed_ids() {
-    use crate::program_semantics::go_observation::test_selected_inventory;
-
-    let path = "sample_test.go";
-    let source = b"package sample
-import \"testing\"
-// `T-AF-CERTIFICATION-0001-R01-001`
-// Fortress requirement: AF-CERTIFICATION-0001-R01
-func TestA(t *testing.T) {}
-
-// `T-AF-CERTIFICATION-0001-R01-002`
-func TestB(t *testing.T) {}
-";
-    let text = std::str::from_utf8(source).unwrap();
-    let first = text.find("func TestA").unwrap();
-    let second = text.find("func TestB").unwrap();
-    let inventory = test_selected_inventory(
-        "fixture.local/sample",
-        &[
-            ("TestA", path, source, first),
-            ("TestB", path, source, second),
-        ],
-    );
-    let mut files = BTreeMap::from([(path.to_owned(), source.to_vec())]);
-    let facts = observe_go_test_governance(&[inventory.clone()], &files).unwrap();
-    assert_eq!(facts.len(), 2);
-    assert_eq!(facts[0].id(), Some("T-AF-CERTIFICATION-0001-R01-001"));
-    assert_eq!(
-        facts[0].declared_requirement(),
-        Some("AF-CERTIFICATION-0001-R01")
-    );
-    assert!(facts[0].governed_fact().is_some());
-    assert_eq!(facts[1].id(), Some("T-AF-CERTIFICATION-0001-R01-002"));
-    assert_eq!(facts[1].declared_requirement(), None);
-
+fn check_governed_results(inventory: &GoSelectedTestInventory, facts: &[GoTestGovernanceFact]) {
     let package = "fixture.local/sample";
-    let mut events = vec![
+    let mut events = [
         format!(r#"{{"Time":"2026-12-16T00:00:00Z","Action":"start","Package":"{package}"}}"#),
         format!(
             r#"{{"Time":"2026-12-16T00:00:01Z","Action":"run","Package":"{package}","Test":"TestA"}}"#
@@ -401,7 +357,7 @@ func TestB(t *testing.T) {}
     let report = events.join("\n") + "\n";
     let selected = crate::go_suite::observe_go_test_json_from_selected_sources(
         report.as_bytes(),
-        &[inventory.clone()],
+        std::slice::from_ref(inventory),
         0,
     )
     .unwrap();
@@ -455,7 +411,7 @@ func TestB(t *testing.T) {}
     );
     let skipped = crate::go_suite::observe_go_test_json_from_selected_sources(
         (events.join("\n") + "\n").as_bytes(),
-        &[inventory.clone()],
+        std::slice::from_ref(inventory),
         0,
     )
     .unwrap()
@@ -466,10 +422,52 @@ func TestB(t *testing.T) {}
         skipped.tests()[1].outcome(),
         crate::go_suite::GoTestOutcome::Skip
     );
+}
+
+#[cfg(test)]
+/// `T-GO-TEST-GOVERNANCE-002`
+/// Fortress classification: infrastructure
+#[test]
+fn selected_go_tests_require_current_source_and_unique_governed_ids() {
+    use crate::program_semantics::go_observation::test_selected_inventory;
+
+    let path = "sample_test.go";
+    let source = b"package sample
+import \"testing\"
+// `T-AF-CERTIFICATION-0001-R01-001`
+// Fortress requirement: AF-CERTIFICATION-0001-R01
+func TestA(t *testing.T) {}
+
+// `T-AF-CERTIFICATION-0001-R01-002`
+func TestB(t *testing.T) {}
+";
+    let text = std::str::from_utf8(source).unwrap();
+    let first = text.find("func TestA").unwrap();
+    let second = text.find("func TestB").unwrap();
+    let inventory = test_selected_inventory(
+        "fixture.local/sample",
+        &[
+            ("TestA", path, source, first),
+            ("TestB", path, source, second),
+        ],
+    );
+    let mut files = BTreeMap::from([(path.to_owned(), source.to_vec())]);
+    let facts = observe_go_test_governance(std::slice::from_ref(&inventory), &files).unwrap();
+    assert_eq!(facts.len(), 2);
+    assert_eq!(facts[0].id(), Some("T-AF-CERTIFICATION-0001-R01-001"));
+    assert_eq!(
+        facts[0].declared_requirement(),
+        Some("AF-CERTIFICATION-0001-R01")
+    );
+    assert!(facts[0].governed_fact().is_some());
+    assert_eq!(facts[1].id(), Some("T-AF-CERTIFICATION-0001-R01-002"));
+    assert_eq!(facts[1].declared_requirement(), None);
+
+    check_governed_results(&inventory, &facts);
 
     files.get_mut(path).unwrap().push(b' ');
     assert!(matches!(
-        observe_go_test_governance(&[inventory.clone()], &files),
+        observe_go_test_governance(std::slice::from_ref(&inventory), &files),
         Err(GoTestGovernanceError::SourceMismatch(_))
     ));
     let duplicate = text.replace("R01-002", "R01-001");

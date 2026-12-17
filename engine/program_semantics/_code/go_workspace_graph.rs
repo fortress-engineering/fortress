@@ -10,7 +10,11 @@ use crate::program_semantics::native_graph::{
 
 use sha2::{Digest, Sha256};
 
-use super::*;
+use super::{
+    CallerKind, GoNativeWorkspaceObservation, GoObservationError, Implementation, ModuleCall,
+    Resolution, Serialize, Span,
+};
+type Declarations = BTreeMap<(String, Span), String>;
 
 fn graph_span(span: &Span) -> NativeGraphSpan {
     NativeGraphSpan {
@@ -38,27 +42,12 @@ fn label(value: &impl Serialize) -> Result<String, GoObservationError> {
 }
 
 impl GoNativeWorkspaceObservation {
-    /// Lowers verified caller and callee facts to one language-neutral graph.
-    ///
-    /// The exact snapshot's declared source ownership is required for every
-    /// executable occurrence; missing or ambiguous ownership refuses lowering.
-    pub(crate) fn native_program_graph(
-        &self,
-        ownerships: &[SourceOwnership],
-    ) -> Result<NativeLanguageGraph, GoObservationError> {
-        if !matches!(self.schema_version, 5..=9) || !self.is_observed() {
-            return Err(GoObservationError::UnsupportedContext);
-        }
+    fn graph_packages(&self) -> Result<Vec<NativeGraphPackage>, GoObservationError> {
         let workspace = self
             .observation
             .workspace
             .as_ref()
             .ok_or(GoObservationError::InvalidResponse)?;
-        let owners = ownerships
-            .iter()
-            .filter(|owner| owner.authority() == SourceOwnershipAuthority::DeclaredModule)
-            .map(|owner| (owner.source_path(), owner.owner()))
-            .collect::<BTreeMap<_, _>>();
         let selected = self.selected_source_paths().collect::<BTreeSet<_>>();
         let mut packages = Vec::new();
         for module in &workspace.modules {
@@ -89,6 +78,12 @@ impl GoNativeWorkspaceObservation {
             }
         }
         packages.sort_by(|left, right| left.import_path.cmp(&right.import_path));
+        Ok(packages)
+    }
+    fn graph_declarations(
+        &self,
+        owners: &BTreeMap<&str, &str>,
+    ) -> Result<Vec<NativeGraphDeclaration>, GoObservationError> {
         let mut source_declarations = Vec::<NativeGraphDeclaration>::new();
         if self.schema_version >= 8 {
             for package in &self.observation.observed_packages {
@@ -129,6 +124,12 @@ impl GoNativeWorkspaceObservation {
                 return Err(GoObservationError::InvalidResponse);
             }
         }
+        Ok(source_declarations)
+    }
+    fn graph_symbols(
+        &self,
+        owners: &BTreeMap<&str, &str>,
+    ) -> Result<(Vec<NativeGraphSymbol>, Declarations), GoObservationError> {
         let mut symbols = Vec::<NativeGraphSymbol>::new();
         let mut declarations = BTreeMap::<(String, Span), String>::new();
         for package in &self.observation.observed_packages {
@@ -169,6 +170,14 @@ impl GoNativeWorkspaceObservation {
                 });
             }
         }
+        Ok((symbols, declarations))
+    }
+    fn graph_calls(
+        &self,
+        owners: &BTreeMap<&str, &str>,
+        declarations: &Declarations,
+        symbols: &mut Vec<NativeGraphSymbol>,
+    ) -> Result<(Vec<NativeGraphCall>, Vec<NativeStateAccess>), GoObservationError> {
         let mut synthetic = BTreeMap::<(String, String, usize), String>::new();
         let mut calls = Vec::new();
         let mut state_accesses = Vec::new();
@@ -256,75 +265,105 @@ impl GoNativeWorkspaceObservation {
                         }
                     }
                 };
-                let resolution = label(&call.resolution)?;
-                let callee = if matches!(
-                    call.resolution,
-                    Resolution::DirectFunction
-                        | Resolution::DirectMethod
-                        | Resolution::StaticFunctionValue
-                ) {
-                    let target_package = call
-                        .declaration_package
-                        .as_ref()
-                        .ok_or(GoObservationError::InvalidResponse)?;
-                    let target = call
-                        .declaration
-                        .as_ref()
-                        .ok_or(GoObservationError::InvalidResponse)?;
-                    Some(
-                        declarations
-                            .get(&(target_package.clone(), target.clone()))
-                            .cloned()
-                            .ok_or(GoObservationError::InvalidResponse)?,
-                    )
-                } else {
-                    None
-                };
-                let id = fact_id(&[
-                    "go-exact-snapshot-call-v1",
-                    &self.binding_sha256,
-                    &package.import_path,
-                    &call.span.path,
-                    &call.span.start_byte.to_string(),
-                ]);
-                let standard_function = if let Some(target) = &call.standard_function {
-                    let context = self
-                        .observation
-                        .context
-                        .as_ref()
-                        .ok_or(GoObservationError::InvalidResponse)?;
-                    Some(NativeStandardFunction {
-                        package: target.package.clone(),
-                        name: target
-                            .static_binding
-                            .as_ref()
-                            .map(|binding| &binding.name)
-                            .or(call.name.as_ref())
-                            .cloned()
-                            .ok_or(GoObservationError::InvalidResponse)?,
-                        target: format!("{}/{}", context.target_os, context.target_arch),
-                        export_set_ref: self
-                            .observation
-                            .standard_export_set_ref
-                            .clone()
-                            .ok_or(GoObservationError::InvalidResponse)?,
-                    })
-                } else {
-                    None
-                };
-                calls.push(NativeGraphCall {
-                    forwards_result: call.forwards_result,
-                    constant_unreachable: call.constant_unreachable,
-                    standard_function,
-                    id,
-                    caller,
-                    callee,
-                    resolution,
-                    activation: label(&call.activation)?,
-                    site: graph_span(&call.span),
-                });
+                calls.push(self.graph_call(&package.import_path, call, caller, declarations)?);
             }
         }
+        Ok((calls, state_accesses))
+    }
+    fn graph_call(
+        &self,
+        package_path: &str,
+        call: &ModuleCall,
+        origin: String,
+        declarations: &Declarations,
+    ) -> Result<NativeGraphCall, GoObservationError> {
+        let resolution = label(&call.resolution)?;
+        let callee = if matches!(
+            call.resolution,
+            Resolution::DirectFunction | Resolution::DirectMethod | Resolution::StaticFunctionValue
+        ) {
+            let target_package = call
+                .declaration_package
+                .as_ref()
+                .ok_or(GoObservationError::InvalidResponse)?;
+            let target = call
+                .declaration
+                .as_ref()
+                .ok_or(GoObservationError::InvalidResponse)?;
+            Some(
+                declarations
+                    .get(&(target_package.clone(), target.clone()))
+                    .cloned()
+                    .ok_or(GoObservationError::InvalidResponse)?,
+            )
+        } else {
+            None
+        };
+        let id = fact_id(&[
+            "go-exact-snapshot-call-v1",
+            &self.binding_sha256,
+            package_path,
+            &call.span.path,
+            &call.span.start_byte.to_string(),
+        ]);
+        let standard_function = if let Some(target) = &call.standard_function {
+            let context = self
+                .observation
+                .context
+                .as_ref()
+                .ok_or(GoObservationError::InvalidResponse)?;
+            Some(NativeStandardFunction {
+                package: target.package.clone(),
+                name: target
+                    .static_binding
+                    .as_ref()
+                    .map(|binding| &binding.name)
+                    .or(call.name.as_ref())
+                    .cloned()
+                    .ok_or(GoObservationError::InvalidResponse)?,
+                target: format!("{}/{}", context.target_os, context.target_arch),
+                export_set_ref: self
+                    .observation
+                    .standard_export_set_ref
+                    .clone()
+                    .ok_or(GoObservationError::InvalidResponse)?,
+            })
+        } else {
+            None
+        };
+        Ok(NativeGraphCall {
+            forwards_result: call.forwards_result,
+            constant_unreachable: call.constant_unreachable,
+            standard_function,
+            id,
+            caller: origin,
+            callee,
+            resolution,
+            activation: label(&call.activation)?,
+            site: graph_span(&call.span),
+        })
+    }
+
+    /// Lowers verified caller and callee facts to one language-neutral graph.
+    ///
+    /// The exact snapshot's declared source ownership is required for every
+    /// executable occurrence; missing or ambiguous ownership refuses lowering.
+    pub(crate) fn native_program_graph(
+        &self,
+        ownerships: &[SourceOwnership],
+    ) -> Result<NativeLanguageGraph, GoObservationError> {
+        if !matches!(self.schema_version, 5..=9) || !self.is_observed() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let owners = ownerships
+            .iter()
+            .filter(|owner| owner.authority() == SourceOwnershipAuthority::DeclaredModule)
+            .map(|owner| (owner.source_path(), owner.owner()))
+            .collect::<BTreeMap<_, _>>();
+        let packages = self.graph_packages()?;
+        let source_declarations = self.graph_declarations(&owners)?;
+        let (mut symbols, declarations) = self.graph_symbols(&owners)?;
+        let (mut calls, state_accesses) = self.graph_calls(&owners, &declarations, &mut symbols)?;
         symbols.sort_by(|left, right| left.id.cmp(&right.id));
         calls.sort_by(|left, right| left.id.cmp(&right.id));
         if symbols.windows(2).any(|pair| pair[0].id == pair[1].id)

@@ -6,11 +6,11 @@ use fortress_core::certification::{
     ArtifactEvidenceInput, BehavioralProjectionInput, BehavioralRealizationEvidenceInput,
     CertificationInput, CertificationObligationKind, CertificationProfile, CertificationStatus,
     EvidenceClass, EvidenceGraph, EvidenceNode, EvidenceResult, GeneratedVerificationInput,
-    GeneratedVerificationKind, GoSuiteExecution, GoSuitePackageExecution, GoSuiteTestExecution,
-    MANDATORY_SEMANTIC_ARTIFACTS, ProfileIdentity, RequirementEvidenceInput, RuleEvidenceInput,
-    RustSuiteExecution, StandardIdentity, TrustedAssertionInput, VerificationBinding,
-    VerifiedBehavioralState, certification_source_digest, compile_certification,
-    compile_certification_go, test_inventory_digest,
+    GeneratedVerificationKind, GoSuiteExecution, GoSuiteOutcome, GoSuitePackageExecution,
+    GoSuiteTestExecution, MANDATORY_SEMANTIC_ARTIFACTS, ProfileIdentity, RequirementEvidenceInput,
+    RuleEvidenceInput, RustSuiteExecution, StandardIdentity, TrustedAssertionInput,
+    VerificationBinding, VerifiedBehavioralState, certification_source_digest,
+    compile_certification, compile_certification_go, test_inventory_digest,
 };
 use fortress_core::finding::{
     Defeater, DefeaterKind, DefeaterRetirementCondition, DefeaterScope, DefeaterScopeKind,
@@ -210,9 +210,11 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         eligible_test_ids,
         ignored_test_ids: Vec::new(),
         canonical_unfiltered: true,
-        complete: true,
-        fresh: true,
-        passed: true,
+        outcome: GoSuiteOutcome {
+            complete: true,
+            fresh: true,
+            passed: true,
+        },
         tests: vec![GoSuiteTestExecution {
             id,
             package: "example.test/alpha".into(),
@@ -220,6 +222,15 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
             outcome: GoTestOutcome::Pass,
         }],
     };
+    let wire = serde_json::to_value(&go).unwrap();
+    assert!(wire.get("outcome").is_none());
+    for key in ["complete", "fresh", "passed"] {
+        assert_eq!(wire[key], true);
+    }
+    assert_eq!(
+        serde_json::from_value::<GoSuiteExecution>(wire).unwrap(),
+        go
+    );
     let CertificationInput {
         project_id,
         source_digest,
@@ -355,7 +366,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         compile_certification_go(&input).is_err(),
         "a passing suite claim cannot conceal a failed native Test"
     );
-    input.suite_execution.passed = false;
+    input.suite_execution.outcome.passed = false;
     let (failed, _) =
         fortress_core::provider::normalize_controlled_go(&input.suite_execution, &source, &binding)
             .unwrap();
@@ -393,7 +404,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         "missing terminal Go result cannot claim a complete suite"
     );
     input.suite_execution.tests[0].outcome = GoTestOutcome::Fail;
-    input.suite_execution.complete = false;
+    input.suite_execution.outcome.complete = false;
     assert!(
         compile_certification_go(&input).is_err(),
         "missing native terminal results cannot be treated as a failed complete suite"

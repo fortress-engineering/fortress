@@ -81,8 +81,7 @@ mod test_declarations {
                 &fixture.root,
                 "example.test/sample",
                 "example.test/sample",
-                "windows",
-                "amd64",
+                ("windows", "amd64"),
                 serde_json::from_value(request["build_context"].clone()).unwrap(),
                 &TEST_PIN,
                 |bytes| {
@@ -5824,7 +5823,7 @@ ROOT_ECOSYSTEM  "provides": [],
         let fixture = profile_workspace("workspace-v9-state");
         fs::write(
             fixture.root.join("alpha/alpha.go"),
-            r#"package alpha
+            r"package alpha
 type Record struct{ Count int }
 var Current Record
 func Twice(v int) int { return v*2 }
@@ -5833,7 +5832,7 @@ func (r *Record) Get() int { return r.Count }
 func Save(v int) { Current.Count = v }
 func Load() int { return Current.Count }
 func Local(v int) int { Current := v; return Current }
-"#,
+",
         )
         .unwrap();
         fs::write(
@@ -6042,7 +6041,7 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         let identities = stricter
             .effect_findings()
             .iter()
-            .map(|item| item.finding_id())
+            .map(fortress_core::finding::CanonicalFinding::finding_id)
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(identities.len(), 2);
         assert!(identities.contains(denied.effect_findings()[0].finding_id()));
@@ -6435,6 +6434,11 @@ func Isolated() (string, bool) { return beta.Shadow() }
             supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000008",
             go_toolchain: "go1.22.12",
         };
+        const PIN_V9: GoCollectorPin<'static> = GoCollectorPin {
+            executable_sha256: "sha256:51753461d0506e42a7aa59906146b1b7c8d13e67480162218b1c1536ad653727",
+            supervisor_context_sha256: PIN_V8.supervisor_context_sha256,
+            go_toolchain: "go1.22.12",
+        };
         let fixture = profile_workspace("workspace-v8-source-profile");
         let selection = || GoWorkspaceSelection {
             workspace_path: "go.work",
@@ -6811,11 +6815,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             "package beta\nimport \"errors\"\nimport \"example.test/alpha\"\nfunc Failure() error { if alpha.Keep() { return errors.New(\"x\") }; return nil }\n",
         )
         .unwrap();
-        const PIN_V9: GoCollectorPin<'static> = GoCollectorPin {
-            executable_sha256: "sha256:51753461d0506e42a7aa59906146b1b7c8d13e67480162218b1c1536ad653727",
-            supervisor_context_sha256: PIN_V8.supervisor_context_sha256,
-            go_toolchain: "go1.22.12",
-        };
+
         let replay = |request: &[u8], tamper: &str| {
             let mut response: Value =
                 serde_json::from_slice(include_bytes!("../_data/go_profile_response_v9.json"))

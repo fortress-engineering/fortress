@@ -2527,7 +2527,7 @@ impl ProgramSemanticModel {
         let mut missing = Vec::new();
         for call in &graph.calls {
             let Some(callee) = &call.callee else { continue };
-            let (Some(caller_module), Some(callee_module)) = (
+            let (Some(caller_module), Some(target_module)) = (
                 modules.get(call.caller.as_str()),
                 modules.get(callee.as_str()),
             ) else {
@@ -2535,13 +2535,13 @@ impl ProgramSemanticModel {
                     "Go graph contains a call outside its symbol inventory".into(),
                 ));
             };
-            if caller_module != callee_module {
+            if caller_module != target_module {
                 checked += 1;
                 if !observed_module_dependencies
-                    .contains(&(caller_module.to_string(), callee_module.to_string()))
+                    .contains(&(caller_module.to_string(), target_module.to_string()))
                 {
                     missing.push(format!(
-                        "{caller_module} -> {callee_module} via {}",
+                        "{caller_module} -> {target_module} via {}",
                         call.id
                     ));
                 }

@@ -492,7 +492,7 @@ impl SnapshotRuleEngine {
         let go_source_present = snapshot
             .files()
             .iter()
-            .any(|file| file.path().ends_with(".go"));
+            .any(|file| file.path().strip_suffix(".go").is_some());
         // The native test observer admits test declarations only in _test.go
         // files. Keep every candidate in scope, even one excluded by build tags.
         let go_test_present = go_source_present
@@ -558,7 +558,7 @@ fn go_v8_source_coverage_admitted(
     snapshot
         .files()
         .iter()
-        .filter(|file| file.path().ends_with(".go"))
+        .filter(|file| file.path().strip_suffix(".go").is_some())
         .all(|file| {
             source.model().artifacts().iter().any(|artifact| {
                 artifact.path() == file.path()
@@ -1080,7 +1080,7 @@ fn realization_execution(
         record
             .evidence()
             .iter()
-            .any(|site| !site.source_path().ends_with(".rs"))
+            .any(|site| site.source_path().strip_suffix(".rs").is_none())
     }) {
         "Source"
     } else {

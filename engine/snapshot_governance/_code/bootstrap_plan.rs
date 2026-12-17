@@ -818,36 +818,14 @@ fn source_binding(kind: &str, path: &str) -> Result<SourcePathBinding, Bootstrap
     serde_json::from_value(json!({"kind":kind,"path":path})).map_err(invalid)
 }
 
-fn proposed_modules(
+type OnboardingBoundaries = BTreeMap<String, (String, String, &'static str, String)>;
+fn proposed_boundaries(
     files: &BTreeMap<String, Vec<u8>>,
     options: &OnboardingOptions,
     facts: &[crate::implementation_observation::CargoAnalysisTerritoryObservation],
-) -> Result<Vec<OnboardingModuleCandidate>, BootstrapError> {
-    let Some(id) = &options.project_id else {
-        return Ok(vec![]);
-    };
-    let Some(name) = &options.display_name else {
-        return Ok(vec![]);
-    };
-    if let Some(modules) = &options.module_choices {
-        return modules.iter().map(|m|Ok(OnboardingModuleCandidate{choice:m.clone(),selector:format!("{name}::{}",m.display_name),basis:"EXPLICIT_REVIEW_CHOICE".into(),rationale:"The caller supplied this identity, contract location, parent and membership for review.".into(),uncertainty:vec!["A reviewed boundary declares ownership; it proves neither behavior nor permission.".into()]})).collect();
-    }
-    let mut modules = vec![OnboardingModuleCandidate {
-        choice: OnboardingModuleChoice {
-            module: id.clone(),
-            display_name: name.clone(),
-            contract: "contract.json".into(),
-            parent: String::new(),
-            bindings: vec![],
-        },
-        selector: name.clone(),
-        basis: "EXPLICIT_PROJECT_IDENTITY".into(),
-        rationale: "The owner supplied the project identity and display name.".into(),
-        uncertainty: vec![
-            "No architectural or behavioral promises are inferred from the source.".into(),
-        ],
-    }];
-    let mut boundaries = BTreeMap::<String, (String, String, &'static str, String)>::new();
+) -> OnboardingBoundaries {
+    use std::fmt::Write as _;
+    let mut boundaries = OnboardingBoundaries::new();
     if options.mode == OnboardingMode::Native {
         for package in facts {
             let directory = package.manifest_path().rsplit_once('/').map_or("", |p| p.0);
@@ -874,9 +852,11 @@ fn proposed_modules(
             };
             if let Some((_, _, basis, rationale)) = boundaries.get_mut(directory) {
                 *basis = "OBSERVED_CARGO_AND_GO_BOUNDARY";
-                rationale.push_str(&format!(
+
+                let _ = write!(
+                    rationale,
                     " A Go module manifest is also present at `{manifest}`; its module path, workspace selection, and build context require separate native verification."
-                ));
+                );
             } else {
                 boundaries.insert(
                     directory.into(),
@@ -915,6 +895,38 @@ fn proposed_modules(
             }
         }
     }
+    boundaries
+}
+fn proposed_modules(
+    files: &BTreeMap<String, Vec<u8>>,
+    options: &OnboardingOptions,
+    facts: &[crate::implementation_observation::CargoAnalysisTerritoryObservation],
+) -> Result<Vec<OnboardingModuleCandidate>, BootstrapError> {
+    let Some(id) = &options.project_id else {
+        return Ok(vec![]);
+    };
+    let Some(name) = &options.display_name else {
+        return Ok(vec![]);
+    };
+    if let Some(modules) = &options.module_choices {
+        return modules.iter().map(|m|Ok(OnboardingModuleCandidate{choice:m.clone(),selector:format!("{name}::{}",m.display_name),basis:"EXPLICIT_REVIEW_CHOICE".into(),rationale:"The caller supplied this identity, contract location, parent and membership for review.".into(),uncertainty:vec!["A reviewed boundary declares ownership; it proves neither behavior nor permission.".into()]})).collect();
+    }
+    let mut modules = vec![OnboardingModuleCandidate {
+        choice: OnboardingModuleChoice {
+            module: id.clone(),
+            display_name: name.clone(),
+            contract: "contract.json".into(),
+            parent: String::new(),
+            bindings: vec![],
+        },
+        selector: name.clone(),
+        basis: "EXPLICIT_PROJECT_IDENTITY".into(),
+        rationale: "The owner supplied the project identity and display name.".into(),
+        uncertainty: vec![
+            "No architectural or behavioral promises are inferred from the source.".into(),
+        ],
+    }];
+    let boundaries = proposed_boundaries(files, options, facts);
     let mut ids = BTreeSet::from([id.clone()]);
     for (path, (display, identity, basis, rationale)) in boundaries {
         let mut module = format!("{id}-{}", component_id(&display));

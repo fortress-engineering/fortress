@@ -672,6 +672,50 @@ pub(crate) fn admit_go_workspace_v9<'a>(
     admit_go_workspace_version(closed, selected, pin, build_context, 9)
 }
 
+fn workspace_modules(
+    closed: ExactClosedPackage<'_>,
+    members: &[GoWorkspaceMember<'_>],
+) -> Result<Vec<ModuleIdentity>, GoObservationError> {
+    let mut seen_directories = BTreeSet::new();
+    let mut seen_paths = BTreeSet::new();
+    let mut modules = Vec::new();
+
+    for member in members {
+        if !portable_ascii_path(member.directory)
+            || member.directory.split('/').any(reserved)
+            || !exact_module_path(member.module_path)
+            || !seen_directories.insert(member.directory.to_ascii_lowercase())
+            || !seen_paths.insert(member.module_path)
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let path = format!("{}/go.mod", member.directory);
+        let bytes = closed
+            .source
+            .bytes(&path)
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        module_definition(bytes, member.module_path)?;
+        modules.push(ModuleIdentity {
+            root_directory: member.directory.to_owned(),
+            path: member.module_path.to_owned(),
+            definition: SourceIdentity {
+                path,
+                sha256: sha256(bytes),
+            },
+            packages: Vec::new(),
+        });
+    }
+    for left in members {
+        if members
+            .iter()
+            .any(|right| right.directory.starts_with(&format!("{}/", left.directory)))
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+    }
+    Ok(modules)
+}
+
 fn admit_go_workspace_version<'a>(
     closed: ExactClosedPackage<'a>,
     selected: GoWorkspaceSelection<'a>,
@@ -709,43 +753,7 @@ fn admit_go_workspace_version<'a>(
     workspace_definition(definition, selected.members)?;
     let mut members = selected.members.to_vec();
     members.sort_by(|left, right| left.directory.cmp(right.directory));
-    let mut seen_directories = BTreeSet::new();
-    let mut seen_paths = BTreeSet::new();
-    let mut modules = Vec::new();
-    let mut module_packages = vec![BTreeMap::<String, String>::new(); members.len()];
-    for member in &members {
-        if !portable_ascii_path(member.directory)
-            || member.directory.split('/').any(reserved)
-            || !exact_module_path(member.module_path)
-            || !seen_directories.insert(member.directory.to_ascii_lowercase())
-            || !seen_paths.insert(member.module_path)
-        {
-            return Err(GoObservationError::UnsupportedContext);
-        }
-        let path = format!("{}/go.mod", member.directory);
-        let bytes = closed
-            .source
-            .bytes(&path)
-            .ok_or(GoObservationError::UnsupportedContext)?;
-        module_definition(bytes, member.module_path)?;
-        modules.push(ModuleIdentity {
-            root_directory: member.directory.to_owned(),
-            path: member.module_path.to_owned(),
-            definition: SourceIdentity {
-                path,
-                sha256: sha256(bytes),
-            },
-            packages: Vec::new(),
-        });
-    }
-    for left in &members {
-        if members
-            .iter()
-            .any(|right| right.directory.starts_with(&format!("{}/", left.directory)))
-        {
-            return Err(GoObservationError::UnsupportedContext);
-        }
-    }
+    let mut modules = workspace_modules(closed, &members)?;
     let mut inventory = Inventory {
         files: BTreeMap::new(),
         owners: BTreeMap::new(),
@@ -753,6 +761,61 @@ fn admit_go_workspace_version<'a>(
         identities: Vec::new(),
         packages: BTreeMap::new(),
     };
+    let module_packages =
+        collect_workspace_files(closed, &members, &modules, version, &mut inventory)?;
+    if inventory
+        .files
+        .values()
+        .any(|source| source.text.contains("go:embed"))
+    {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    for (index, packages) in module_packages.into_iter().enumerate() {
+        if packages.is_empty() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        modules[index].packages = packages
+            .into_iter()
+            .map(|(import_path, directory)| Package {
+                import_path,
+                directory,
+            })
+            .collect();
+    }
+    let flattened = modules
+        .iter()
+        .flat_map(|module| module.packages.iter())
+        .map(|package| package.import_path.as_str())
+        .collect::<BTreeSet<_>>();
+    if !flattened.contains(selected.entry_path) {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    let workspace = WorkspaceIdentity {
+        definition: SourceIdentity {
+            path: selected.workspace_path.into(),
+            sha256: sha256(definition),
+        },
+        modules,
+    };
+    seal_workspace(
+        closed,
+        selected,
+        pin,
+        build_context,
+        version,
+        workspace,
+        inventory,
+    )
+}
+
+fn collect_workspace_files<'a>(
+    closed: ExactClosedPackage<'a>,
+    members: &[GoWorkspaceMember<'_>],
+    modules: &[ModuleIdentity],
+    version: u16,
+    inventory: &mut Inventory<'a>,
+) -> Result<Vec<BTreeMap<String, String>>, GoObservationError> {
+    let mut module_packages = vec![BTreeMap::<String, String>::new(); members.len()];
     let mut total = 0usize;
     let mut folded = BTreeSet::new();
     // The production semantic worker cannot type-check a directory with only
@@ -762,7 +825,7 @@ fn admit_go_workspace_version<'a>(
         .source
         .files()
         .keys()
-        .filter(|path| path.ends_with(".go") && !path.ends_with("_test.go"))
+        .filter(|path| path.strip_suffix(".go").is_some() && !path.ends_with("_test.go"))
         .filter_map(|path| path.rsplit_once('/').map(|(directory, _)| directory))
         .collect::<BTreeSet<_>>();
     for (path, bytes) in closed.source.files() {
@@ -844,40 +907,42 @@ fn admit_go_workspace_version<'a>(
             source_base64: STANDARD.encode(bytes),
         });
     }
-    if inventory
-        .files
-        .values()
-        .any(|source| source.text.contains("go:embed"))
-    {
-        return Err(GoObservationError::UnsupportedContext);
-    }
-    for (index, packages) in module_packages.into_iter().enumerate() {
-        if packages.is_empty() {
-            return Err(GoObservationError::UnsupportedContext);
-        }
-        modules[index].packages = packages
-            .into_iter()
-            .map(|(import_path, directory)| Package {
-                import_path,
-                directory,
-            })
-            .collect();
-    }
-    let flattened = modules
-        .iter()
-        .flat_map(|module| module.packages.iter())
-        .map(|package| package.import_path.as_str())
-        .collect::<BTreeSet<_>>();
-    if !flattened.contains(selected.entry_path) {
-        return Err(GoObservationError::UnsupportedContext);
-    }
-    let workspace = WorkspaceIdentity {
+    Ok(module_packages)
+}
+
+fn workspace_root(workspace: &WorkspaceIdentity) -> ModuleIdentity {
+    ModuleIdentity {
+        root_directory: ".".into(),
+        path: String::new(),
         definition: SourceIdentity {
-            path: selected.workspace_path.into(),
-            sha256: sha256(definition),
+            path: workspace.definition.path.clone(),
+            sha256: workspace.definition.sha256.clone(),
         },
-        modules,
-    };
+        packages: workspace
+            .modules
+            .iter()
+            .flat_map(|module| module.packages.iter())
+            .map(|package| Package {
+                import_path: package.import_path.clone(),
+                directory: package.directory.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn seal_workspace<'a>(
+    closed: ExactClosedPackage<'a>,
+    selected: GoWorkspaceSelection<'a>,
+    pin: &'a GoCollectorPin<'a>,
+    build_context: GoBuildContext,
+    version: u16,
+    workspace: WorkspaceIdentity,
+    inventory: Inventory<'a>,
+) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+    let definition = closed
+        .source
+        .bytes(selected.workspace_path)
+        .ok_or(GoObservationError::UnsupportedContext)?;
     let context = Context {
         package_path: selected.entry_path.into(),
         go_version: "go1.22".into(),
@@ -954,23 +1019,7 @@ fn admit_go_workspace_version<'a>(
     let core = GoModuleRequest {
         base,
         build_context,
-        module: ModuleIdentity {
-            root_directory: ".".into(),
-            path: String::new(),
-            definition: SourceIdentity {
-                path: selected.workspace_path.into(),
-                sha256: workspace.definition.sha256.clone(),
-            },
-            packages: workspace
-                .modules
-                .iter()
-                .flat_map(|module| module.packages.iter())
-                .map(|package| Package {
-                    import_path: package.import_path.clone(),
-                    directory: package.directory.clone(),
-                })
-                .collect(),
-        },
+        module: workspace_root(&workspace),
         comparison: selected.comparison,
         owners: inventory.owners,
     };
@@ -986,13 +1035,13 @@ impl GoWorkspaceRequest<'_> {
         for package in &answer.observed_packages {
             for declaration in &package.declarations {
                 match (self.version, &declaration.kind, &declaration.receiver_type) {
-                    (6 | 7 | 8 | 9, DeclarationKind::Method, Some(receiver))
+                    (6..=9, DeclarationKind::Method, Some(receiver))
                         if receiver.len() <= 2048
                             && receiver
                                 .trim_start_matches('*')
                                 .starts_with(&format!("{}.", package.import_path))
                             && !receiver.chars().any(char::is_control) => {}
-                    (6 | 7 | 8 | 9, DeclarationKind::Function, None) | (4 | 5, _, None) => {}
+                    (6..=9, DeclarationKind::Function, None) | (4 | 5, _, None) => {}
                     _ => return Err(GoObservationError::InvalidResponse),
                 }
             }
@@ -1123,12 +1172,14 @@ impl GoWorkspaceRequest<'_> {
         self.core.project_dependencies_from(
             input,
             expected,
-            &receipt.observation.status,
-            &receipt.observation.selection,
-            &receipt.observation.observed_packages,
-            &receipt.provenance,
-            &receipt.binding_sha256,
-            &receipt.response_sha256,
+            DependencyFacts {
+                status: &receipt.observation.status,
+                selection: &receipt.observation.selection,
+                observed_packages: &receipt.observation.observed_packages,
+                provenance: &receipt.provenance,
+                binding_sha256: &receipt.binding_sha256,
+                response_sha256: &receipt.response_sha256,
+            },
             inspect,
         )
     }

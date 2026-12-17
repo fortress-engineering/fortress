@@ -60,7 +60,7 @@ fn go_fields(
         for access in graph
             .state_accesses
             .iter()
-            .filter(|a| a.receiver && a.boolean_field)
+            .filter(|a| a.receiver && a.boolean_field == Some(true))
         {
             let Some(symbol) = symbols.get(access.symbol.as_str()) else {
                 continue;
@@ -252,6 +252,67 @@ impl ResolvedStateContracts {
     }
 }
 
+fn resolve_states(
+    source: &StateContractSource,
+    type_id: &str,
+    specifications: Vec<StateSpecification>,
+    fields: &Fields<'_>,
+    state_owners: &mut BTreeMap<String, String>,
+) -> Result<Vec<ResolvedState>, StateContractError> {
+    let mut states = Vec::new();
+    for state in specifications {
+        if state.id.len() <= 6 || !state.id.starts_with("STATE-") {
+            return Err(StateContractError::InvalidStateId(state.id));
+        }
+        if state_owners
+            .insert(state.id.clone(), type_id.to_owned())
+            .is_some()
+        {
+            return Err(StateContractError::DuplicateState(state.id));
+        }
+        let predicates = resolve_predicates(&source.path, &state, fields)?;
+        if states
+            .iter()
+            .any(|known: &ResolvedState| known.predicates == predicates)
+        {
+            return Err(StateContractError::EquivalentStates {
+                path: source.path.clone(),
+                state: state.id,
+            });
+        }
+        states.push(ResolvedState {
+            id: state.id,
+            predicates,
+            source_path: source.path.clone(),
+        });
+    }
+    reject_overlaps(&source.path, &states)?;
+    Ok(states)
+}
+
+fn checked_document(
+    source: &StateContractSource,
+) -> Result<StateContractDocument, StateContractError> {
+    let document: StateContractDocument =
+        crate::wire::parse_strict_json(&source.source).map_err(|error| {
+            StateContractError::InvalidJson {
+                path: source.path.clone(),
+                detail: error.to_string(),
+            }
+        })?;
+    if !((document.schema == STATE_CONTRACT_SCHEMA
+        && document.schema_version == STATE_CONTRACT_SCHEMA_VERSION)
+        || (document.schema == "urn:fortress:schema:v1:state-contracts"
+            && document.schema_version == 1))
+    {
+        return Err(StateContractError::UnsupportedSchema(source.path.clone()));
+    }
+    if canonical_document(&document)? != source.source {
+        return Err(StateContractError::NonCanonical(source.path.clone()));
+    }
+    validate_order(&document, &source.path)?;
+    Ok(document)
+}
 /// Loads and validates all distributed State Contract sources.
 ///
 /// # Errors
@@ -278,22 +339,7 @@ pub fn load_state_contracts(
     let mut native = None;
     let mut state_owners = BTreeMap::new();
     for source in &sources {
-        let document: StateContractDocument = crate::wire::parse_strict_json(&source.source)
-            .map_err(|error| StateContractError::InvalidJson {
-                path: source.path.clone(),
-                detail: error.to_string(),
-            })?;
-        if !((document.schema == STATE_CONTRACT_SCHEMA
-            && document.schema_version == STATE_CONTRACT_SCHEMA_VERSION)
-            || (document.schema == "urn:fortress:schema:v1:state-contracts"
-                && document.schema_version == 1))
-        {
-            return Err(StateContractError::UnsupportedSchema(source.path.clone()));
-        }
-        if canonical_document(&document)? != source.source {
-            return Err(StateContractError::NonCanonical(source.path.clone()));
-        }
-        validate_order(&document, &source.path)?;
+        let document = checked_document(source)?;
         for declaration in document.types {
             let unknown = || StateContractError::UnknownType {
                 path: source.path.clone(),
@@ -345,34 +391,13 @@ pub fn load_state_contracts(
             if resolved_types.contains_key(&declaration.type_id) {
                 return Err(StateContractError::DuplicateType(declaration.type_id));
             }
-            let mut states = Vec::new();
-            for state in declaration.states {
-                if state.id.len() <= 6 || !state.id.starts_with("STATE-") {
-                    return Err(StateContractError::InvalidStateId(state.id));
-                }
-                if state_owners
-                    .insert(state.id.clone(), declaration.type_id.clone())
-                    .is_some()
-                {
-                    return Err(StateContractError::DuplicateState(state.id));
-                }
-                let predicates = resolve_predicates(&source.path, &state, fields)?;
-                if states
-                    .iter()
-                    .any(|known: &ResolvedState| known.predicates == predicates)
-                {
-                    return Err(StateContractError::EquivalentStates {
-                        path: source.path.clone(),
-                        state: state.id,
-                    });
-                }
-                states.push(ResolvedState {
-                    id: state.id,
-                    predicates,
-                    source_path: source.path.clone(),
-                });
-            }
-            reject_overlaps(&source.path, &states)?;
+            let states = resolve_states(
+                source,
+                &declaration.type_id,
+                declaration.states,
+                fields,
+                &mut state_owners,
+            )?;
             resolved_types.insert(
                 declaration.type_id.clone(),
                 ResolvedStateType {

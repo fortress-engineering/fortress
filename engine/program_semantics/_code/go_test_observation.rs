@@ -316,7 +316,7 @@ fn checked_native_files(actual: &[String], expected: &BTreeSet<String>) -> bool 
         && actual.windows(2).all(|pair| pair[0] < pair[1])
         && actual.iter().all(|name| {
             !name.is_empty()
-                && name.ends_with(".go")
+                && name.strip_suffix(".go").is_some()
                 && name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
@@ -365,6 +365,99 @@ impl GoNativeTestObservation {
             })
     }
 
+    fn selected_files(
+        &self,
+        native: &NativeGoList,
+    ) -> Result<BTreeMap<&str, &TestFile>, GoObservationError> {
+        let mut production = BTreeSet::new();
+        let mut internal = BTreeSet::new();
+        let mut external = BTreeSet::new();
+        let mut files = BTreeMap::new();
+        for file in &self.observation.selection {
+            if file.disposition != Disposition::SelectedGoSource {
+                continue;
+            }
+            let name = file.path.rsplit('/').next().unwrap_or("").to_owned();
+            let group = match file.package_role {
+                Some(PackageRole::Production) => &mut production,
+                Some(PackageRole::InternalTest) => &mut internal,
+                Some(PackageRole::ExternalTest) => &mut external,
+                _ => return Err(GoObservationError::InvalidResponse),
+            };
+            if !group.insert(name) || files.insert(file.path.as_str(), file).is_some() {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        if production.is_empty()
+            && native.name.as_deref() != self.observation.package_name.as_deref()
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        if !checked_native_files(&native.go_files, &production)
+            || !checked_native_files(&native.test_go_files, &internal)
+            || !checked_native_files(&native.x_test_go_files, &external)
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        Ok(files)
+    }
+    fn selected_imports(
+        &self,
+        native: &NativeGoList,
+        files: &BTreeMap<&str, &TestFile>,
+    ) -> Result<Vec<GoSelectedTestImport>, GoObservationError> {
+        let mut internal_imports = BTreeSet::new();
+        let mut external_imports = BTreeSet::new();
+        let mut imports = Vec::new();
+        for import in &self.observation.test_imports {
+            let file = files
+                .get(import.span.path.as_str())
+                .ok_or(GoObservationError::InvalidResponse)?;
+            let role = file
+                .package_role
+                .ok_or(GoObservationError::InvalidResponse)?;
+            if role != import.package_role
+                || !matches!(role, PackageRole::InternalTest | PackageRole::ExternalTest)
+                || import.path.is_empty()
+                || import.path.len() > 1024
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            match role {
+                PackageRole::InternalTest => {
+                    internal_imports.insert(import.path.clone());
+                }
+                PackageRole::ExternalTest => {
+                    external_imports.insert(import.path.clone());
+                }
+                _ => return Err(GoObservationError::InvalidResponse),
+            }
+            imports.push(GoSelectedTestImport {
+                path: import.path.clone(),
+                source_path: import.span.path.clone(),
+                source_digest: file.sha256.clone(),
+                start_byte: import.span.start_byte,
+                end_byte: import.span.end_byte,
+            });
+        }
+        if !native.test_imports.iter().eq(internal_imports.iter())
+            || !native.x_test_imports.iter().eq(external_imports.iter())
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        imports.sort_by(|a, b| {
+            a.source_path
+                .cmp(&b.source_path)
+                .then(a.start_byte.cmp(&b.start_byte))
+        });
+        if imports.windows(2).any(|pair| {
+            pair[0].source_path == pair[1].source_path && pair[0].start_byte == pair[1].start_byte
+        }) {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        Ok(imports)
+    }
+
     /// Reconciles the source-bound observer with one package's native selected files.
     ///
     /// The caller must separately authenticate the pinned `go list -json PACKAGE`
@@ -399,95 +492,8 @@ impl GoNativeTestObservation {
         {
             return Err(GoObservationError::InvalidResponse);
         }
-        let mut production = BTreeSet::new();
-        let mut internal = BTreeSet::new();
-        let mut external = BTreeSet::new();
-        let mut source_digests = BTreeMap::new();
-        for file in &self.observation.selection {
-            if file.disposition != Disposition::SelectedGoSource {
-                continue;
-            }
-            let name = file.path.rsplit('/').next().unwrap_or("").to_owned();
-            let group = match file.package_role {
-                Some(PackageRole::Production) => &mut production,
-                Some(PackageRole::InternalTest) => &mut internal,
-                Some(PackageRole::ExternalTest) => &mut external,
-                _ => return Err(GoObservationError::InvalidResponse),
-            };
-            if !group.insert(name)
-                || source_digests
-                    .insert(file.path.as_str(), file.sha256.as_str())
-                    .is_some()
-            {
-                return Err(GoObservationError::InvalidResponse);
-            }
-        }
-        if production.is_empty()
-            && native.name.as_deref() != self.observation.package_name.as_deref()
-        {
-            return Err(GoObservationError::InvalidResponse);
-        }
-        if !checked_native_files(&native.go_files, &production)
-            || !checked_native_files(&native.test_go_files, &internal)
-            || !checked_native_files(&native.x_test_go_files, &external)
-        {
-            return Err(GoObservationError::InvalidResponse);
-        }
-        let mut internal_imports = BTreeSet::new();
-        let mut external_imports = BTreeSet::new();
-        let mut imports = Vec::new();
-        for import in &self.observation.test_imports {
-            let Some(role) = self
-                .observation
-                .selection
-                .iter()
-                .find(|file| file.path == import.span.path)
-                .and_then(|file| file.package_role)
-            else {
-                return Err(GoObservationError::InvalidResponse);
-            };
-            if role != import.package_role
-                || !matches!(role, PackageRole::InternalTest | PackageRole::ExternalTest)
-                || import.path.is_empty()
-                || import.path.len() > 1024
-            {
-                return Err(GoObservationError::InvalidResponse);
-            }
-            match role {
-                PackageRole::InternalTest => {
-                    internal_imports.insert(import.path.clone());
-                }
-                PackageRole::ExternalTest => {
-                    external_imports.insert(import.path.clone());
-                }
-                _ => unreachable!(),
-            }
-            imports.push(GoSelectedTestImport {
-                path: import.path.clone(),
-                source_path: import.span.path.clone(),
-                source_digest: source_digests
-                    .get(import.span.path.as_str())
-                    .ok_or(GoObservationError::InvalidResponse)?
-                    .to_string(),
-                start_byte: import.span.start_byte,
-                end_byte: import.span.end_byte,
-            });
-        }
-        if !native.test_imports.iter().eq(internal_imports.iter())
-            || !native.x_test_imports.iter().eq(external_imports.iter())
-        {
-            return Err(GoObservationError::InvalidResponse);
-        }
-        imports.sort_by(|a, b| {
-            a.source_path
-                .cmp(&b.source_path)
-                .then(a.start_byte.cmp(&b.start_byte))
-        });
-        if imports.windows(2).any(|pair| {
-            pair[0].source_path == pair[1].source_path && pair[0].start_byte == pair[1].start_byte
-        }) {
-            return Err(GoObservationError::InvalidResponse);
-        }
+        let files = self.selected_files(&native)?;
+        let imports = self.selected_imports(&native, &files)?;
         let mut tests = Vec::new();
         let mut test_main_hook = None;
         let mut production_files = self
@@ -511,10 +517,11 @@ impl GoNativeTestObservation {
             let fact = GoSelectedTest {
                 name: declaration.name.clone(),
                 path: declaration.span.path.clone(),
-                source_digest: source_digests
+                source_digest: files
                     .get(declaration.span.path.as_str())
                     .ok_or(GoObservationError::InvalidResponse)?
-                    .to_string(),
+                    .sha256
+                    .clone(),
                 signature_start_byte: declaration.signature_span.start_byte,
             };
             match declaration.kind {
@@ -641,6 +648,69 @@ impl GoBuildRequest<'_> {
         })
     }
 
+    fn verify_test_profile<'a>(
+        &self,
+        row: &TestFile,
+        mut end: usize,
+        declarations: &'a [TestSourceDeclaration],
+        functions: &mut BTreeMap<&'a Span, bool>,
+    ) -> Result<(), GoObservationError> {
+        for declaration in declarations {
+            let name = &declaration.span;
+            if name.path != row.path
+                || name.start_byte < end
+                || !display_name(&declaration.name)
+                || declaration.name == "_"
+                || self.base.span(name)? != declaration.name
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            end = name.end_byte;
+            match declaration.kind.as_str() {
+                "FUNCTION_DECLARATION" | "METHOD_DECLARATION" => {
+                    if declaration.kind == "FUNCTION_DECLARATION" {
+                        functions.insert(name, declaration.body.is_some());
+                    }
+                    if let Some(body) = &declaration.body {
+                        let text = self.base.span(body)?;
+                        if body.path != row.path
+                            || body.start_byte < end
+                            || !text.starts_with('{')
+                            || !text.ends_with('}')
+                        {
+                            return Err(GoObservationError::InvalidResponse);
+                        }
+                        end = body.end_byte;
+                    }
+                }
+                "TYPE_ALIAS"
+                | "TYPE_STRUCT"
+                | "TYPE_INTERFACE"
+                | "TYPE_DEFINED_OTHER"
+                | "CONSTANT_DECLARATION"
+                | "VARIABLE_DECLARATION"
+                    if declaration.body.is_none() => {}
+                _ => return Err(GoObservationError::InvalidResponse),
+            }
+        }
+        Ok(())
+    }
+    fn check_test_functions(
+        answer: &TestResponse,
+        profiled: &BTreeSet<&str>,
+        functions: &BTreeMap<&Span, bool>,
+    ) -> Result<(), GoObservationError> {
+        for test in &answer.test_declarations {
+            if profiled.contains(test.span.path.as_str())
+                && functions.get(&test.span).is_none_or(|body| {
+                    !body && test.disposition == TestDisposition::DirectStandardSignature
+                })
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        Ok(())
+    }
     fn verify_test_files(&self, answer: &TestResponse) -> Result<(), GoObservationError> {
         let production = answer.package_name.as_deref();
         let observed = answer.status == TestStatus::DeclarationsObserved;
@@ -681,13 +751,7 @@ impl GoBuildRequest<'_> {
             if span.path != row.path || !display_name(name) || self.base.span(span)? != name {
                 return Err(GoObservationError::InvalidResponse);
             }
-            let expected_role = if !row.path.ends_with("_test.go") {
-                first_production.get_or_insert(name);
-                if observed && Some(name) != production {
-                    return Err(GoObservationError::InvalidResponse);
-                }
-                PackageRole::Production
-            } else {
+            let expected_role = if row.path.ends_with("_test.go") {
                 let base = name.strip_suffix("_test").unwrap_or(name);
                 if observed
                     && (base.is_empty()
@@ -704,6 +768,12 @@ impl GoBuildRequest<'_> {
                 } else {
                     PackageRole::UnresolvedTestPackage
                 }
+            } else {
+                first_production.get_or_insert(name);
+                if observed && Some(name) != production {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                PackageRole::Production
             };
             if role != expected_role || observed && role == PackageRole::UnresolvedTestPackage {
                 return Err(GoObservationError::InvalidResponse);
@@ -714,45 +784,7 @@ impl GoBuildRequest<'_> {
                 if count > MAX_RECORDS {
                     return Err(GoObservationError::ResourceLimit);
                 }
-                let mut end = span.end_byte;
-                for declaration in declarations {
-                    let name = &declaration.span;
-                    if name.path != row.path
-                        || name.start_byte < end
-                        || !display_name(&declaration.name)
-                        || declaration.name == "_"
-                        || self.base.span(name)? != declaration.name
-                    {
-                        return Err(GoObservationError::InvalidResponse);
-                    }
-                    end = name.end_byte;
-                    match declaration.kind.as_str() {
-                        "FUNCTION_DECLARATION" | "METHOD_DECLARATION" => {
-                            if declaration.kind == "FUNCTION_DECLARATION" {
-                                functions.insert(name, declaration.body.is_some());
-                            }
-                            if let Some(body) = &declaration.body {
-                                let text = self.base.span(body)?;
-                                if body.path != row.path
-                                    || body.start_byte < end
-                                    || !text.starts_with('{')
-                                    || !text.ends_with('}')
-                                {
-                                    return Err(GoObservationError::InvalidResponse);
-                                }
-                                end = body.end_byte;
-                            }
-                        }
-                        "TYPE_ALIAS"
-                        | "TYPE_STRUCT"
-                        | "TYPE_INTERFACE"
-                        | "TYPE_DEFINED_OTHER"
-                        | "CONSTANT_DECLARATION"
-                        | "VARIABLE_DECLARATION"
-                            if declaration.body.is_none() => {}
-                        _ => return Err(GoObservationError::InvalidResponse),
-                    }
-                }
+                self.verify_test_profile(row, span.end_byte, declarations, &mut functions)?;
             }
             selected.insert(row.path.as_str(), role);
         }
@@ -775,15 +807,7 @@ impl GoBuildRequest<'_> {
         if answer.diagnostic.is_some() || production.is_none_or(|name| name == "_") {
             return Err(GoObservationError::InvalidResponse);
         }
-        for test in &answer.test_declarations {
-            if profiled.contains(test.span.path.as_str())
-                && functions.get(&test.span).is_none_or(|body| {
-                    !body && test.disposition == TestDisposition::DirectStandardSignature
-                })
-            {
-                return Err(GoObservationError::InvalidResponse);
-            }
-        }
+        Self::check_test_functions(answer, &profiled, &functions)?;
         self.verify_declarations(&answer.test_declarations, &selected)?;
         self.verify_imports(&answer.test_imports, &selected)
     }

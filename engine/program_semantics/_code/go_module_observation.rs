@@ -209,11 +209,25 @@ struct SourceDeclaration {
     span: Span,
 }
 
+fn boolean_marker<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    if bool::deserialize(input)? {
+        Ok(Some(true))
+    } else {
+        Err(serde::de::Error::custom(
+            "boolean_field must be true when present",
+        ))
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StateAccess {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    boolean_field: bool,
+    #[serde(
+        default,
+        deserialize_with = "boolean_marker",
+        skip_serializing_if = "Option::is_none"
+    )]
+    boolean_field: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exit_bool: Option<bool>,
     caller: Span,
@@ -781,6 +795,15 @@ pub(crate) fn admit_go_module<'a>(
     })
 }
 
+#[derive(Clone, Copy)]
+struct DependencyFacts<'a> {
+    status: &'a Status,
+    selection: &'a [Selection],
+    observed_packages: &'a [Facts],
+    provenance: &'a serde_json::Value,
+    binding_sha256: &'a str,
+    response_sha256: &'a str,
+}
 impl GoModuleRequest<'_> {
     pub(crate) fn dependency_paths(&self) -> impl Iterator<Item = &str> {
         self.base
@@ -806,12 +829,14 @@ impl GoModuleRequest<'_> {
         self.project_dependencies_from(
             input,
             expected,
-            &receipt.observation.status,
-            &receipt.observation.selection,
-            &receipt.observation.observed_packages,
-            &receipt.provenance,
-            &receipt.binding_sha256,
-            &receipt.response_sha256,
+            DependencyFacts {
+                status: &receipt.observation.status,
+                selection: &receipt.observation.selection,
+                observed_packages: &receipt.observation.observed_packages,
+                provenance: &receipt.provenance,
+                binding_sha256: &receipt.binding_sha256,
+                response_sha256: &receipt.response_sha256,
+            },
             inspect,
         )
     }
@@ -820,16 +845,19 @@ impl GoModuleRequest<'_> {
         &self,
         input: &ImplementationObservationInput,
         expected: NativeDependencyContext<'_>,
-        status: &Status,
-        selection: &[Selection],
-        observed_packages: &[Facts],
-        provenance: &serde_json::Value,
-        binding_sha256: &str,
-        response_sha256: &str,
+        facts: DependencyFacts<'_>,
         inspect: impl FnOnce(
             &crate::implementation_observation::ObservedImplementation,
         ) -> Result<(), GoObservationError>,
     ) -> Result<Option<serde_json::Value>, GoObservationError> {
+        let DependencyFacts {
+            status,
+            selection,
+            observed_packages,
+            provenance,
+            binding_sha256,
+            response_sha256,
+        } = facts;
         if *status != Status::Observed {
             return Ok(None);
         }
@@ -1070,12 +1098,11 @@ impl GoModuleRequest<'_> {
             self.verify_package(package, &observed, selected, allow_standard_library)?;
         }
         let mut reachable = BTreeSet::new();
-        if require_entry_reachability {
-            if !walk_package_graph(entry_path, &observed, &mut BTreeSet::new(), &mut reachable)
-                || reachable.len() != observed.len()
-            {
-                return Err(GoObservationError::InvalidResponse);
-            }
+        if require_entry_reachability
+            && (!walk_package_graph(entry_path, &observed, &mut BTreeSet::new(), &mut reachable)
+                || reachable.len() != observed.len())
+        {
+            return Err(GoObservationError::InvalidResponse);
         }
         let calls: Vec<_> = packages
             .iter()
@@ -1116,9 +1143,9 @@ impl GoModuleRequest<'_> {
             let body = self.base.span(&access.body)?;
             let base = self.base.span(&access.base)?;
             if !(access.read || access.write)
-                || (access.boolean_field && !access.receiver)
+                || (access.boolean_field.is_some() && !access.receiver)
                 || (access.exit_bool.is_some()
-                    && (!access.boolean_field
+                    && (access.boolean_field.is_none()
                         || !access.write
                         || !caller
                             .receiver_type
@@ -1160,48 +1187,11 @@ impl GoModuleRequest<'_> {
         Ok(())
     }
 
-    fn verify_package(
+    fn verify_package_calls(
         &self,
         package: &Facts,
-        observed: &BTreeMap<&str, &Facts>,
-        selected: &BTreeSet<&str>,
         allow_standard_library: bool,
     ) -> Result<(), GoObservationError> {
-        let owns = |span: &Span| {
-            selected.contains(span.path.as_str())
-                && self.owners[span.path.as_str()] == package.import_path
-        };
-        if !display_name(&package.package_name)
-            || package.package_name == "main"
-            || package.declarations.iter().any(|d| {
-                !owns(&d.span)
-                    || (d.constant_bool_return.is_some()
-                        && (!allow_standard_library
-                            || d.kind != DeclarationKind::Function
-                            || d.implementation != Implementation::SourceBody
-                            || d.receiver_type.is_some()
-                            || d.declared_signature != "func() bool"))
-            })
-            || package.calls.iter().any(|c| {
-                !owns(&c.span)
-                    || match (&c.declaration, &c.declaration_package) {
-                        (Some(site), Some(owner)) => {
-                            !selected.contains(site.path.as_str())
-                                || self.owners[site.path.as_str()] != *owner
-                        }
-                        (None, None) => false,
-                        _ => true,
-                    }
-            })
-        {
-            return Err(GoObservationError::InvalidResponse);
-        }
-        if !package.state_accesses.is_empty() {
-            if !allow_standard_library {
-                return Err(GoObservationError::InvalidResponse);
-            }
-            self.verify_state_accesses(package)?;
-        }
         for call in &package.calls {
             if call.forwards_result
                 && (!allow_standard_library
@@ -1293,6 +1283,51 @@ impl GoModuleRequest<'_> {
                 return Err(GoObservationError::InvalidResponse);
             }
         }
+        Ok(())
+    }
+    fn verify_package(
+        &self,
+        package: &Facts,
+        observed: &BTreeMap<&str, &Facts>,
+        selected: &BTreeSet<&str>,
+        allow_standard_library: bool,
+    ) -> Result<(), GoObservationError> {
+        let owns = |span: &Span| {
+            selected.contains(span.path.as_str())
+                && self.owners[span.path.as_str()] == package.import_path
+        };
+        if !display_name(&package.package_name)
+            || package.package_name == "main"
+            || package.declarations.iter().any(|d| {
+                !owns(&d.span)
+                    || (d.constant_bool_return.is_some()
+                        && (!allow_standard_library
+                            || d.kind != DeclarationKind::Function
+                            || d.implementation != Implementation::SourceBody
+                            || d.receiver_type.is_some()
+                            || d.declared_signature != "func() bool"))
+            })
+            || package.calls.iter().any(|c| {
+                !owns(&c.span)
+                    || match (&c.declaration, &c.declaration_package) {
+                        (Some(site), Some(owner)) => {
+                            !selected.contains(site.path.as_str())
+                                || self.owners[site.path.as_str()] != *owner
+                        }
+                        (None, None) => false,
+                        _ => true,
+                    }
+            })
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        if !package.state_accesses.is_empty() {
+            if !allow_standard_library {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            self.verify_state_accesses(package)?;
+        }
+        self.verify_package_calls(package, allow_standard_library)?;
         let mut sites = BTreeSet::new();
         for row in &package.imports {
             let text = self.base.span(&row.span)?;

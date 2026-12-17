@@ -1729,63 +1729,10 @@ pub fn normalize_controlled_go_reconciled(
     normalize_controlled_go_payload(suite, expected, binding)
 }
 
-fn normalize_controlled_go_payload(
+fn go_execution_inputs(
     suite: &crate::certification::GoSuiteExecution,
     expected: &crate::certification::CertificationSourceIdentity,
-    binding: &DeclarationBinding,
-) -> Result<(EvidenceEnvelope, Vec<u8>), ProviderError> {
-    let payload = canonical(suite).map_err(|e| ProviderError::Invalid(e.to_string()))?;
-    preflight(&payload)?;
-    let mut budget = NormalizedBudget::default();
-    let inventory = suite
-        .tests
-        .iter()
-        .map(|test| {
-            budget.text(&test.id)?;
-            Ok(InventoryMember {
-                key: InventoryKey {
-                    namespace: InventoryNamespace::GovernedTestId,
-                    package: None,
-                    target: None,
-                    qualified_name: test.id.clone(),
-                },
-                enabled: true,
-            })
-        })
-        .collect::<Result<Vec<_>, ProviderError>>()?;
-    let accounted = suite.complete && suite.fresh && suite.canonical_unfiltered;
-    let attempts = if accounted {
-        inventory
-            .iter()
-            .map(|member| AttemptCount {
-                key: member.key.clone(),
-                count: 1,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let observations = suite
-        .tests
-        .iter()
-        .zip(&inventory)
-        .map(|(test, member)| ProviderObservation {
-            key: member.key.clone(),
-            outcome: if !accounted {
-                ProviderOutcome::Unknown
-            } else {
-                match test.outcome {
-                    crate::go_suite::GoTestOutcome::Pass => ProviderOutcome::Passed,
-                    crate::go_suite::GoTestOutcome::Fail => ProviderOutcome::Failed,
-                    crate::go_suite::GoTestOutcome::Skip => ProviderOutcome::Skipped,
-                    crate::go_suite::GoTestOutcome::Missing => ProviderOutcome::Unknown,
-                }
-            },
-            attempts: None,
-            retry_metadata_present: false,
-            finding_count: None,
-        })
-        .collect();
+) -> Vec<ExecutionInput> {
     let mut inputs = vec![
         ExecutionInput {
             name: "authority".into(),
@@ -1831,8 +1778,68 @@ fn normalize_controlled_go_payload(
         });
     }
     inputs.sort_by(|left, right| left.name.cmp(&right.name));
+    inputs
+}
+fn normalize_controlled_go_payload(
+    suite: &crate::certification::GoSuiteExecution,
+    expected: &crate::certification::CertificationSourceIdentity,
+    binding: &DeclarationBinding,
+) -> Result<(EvidenceEnvelope, Vec<u8>), ProviderError> {
+    let payload = canonical(suite).map_err(|e| ProviderError::Invalid(e.to_string()))?;
+    preflight(&payload)?;
+    let mut budget = NormalizedBudget::default();
+    let inventory = suite
+        .tests
+        .iter()
+        .map(|test| {
+            budget.text(&test.id)?;
+            Ok(InventoryMember {
+                key: InventoryKey {
+                    namespace: InventoryNamespace::GovernedTestId,
+                    package: None,
+                    target: None,
+                    qualified_name: test.id.clone(),
+                },
+                enabled: true,
+            })
+        })
+        .collect::<Result<Vec<_>, ProviderError>>()?;
+    let accounted = suite.outcome.complete && suite.outcome.fresh && suite.canonical_unfiltered;
+    let attempts = if accounted {
+        inventory
+            .iter()
+            .map(|member| AttemptCount {
+                key: member.key.clone(),
+                count: 1,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let observations = suite
+        .tests
+        .iter()
+        .zip(&inventory)
+        .map(|(test, member)| ProviderObservation {
+            key: member.key.clone(),
+            outcome: if accounted {
+                match test.outcome {
+                    crate::go_suite::GoTestOutcome::Pass => ProviderOutcome::Passed,
+                    crate::go_suite::GoTestOutcome::Fail => ProviderOutcome::Failed,
+                    crate::go_suite::GoTestOutcome::Skip => ProviderOutcome::Skipped,
+                    crate::go_suite::GoTestOutcome::Missing => ProviderOutcome::Unknown,
+                }
+            } else {
+                ProviderOutcome::Unknown
+            },
+            attempts: None,
+            retry_metadata_present: false,
+            finding_count: None,
+        })
+        .collect();
+    let inputs = go_execution_inputs(suite, expected);
     let invocation = InvocationOutcome {
-        succeeded: Some(suite.passed),
+        succeeded: Some(suite.outcome.passed),
         exit_code: None,
     };
     let manifest = ProviderRunManifest {

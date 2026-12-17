@@ -475,14 +475,14 @@ fn record_finding(
         && record
             .evidence
             .iter()
-            .all(|site| site.source_path().ends_with(".go"))
+            .all(|site| site.source_path().strip_suffix(".go").is_some())
     {
         "Go"
     } else if !record.evidence.is_empty()
         && record
             .evidence
             .iter()
-            .all(|site| site.source_path().ends_with(".rs"))
+            .all(|site| site.source_path().strip_suffix(".rs").is_some())
     {
         "Rust"
     } else {

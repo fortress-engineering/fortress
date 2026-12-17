@@ -2954,7 +2954,7 @@ impl AnalysisState {
             .native_graphs()
             .into_iter()
             .flatten()
-            .flat_map(|graph| graph.effect_calls())
+            .flat_map(crate::program_semantics::native_graph::NativeLanguageGraph::effect_calls)
             .filter(|call| call.forwards_result)
             .filter_map(|call| Some((call.caller.as_str(), call.callee.as_deref()?)))
             .collect::<BTreeMap<_, _>>();
