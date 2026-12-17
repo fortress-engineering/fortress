@@ -386,6 +386,7 @@
             "DIRECT_FUNCTION",
             "DIRECT_METHOD",
             "STATIC_FUNCTION_VALUE",
+            "STATIC_INTERFACE_METHOD",
             "EXTERNAL_BODY_UNOBSERVED",
             "TYPE_CONVERSION",
             "BUILTIN",

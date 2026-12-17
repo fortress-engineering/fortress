@@ -245,6 +245,34 @@ func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []b
 	}
 }
 
+// Resolve an invoke only when SSA supplies the concrete box at this use.
+// Method-set lookup retains Go visibility and pointer receiver semantics.
+// Promoted methods and implicit receiver wrappers remain opaque.
+func workspaceCallTarget(program *ssa.Program, call *ssa.CallCommon) *types.Func {
+	if callee := call.StaticCallee(); callee != nil {
+		object, _ := callee.Object().(*types.Func)
+		return object
+	}
+	box, ok := call.Value.(*ssa.MakeInterface)
+	if !ok || !call.IsInvoke() {
+		return nil
+	}
+	concrete := box.X.Type()
+	selection := program.MethodSets.MethodSet(concrete).Lookup(call.Method.Pkg(), call.Method.Name())
+	if selection == nil || len(selection.Index()) != 1 {
+		return nil
+	}
+	method, ok := selection.Obj().(*types.Func)
+	if !ok || method != method.Origin() {
+		return nil
+	}
+	receiver := method.Type().(*types.Signature).Recv()
+	if receiver == nil || !types.Identical(receiver.Type(), concrete) {
+		return nil
+	}
+	return method
+}
+
 func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	program := ssa.NewProgram(graph.positions, ssa.BuildSerially)
 	var workspace []*ssa.Package
@@ -297,10 +325,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 					continue
 				}
 				delete(out.unreachable, pos)
-				var object *types.Func
-				if callee := call.Common().StaticCallee(); callee != nil {
-					object, _ = callee.Object().(*types.Func)
-				}
+				object := workspaceCallTarget(program, call.Common())
 				if old, seen := calls[pos]; seen && old != object {
 					object = nil
 				}

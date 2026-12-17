@@ -254,6 +254,7 @@ struct Declaration {
 enum Resolution {
     DirectFunction,
     StaticFunctionValue,
+    StaticInterfaceMethod,
     DirectMethod,
     ExternalBodyUnobserved,
     TypeConversion,

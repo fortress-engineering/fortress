@@ -684,6 +684,12 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						}
 						row := classify(current, entry.info, graph.positions, activation, bindings)
 						observed := goModuleCall{callObservation: row, ConstantUnreachable: observations.unreachable[current.Lparen]}
+						if target := staticCalls[current.Lparen]; target != nil && row.Resolution == "UNRESOLVED_INTERFACE_DISPATCH" {
+							if decl, ok := bindings[target]; ok && decl.Kind == "METHOD" && decl.Name == row.Name && decl.Implementation == "SOURCE_BODY" {
+								observed.Resolution = "STATIC_INTERFACE_METHOD"
+								observed.Declaration = &decl.Span
+							}
+						}
 						observed.ForwardsResult = callerKind == "FUNCTION" && row.Resolution == "DIRECT_FUNCTION" && observations.forwards[current.Lparen]
 						fn := row.externalFunction
 						expression := goCalleeExpression(current.Fun, entry.info)

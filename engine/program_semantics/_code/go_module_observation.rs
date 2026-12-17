@@ -187,6 +187,8 @@ impl ModuleCall {
                 .or_else(|| self.name.clone()),
             resolution: if binding.is_some() {
                 Resolution::DirectFunction
+            } else if matches!(self.resolution, Resolution::StaticInterfaceMethod) {
+                Resolution::DirectMethod
             } else {
                 self.resolution.clone()
             },
@@ -1193,6 +1195,13 @@ impl GoModuleRequest<'_> {
         allow_standard_library: bool,
     ) -> Result<(), GoObservationError> {
         for call in &package.calls {
+            if matches!(call.resolution, Resolution::StaticInterfaceMethod)
+                && (!allow_standard_library
+                    || call.constant_unreachable
+                    || call.declaration.is_none())
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
             if call.forwards_result
                 && (!allow_standard_library
                     || call.constant_unreachable

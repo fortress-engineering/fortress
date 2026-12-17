@@ -406,6 +406,38 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
             "stale_exports_refused": True}
 
 
+def check_go_interface_calls(run, exe, project, args):
+    """Distinguish an exact boxed receiver from dynamic dispatch and wrappers."""
+    (project / "src/invoke.go").write_bytes(b'''package sample
+type Action interface { Apply() int }
+type TallyBox struct { N int }
+func (c *TallyBox) Apply() int { c.N = 42; return c.N }
+type FixedAction struct{}
+func (FixedAction) Apply() int { return 7 }
+type Outer struct{ FixedAction }
+func Known(c *TallyBox) int { var action Action = c; return action.Apply() }
+func Value() int { var action Action = FixedAction{}; return action.Apply() }
+func Unknown(action Action) int { return action.Apply() }
+func Either(c *TallyBox, b bool) int { var action Action = c; if b { action = FixedAction{} }; return action.Apply() }
+func Promoted() int { var action Action = Outer{}; return action.Apply() }
+func Adapted() int { var action Action = &FixedAction{}; return action.Apply() }
+''')
+    before = snapshot(project)
+    [graph] = json.loads(run(exe, *args))["native_graphs"]
+    symbols = {row["id"]: row for row in graph["symbols"]}
+    invokes = {symbols[row["caller"]]["name"]: row for row in graph["calls"]
+               if row["site"]["path"] == "src/invoke.go"}
+    assert set(invokes) == {"Known", "Value", "Unknown", "Either", "Promoted", "Adapted"}
+    for name, line in (("Known", 4), ("Value", 6)):
+        assert invokes[name]["resolution"] == "STATIC_INTERFACE_METHOD"
+        method = symbols[invokes[name]["callee"]]
+        assert method["name"] == "Apply" and method["declaration"]["start_line"] == line
+    for name in ("Unknown", "Either", "Promoted", "Adapted"):
+        assert invokes[name]["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH"
+        assert invokes[name].get("callee") is None
+    assert snapshot(project) == before
+
+
 def check_go_receiver_states(run, exe, project, registration):
     """Exercise final stores, incomplete evidence and receiver alias controls."""
     config = project / "__fortress/.fsconfig"
@@ -605,6 +637,7 @@ func Dead(path string) { if false { os.ReadFile(path) } }
     assert snapshot(project) == before
     if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
         check_go_receiver_states(run, exe, project, registration)
+        check_go_interface_calls(run, exe, project, args)
     source.write_bytes(source.read_bytes().replace(b'New("x")', b'New(1)'))
     assert run(exe, *args, success=(2,)) == b""
     return {"status": "PASS", "model": "sha256:" + distribution.digest(data),
