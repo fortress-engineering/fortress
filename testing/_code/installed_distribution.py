@@ -425,6 +425,11 @@ func (g Gate) Copy() { g.Open = true }
 func (g *Gate) Replace(other *Gate) { g = other; g.Open = true }
 func (g *Gate) Indirect(other *Gate) { g.Open = true; other.Open = false }
 func (g *Gate) Incomplete() { g.Open = true }
+func (g *Gate) Join(v bool) int { n := 0; if v { n++ }; g.Open = true; g.Dirty = false; return n }
+func (g *Gate) Split(v bool) int { g.Open = true; g.Dirty = false; if v { return 1 }; return 0 }
+func (g *Gate) Early(v bool) { if v { return }; g.Open = true; g.Dirty = false }
+func (g *Gate) Rewrite(v bool) { g.Open = true; g.Dirty = false; if v { g.Open = false } }
+func (g *Gate) Close(v bool) int { g.Open = false; g.Dirty = false; if v { return 1 }; return 0 }
 ''')
 
     def document(name, version, **body):
@@ -439,7 +444,8 @@ func (g *Gate) Incomplete() { g.Open = true }
     typ = "example.test/sample.Gate"
     document("state_contracts", 2, types=[dict(type="go_nominal:v1:" + typ,
              states=[state("STATE-CLOSED", False), state("STATE-OPEN", True)])])
-    names = ["Choose", "Incomplete", "Indirect", "Later", "Lock", "Replace", "Toggle", "Unlock"]
+    names = ["Choose", "Close", "Early", "Incomplete", "Indirect", "Join", "Later", "Lock",
+             "Replace", "Rewrite", "Split", "Toggle", "Unlock"]
     document("function_contracts", 6, functions=[
         dict(symbol=f"go_function:v1:example.test/sample#*{typ}#{name}", requires=[], ensures=[],
              state_requires=[], state_ensures=[dict(target="self", state="STATE-OPEN")], effects=None)
@@ -447,11 +453,12 @@ func (g *Gate) Incomplete() { g.Open = true }
     before = snapshot(project)
     report = json.loads(run(exe, "state-effect", project, "--go-host", registration,
                             "--format", "json", success=(1,)))
-    [failure] = report["violations"]
-    assert failure["rule_id"] == "PROGRAM-STATE-001" and failure["counter_states"] == ["STATE-CLOSED"]
-    assert failure["path"] == "src/gate.go" and failure["line"] == 4
-    assert report["coverage"]["exact_states"] == 2 and report["coverage"]["unknown_states"] == 6
-    assert report["coverage"]["state_postcondition_checks"] == 2
+    assert sorted(f["line"] for f in report["violations"]) == [4, 16]
+    for failure in report["violations"]:
+        assert failure["rule_id"] == "PROGRAM-STATE-001" and failure["counter_states"] == ["STATE-CLOSED"]
+        assert failure["path"] == "src/gate.go"
+    assert report["coverage"]["exact_states"] == 5 and report["coverage"]["unknown_states"] == 8
+    assert report["coverage"]["state_postcondition_checks"] == 5
     assert snapshot(project) == before
 
 

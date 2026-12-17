@@ -142,35 +142,58 @@ func (out goSSAObservations) observeForward(fn *ssa.Function) {
 	out.forwards[call.Common().Pos()] = true
 }
 
-// Only direct stores through the original pointer receiver may participate.
-// A call, defer, concurrent launch, alternate path or aliased store defeats
-// the whole exit proof. Ordinary positive read/write facts are independent.
-func (out goSSAObservations) observeReceiverExit(fn *ssa.Function) {
+// Only stores through the original pointer receiver may participate. For
+// each field require a single writing block dominating every normal return.
+// A call, defer or aliased store can invalidate the entire receiver.
+func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []bool) {
 	recv := fn.Signature.Recv()
-	if recv == nil || len(fn.Blocks) != 1 || fn.Recover != nil {
+	if recv == nil || fn.Recover != nil {
 		return
 	}
 	if _, ok := recv.Type().(*types.Pointer); !ok {
 		return
 	}
-	instructions := fn.Blocks[0].Instrs
-	if _, ok := instructions[len(instructions)-1].(*ssa.Return); !ok {
-		return
-	}
+	var common *ssa.BasicBlock
 	last := make(map[int]*ssa.Store)
-	for _, inst := range instructions {
-		switch op := inst.(type) {
-		case ssa.CallInstruction, *ssa.RunDefers:
-			return
-		case *ssa.Store:
-			field, ok := op.Addr.(*ssa.FieldAddr)
-			if !ok || field.X != fn.Params[0] {
+	for _, block := range fn.Blocks {
+		if !reachable[block.Index] {
+			continue
+		}
+		for _, inst := range block.Instrs {
+			switch op := inst.(type) {
+			case ssa.CallInstruction, *ssa.RunDefers:
 				return
+			case *ssa.Return:
+				if common == nil {
+					common = block
+				}
+				for !common.Dominates(block) {
+					common = common.Idom()
+					if common == nil {
+						return
+					}
+				}
+			case *ssa.Store:
+				field, ok := op.Addr.(*ssa.FieldAddr)
+				if !ok || field.X != fn.Params[0] {
+					return
+				}
+				if prev, seen := last[field.Field]; seen && (prev == nil || prev.Block() != block) {
+					// Multiple writing blocks require a reaching-store proof.
+					last[field.Field] = nil
+					continue
+				}
+				last[field.Field] = op
 			}
-			last[field.Field] = op
 		}
 	}
+	if common == nil {
+		return
+	}
 	for _, store := range last {
+		if store == nil || !store.Block().Dominates(common) {
+			continue
+		}
 		value, ok := store.Val.(*ssa.Const)
 		if !ok || value.Value == nil || value.Value.Kind() != constant.Bool || !types.Identical(value.Type(), types.Typ[types.Bool]) {
 			continue
@@ -245,7 +268,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 				calls[pos] = object
 			}
 		}
-		out.observeReceiverExit(fn)
+		out.observeReceiverExit(fn, reachable)
 	}
 	for _, pkg := range workspace {
 		pkg.Build()
