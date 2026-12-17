@@ -55,6 +55,67 @@ mod test_declarations {
         (fixture, selection, context)
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-035`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
+    #[test]
+    fn workspace_tests_share_rust_directories_but_refuse_build_inputs() {
+        use fortress_core::go_observation::observe_go_authored_workspace_native_tests;
+        let fixture = Fixture::new("mixed-test-directory");
+        let src = fixture.root.join("src");
+        fs::write(
+            fixture.root.join("go.work"),
+            b"go 1.22\n\nuse (\n ./src\n)\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("go.mod"),
+            b"module example.test/sample\n\ngo 1.22\n",
+        )
+        .unwrap();
+        fs::write(src.join("lib.rs"), b"pub fn rust() {}").unwrap();
+        fs::write(src.join("Cargo.toml"), b"[package]\nname = \"sample\"\n").unwrap();
+        fs::write(src.join("sample_test.go"), b"package api\n").unwrap();
+        let observe = || {
+            let request: Value = serde_json::from_slice(SOURCE).unwrap();
+            observe_go_authored_workspace_native_tests(
+                &fixture.root,
+                "example.test/sample",
+                "example.test/sample",
+                "windows",
+                "amd64",
+                serde_json::from_value(request["build_context"].clone()).unwrap(),
+                &TEST_PIN,
+                |bytes| {
+                    let body: Value = serde_json::from_slice(bytes).unwrap();
+                    let paths = body["files"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| row["path"].as_str().unwrap())
+                        .collect::<Vec<_>>();
+                    assert_eq!(paths, ["src/api.go", "src/sample_test.go", "src/target.go"]);
+                    Err(GoObservationError::Execution("reached collector".into()))
+                },
+            )
+        };
+        assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
+        for (name, data) in [
+            ("foreign.c", ""),
+            ("foreign.s", ""),
+            (
+                "hidden_test.go",
+                "package api\n//go:embed lib.rs\nvar data string\n",
+            ),
+        ] {
+            fs::write(src.join(name), data).unwrap();
+            assert!(matches!(
+                observe(),
+                Err(GoObservationError::UnsupportedContext)
+            ));
+            fs::remove_file(src.join(name)).unwrap();
+        }
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-018`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
     #[test]

@@ -429,6 +429,11 @@ fn has_case_alias(path: &str, directory: &str) -> bool {
     false
 }
 
+pub(crate) fn independent_rust_input(filename: &str) -> bool {
+    Path::new(filename).extension() == Some(OsStr::new("rs"))
+        || matches!(filename, "Cargo.toml" | "Cargo.lock")
+}
+
 pub(crate) fn admit_go<'a>(
     selection: ExactClosedPackage<'a>,
     pin: &'a GoCollectorPin<'a>,

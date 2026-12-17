@@ -150,6 +150,36 @@ pub fn observe_go_native_tests(
     })
 }
 
+// Keep the complete repository binding. Only the per-package Go request
+// excludes independent Rust inputs, just as the production inventory does.
+fn workspace_test_view(
+    source: &SourceView,
+    directory: &str,
+    definition: &str,
+) -> Result<SourceView, GoObservationError> {
+    let mut files = Vec::new();
+    for (path, bytes) in source.files() {
+        let Some((parent, name)) = path.rsplit_once('/') else {
+            continue;
+        };
+        if parent != directory
+            || path == definition
+            || crate::program_semantics::go_observation::independent_rust_input(name)
+        {
+            continue;
+        }
+        // An embedded Rust file would no longer be independent of the Go build.
+        if bytes
+            .windows(b"go:embed".len())
+            .any(|window| window == b"go:embed")
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        files.push((path.clone(), bytes.clone()));
+    }
+    SourceView::from_bytes(files).map_err(|_| GoObservationError::UnsupportedContext)
+}
+
 /// Observes tests in one verified v8 workspace library package.
 ///
 /// The workspace receipt authenticates the root `go.work`, module `go.mod`,
@@ -174,20 +204,7 @@ pub fn observe_go_workspace_native_tests(
     }
     let (directory, module_definition, go_version, target_os, target_arch) = workspace
         .selected_library_test_context(package_path, &build_context, collector.go_toolchain)?;
-    let package_view = SourceView::from_bytes(
-        source
-            .view
-            .files()
-            .iter()
-            .filter(|(path, _)| {
-                path.as_str() != module_definition
-                    && path
-                        .rsplit_once('/')
-                        .is_some_and(|(parent, _)| parent == directory.as_str())
-            })
-            .map(|(path, bytes)| (path.clone(), bytes.clone())),
-    )
-    .map_err(|_| GoObservationError::UnsupportedContext)?;
+    let package_view = workspace_test_view(&source.view, &directory, module_definition)?;
     let selection = GoPackageSelection {
         directory: &directory,
         package_path,
@@ -247,20 +264,7 @@ pub fn observe_go_authored_workspace_native_tests(
         format!("{}/{}", member.directory(), suffix)
     };
     let definition = format!("{}/go.mod", member.directory());
-    let package_view = SourceView::from_bytes(
-        source
-            .view
-            .files()
-            .iter()
-            .filter(|(path, _)| {
-                path.as_str() != definition
-                    && path
-                        .rsplit_once('/')
-                        .is_some_and(|(parent, _)| parent == directory)
-            })
-            .map(|(path, bytes)| (path.clone(), bytes.clone())),
-    )
-    .map_err(|_| GoObservationError::UnsupportedContext)?;
+    let package_view = workspace_test_view(&source.view, &directory, &definition)?;
     let selection = GoPackageSelection {
         directory: &directory,
         package_path,

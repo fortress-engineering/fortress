@@ -799,9 +799,7 @@ fn admit_go_workspace_version<'a>(
         // Keep every other non-Go file closed: C and assembly can change a
         // Go package's build. Go embedding is refused below because it can
         // read even these independent Rust files as runtime data.
-        if Path::new(filename).extension() == Some(OsStr::new("rs"))
-            || matches!(filename, "Cargo.toml" | "Cargo.lock")
-        {
+        if crate::program_semantics::go_observation::independent_rust_input(filename) {
             continue;
         }
         if Path::new(filename).extension() != Some(OsStr::new("go")) {
