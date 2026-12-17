@@ -148,6 +148,7 @@
     "engine/semantic_analysis/_data/function_contract_schema_v3.json",
     "engine/semantic_analysis/_data/function_contract_schema_v4.json",
     "engine/semantic_analysis/_data/function_contract_schema_v5.json",
+    "engine/semantic_analysis/_data/function_contract_schema_v6.json",
     "engine/semantic_analysis/_data/semantic_analysis_schema_v1.json",
     "engine/semantic_analysis/_data/semantic_analysis_schema_v2.json",
     "engine/state_effect_analysis/_data/state_contract_schema_v1.json",

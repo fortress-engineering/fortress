@@ -1466,7 +1466,12 @@ fn analyze_state_effects_with_summaries_core(
         if let Some(contract) = contract
             && let Some(policy) = contract.effects()
         {
-            violations.extend(effect_policy_violations(symbol, policy.allowed(), &work));
+            violations.extend(effect_policy_violations(
+                symbol.id(),
+                symbol.source_path(),
+                policy.allowed(),
+                &work,
+            ));
         }
         let [field_reads, field_writes] =
             symbol_fields(psm, symbol.id(), field_projection.as_ref());
@@ -1518,6 +1523,8 @@ fn analyze_state_effects_with_summaries_core(
     let effect_iterations = effect_iterations.max(append_native_effects(
         psm,
         &native_operation_effects,
+        function_contracts,
+        &mut violations,
         &mut summaries,
     )?);
     summaries.sort_by(|left, right| left.symbol.cmp(&right.symbol));
@@ -1526,12 +1533,17 @@ fn analyze_state_effects_with_summaries_core(
     let state_findings = violations
         .iter()
         .filter(|item| item.rule_id == PROGRAM_STATE_RULE_ID)
-        .map(|item| finding(item, standard_edition))
+        .map(|item| finding(item, standard_edition, None))
         .collect::<Result<Vec<_>, _>>()?;
     let effect_findings = violations
         .iter()
         .filter(|item| item.rule_id == PROGRAM_EFFECT_RULE_ID)
-        .map(|item| finding(item, standard_edition))
+        .map(|item| {
+            let subject = function_contracts
+                .get(&item.symbol)
+                .and_then(|contract| contract.native_subject.as_ref());
+            finding(item, standard_edition, subject)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let direct_effect_counts = effect_counts(
         summaries
@@ -1646,6 +1658,8 @@ fn state_access_effect(receiver: bool, write: bool) -> FunctionEffect {
 fn append_native_effects(
     psm: &ProgramSemanticModel,
     operations: &[native_filesystem::NativeOperationEffect],
+    contracts: &ResolvedFunctionContracts,
+    violations: &mut Vec<StateEffectViolation>,
     summaries: &mut Vec<StateEffectSummary>,
 ) -> Result<usize, StateEffectAnalysisError> {
     let by_call = operations
@@ -1756,10 +1770,21 @@ fn append_native_effects(
             seed.transitive.clone_from(&seed.direct);
         }
         rounds = rounds.max(close_effects(&edges, &provenance, &mut work));
-        summaries.extend(
-            work.into_iter()
-                .map(|(id, work)| effect_summary(&id, work, false)),
-        );
+        for (id, work) in work {
+            let policy = contracts.get(&id).and_then(FunctionContract::effects);
+            if let Some(policy) = policy {
+                let symbol = symbols
+                    .get(id.as_str())
+                    .ok_or_else(|| StateEffectAnalysisError::InvalidSummarySite(id.clone()))?;
+                violations.extend(effect_policy_violations(
+                    &id,
+                    &symbol.declaration.path,
+                    policy.allowed(),
+                    &work,
+                ));
+            }
+            summaries.push(effect_summary(&id, work, policy.is_some()));
+        }
     }
     Ok(rounds)
 }
@@ -3265,7 +3290,8 @@ fn postcondition_violations(
 }
 
 fn effect_policy_violations(
-    symbol: &ExecutableSymbol,
+    symbol: &str,
+    source_path: &str,
     allowed: &[FunctionEffect],
     work: &EffectWork,
 ) -> Vec<StateEffectViolation> {
@@ -3288,7 +3314,7 @@ fn effect_policy_violations(
             violation(
                 PROGRAM_EFFECT_RULE_ID,
                 StateEffectViolationKind::ForbiddenEffect,
-                symbol.id(),
+                symbol,
                 None,
                 format!(
                     "supported direct/transitive effect `{}` is outside the authored policy",
@@ -3297,7 +3323,7 @@ fn effect_policy_violations(
                 Vec::new(),
                 Some(*effect),
                 evidence,
-                first.map_or(symbol.source_path(), |item| item.path.as_str()),
+                first.map_or(source_path, |item| item.path.as_str()),
                 first.map_or(1, |item| item.line),
                 first.map_or(1, |item| item.column),
             )
@@ -3651,6 +3677,7 @@ fn violation(
 fn finding(
     violation: &StateEffectViolation,
     edition: &str,
+    native_subject: Option<&(String, String)>,
 ) -> Result<CanonicalFinding, FindingError> {
     let remediation = if violation.rule_id == PROGRAM_STATE_RULE_ID {
         "Narrow the admitted receiver state, correct the supported transition, or align the State/Function Contract with truthful lifecycle intent."
@@ -3667,7 +3694,21 @@ fn finding(
             violation.column.max(1),
         )?)
         .with_symbol(&violation.symbol)?;
-    let occurrence = FindingOccurrence::new(Vec::new(), location, &violation.message)?;
+    let occurrence = if let (Some((owner, reference)), Some(effect)) =
+        (native_subject, violation.forbidden_effect)
+    {
+        // The exact symbol belongs in the location. Stable identity covers
+        // the governed function and effect, independent of the source view.
+        let material = serde_json::to_vec(&(reference, effect.stable_id()))
+            .map_err(FindingError::Serialization)?;
+        FindingOccurrence::new(vec![owner.clone()], location, &violation.message)?
+            .with_discriminator(format!(
+                "FORBIDDEN_EFFECT:v1:sha256:{:x}",
+                Sha256::digest(material)
+            ))?
+    } else {
+        FindingOccurrence::new(Vec::new(), location, &violation.message)?
+    };
     CanonicalFinding::failure(
         definition,
         occurrence,

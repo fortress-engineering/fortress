@@ -5931,6 +5931,63 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                 }
             );
         }
+        // Bind a policy to a caller in another package. Its body has no
+        // direct writes, but the compiler-resolved call to Save mutates state.
+        let config = fixture.root.join("__fortress/.fsconfig");
+        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        settings["logical_modules"][1]["bindings"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"kind":"directory","path":"authoring/beta"}));
+        fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
+        let path = fixture
+            .root
+            .join("authoring/beta/data/function_contracts.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let evaluate = |subject: &str, allowed: Value| {
+            let draft = json!({
+                "$schema":"urn:fortress:schema:v6:function-contracts","schema_version":6,
+                "functions":[{"symbol":subject,"requires":[],"ensures":[],"state_requires":[],
+                    "state_ensures":[],"effects":{"allowed":allowed}}]
+            });
+            let canonical = fortress_core::semantic_analysis::canonicalize_function_contract_json(
+                "function_contracts.json",
+                &draft.to_string(),
+            )
+            .unwrap();
+            fs::write(&path, canonical).unwrap();
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                replay,
+                9,
+            )
+        };
+        let top = "go_function:v1:example.test/beta##Top";
+        let denied = evaluate(top, json!(["owned_state_read"])).unwrap();
+        assert_eq!(denied.effect_findings().len(), 1);
+        let violations = serde_json::to_value(denied.model().violations()).unwrap();
+        assert_eq!(violations[0]["forbidden_effect"], "owned_state_write");
+        assert_eq!(violations[0]["rule_id"], "PROGRAM-EFFECT-001");
+        let stricter = evaluate(top, json!([])).unwrap();
+        let identities = stricter
+            .effect_findings()
+            .iter()
+            .map(|item| item.finding_id())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(identities.len(), 2);
+        assert!(identities.contains(denied.effect_findings()[0].finding_id()));
+        assert!(
+            evaluate(top, json!(["owned_state_read", "owned_state_write"]))
+                .unwrap()
+                .effect_findings()
+                .is_empty()
+        );
+        assert!(evaluate("go_function:v1:example.test/alpha##Save", json!([])).is_err());
+        assert!(evaluate("go_function:v1:example.test/beta##Absent", json!([])).is_err());
+        fs::remove_file(&path).unwrap();
         let sites = &response["observed_packages"][0]["state_accesses"];
         for (field, replacement) in [
             ("0/name", json!("Other")),

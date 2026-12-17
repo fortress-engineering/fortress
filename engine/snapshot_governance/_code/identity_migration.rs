@@ -859,6 +859,14 @@ fn upgrade_contract_schema(filename: &str, document: &mut Value) {
         return;
     };
     let (schema, version) = match filename {
+        FUNCTION_CONTRACT_FILE
+            if object
+                .get("schema_version")
+                .and_then(Value::as_u64)
+                .is_some_and(|v| v >= 6) =>
+        {
+            return;
+        }
         FUNCTION_CONTRACT_FILE => ("urn:fortress:schema:v5:function-contracts", 5),
         ENVIRONMENT_CONTRACT_FILE => ("urn:fortress:schema:v2:environment-contracts", 2),
         REALIZATION_CONTRACT_FILE => ("urn:fortress:schema:v2:behavior-realization-contracts", 2),

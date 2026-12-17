@@ -1,4 +1,4 @@
-//! Distributed Function Contract v3-v5 loading and validation.
+//! Distributed Function Contract v3-v6 loading and validation.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -14,10 +14,12 @@ use crate::program_semantics::{
 
 use super::domain::{IntegerInterval, SemanticDomain};
 
-/// Canonical Function Contract v5 schema identity.
-pub const FUNCTION_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v5:function-contracts";
+/// Canonical Function Contract v6 schema identity.
+pub const FUNCTION_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v6:function-contracts";
 /// Canonical Function Contract schema version.
-pub const FUNCTION_CONTRACT_SCHEMA_VERSION: u16 = 5;
+pub const FUNCTION_CONTRACT_SCHEMA_VERSION: u16 = 6;
+const RUST_FUNCTION_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v5:function-contracts";
+const GO_FUNCTION_PREFIX: &str = "go_function:v1:";
 /// Backward-compatible Function Contract v3 schema identity.
 pub const LEGACY_FUNCTION_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v3:function-contracts";
 /// Backward-compatible Function Contract schema version.
@@ -550,6 +552,10 @@ impl FunctionEffectPolicy {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FunctionContract {
+    // Preserve the owner and stable authored reference separately from the
+    // exact graph ID used by analysis. Never admit this binding from JSON.
+    #[serde(skip)]
+    pub(crate) native_subject: Option<(String, String)>,
     symbol: String,
     requires: Vec<FunctionRequirement>,
     ensures: Vec<FunctionGuarantee>,
@@ -753,7 +759,42 @@ impl ResolvedFunctionContracts {
     }
 }
 
-/// Loads and resolves distributed Function Contract v3/v4 sources against a PSM.
+// Use compiler identities directly. Exact graph IDs include the source digest,
+// so authors cannot put those IDs into the same source view they identify.
+fn go_function_index(psm: &ProgramSemanticModel) -> BTreeMap<String, Option<(&str, &str)>> {
+    let mut index = BTreeMap::new();
+    for graph in psm
+        .native_graphs()
+        .into_iter()
+        .flatten()
+        .filter(|graph| graph.language == "go")
+    {
+        for symbol in &graph.symbols {
+            if !symbol.has_body
+                || !matches!(symbol.kind.as_str(), "FUNCTION" | "METHOD")
+                || symbol.name == "_"
+                || (symbol.receiver_type.is_none() && symbol.name == "init")
+            {
+                continue;
+            }
+            let receiver = symbol.receiver_type.as_deref().unwrap_or_default();
+            if symbol.package.contains('#') || receiver.contains('#') || symbol.name.contains('#') {
+                continue;
+            }
+            let reference = format!(
+                "{GO_FUNCTION_PREFIX}{}#{receiver}#{}",
+                symbol.package, symbol.name
+            );
+            index
+                .entry(reference)
+                .and_modify(|value| *value = None)
+                .or_insert(Some((symbol.id.as_str(), symbol.fortress_module.as_str())));
+        }
+    }
+    index
+}
+
+/// Loads and resolves distributed Function Contract v3-v6 sources against a PSM.
 ///
 /// # Errors
 ///
@@ -766,6 +807,7 @@ pub fn load_function_contracts(
 ) -> Result<ResolvedFunctionContracts, FunctionContractError> {
     sources.sort_by(|left, right| left.path.cmp(&right.path));
     let symbol_references = psm.symbol_reference_index();
+    let mut go_functions = None;
     let types = psm
         .types()
         .iter()
@@ -792,35 +834,57 @@ pub fn load_function_contracts(
         validate_sorted_unique_contracts(&document, &source.path)?;
         for mut contract in document.functions {
             let authored_symbol = contract.symbol.clone();
-            let resolution = symbol_references
-                .resolve(&authored_symbol)
-                .map_err(|error| FunctionContractError::AmbiguousSymbolReference {
-                    path: source.path.clone(),
-                    reference: authored_symbol.clone(),
-                    detail: error.to_string(),
-                })?
-                .ok_or_else(|| FunctionContractError::UnknownSymbol {
-                    path: source.path.clone(),
-                    symbol: authored_symbol.clone(),
-                })?;
-            let symbol = resolution.symbol();
-            if resolution.authority() == SymbolReferenceAuthority::LegacyAlias {
-                legacy_symbol_references.push(LegacySymbolReferenceUse::new(
-                    &source.path,
-                    &authored_symbol,
-                    symbol.id(),
-                ));
-                contract.symbol = symbol.id().into();
-            }
-            if symbol.fortress_module() != source.module_id {
+            let (owner, typed_symbol) = if authored_symbol.starts_with(GO_FUNCTION_PREFIX) {
+                let index = go_functions.get_or_insert_with(|| go_function_index(psm));
+                let &(id, owner) = index
+                    .get(&authored_symbol)
+                    .ok_or_else(|| FunctionContractError::UnknownSymbol {
+                        path: source.path.clone(),
+                        symbol: authored_symbol.clone(),
+                    })?
+                    .as_ref()
+                    .ok_or_else(|| FunctionContractError::AmbiguousSymbolReference {
+                        path: source.path.clone(),
+                        reference: authored_symbol.clone(),
+                        detail: "multiple compiler declarations".into(),
+                    })?;
+                contract.symbol = id.into();
+                contract.native_subject = Some((owner.into(), authored_symbol.clone()));
+                (owner, None)
+            } else {
+                let resolution = symbol_references
+                    .resolve(&authored_symbol)
+                    .map_err(|error| FunctionContractError::AmbiguousSymbolReference {
+                        path: source.path.clone(),
+                        reference: authored_symbol.clone(),
+                        detail: error.to_string(),
+                    })?
+                    .ok_or_else(|| FunctionContractError::UnknownSymbol {
+                        path: source.path.clone(),
+                        symbol: authored_symbol.clone(),
+                    })?;
+                let symbol = resolution.symbol();
+                if resolution.authority() == SymbolReferenceAuthority::LegacyAlias {
+                    legacy_symbol_references.push(LegacySymbolReferenceUse::new(
+                        &source.path,
+                        &authored_symbol,
+                        symbol.id(),
+                    ));
+                    contract.symbol = symbol.id().into();
+                }
+                (symbol.fortress_module(), Some(symbol))
+            };
+            if owner != source.module_id {
                 return Err(FunctionContractError::ForeignSymbol {
                     path: source.path.clone(),
-                    symbol: contract.symbol.clone(),
-                    owner: symbol.fortress_module().into(),
+                    symbol: authored_symbol,
+                    owner: owner.into(),
                     declaring_module: source.module_id.clone(),
                 });
             }
-            validate_contract_domains(&contract, symbol, &types, &source.path)?;
+            if let Some(symbol) = typed_symbol {
+                validate_contract_domains(&contract, symbol, &types, &source.path)?;
+            }
             if contracts
                 .insert(contract.symbol.clone(), contract)
                 .is_some()
@@ -848,7 +912,7 @@ pub fn load_function_contracts(
 /// # Errors
 ///
 /// Returns [`FunctionContractError`] when `source` is not a Function Contract
-/// v3-v5 JSON document or canonical serialization fails.
+/// v3-v6 JSON document or canonical serialization fails.
 pub fn canonicalize_function_contract_json(
     path: &str,
     source: &str,
@@ -870,6 +934,7 @@ pub fn canonicalize_function_contract_json(
 fn supported_document_schema(document: &FunctionContractDocument) -> bool {
     (document.schema == FUNCTION_CONTRACT_SCHEMA
         && document.schema_version == FUNCTION_CONTRACT_SCHEMA_VERSION)
+        || (document.schema == RUST_FUNCTION_CONTRACT_SCHEMA && document.schema_version == 5)
         || (document.schema == REFINED_LEGACY_FUNCTION_CONTRACT_SCHEMA
             && document.schema_version == REFINED_LEGACY_FUNCTION_CONTRACT_SCHEMA_VERSION)
         || (document.schema == LEGACY_FUNCTION_CONTRACT_SCHEMA
@@ -880,6 +945,24 @@ fn validate_effect_schema(
     document: &FunctionContractDocument,
     path: &str,
 ) -> Result<(), FunctionContractError> {
+    for contract in &document.functions {
+        if contract.symbol.starts_with(GO_FUNCTION_PREFIX) {
+            if document.schema_version != 6
+                || contract.effects.is_none()
+                || !contract.requires.is_empty()
+                || !contract.ensures.is_empty()
+                || !contract.state_requires.is_empty()
+                || !contract.state_ensures.is_empty()
+                || contract.information_flow.is_some()
+            {
+                return Err(FunctionContractError::UnsupportedSchema(path.into()));
+            }
+        } else if document.schema_version == 6
+            && !contract.symbol.starts_with("rust_symbol:v2:sha256:")
+        {
+            return Err(FunctionContractError::UnsupportedSchema(path.into()));
+        }
+    }
     if document.schema_version != LEGACY_FUNCTION_CONTRACT_SCHEMA_VERSION {
         return Ok(());
     }

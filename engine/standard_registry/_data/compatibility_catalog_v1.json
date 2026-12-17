@@ -3149,6 +3149,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:schema:v6:function-contracts",
+      "schema_path": "engine/semantic_analysis/_data/function_contract_schema_v6.json",
+      "version": 6,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/semantic_analysis/_code/function_contract.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "literal-authored-identity-fields",
+        "source": "engine/semantic_analysis/_code/function_contract.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-distributed-exact-source-material",
+        "source": "engine/semantic_analysis/_code/function_contract.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:schema:v1:semantic-analysis",
       "schema_path": "engine/semantic_analysis/_data/semantic_analysis_schema_v1.json",
       "version": 1,

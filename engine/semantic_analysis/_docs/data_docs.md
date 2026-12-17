@@ -34,6 +34,10 @@ Defines backward-compatible Function Contract v3 documents and the legacy closed
 
 Defines strict distributed Function Contract v4 documents, supported authored domain forms, state obligations, refined effect policies, and project-facet information-flow declarations.
 
+### [`function_contract_schema_v6.json`](../_data/function_contract_schema_v6.json)
+
+Retains v5 Rust contracts and admits Go effect policies by `go_function:v1:<import path>#<compiler receiver type>#<name>`. Free functions use an empty receiver. For example, `go_function:v1:example.test/sample##Read` selects the package function. Resolution requires one observed body in the declaring Module. Other Go obligations remain unsupported in this document.
+
 ### [`function_contract_schema_v5.json`](../_data/function_contract_schema_v5.json)
 
 Defines current distributed Function Contract v5 documents over versioned semantic symbol identities while preserving the v4 declaration vocabulary.

@@ -16,6 +16,7 @@ use fortress_core::state_effect_analysis::{
 use serde_json::Value;
 
 const NATIVE_SCHEMAS: &[&str] = &[
+    "engine/semantic_analysis/_data/function_contract_schema_v6.json",
     "engine/snapshot_governance/_data/python_fs_policy_v1.json",
     "engine/snapshot_governance/_data/go_fs_policy_v1.json",
     "engine/snapshot_governance/_data/go_env_policy_v1.json",
@@ -177,6 +178,42 @@ fn registered_schemas_are_unique_json_schema_documents() {
             .unwrap_or_else(|error| panic!("invalid JSON Schema at {relative}: {error}"));
     }
     state_effect_summary_schema_preserves_typed_contexts();
+    go_effect_contracts_use_registered_policy_vocabulary();
+}
+
+fn go_effect_contracts_use_registered_policy_vocabulary() {
+    use serde_json::json;
+    let schema = read_json("engine/semantic_analysis/_data/function_contract_schema_v6.json");
+    let rust = read_json("engine/semantic_analysis/_data/function_contract_schema_v5.json");
+    let validator = jsonschema::draft202012::options()
+        .with_resource(
+            rust["$id"].as_str().unwrap().to_owned(),
+            jsonschema::Resource::from_contents(rust.clone()).unwrap(),
+        )
+        .build(&schema)
+        .unwrap();
+    let mut doc = json!({
+        "$schema":schema["$id"], "schema_version":6, "functions":[{
+            "symbol":"go_function:v1:example.test/sample##Read", "requires":[], "ensures":[],
+            "state_requires":[], "state_ensures":[], "effects":{"allowed":["filesystem.read"]}
+        }]
+    });
+    validator.validate(&doc).unwrap();
+    assert!(!jsonschema::draft202012::is_valid(
+        &rust["$defs"]["symbol"],
+        &doc["functions"][0]["symbol"]
+    ));
+    for (field, invalid) in [
+        ("effects", Value::Null),
+        ("effects", json!({"allowed":["unknown"]})),
+        ("symbol", json!("go_function:v1:Read")),
+        ("requires", json!([{}])),
+    ] {
+        let original = doc["functions"][0][field].take();
+        doc["functions"][0][field] = invalid;
+        assert!(!validator.is_valid(&doc));
+        doc["functions"][0][field] = original;
+    }
 }
 
 #[allow(clippy::too_many_lines)]

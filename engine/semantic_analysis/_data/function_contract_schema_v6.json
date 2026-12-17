@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:schema:v6:function-contracts",
+  "title": "Fortress Function Contracts v6",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "schema_version", "functions"],
+  "properties": {
+    "$schema": { "const": "urn:fortress:schema:v6:function-contracts" },
+    "schema_version": { "const": 6 },
+    "functions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/function" },
+          { "$ref": "#/$defs/go_effects" }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "go_effects": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "requires", "ensures", "state_requires", "state_ensures", "effects"],
+      "properties": {
+        "symbol": { "type": "string", "pattern": "^go_function:v1:[^#]+#[^#]*#[^#]+$" },
+        "requires": { "const": [] },
+        "ensures": { "const": [] },
+        "state_requires": { "const": [] },
+        "state_ensures": { "const": [] },
+        "effects": {
+          "type": "object",
+          "$ref": "urn:fortress:schema:v5:function-contracts#/$defs/effect_policy"
+        }
+      }
+    }
+  }
+}
