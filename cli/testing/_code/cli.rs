@@ -2446,6 +2446,14 @@ fn migration_cli_preserves_reviewed_results_and_requires_explicit_application() 
     assert!(String::from_utf8_lossy(&human.stdout).contains(plan.digest()));
     let path = inputs.root.join("plan.json");
     fs::write(&path, &first.stdout).unwrap();
+    let missing = inputs.root.join("missing-host.json");
+    let rejected = run(&[
+        arguments.as_slice(),
+        &["json", "--go-host", missing.to_str().unwrap()],
+    ]
+    .concat());
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    assert!(!target.root.join("migration-example.txt").exists());
     let inspected = run(&[
         "migrate",
         "inspect",

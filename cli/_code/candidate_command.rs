@@ -1,7 +1,7 @@
 //! Thin explicit read-only candidate evaluation and reconciliation commands.
 use fortress_core::candidate::{
     CandidateRequest, CandidateWorkspace, HypotheticalEvaluation, NativeCandidateSelection,
-    NativeCandidateSubject, inspect_post_write,
+    NativeCandidateSubject, inspect_post_write_selected,
 };
 use fortress_core::development_governance::{
     AuthorizationRule, NoGrantValidator, TrustedBasePolicy, UnmediatedHost,
@@ -403,7 +403,8 @@ fn parse(args: &[String]) -> Result<OverlayRequest<'_>, MigrationError> {
             "--candidate",
             "--native-inspection",
         ],
-        "inspect" | "reconcile" => vec!["--proposal"],
+        "inspect" => vec!["--proposal"],
+        "reconcile" => vec!["--proposal", "--go-host"],
         _ => vec![],
     });
     if options.keys().any(|k| !allowed.contains(k)) {
@@ -446,9 +447,15 @@ fn execute<O: Write>(args: &[String], output: &mut O) -> Result<(), MigrationErr
             .ok_or_else(|| error("explicit --proposal required"))?;
         let candidate = HypotheticalEvaluation::from_json_str(&load(&root, path)?)?;
         if mode == "reconcile" {
-            serde_json::to_value(inspect_post_write(
+            let host = options
+                .get("--go-host")
+                .map(|path| super::go_observation_command::overlay_host(&root, Path::new(path)))
+                .transpose()
+                .map_err(convert)?;
+            serde_json::to_value(inspect_post_write_selected(
                 &root,
                 &candidate,
+                host.as_ref(),
                 &AtomicBool::new(false),
             )?)
             .map_err(convert)?

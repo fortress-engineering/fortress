@@ -505,27 +505,7 @@ impl CandidateWorkspace {
             )
             .map_err(convert)?
         };
-        let context_ref = base
-            .state
-            .view
-            .as_ref()
-            .and_then(|v| v.application.as_ref())
-            .map(|a| a.declaration.binding.context_ref.clone())
-            .unwrap_or(digest(&(
-                "UNGOVERNED_CONTEXT",
-                base.state.governing_identity().map_err(convert)?,
-            ))?);
-        let context_ref = if let Some(host) = &go_host {
-            digest(&(
-                "go-workspace-v9",
-                context_ref,
-                host.context(),
-                std::env::consts::OS,
-                std::env::consts::ARCH,
-            ))?
-        } else {
-            context_ref
-        };
+        let context_ref = overlay_context(&base.state, go_host.as_ref())?;
         if crate::audit::observe_candidate_source(&root).map_err(convert)? != physical_base {
             return Err(error(
                 "STALE_BASE",
@@ -1062,8 +1042,7 @@ impl CandidateWorkspace {
         check_cancelled(cancelled)?;
         let retained = self.retained(client, candidate)?;
         if self.observe()? != self.physical_base
-            || CanonicalMigrationEvaluator
-                .evaluate(&self.physical_base)?
+            || reevaluate_endpoint(&self.physical_base, self.go_host.as_ref(), true)?
                 .state
                 .digest()
                 .map_err(convert)?
@@ -1214,13 +1193,77 @@ pub fn inspect_post_write(
     proposal: &HypotheticalEvaluation,
     cancelled: &AtomicBool,
 ) -> Result<CandidateReconciliation, MigrationError> {
+    inspect_post_write_selected(root, proposal, None, cancelled)
+}
+
+fn overlay_context(
+    base: &ComparisonState,
+    go_host: Option<&crate::go_observation::GoOverlayHost>,
+) -> Result<String, MigrationError> {
+    let context_ref = base
+        .view
+        .as_ref()
+        .and_then(|v| v.application.as_ref())
+        .map(|a| a.declaration.binding.context_ref.clone())
+        .unwrap_or(digest(&(
+            "UNGOVERNED_CONTEXT",
+            base.governing_identity().map_err(convert)?,
+        ))?);
+    Ok(if let Some(host) = go_host {
+        digest(&(
+            "go-workspace-v9",
+            context_ref,
+            host.context(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        ))?
+    } else {
+        context_ref
+    })
+}
+
+pub(crate) fn reevaluate_endpoint(
+    source: &SourceView,
+    host: Option<&crate::go_observation::GoOverlayHost>,
+    base: bool,
+) -> Result<MigrationEvaluation, MigrationError> {
+    if let Some(host) = host {
+        crate::audit::evaluate_selected_candidate(source, None, Some((host, base)))
+            .map(|(endpoint, _)| endpoint)
+            .map_err(convert)
+    } else {
+        CanonicalMigrationEvaluator.evaluate(source)
+    }
+}
+
+/// Replays the original static evaluation against independently observed bytes.
+/// Serialized proposals cannot select a compiler, authorize a write or issue certification.
+///
+/// # Errors
+/// Refuses a missing or different host, incomplete migration, source drift and invalid input.
+pub fn inspect_post_write_selected(
+    root: &Path,
+    proposal: &HypotheticalEvaluation,
+    host: Option<&crate::go_observation::GoOverlayHost>,
+    cancelled: &AtomicBool,
+) -> Result<CandidateReconciliation, MigrationError> {
     proposal.validate()?;
     check_cancelled(cancelled)?;
+    if overlay_context(&proposal.base_state, host)? != proposal.context_ref {
+        return Err(error(
+            "CONTEXT_MISMATCH",
+            "Reconciliation requires the original evaluation context and compiler registration",
+        ));
+    }
     crate::heavy_admission::assert_no_incomplete_migration(root).map_err(convert)?;
     let source = crate::audit::observe_candidate_source(root).map_err(convert)?;
     let mut result = CandidateReconciliation { schema: "urn:fortress:derived:v1:candidate-reconciliation".into(), schema_version: 1, reconciliation_ref: String::new(), candidate_ref: proposal.evaluation_ref.clone(), predicted_inventory_ref: proposal.predicted_inventory_ref.clone(), observed_inventory_ref: source.digest().into(), predicted_state_ref: proposal.predicted_state_ref.clone(), observed_state_ref: None, status: "DIVERGED".into(), actual_state: false, certification_ref: None, reasons: vec![], limitations: vec!["Unsigned retained proposals are unauthenticated provenance. This read-only inspection restores neither the original-state write permit nor independently established execution evidence, and never publishes actual certification.".into()] };
     if source.digest() == proposal.predicted_inventory_ref {
-        let actual = CanonicalMigrationEvaluator.evaluate(&source)?;
+        let actual = reevaluate_endpoint(
+            &source,
+            host,
+            proposal.base_inventory_ref == proposal.predicted_inventory_ref,
+        )?;
         let actual_ref = actual.state.digest().map_err(convert)?;
         if actual_ref == proposal.predicted_state_ref
             && canonical(&actual.validations)? == canonical(&proposal.validation_facts)?
@@ -1270,7 +1313,11 @@ impl CandidateWorkspace {
             limitations: vec!["Read-only source-bound observation, not a write receipt, provider authentication or enduring freshness claim. A subsequent edit invalidates this observation.".into(), "Actual certification remains owned by Certification; publication and transaction completion remain owned by their existing boundaries.".into()],
         };
         if observed == *retained.changes.view() {
-            let actual = CanonicalMigrationEvaluator.evaluate(&observed)?;
+            let actual = reevaluate_endpoint(
+                &observed,
+                self.go_host.as_ref(),
+                observed == self.physical_base,
+            )?;
             let state_ref = actual.state.digest().map_err(convert)?;
             result.observed_state_ref = Some(state_ref.clone());
             if state_ref != result.predicted_state_ref
@@ -1297,6 +1344,7 @@ impl CandidateWorkspace {
                     })
                 });
                 match authorized {
+                    Some(Ok(())) if self.go_host.is_some()=>result.reasons.push("Go workspace agreement requires independent governed Go execution and certification.".into()),
                     Some(Ok(())) => {
                         if let Some(suite) = execution.current_execution(&self.root, actual.state.source_ref.as_deref().ok_or_else(|| error("INCOMPLETE_EVIDENCE", "actual subject missing"))?)? {
                             suite.validate().map_err(convert)?;

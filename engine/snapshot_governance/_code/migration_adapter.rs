@@ -38,6 +38,98 @@ impl MigrationEvaluator for CanonicalMigrationEvaluator {
         crate::audit::observe_migration_source(repository).map_err(convert)
     }
 }
+/// Canonical migration evaluation with an optional pinned Go compiler.
+/// The registration stays outside repository authority and portable plans.
+pub struct SelectedMigrationEvaluator {
+    host: Option<crate::go_observation::GoOverlayHost>,
+    context: Vec<String>,
+    reviewed_base: Option<String>,
+    observed_base: std::sync::OnceLock<String>,
+}
+
+impl SelectedMigrationEvaluator {
+    /// Binds a preview or checks the previously reviewed host before apply or recovery.
+    ///
+    /// # Errors
+    /// Rejects a missing, changed or newly introduced compiler context on replay.
+    pub fn new(
+        host: Option<crate::go_observation::GoOverlayHost>,
+        plan: Option<&crate::migration_governance::MigrationPlan>,
+    ) -> Result<Self, MigrationError> {
+        let context = host
+            .as_ref()
+            .map(|worker| {
+                serde_json::to_vec(&(
+                    "go-workspace-v9",
+                    worker.context(),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                ))
+                .map(|bytes| crate::portable::digest(&bytes))
+                .map_err(convert)
+            })
+            .transpose()?
+            .into_iter()
+            .collect::<Vec<_>>();
+        if let Some(reviewed) = plan {
+            let expected = reviewed
+                .validation_facts()
+                .get(&MigrationValidation::EvaluationCompleted)
+                .ok_or_else(|| convert("reviewed migration has no evaluation binding"))?;
+            if expected.evidence_refs != context {
+                return Err(MigrationError {
+                    code: "EVALUATOR_BINDING_MISMATCH".into(),
+                    message:
+                        "Reviewed migration requires the same compiler registration and target."
+                            .into(),
+                    transaction_ref: None,
+                });
+            }
+        }
+        Ok(Self {
+            host,
+            context,
+            reviewed_base: plan.map(|reviewed| reviewed.base_source_ref().to_owned()),
+            observed_base: std::sync::OnceLock::new(),
+        })
+    }
+}
+
+impl MigrationEvaluator for SelectedMigrationEvaluator {
+    fn evaluate(&self, source: &SourceView) -> Result<MigrationEvaluation, MigrationError> {
+        let Some(host) = &self.host else {
+            return CanonicalMigrationEvaluator.evaluate(source);
+        };
+        // Use physical provenance only for the independently observed original.
+        // Recheck target bytes under the same immutable context used for prediction.
+        let original = self
+            .observed_base
+            .get()
+            .is_some_and(|digest| digest == source.digest());
+        let mut evaluation = crate::candidate::reevaluate_endpoint(source, Some(host), original)?;
+        let fact = evaluation
+            .validations
+            .get_mut(&MigrationValidation::EvaluationCompleted)
+            .ok_or_else(|| convert("missing mandatory canonical evaluation"))?;
+        fact.evidence_refs.clone_from(&self.context);
+        fact.detail="Canonical immutable evaluation with pinned Go workspace v9. No project code executed or certification issued.".into();
+        Ok(evaluation)
+    }
+    fn observe(&self, repository: &Path) -> Result<SourceView, MigrationError> {
+        let source = CanonicalMigrationEvaluator.observe(repository)?;
+        if self.host.is_some()
+            && self
+                .reviewed_base
+                .as_deref()
+                .is_none_or(|base| base == source.digest())
+        {
+            self.observed_base
+                .get_or_init(|| source.digest().to_owned());
+        }
+        Ok(source)
+    }
+}
+
 /// Trusted embedding supplies original base policy and independently authenticated grant port.
 /// Candidate files, JSON plans and command-line references cannot construct external grants.
 pub struct CanonicalMigrationAuthority<'a, H, V> {

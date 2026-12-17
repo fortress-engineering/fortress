@@ -3,7 +3,7 @@ use fortress_core::development_governance::{
     AuthorizationRule, NoGrantValidator, TrustedBasePolicy, UnmediatedHost,
 };
 use fortress_core::migration_adapter::{
-    CanonicalMigrationAuthority, CanonicalMigrationEvaluator, default_migration_storage,
+    CanonicalMigrationAuthority, SelectedMigrationEvaluator, default_migration_storage,
 };
 use fortress_core::migration_governance::{
     MigrationError, MigrationEvaluator, MigrationOperation, MigrationOptions, MigrationPlan,
@@ -111,6 +111,7 @@ fn parse(args: &[String]) -> Result<Request<'_>, MigrationError> {
             "--storage-root",
             "--base-selection",
             "--reviewed-intent",
+            "--go-host",
             "--format",
         ]
         .contains(&key)
@@ -131,6 +132,9 @@ fn parse(args: &[String]) -> Result<Request<'_>, MigrationError> {
         _ => return Err(error("INVALID_ARGUMENT", "format must be human or json")),
     };
     let mut allowed = vec!["--root", "--format"];
+    if matches!(mode.as_str(), "preview" | "apply" | "recover") {
+        allowed.push("--go-host");
+    }
     allowed.extend(match mode.as_str() {
         "preview" => vec!["--operations", "--base-selection", "--reviewed-intent"],
         "inspect" => vec!["--plan", "--receipt"],
@@ -215,6 +219,19 @@ fn inspect<O: Write>(
         },
     )
 }
+fn selected_evaluator(
+    root: &Path,
+    options: &Options<'_>,
+    plan: Option<&MigrationPlan>,
+) -> Result<SelectedMigrationEvaluator, MigrationError> {
+    let host = options
+        .get("--go-host")
+        .map(|path| super::go_observation_command::overlay_host(root, Path::new(path)))
+        .transpose()
+        .map_err(convert)?;
+    SelectedMigrationEvaluator::new(host, plan)
+}
+
 fn preview<O: Write>(
     root: &Path,
     options: &Options<'_>,
@@ -226,8 +243,8 @@ fn preview<O: Write>(
         .get("--base-selection")
         .map(|path| preview_selection(path))
         .transpose()?;
-    let evaluator = CanonicalMigrationEvaluator;
     fortress_core::heavy_admission::assert_no_incomplete_migration(root).map_err(convert)?;
+    let evaluator = selected_evaluator(root, options, None)?;
     let operations: Vec<MigrationOperation> = fortress_core::wire::parse_public_json(&read(
         options
             .get("--operations")
@@ -270,12 +287,12 @@ fn apply<O: Write>(
     human: bool,
     output: &mut O,
 ) -> Result<(), MigrationError> {
-    let evaluator = CanonicalMigrationEvaluator;
     let plan = MigrationPlan::from_json_str(&read(
         options
             .get("--plan")
             .ok_or_else(|| error("INVALID_ARGUMENT", "explicit --plan required"))?,
     )?)?;
+    let evaluator = selected_evaluator(root, options, Some(&plan))?;
     let authority = CanonicalMigrationAuthority {
         policy: None,
         host: &UnmediatedHost,

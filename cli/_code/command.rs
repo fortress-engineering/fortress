@@ -21,14 +21,14 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "overlay",
         aliases: &[],
         description: "Evaluate exact proposed source changes and inspect post-write agreement without writing source or granting actual certification.",
-        usage: "fortress overlay base --root path [--go-host registration]; fortress overlay evaluate --root path --request file [--go-host registration | --storage-root external-path] [--base-selection file] [--original-state reference] [--export | --native-inspection external-file] [--format human|json]; fortress overlay inspect|reconcile --root path --proposal file [--format human|json]",
+        usage: "fortress overlay base --root path [--go-host registration]; fortress overlay evaluate --root path --request file [--go-host registration | --storage-root external-path] [--base-selection file] [--original-state reference] [--export | --native-inspection external-file] [--format human|json]; fortress overlay inspect --root path --proposal file [--format human|json]; fortress overlay reconcile --root path --proposal file [--go-host registration] [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-GOVERNANCE-MIGRATE",
         name: "migrate",
         aliases: &[],
         description: "Preview, explicitly apply, inspect or recover exact-state journaled migration plans through the common Migration Governance engine.",
-        usage: "fortress migrate preview --operations file [--root path] [--base-selection file] [--reviewed-intent digest] [--export] [--format human|json]; fortress migrate inspect --plan file|--receipt file; fortress migrate apply --plan file [--root path] [--storage-root path]; fortress migrate recover --plan file --transaction id --direction resume|rollback [--root path] [--storage-root path]",
+        usage: "fortress migrate preview --operations file [--root path] [--go-host registration] [--base-selection file] [--reviewed-intent digest] [--export] [--format human|json]; fortress migrate inspect --plan file|--receipt file; fortress migrate apply --plan file [--root path] [--go-host registration] [--storage-root path]; fortress migrate recover --plan file --transaction id --direction resume|rollback [--root path] [--go-host registration] [--storage-root path]",
     },
     CommandDescriptor {
         id: "CMD-PROTECTED-AUTHORITY",

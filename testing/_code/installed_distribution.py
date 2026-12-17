@@ -661,6 +661,11 @@ func UnreachableCall() { if false { Inc() } }
         assert fields == {"Inc": (["N"], ["N"]), "Read": (["N"], []), "Write": ([], ["N"])}
         selection = ("--root", project, "--go-host", registration, "--format", "json")
         base = json.loads(run(exe, "overlay", "base", *selection))
+        operations = results / "go-migration-operations.json"
+        operations.write_bytes(b"[]")
+        plan = json.loads(run(exe, "migrate", "preview", *selection, "--operations", operations))
+        assert plan["base_state_ref"] == plan["target_state_ref"] == base["base_state_ref"]
+        assert len(plan["validation_facts"]["EVALUATION_COMPLETED"]["evidence_refs"]) == 1
         original = source.read_bytes()
         change = original.replace(b'import "errors"', b'import ("errors"; "os")')
         change += b'func Try(path string) error { return os.WriteFile(path, nil, 0600) }\n'
@@ -679,7 +684,8 @@ func Dead(path string) { if false { os.ReadFile(path) } }
             "operations": [{"kind": "REPLACE_FILE", "path": "src/sample.go",
                             "preimage": list(original), "postimage": list(change)}],
         }))
-        proposal = json.loads(run(exe, "overlay", "evaluate", *selection, "--request", request))
+        proposal_bytes = run(exe, "overlay", "evaluate", *selection, "--request", request)
+        proposal = json.loads(proposal_bytes)
         assert proposal["status"] == "PROPOSED" and proposal["actual_state"] is False
         lifecycle = proposal["finding_lifecycle"]
         [prior] = lifecycle["base_raw_findings"]
@@ -693,6 +699,16 @@ func Dead(path string) { if false { os.ReadFile(path) } }
             assert sum(f"filesystem.{effect}" in row["message"] and f"::os::{operation}:" in row["message"]
                        for row in go) == count
         assert "state-effect" in proposal["affected_analysis"]["affected_projections"]
+        retained = results / "go-overlay-proposal.json"
+        retained.write_bytes(proposal_bytes)
+        source.write_bytes(change)
+        try:
+            match = json.loads(run(exe, "overlay", "reconcile", *selection, "--proposal", retained))
+            assert match["status"] == "EXACT_MATCH_UNVERIFIED" and match["actual_state"] is False
+            assert match["observed_state_ref"] == proposal["predicted_state_ref"]
+            assert not match["certification_ref"]
+        finally:
+            source.write_bytes(original)
     else:
         [call] = ordered
     assert call["resolution"] == "UNRESOLVED_DECLARATION" and call["callee"] is None
