@@ -159,6 +159,7 @@ impl GoNativeWorkspaceObservation {
                 }
                 symbols.push(NativeGraphSymbol {
                     test_source_ref: None,
+                    test_body_ref: None,
                     id,
                     package: package.import_path.clone(),
                     fortress_module: (*owner).to_owned(),
@@ -253,6 +254,7 @@ impl GoNativeWorkspaceObservation {
                             ]);
                             symbols.push(NativeGraphSymbol {
                                 test_source_ref: None,
+                                test_body_ref: None,
                                 id: id.clone(),
                                 package: package.import_path.clone(),
                                 fortress_module: (*owner).to_owned(),
@@ -352,8 +354,88 @@ impl GoNativeWorkspaceObservation {
         })
     }
 
-    // Test profiles establish executable declarations, not typed signatures,
-    // call targets or closed effect bounds. Keep their identities disjoint.
+    fn append_test_calls(
+        tests: &[GoSelectedTestInventory],
+        symbols: &[NativeGraphSymbol],
+        calls: &mut Vec<NativeGraphCall>,
+    ) -> Result<(), GoObservationError> {
+        let mut targets = BTreeMap::new();
+        let mut callers = BTreeMap::new();
+        for symbol in symbols {
+            let site = &symbol.declaration;
+            if symbol.test_body_ref.is_some() {
+                callers.insert((site.path.as_str(), site.start_byte), symbol);
+            }
+            if symbol.has_body
+                && matches!(
+                    symbol.kind.as_str(),
+                    "FUNCTION" | "METHOD" | "TEST_FUNCTION" | "TEST_METHOD"
+                )
+            {
+                let key = (
+                    symbol.package.as_str(),
+                    symbol.receiver_type.as_deref(),
+                    symbol.name.as_str(),
+                );
+                targets
+                    .entry(key)
+                    .and_modify(|target| *target = None)
+                    .or_insert(Some(&symbol.id));
+            }
+        }
+        for file in tests.iter().flat_map(|test| &test.profiles) {
+            for (offset, body) in &file.bodies {
+                let caller = callers
+                    .get(&(file.path.as_str(), *offset))
+                    .ok_or(GoObservationError::InvalidResponse)?;
+                for call in &body.calls {
+                    if calls.len() >= super::MAX_RECORDS {
+                        return Err(GoObservationError::ResourceLimit);
+                    }
+                    let target = call.package.as_deref().zip(call.name.as_deref()).and_then(
+                        |(package, name)| {
+                            targets
+                                .get(&(package, call.receiver.as_deref(), name))
+                                .copied()
+                                .flatten()
+                        },
+                    );
+                    let resolution = if target.is_some() {
+                        "STATIC_TEST_CALL"
+                    } else if call.name.is_some() {
+                        "UNBOUND_TEST_TARGET"
+                    } else {
+                        "UNRESOLVED_TEST_CALL"
+                    };
+                    calls.push(NativeGraphCall {
+                        id: fact_id(&["go-test-ssa-call-v1", &caller.id, &call.offset.to_string()]),
+                        caller: caller.id.clone(),
+                        callee: target.cloned(),
+                        resolution: resolution.into(),
+                        activation: match call.activation.as_str() {
+                            "GO" => "GOROUTINE",
+                            "DEFER" => "DEFERRED",
+                            "ORDINARY" => "ORDINARY",
+                            _ => return Err(GoObservationError::InvalidResponse),
+                        }
+                        .into(),
+                        forwards_result: false,
+                        constant_unreachable: false,
+                        standard_function: None,
+                        site: NativeGraphSpan {
+                            path: file.path.clone(),
+                            start_byte: call.offset,
+                            end_byte: call.offset + 1,
+                            start_line: call.line,
+                            start_byte_column: call.column,
+                        },
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn append_test_symbols(
         &self,
         tests: &[GoSelectedTestInventory],
@@ -376,10 +458,7 @@ impl GoNativeWorkspaceObservation {
                 let owner = owners
                     .get(file.path.as_str())
                     .ok_or(GoObservationError::UnsupportedContext)?;
-                let mut package = inventory.package_path().to_owned();
-                if file.external {
-                    package.push_str("_test");
-                }
+                let package = file.import_path(inventory.package_path());
                 for declaration in &file.declarations {
                     let kind = match declaration.kind.as_str() {
                         "FUNCTION_DECLARATION" => "TEST_FUNCTION",
@@ -390,6 +469,7 @@ impl GoNativeWorkspaceObservation {
                         return Err(GoObservationError::InvalidResponse);
                     }
                     let site = &declaration.span;
+                    let body = file.bodies.get(&site.start_byte);
                     let id = fact_id(&[
                         "go-selected-test-symbol-v1",
                         &self.binding_sha256,
@@ -403,12 +483,13 @@ impl GoNativeWorkspaceObservation {
                     symbols.push(NativeGraphSymbol {
                         id,
                         test_source_ref: Some(file.reference.clone()),
+                        test_body_ref: body.and(file.body_ref.clone()),
                         package: package.clone(),
                         fortress_module: (*owner).to_owned(),
                         name: declaration.name.clone(),
                         kind: kind.into(),
-                        signature: None,
-                        receiver_type: None,
+                        signature: body.map(|b| b.signature.clone()),
+                        receiver_type: body.and_then(|b| b.receiver.clone()),
                         declaration: graph_span(site),
                         has_body: declaration.has_body(),
                         constant_bool_return: None,
@@ -446,7 +527,15 @@ impl GoNativeWorkspaceObservation {
             let production_count = symbols.len();
             self.append_test_symbols(tests, &owners, &mut symbols)?;
             if symbols.len() > production_count {
-                limitations.push("SELECTED_TEST_DECLARATIONS_ONLY".into());
+                if symbols[production_count..]
+                    .iter()
+                    .any(|s| s.test_body_ref.is_some())
+                {
+                    Self::append_test_calls(tests, &symbols, &mut calls)?;
+                    limitations.push("TEST_SSA_CALLS_DO_NOT_ESTABLISH_EFFECT_BOUNDS".into());
+                } else {
+                    limitations.push("SELECTED_TEST_DECLARATIONS_ONLY".into());
+                }
                 limitations.sort();
             }
         }

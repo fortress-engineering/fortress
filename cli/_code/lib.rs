@@ -1276,12 +1276,16 @@ fn compile_go_certification_request<E: Write>(
     .map_err(|error| error.to_string())?;
     let execution = run.certification_suite_execution()?;
     if let Some(registration) = &host.analysis_registration {
-        go_observation_command::compile_certification_with_go_workspace(
+        go_observation_command::collect_test_workspace(
             &root,
-            &go_ccg,
-            execution,
-            run.certification_test_import_inventories()?,
             registration,
+            host,
+            run.certification_test_import_inventories()?,
+            |root, observed, workspace, launch, version| {
+                fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_version(
+                    root,&go_ccg,execution,observed,workspace,launch,version,
+                )
+            },
         )
     } else {
         compile_repository_go_certification_bundle(&root, &go_ccg, execution)

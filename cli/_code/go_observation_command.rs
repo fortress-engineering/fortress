@@ -549,59 +549,62 @@ fn complete_workspace_mode(registration: &Path) -> Result<Mode, String> {
     }
 }
 
-/// Admits pinned compiler-derived Go facts to ordinary Certification.
-pub(super) fn compile_certification_with_go_workspace(
+type TestInventory = fortress_core::go_observation::GoSelectedTestInventory;
+
+pub(super) fn collect_test_workspace<T>(
     root: &Path,
-    go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
-    suite: fortress_core::certification::GoSuiteExecution,
-    test_inventories: &[fortress_core::go_observation::GoSelectedTestInventory],
     registration: &Path,
-) -> Result<fortress_core::audit::RepositoryCertificationBundle, String> {
+    host: &super::GoCertificationHost,
+    inventories: &[TestInventory],
+    project: impl FnOnce(
+        &Path,
+        &[TestInventory],
+        fortress_core::audit::GoCertificationWorkspace<'_>,
+        WorkspaceLaunch,
+        u16,
+    ) -> Result<T, fortress_core::audit::AuditError>,
+) -> Result<T, String> {
     let source = fortress_core::audit::GoWorkspaceAuthoredSource::capture(root)
         .map_err(|error| error.to_string())?;
-    let members = source
-        .modules()
-        .iter()
-        .map(|module| GoWorkspaceMember {
-            directory: module.directory(),
-            module_path: module.module_path(),
-        })
-        .collect::<Vec<_>>();
-    let entry = members
-        .first()
-        .ok_or("Go workspace has no supported module")?
-        .module_path;
-    let target_os = std::env::consts::OS;
-    let target_arch = if std::env::consts::ARCH == "x86_64" {
-        "amd64"
-    } else {
-        "unsupported"
-    };
     let mode = complete_workspace_mode(registration)?;
-    let bundle = with_registered_collector(root, registration, mode, |context, pin, command| {
-        let context = context.ok_or("COMPLETE_GO_WORKSPACE_REGISTRATION_REQUIRED")?;
-        fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_version(
-            root,
-            go_ccg,
-            suite,
-            test_inventories,
-            fortress_core::audit::GoCertificationWorkspace {
-                selected: GoWorkspaceSelection {
-                    workspace_path: "go.work",
-                    members: &members,
-                    entry_path: entry,
-                    target_os,
-                    target_arch,
-                    comparison: None,
+    let version = mode.workspace_version()?;
+    let bundle = with_workspace_selection(
+        root,
+        registration,
+        mode,
+        |root, selected, build_context, pin, command| {
+            let observed;
+            let tests = if version == 9 && !inventories.is_empty() {
+                observed = super::go_native_suite::observe_test_bodies(
+                    super::go_native_suite::GoSuiteHost {
+                        project_root: root,
+                        go_executable: &host.tool,
+                        go_sha256: &host.tool_sha,
+                        scratch_parent: &host.scratch,
+                    },
+                    Path::new(command.get_program()),
+                    pin,
+                    inventories,
+                )?;
+                &observed
+            } else {
+                inventories
+            };
+            let executable = pin.executable_sha256.to_owned();
+            project(
+                root,
+                tests,
+                fortress_core::audit::GoCertificationWorkspace {
+                    selected,
+                    build_context,
+                    collector: pin,
                 },
-                build_context: context,
-                collector: pin,
-            },
-            |bytes| run_collector(command, bytes, pin.executable_sha256),
-            mode.workspace_version()?,
-        )
-        .map_err(|error| error.to_string())
-    })?;
+                Box::new(move |bytes| run_collector(command, bytes, &executable)),
+                version,
+            )
+            .map_err(|e| e.to_string())
+        },
+    )?;
     source.revalidate().map_err(|error| error.to_string())?;
     Ok(bundle)
 }

@@ -255,6 +255,61 @@ fn build_worker(go: &Path, host: &Path) -> PathBuf {
     worker
 }
 
+fn check_test_compiler_evidence(
+    project: &Path,
+    inventories: &[fortress_core::go_observation::GoSelectedTestInventory],
+) {
+    use fortress_core::go_observation::GoSelectedTestInventory;
+    let selected = inventories
+        .iter()
+        .find(|i| i.package_path() == "example.test/alpha")
+        .unwrap();
+    let file = fs::read_to_string(project.join("alpha/alpha_test.go")).unwrap();
+    let call = file.find("Twice(3)").unwrap() + 5;
+    let report = serde_json::json!({
+        "schema_version":1, "file":"alpha_test.go", "package":"example.test/alpha",
+        "sha256":digest(file.as_bytes()),
+        "bodies":[{"name":"TestTwice", "offset":file.find("TestTwice").unwrap(),
+            "signature":"func(t *testing.T)", "calls":[
+                {"offset":call,"activation":"ORDINARY","package":"example.test/alpha","name":"Twice"},
+                {"offset":file.find("Fatal(").unwrap()+5,"activation":"ORDINARY","package":"testing","name":"Fatal","receiver":"*testing.common"}
+            ]}]
+    });
+    let bind = |records: &[Vec<u8>]| {
+        GoSelectedTestInventory::with_compiler_test_bodies(
+            std::slice::from_ref(selected),
+            records,
+            &digest(b"worker"),
+            &digest(b"driver"),
+            |name| Ok(fs::read(project.join(name)).unwrap()),
+        )
+    };
+    let wire = serde_json::to_vec(&report).unwrap();
+    assert!(bind(std::slice::from_ref(&wire)).is_ok());
+    assert!(bind(&[]).is_err());
+    assert!(bind(&[wire.clone(), wire]).is_err());
+    for (pointer, value) in [
+        ("/file", serde_json::json!("other_test.go")),
+        ("/package", serde_json::json!("example.test/alpha_test")),
+        ("/sha256", serde_json::json!(digest(b"stale"))),
+        ("/bodies/0/name", serde_json::json!("TestOther")),
+        ("/bodies/0/calls/0/offset", serde_json::json!(call + 1)),
+        (
+            "/bodies/0/calls/0/offset",
+            serde_json::json!(file.find('(').unwrap()),
+        ),
+        ("/bodies/0/calls/1/offset", serde_json::json!(call)),
+        ("/bodies/0/calls/1/activation", serde_json::json!("INVALID")),
+    ] {
+        let mut bad = report.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            bind(&[serde_json::to_vec(&bad).unwrap()]).is_err(),
+            "{pointer}"
+        );
+    }
+}
+
 /// `T-GO-CONTROLLED-SUITE-002`
 /// Fortress classification: infrastructure
 #[test]
@@ -510,6 +565,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .collect::<Vec<_>>()
     );
     let (prepared, inventories) = authored_tests.selected_test_preparation(&project).unwrap();
+    check_test_compiler_evidence(&project, &inventories);
     assert_eq!(prepared.facts().len(), 4);
     assert_eq!(
         prepared.identity().eligible_test_ids,

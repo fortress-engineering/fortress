@@ -75,6 +75,8 @@ impl TestSourceDeclaration {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GoTestSourceProfile {
+    pub(super) body_ref: Option<String>,
+    pub(super) bodies: BTreeMap<usize, TestBodyEvidence>,
     pub(crate) external: bool,
     pub(crate) path: String,
     pub(crate) digest: String,
@@ -244,6 +246,180 @@ pub struct GoSelectedTestInventory {
     imports: Vec<GoSelectedTestImport>,
     production_files: Vec<GoSelectedProductionFile>,
     pub(crate) profiles: Vec<GoTestSourceProfile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestFileEvidence {
+    schema_version: u16,
+    package: String,
+    file: String,
+    sha256: String,
+    bodies: Vec<TestBodyEvidence>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TestBodyEvidence {
+    name: String,
+    offset: usize,
+    pub(super) signature: String,
+    pub(super) receiver: Option<String>,
+    pub(super) calls: Vec<TestCallEvidence>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TestCallEvidence {
+    pub(super) offset: usize,
+    pub(super) activation: String,
+    pub(super) package: Option<String>,
+    pub(super) name: Option<String>,
+    pub(super) receiver: Option<String>,
+    #[serde(skip)]
+    pub(super) line: usize,
+    #[serde(skip)]
+    pub(super) column: usize,
+}
+
+impl GoTestSourceProfile {
+    pub(super) fn import_path(&self, package: &str) -> String {
+        if self.external {
+            format!("{package}_test")
+        } else {
+            package.to_owned()
+        }
+    }
+
+    fn reconcile_bodies(
+        &mut self,
+        file: TestFileEvidence,
+        source: &[u8],
+    ) -> Result<(), GoObservationError> {
+        if file.schema_version != 1
+            || file.sha256 != self.digest
+            || sha256(source) != self.digest
+            || file.bodies.len() != self.declarations.iter().filter(|d| d.has_body()).count()
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        let mut positions = BTreeSet::new();
+        let lines = std::iter::once(0)
+            .chain(
+                source
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, b)| (*b == b'\n').then_some(i + 1)),
+            )
+            .collect::<Vec<_>>();
+        for (mut body, decl) in file
+            .bodies
+            .into_iter()
+            .zip(self.declarations.iter().filter(|d| d.has_body()))
+        {
+            let extent = decl
+                .body
+                .as_ref()
+                .ok_or(GoObservationError::InvalidResponse)?;
+            if body.name != decl.name
+                || body.offset != decl.span.start_byte
+                || !body.signature.starts_with("func")
+                || body.signature.len() > 2048
+                || body.receiver.is_some() != (decl.kind == "METHOD_DECLARATION")
+                || body
+                    .receiver
+                    .as_ref()
+                    .is_some_and(|r| r.is_empty() || r.len() > 2048)
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            for call in &mut body.calls {
+                if call.offset <= extent.start_byte
+                    || call.offset >= extent.end_byte
+                    || source.get(call.offset) != Some(&b'(')
+                    || !positions.insert(call.offset)
+                    || !matches!(call.activation.as_str(), "ORDINARY" | "GO" | "DEFER")
+                    || call.package.is_some() != call.name.is_some()
+                    || call.receiver.is_some() && call.name.is_none()
+                    || call.name.as_ref().is_some_and(|name| !display_name(name))
+                    || call
+                        .package
+                        .as_ref()
+                        .is_some_and(|p| p.is_empty() || p.len() > 4096)
+                    || call
+                        .receiver
+                        .as_ref()
+                        .is_some_and(|r| r.is_empty() || r.len() > 2048)
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                call.line = lines.partition_point(|start| *start <= call.offset);
+                call.column = 1 + call.offset - lines[call.line - 1];
+            }
+            self.bodies.insert(body.offset, body);
+        }
+        Ok(())
+    }
+}
+
+impl GoSelectedTestInventory {
+    /// Join host-controlled Go analysis output to the exact selected files and declarations.
+    /// The supervisor must pin the driver and worker and isolate their output directory.
+    ///
+    /// # Errors
+    /// Refuses extra, missing, duplicated, malformed or stale records and invalid call sites.
+    pub fn with_compiler_test_bodies(
+        selected: &[Self],
+        reports: &[Vec<u8>],
+        worker: &str,
+        driver: &str,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, GoObservationError>,
+    ) -> Result<Vec<Self>, GoObservationError> {
+        let mut files = BTreeMap::new();
+        let mut count = 0;
+        for raw in reports {
+            if raw.len() > super::MAX_WIRE || files.len() >= super::MAX_FILES {
+                return Err(GoObservationError::ResourceLimit);
+            }
+            let file: TestFileEvidence =
+                parse_strict_json_bytes(raw).map_err(|_| GoObservationError::InvalidResponse)?;
+            count += file.bodies.iter().map(|b| 1 + b.calls.len()).sum::<usize>();
+            if count > MAX_RECORDS {
+                return Err(GoObservationError::ResourceLimit);
+            }
+            let key = (file.package.clone(), file.file.clone());
+            if files.insert(key, (file, sha256(raw))).is_some() {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        let mut inventories = selected.to_vec();
+        for inventory in &mut inventories {
+            for profile in &mut inventory.profiles {
+                let name = profile
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .ok_or(GoObservationError::InvalidResponse)?;
+                let key = (
+                    profile.import_path(&inventory.package_path),
+                    name.to_owned(),
+                );
+                let (file, hash) = files
+                    .remove(&key)
+                    .ok_or(GoObservationError::InvalidResponse)?;
+                let source = read(&profile.path)?;
+                profile.bodies.clear();
+                profile.reconcile_bodies(file, &source)?;
+                profile.body_ref = Some(sha256(
+                    format!("go-test-ssa-v1\0{worker}\0{driver}\0{hash}").as_bytes(),
+                ));
+            }
+        }
+        if !files.is_empty() {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        Ok(inventories)
+    }
 }
 
 impl GoSelectedTestInventory {
@@ -558,6 +734,8 @@ impl GoNativeTestObservation {
                 profiles.insert(
                     &file.path,
                     GoTestSourceProfile {
+                        body_ref: None,
+                        bodies: BTreeMap::new(),
                         external: file.package_role == Some(PackageRole::ExternalTest),
                         path: file.path.clone(),
                         digest: file.sha256.clone(),

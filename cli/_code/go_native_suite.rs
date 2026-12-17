@@ -1329,6 +1329,70 @@ fn prepare_native_go(
     Ok((root, scratch, before, expected))
 }
 
+pub(super) fn observe_test_bodies(
+    host: GoSuiteHost<'_>,
+    worker: &Path,
+    pin: &fortress_core::go_observation::GoCollectorPin<'_>,
+    selected: &[GoSelectedTestInventory],
+) -> Result<Vec<GoSelectedTestInventory>, String> {
+    let (root, scratch, before, version) = prepare_native_go(host)?;
+    let packages = selected
+        .iter()
+        .map(|s| s.package_path().to_owned())
+        .collect::<Vec<_>>();
+    if !package_names_valid(&packages)
+        || version.split_whitespace().nth(2) != Some(pin.go_toolchain)
+        || native_binary_digest(worker)? != pin.executable_sha256
+    {
+        return Err(
+            "Go test analysis requires the selected packages, toolchain and pinned worker".into(),
+        );
+    }
+    let dir = scratch.path.join("test-ssa");
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let mut command = go_command(host.go_executable, &root, &scratch.path);
+    let mut tool = std::ffi::OsString::from("-vettool=");
+    tool.push(worker);
+    command
+        .env("FORTRESS_GO_TEST_SSA_DIR", &dir)
+        .env("GODEBUG", "gotypesalias=0")
+        .arg("vet")
+        .arg(tool)
+        .args(&packages);
+    let (_, status) = run_go(command, host.go_sha256, 4096, true)?;
+    if status != 0 || native_binary_digest(worker)? != pin.executable_sha256 {
+        return Err("Go test analysis failed or the pinned analysis worker changed".into());
+    }
+    let mut reports = Vec::new();
+    let mut remaining = REPORT_LIMIT;
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if reports.len() >= 64 || path.extension().is_none_or(|e| e != "json") {
+            return Err("unexpected Go test analysis output".into());
+        }
+        let bytes = super::provider_command::read_bounded(&path, 1 << 20)?;
+        remaining = remaining
+            .checked_sub(bytes.len() as u64)
+            .ok_or("Go test analysis exceeds byte limit")?;
+        reports.push(bytes);
+    }
+    let joined = GoSelectedTestInventory::with_compiler_test_bodies(
+        selected,
+        &reports,
+        pin.executable_sha256,
+        host.go_sha256,
+        |name| {
+            super::provider_command::read_bounded(&root.join(name), 64 << 10)
+                .map_err(fortress_core::go_observation::GoObservationError::Execution)
+        },
+    )
+    .map_err(|e| format!("Go test compiler evidence does not match selected sources: {e}"))?;
+    if source_digest(&root)? != before {
+        return Err("Go source changed during test analysis".into());
+    }
+    Ok(joined)
+}
+
 fn compile_test_package(
     host: GoSuiteHost<'_>,
     root: &Path,

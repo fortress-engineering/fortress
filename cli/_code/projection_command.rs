@@ -182,20 +182,18 @@ fn static_workspace(
         prepared.authority_digest(),
     )
     .map_err(|e| e.to_string())?;
-    super::go_observation_command::collect_workspace_projection(
+    super::go_observation_command::collect_test_workspace(
         &root,
         host,
-        |root, selected, build_context, collector, launch, version| {
+        tests,
+        &inventories,
+        |root, observed, workspace, launch, version| {
             fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
                 root,
                 &ccg,
                 declarations.closure().native().toolchain(),
-                &inventories,
-                fortress_core::audit::GoCertificationWorkspace {
-                    selected,
-                    build_context,
-                    collector,
-                },
+                observed,
+                workspace,
                 launch,
                 version,
             )

@@ -36,6 +36,9 @@ pub struct NativeGraphSymbol {
     /// Independently selected test declaration receipt, absent for production.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_source_ref: Option<String>,
+    /// Pinned driver, analysis worker and exact selected test file evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_body_ref: Option<String>,
     /// The compiler covered the entire body and proved an empty effect bound.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub effect_free_body: bool,
