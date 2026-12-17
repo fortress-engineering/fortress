@@ -49,6 +49,37 @@ struct TestFile {
     package_name: Option<String>,
     package_role: Option<PackageRole>,
     package_span: Option<Span>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_declarations: Option<Vec<TestSourceDeclaration>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TestSourceDeclaration {
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) exported: bool,
+    span: Span,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<Span>,
+}
+
+impl TestSourceDeclaration {
+    pub(crate) fn line(&self) -> usize {
+        self.span.start_line
+    }
+    pub(crate) fn has_body(&self) -> bool {
+        self.body.is_some()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct GoTestSourceProfile {
+    pub(crate) path: String,
+    pub(crate) digest: String,
+    pub(crate) reference: String,
+    pub(crate) declarations: Vec<TestSourceDeclaration>,
+    pub(crate) imports: Vec<(String, String, usize)>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -211,6 +242,7 @@ pub struct GoSelectedTestInventory {
     test_main_hook: Option<GoSelectedTest>,
     imports: Vec<GoSelectedTestImport>,
     production_files: Vec<GoSelectedProductionFile>,
+    pub(crate) profiles: Vec<GoTestSourceProfile>,
 }
 
 impl GoSelectedTestInventory {
@@ -495,7 +527,36 @@ impl GoNativeTestObservation {
         if tests.windows(2).any(|pair| pair[0].name == pair[1].name) {
             return Err(GoObservationError::UnsupportedContext);
         }
+        let receipt = sha256(
+            &serde_json_canonicalizer::to_vec(self)
+                .map_err(|_| GoObservationError::WireEncoding)?,
+        );
+        let mut profiles = BTreeMap::new();
+        for (index, file) in self.observation.selection.iter().enumerate() {
+            if let Some(declarations) = &file.source_declarations {
+                profiles.insert(
+                    &file.path,
+                    GoTestSourceProfile {
+                        path: file.path.clone(),
+                        digest: file.sha256.clone(),
+                        reference: format!("{receipt}#/observation/selection/{index}"),
+                        declarations: declarations.clone(),
+                        imports: Vec::new(),
+                    },
+                );
+            }
+        }
+        for (index, import) in self.observation.test_imports.iter().enumerate() {
+            if let Some(profile) = profiles.get_mut(&import.span.path) {
+                profile.imports.push((
+                    format!("{receipt}#/observation/test_imports/{index}"),
+                    import.path.clone(),
+                    import.span.start_line,
+                ));
+            }
+        }
         Ok(GoSelectedTestInventory {
+            profiles: profiles.into_values().collect(),
             package_path: context.package_path.clone(),
             source_binding: self.binding_sha256.clone(),
             native_list_digest: sha256(raw),
@@ -586,12 +647,22 @@ impl GoBuildRequest<'_> {
         let mut selected = BTreeMap::new();
         let mut first_production = None;
         let mut first_test_only = None;
+        let mut profiled = BTreeSet::new();
+        let mut functions = BTreeMap::new();
+        let mut count = 0;
         for (row, source) in answer
             .selection
             .iter()
             .zip(&self.base.context.source_inventory)
         {
             if row.path != source.path || row.sha256 != source.sha256 || !valid_disposition(row) {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            if row.source_declarations.is_some()
+                && (!observed
+                    || row.disposition != Disposition::SelectedGoSource
+                    || !row.path.ends_with("_test.go"))
+            {
                 return Err(GoObservationError::InvalidResponse);
             }
             if row.disposition != Disposition::SelectedGoSource {
@@ -637,6 +708,52 @@ impl GoBuildRequest<'_> {
             if role != expected_role || observed && role == PackageRole::UnresolvedTestPackage {
                 return Err(GoObservationError::InvalidResponse);
             }
+            if let Some(declarations) = &row.source_declarations {
+                profiled.insert(row.path.as_str());
+                count += declarations.len();
+                if count > MAX_RECORDS {
+                    return Err(GoObservationError::ResourceLimit);
+                }
+                let mut end = span.end_byte;
+                for declaration in declarations {
+                    let name = &declaration.span;
+                    if name.path != row.path
+                        || name.start_byte < end
+                        || !display_name(&declaration.name)
+                        || declaration.name == "_"
+                        || self.base.span(name)? != declaration.name
+                    {
+                        return Err(GoObservationError::InvalidResponse);
+                    }
+                    end = name.end_byte;
+                    match declaration.kind.as_str() {
+                        "FUNCTION_DECLARATION" | "METHOD_DECLARATION" => {
+                            if declaration.kind == "FUNCTION_DECLARATION" {
+                                functions.insert(name, declaration.body.is_some());
+                            }
+                            if let Some(body) = &declaration.body {
+                                let text = self.base.span(body)?;
+                                if body.path != row.path
+                                    || body.start_byte < end
+                                    || !text.starts_with('{')
+                                    || !text.ends_with('}')
+                                {
+                                    return Err(GoObservationError::InvalidResponse);
+                                }
+                                end = body.end_byte;
+                            }
+                        }
+                        "TYPE_ALIAS"
+                        | "TYPE_STRUCT"
+                        | "TYPE_INTERFACE"
+                        | "TYPE_DEFINED_OTHER"
+                        | "CONSTANT_DECLARATION"
+                        | "VARIABLE_DECLARATION"
+                            if declaration.body.is_none() => {}
+                        _ => return Err(GoObservationError::InvalidResponse),
+                    }
+                }
+            }
             selected.insert(row.path.as_str(), role);
         }
         if observed {
@@ -657,6 +774,15 @@ impl GoBuildRequest<'_> {
         }
         if answer.diagnostic.is_some() || production.is_none_or(|name| name == "_") {
             return Err(GoObservationError::InvalidResponse);
+        }
+        for test in &answer.test_declarations {
+            if profiled.contains(test.span.path.as_str())
+                && functions.get(&test.span).is_none_or(|body| {
+                    !body && test.disposition == TestDisposition::DirectStandardSignature
+                })
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
         }
         self.verify_declarations(&answer.test_declarations, &selected)?;
         self.verify_imports(&answer.test_imports, &selected)
@@ -838,6 +964,7 @@ pub(crate) fn test_selected_inventory(
             .collect(),
         test_main_hook: None,
         imports: Vec::new(),
+        profiles: Vec::new(),
         production_files: Vec::new(),
     }
 }

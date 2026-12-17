@@ -18,9 +18,66 @@ const goTestProducer = "fortress.go-test-declarations@0.1.0"
 
 type goTestFile struct {
 	goFileSelection
-	PackageName string      `json:"package_name,omitempty"`
-	PackageRole string      `json:"package_role,omitempty"`
-	PackageSpan *sourceSpan `json:"package_span,omitempty"`
+	PackageName        string                     `json:"package_name,omitempty"`
+	PackageRole        string                     `json:"package_role,omitempty"`
+	PackageSpan        *sourceSpan                `json:"package_span,omitempty"`
+	SourceDeclarations *[]goTestSourceDeclaration `json:"source_declarations,omitempty"`
+}
+
+type goTestSourceDeclaration struct {
+	Exported bool        `json:"exported"`
+	Name     string      `json:"name"`
+	Kind     string      `json:"kind"`
+	Span     sourceSpan  `json:"span"`
+	Body     *sourceSpan `json:"body,omitempty"`
+}
+
+func testSourceDeclarations(file *ast.File, positions *token.FileSet, remaining int) *[]goTestSourceDeclaration {
+	rows := []goTestSourceDeclaration{}
+	add := func(name *ast.Ident, kind string, body *ast.BlockStmt) bool {
+		if name.Name == "_" {
+			return true
+		}
+		if len(rows) >= remaining {
+			return false
+		}
+		row := goTestSourceDeclaration{Name: name.Name, Kind: kind, Exported: name.IsExported(), Span: span(positions, name.Pos(), name.End())}
+		if body != nil {
+			extent := span(positions, body.Pos(), body.End())
+			row.Body = &extent
+		}
+		rows = append(rows, row)
+		return true
+	}
+	for _, item := range file.Decls {
+		switch d := item.(type) {
+		case *ast.FuncDecl:
+			kind := "FUNCTION_DECLARATION"
+			if d.Recv != nil {
+				kind = "METHOD_DECLARATION"
+			}
+			if !add(d.Name, kind, d.Body) {
+				return nil
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				names, form := goSourceSpec(spec)
+				kind := "TYPE_" + form
+				if d.Tok == token.CONST {
+					kind = "CONSTANT_DECLARATION"
+				}
+				if d.Tok == token.VAR {
+					kind = "VARIABLE_DECLARATION"
+				}
+				for _, name := range names {
+					if !add(name, kind, nil) {
+						return nil
+					}
+				}
+			}
+		}
+	}
+	return &rows
 }
 
 type goTestParameter struct {
@@ -292,6 +349,24 @@ func observeGoTestDeclarations(raw []byte) goTestResponse {
 			result.Declarations = append(result.Declarations, testDeclaration(file, fn, positions))
 		}
 	}
+	remaining := maxRecords
+	for index, file := range parsed {
+		if file == nil || result.Files[index].PackageRole == "PRODUCTION" {
+			continue
+		}
+		rows := testSourceDeclarations(file, positions, remaining)
+		if rows == nil {
+			result.stop("RESOURCE_LIMIT", "GO_TEST_DECLARATION_LIMIT")
+			result.Declarations = []goTestDeclaration{}
+			result.Imports = []goTestImport{}
+			for i := range result.Files {
+				result.Files[i].SourceDeclarations = nil
+			}
+			return result
+		}
+		remaining -= len(*rows)
+		result.Files[index].SourceDeclarations = rows
+	}
 	result.Status = "DECLARATIONS_OBSERVED"
 	return result
 }
@@ -309,6 +384,9 @@ func executeGoTestDeclarations() int {
 	if len(wire)+1 > maxWireBytes {
 		result.Status, result.Diagnostic = "RESOURCE_LIMIT", "GO_TEST_DECLARATION_LIMIT"
 		result.Declarations = []goTestDeclaration{}
+		for i := range result.Files {
+			result.Files[i].SourceDeclarations = nil
+		}
 		result.Imports = []goTestImport{}
 		wire, err = json.Marshal(result)
 		if err != nil || len(wire)+1 > maxWireBytes {

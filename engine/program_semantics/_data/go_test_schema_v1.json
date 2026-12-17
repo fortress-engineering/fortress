@@ -555,6 +555,22 @@
             }
           ]
         },
+        "source_declarations": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "kind", "span", "exported"],
+            "properties": {
+              "exported": { "type": "boolean" },
+              "name": { "type": "string", "minLength": 1 },
+              "kind": { "enum": ["FUNCTION_DECLARATION", "METHOD_DECLARATION", "TYPE_ALIAS", "TYPE_STRUCT", "TYPE_INTERFACE", "TYPE_DEFINED_OTHER", "CONSTANT_DECLARATION", "VARIABLE_DECLARATION"] },
+              "span": { "$ref": "#/$defs/span" },
+              "body": { "$ref": "#/$defs/span" }
+            }
+          }
+        },
         "package_span": {
           "oneOf": [
             {

@@ -2716,13 +2716,31 @@ fn selected_native_source_observations(
     binding: &NativeRegionContext<'_>,
     selected: &[NativeSourceArtifactInput<'_>],
 ) -> Result<NativeArtifactProjection, NativeRegionError> {
+    selected_native_source_observations_with_tests(binding, selected, &[])
+}
+
+fn selected_native_source_observations_with_tests(
+    binding: &NativeRegionContext<'_>,
+    selected: &[NativeSourceArtifactInput<'_>],
+    tests: &[GoSelectedTestInventory],
+) -> Result<NativeArtifactProjection, NativeRegionError> {
     let mut unique = BTreeSet::new();
     let mut native = NativeArtifactProjection::default();
-    for entry in selected {
-        if !unique.insert(entry.path) {
+    let production = selected.iter().map(|entry| {
+        (
+            entry.path,
+            binding.profile_observations(entry.path, entry.receipt),
+        )
+    });
+    let profiles = tests
+        .iter()
+        .flat_map(|inventory| &inventory.profiles)
+        .map(|profile| (profile.path.as_str(), binding.test_profile(profile)));
+    for (path, projection) in production.chain(profiles) {
+        if !unique.insert(path) {
             return Err(NativeRegionError::DuplicateSubject);
         }
-        let projection = binding.profile_observations(entry.path, entry.receipt)?;
+        let projection = projection?;
         if native
             .observations
             .len()
@@ -2738,10 +2756,10 @@ fn selected_native_source_observations(
             native.archetypes.push(archetype);
             native
                 .adapters_by_path
-                .entry(entry.path.to_owned())
+                .entry(path.to_owned())
                 .or_default()
                 .insert(GO_SOURCE_PROFILE_ADAPTER.to_owned());
-            native.facts.insert(entry.path.to_owned(), projection.facts);
+            native.facts.insert(path.to_owned(), projection.facts);
         }
     }
     Ok(native)
@@ -4039,7 +4057,10 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
                 .into(),
         ));
     }
+    let selection_digest = crate::go_suite::selected_inventory_digest(test_inventories)
+        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     if test_inventories.len() != suite_execution.packages.len()
+        || selection_digest != suite_execution.selection_digest
         || test_inventories
             .iter()
             .zip(&suite_execution.packages)
@@ -4064,7 +4085,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
         root,
         go_ccg,
         suite_execution,
-        Some(&evidence),
+        Some((&evidence, test_inventories)),
     )?;
     evidence
         .source
@@ -4077,7 +4098,7 @@ fn compile_repository_go_certification_bundle_selected(
     root: &Path,
     go_ccg: &RepositoryGoCcgPreparation,
     suite_execution: GoSuiteExecution,
-    observation: Option<&GoWorkspaceSnapshotEvidence<'_>>,
+    observation: Option<(&GoWorkspaceSnapshotEvidence<'_>, &[GoSelectedTestInventory])>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     if suite_execution.certification_source_digest != go_ccg.source().digest
         || suite_execution.test_inventory_digest != go_ccg.source().test_inventory_digest
@@ -4117,7 +4138,7 @@ fn compile_source_bound_go_stack_selected<'a>(
     root: &'a Path,
     go_ccg: &RepositoryGoCcgPreparation,
     measurements: &mut EvaluationPhaseRecorder,
-    observation: Option<&GoWorkspaceSnapshotEvidence<'_>>,
+    observation: Option<(&GoWorkspaceSnapshotEvidence<'_>, &[GoSelectedTestInventory])>,
 ) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
     let physical = GoWorkspaceAuthoredSource::capture(root)?;
     if physical.source_view_digest() != go_ccg.source_view_digest()
@@ -4157,7 +4178,7 @@ fn compile_source_bound_go_stack_selected<'a>(
         ));
     }
     measurements.record("source_preparation");
-    let stack = if let Some(evidence) = observation {
+    let stack = if let Some((evidence, inventories)) = observation {
         if evidence.source.view.digest() != physical.source_view_digest()
             || evidence.source.binding.authority_digest != physical.authority_digest()
             || !evidence.receipt.matches_actual_source(
@@ -4188,7 +4209,7 @@ fn compile_source_bound_go_stack_selected<'a>(
                 receipt: NativeRegionInput::GoWorkspace(&evidence.receipt),
             })
             .collect::<Vec<_>>();
-        let native = selected_native_source_observations(&binding, &files)
+        let native = selected_native_source_observations_with_tests(&binding, &files, inventories)
             .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
         compile_transient_certification_stack_selected(
             prepared,

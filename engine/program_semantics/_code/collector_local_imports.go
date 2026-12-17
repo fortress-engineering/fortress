@@ -446,25 +446,7 @@ func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *to
 	}
 	result := []goSourceDeclaration{}
 	for _, spec := range group.Specs {
-		var names []*ast.Ident
-		typeForm := ""
-		switch declaration := spec.(type) {
-		case *ast.TypeSpec:
-			names = []*ast.Ident{declaration.Name}
-			switch declaration.Type.(type) {
-			case *ast.StructType:
-				typeForm = "STRUCT"
-			case *ast.InterfaceType:
-				typeForm = "INTERFACE"
-			default:
-				typeForm = "DEFINED_OTHER"
-			}
-			if declaration.Assign.IsValid() {
-				typeForm = "ALIAS"
-			}
-		case *ast.ValueSpec:
-			names = declaration.Names
-		}
+		names, typeForm := goSourceSpec(spec)
 		for _, name := range names {
 			if name.Name == "_" {
 				continue

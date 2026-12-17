@@ -23,10 +23,10 @@ pub(crate) use filesystem_observation::{
 };
 #[path = "go_test_observation.rs"]
 mod test_observation;
-pub(crate) use test_observation::admit_go_tests;
 #[cfg(test)]
 pub(crate) use test_observation::test_selected_inventory;
 pub use test_observation::{GoNativeTestObservation, GoSelectedTest, GoSelectedTestInventory};
+pub(crate) use test_observation::{GoTestSourceProfile, admit_go_tests};
 #[path = "go_module_observation.rs"]
 mod module_observation;
 pub(crate) use body_observation::GoNativeBodyObservation;
@@ -211,7 +211,7 @@ impl<'a> SourceText<'a> {
     }
 }
 
-#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Span {
     path: String,

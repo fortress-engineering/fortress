@@ -257,6 +257,28 @@ func matchVirtualGoFile(req goBuildRequest, source sourceFile) (matched bool, er
 	return matcher.MatchFile(virtualGoDirectory, filename(source.Path))
 }
 
+// Both observers classify the same syntax. Only the production observer
+// additionally resolves the corresponding go/types objects.
+func goSourceSpec(spec ast.Spec) ([]*ast.Ident, string) {
+	switch d := spec.(type) {
+	case *ast.TypeSpec:
+		form := "DEFINED_OTHER"
+		switch d.Type.(type) {
+		case *ast.StructType:
+			form = "STRUCT"
+		case *ast.InterfaceType:
+			form = "INTERFACE"
+		}
+		if d.Assign.IsValid() {
+			form = "ALIAS"
+		}
+		return []*ast.Ident{d.Name}, form
+	case *ast.ValueSpec:
+		return d.Names, ""
+	}
+	return nil, ""
+}
+
 func hasDualGoConstraints(file *ast.File) bool {
 	modern, legacy := false, false
 	for _, group := range file.Comments {

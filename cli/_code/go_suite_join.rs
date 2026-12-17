@@ -844,9 +844,16 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     assert_eq!(cli_certificate["status"], "MISSING");
     let cli_audit: serde_json::Value =
         serde_json::from_slice(&fs::read(cli_audit_path).unwrap()).unwrap();
-    assert!(cli_audit["rules"].as_array().unwrap().iter().any(|rule| {
-        rule["rule_id"] == "ARCH-REALIZATION-001" && rule["state"] == "UNSUPPORTED"
-    }));
+    for id in ["ARCH-REALIZATION-001", "SOURCE-PROFILE-001"] {
+        assert!(
+            cli_audit["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|rule| { rule["rule_id"] == id && rule["state"] == "PASSED" }),
+            "{id} must cover selected production and Test files"
+        );
+    }
     assert!(
         cli_audit["findings"]
             .as_array()
@@ -930,7 +937,7 @@ fn test_only_internal_and_external_packages_match_native_selection() {
     for (path, source) in [
         (
             "alpha/only/only_test.go",
-            "package only\nimport \"testing\"\nfunc TestOnly(t *testing.T) { if 1+1 != 2 { t.Fatal(\"wrong\") } }\n",
+            "package only\nimport \"testing\"\ntype helper struct{}\ntype alias = helper\ntype contract interface{ value() int }\nconst first, second = 1, 2\nvar instance helper\nfunc (helper) value() int { return first }\nfunc answer() int { return instance.value() }\nfunc TestOnly(t *testing.T) { if 1+1 != 2 { t.Fatal(\"wrong\") } }\n",
         ),
         (
             "beta/external/external_test.go",
@@ -1009,6 +1016,39 @@ fn test_only_internal_and_external_packages_match_native_selection() {
             },
         )
         .unwrap();
+        let receipt = serde_json::to_value(&observation).unwrap();
+        let declarations = receipt["observation"]["selection"][0]["source_declarations"]
+            .as_array()
+            .unwrap();
+        let kinds = declarations
+            .iter()
+            .map(|row| row["kind"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        if test == "TestOnly" {
+            assert_eq!(
+                kinds,
+                [
+                    "TYPE_STRUCT",
+                    "TYPE_ALIAS",
+                    "TYPE_INTERFACE",
+                    "CONSTANT_DECLARATION",
+                    "CONSTANT_DECLARATION",
+                    "VARIABLE_DECLARATION",
+                    "METHOD_DECLARATION",
+                    "FUNCTION_DECLARATION",
+                    "FUNCTION_DECLARATION"
+                ]
+            );
+            assert_eq!(
+                declarations
+                    .iter()
+                    .filter(|row| row.get("body").is_some())
+                    .count(),
+                3
+            );
+        } else {
+            assert_eq!(kinds, ["FUNCTION_DECLARATION"]);
+        }
         let mut command = super::go_command(&go, &native_project, &host);
         command.args(["list", "-json", package]);
         let (native, status) = super::run_go(command, &go_sha, 4 * 1024 * 1024, false).unwrap();

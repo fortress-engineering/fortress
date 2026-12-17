@@ -665,19 +665,8 @@ pub fn observe_go_test_json_from_selected_sources(
     }
     let mut tests = Vec::new();
     let mut selected_sources = Vec::new();
-    let mut hasher = Sha256::new();
-    hasher.update(b"fortress-go-selected-suite-v1");
     for inventory in inventories {
-        hash_selection_text(&mut hasher, inventory.package_path())?;
-        hash_selection_text(&mut hasher, inventory.source_binding())?;
-        hash_selection_text(&mut hasher, inventory.native_list_digest())?;
-        let count =
-            u64::try_from(inventory.tests().len()).map_err(|_| GoSuiteError::ResourceLimit)?;
-        hasher.update(count.to_be_bytes());
         for test in inventory.tests() {
-            hash_selection_text(&mut hasher, test.name())?;
-            hash_selection_text(&mut hasher, test.path())?;
-            hash_selection_text(&mut hasher, test.source_digest())?;
             let identity = GoTestIdentity::new(inventory.package_path(), test.name());
             selected_sources.push(GoSelectedSource {
                 identity: identity.clone(),
@@ -690,6 +679,48 @@ pub fn observe_go_test_json_from_selected_sources(
                 return Err(GoSuiteError::ResourceLimit);
             }
         }
+    }
+    let report = observe_go_test_json(raw, &packages, &tests, exit_code)?;
+    Ok(GoSelectedSuiteObservation {
+        selection_digest: selected_inventory_digest(inventories)?,
+        selected_sources,
+        report,
+    })
+}
+
+/// Bind the suite to the exact admitted receipts, including helper-only Test files.
+pub(crate) fn selected_inventory_digest(
+    inventories: &[GoSelectedTestInventory],
+) -> Result<String, GoSuiteError> {
+    let profiled = inventories
+        .iter()
+        .any(|inventory| !inventory.profiles.is_empty());
+    let mut hasher = Sha256::new();
+    hasher.update(if profiled {
+        b"fortress-go-selected-suite-v2"
+    } else {
+        b"fortress-go-selected-suite-v1"
+    });
+    for inventory in inventories {
+        hash_selection_text(&mut hasher, inventory.package_path())?;
+        hash_selection_text(&mut hasher, inventory.source_binding())?;
+        hash_selection_text(&mut hasher, inventory.native_list_digest())?;
+        if profiled {
+            let count =
+                u64::try_from(inventory.profiles.len()).map_err(|_| GoSuiteError::ResourceLimit)?;
+            hasher.update(count.to_be_bytes());
+            for profile in &inventory.profiles {
+                hash_selection_text(&mut hasher, &profile.reference)?;
+            }
+        }
+        let count =
+            u64::try_from(inventory.tests().len()).map_err(|_| GoSuiteError::ResourceLimit)?;
+        hasher.update(count.to_be_bytes());
+        for test in inventory.tests() {
+            hash_selection_text(&mut hasher, test.name())?;
+            hash_selection_text(&mut hasher, test.path())?;
+            hash_selection_text(&mut hasher, test.source_digest())?;
+        }
         if let Some(hook) = inventory.test_main_hook() {
             hasher.update([1]);
             hash_selection_text(&mut hasher, hook.name())?;
@@ -699,11 +730,6 @@ pub fn observe_go_test_json_from_selected_sources(
             hasher.update([0]);
         }
     }
-    let report = observe_go_test_json(raw, &packages, &tests, exit_code)?;
     let digest = hasher.finalize();
-    Ok(GoSelectedSuiteObservation {
-        selection_digest: format!("sha256:{digest:x}"),
-        selected_sources,
-        report,
-    })
+    Ok(format!("sha256:{digest:x}"))
 }

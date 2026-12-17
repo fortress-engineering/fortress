@@ -248,6 +248,54 @@ mod test_declarations {
                 "{path}"
             );
         }
+        let mut profiled = raw.clone();
+        profiled["selection"][1]["source_declarations"] = json!([{
+            "name": "TestRenamed", "kind": "FUNCTION_DECLARATION", "exported": true,
+            "span": raw["test_declarations"][0]["span"],
+            "body": {"path": "external_test.go", "start_byte": 72, "end_byte": 74,
+                     "start_line": 3, "start_byte_column": 30}
+        }]);
+        let admit = |answer: &Value| {
+            observe_go_native_tests(&fixture.root, selection, context.clone(), &TEST_PIN, |_| {
+                let mut wire = serde_json::to_vec(answer).unwrap();
+                wire.push(b'\n');
+                Ok(wire)
+            })
+        };
+        let accepted = admit(&profiled).unwrap();
+        jsonschema::draft202012::validate(&schema, &serde_json::to_value(accepted).unwrap())
+            .unwrap();
+        for (path, replacement) in [
+            ("/selection/1/source_declarations", json!([])),
+            ("/selection/1/source_declarations/0/name", json!("TestFake")),
+            (
+                "/selection/1/source_declarations/0/kind",
+                json!("METHOD_DECLARATION"),
+            ),
+            (
+                "/selection/1/source_declarations/0/body/path",
+                json!("prod.go"),
+            ),
+            (
+                "/selection/1/source_declarations/0/body/end_byte",
+                json!(73),
+            ),
+        ] {
+            let mut altered = profiled.clone();
+            *altered.pointer_mut(path).unwrap() = replacement;
+            assert!(
+                matches!(admit(&altered), Err(GoObservationError::InvalidResponse)),
+                "{path}"
+            );
+        }
+        for index in [0, 5] {
+            let mut altered = profiled.clone();
+            altered["selection"][index]["source_declarations"] = json!([]);
+            assert!(matches!(
+                admit(&altered),
+                Err(GoObservationError::InvalidResponse)
+            ));
+        }
         let injection =
             observe_go_native_tests(&fixture.root, selection, context.clone(), &TEST_PIN, |_| {
                 let mut altered = raw.clone();

@@ -196,7 +196,7 @@ impl NativeRegionContext<'_> {
         input: NativeRegionInput<'_>,
     ) -> Result<NativeProfileObservation, NativeRegionError> {
         let source_ref = self.source_ref(path)?;
-        let (availability, receipt, mut observations) = self.observe(path, &source_ref, input)?;
+        let (availability, receipt, observations) = self.observe(path, &source_ref, input)?;
         let (selected, declarations, imports) = match input {
             NativeRegionInput::GoModule(module) => (
                 module
@@ -239,47 +239,11 @@ impl NativeRegionContext<'_> {
                 facts: Vec::new(),
             });
         }
-        let package_reference = format!("{receipt}#/observation/module/packages");
-        observations.push(SourceObservation::new(
-            path,
-            SemanticRegion::Declarations,
-            RegionCoverage::Observed,
-            GO_ANALYZER,
-            &package_reference,
-            None,
-        ));
-        let mut facts = vec![SourceProfileFact::new(
-            GO_SOURCE_PROFILE_ID,
-            "PACKAGE_CLAUSE",
-            None,
-            None,
-            RegionCoverage::Observed,
-            &package_reference,
-            None,
-        )];
+        let mut facts = Vec::new();
         for (package, index, name, kind, line, has_body) in declarations {
             let reference =
                 format!("{receipt}#/observation/observed_packages/{package}/declarations/{index}");
-            facts.push(SourceProfileFact::new(
-                GO_SOURCE_PROFILE_ID,
-                kind,
-                Some(name.clone()),
-                None,
-                RegionCoverage::Observed,
-                &reference,
-                u32::try_from(line).ok(),
-            ));
-            if has_body {
-                facts.push(SourceProfileFact::new(
-                    GO_SOURCE_PROFILE_ID,
-                    "SOURCE_BODY",
-                    Some(name),
-                    None,
-                    RegionCoverage::Observed,
-                    reference,
-                    u32::try_from(line).ok(),
-                ));
-            }
+            add_go_declaration(&mut facts, name, kind, line, has_body, None, reference);
         }
         for (package, index, target, line) in imports {
             facts.push(SourceProfileFact::new(
@@ -316,19 +280,81 @@ impl NativeRegionContext<'_> {
                 ));
             }
         }
-        facts.sort();
-        facts.dedup();
-        Ok(NativeProfileObservation {
+        Ok(go_profile(
+            path,
+            format!("{receipt}#/observation/module/packages"),
             observations,
-            archetype: Some(SourceArchetypeObservation::new(
-                path,
-                GO_SOURCE_PROFILE_ID,
-                ["GO_PACKAGE_SOURCE"],
-                GO_ANALYZER,
-                package_reference,
-            )),
             facts,
-        })
+        ))
+    }
+
+    pub(crate) fn test_profile(
+        &self,
+        profile: &crate::program_semantics::go_observation::GoTestSourceProfile,
+    ) -> Result<NativeProfileObservation, NativeRegionError> {
+        let path = &profile.path;
+        if self.source_ref(path)? != profile.digest {
+            return Err(NativeRegionError::StaleReceipt);
+        }
+        let mut facts = Vec::new();
+        let mut observations = go_declarations(
+            path,
+            profile
+                .declarations
+                .iter()
+                .enumerate()
+                .map(|(index, declaration)| {
+                    let reference = format!("{}/source_declarations/{index}", profile.reference);
+                    let visibility = (!matches!(
+                        declaration.kind.as_str(),
+                        "FUNCTION_DECLARATION" | "METHOD_DECLARATION"
+                    ))
+                    .then(|| {
+                        if declaration.exported {
+                            "EXPORTED"
+                        } else {
+                            "PACKAGE_PRIVATE"
+                        }
+                        .to_owned()
+                    });
+                    add_go_declaration(
+                        &mut facts,
+                        declaration.name.clone(),
+                        &declaration.kind,
+                        declaration.line(),
+                        declaration.has_body(),
+                        visibility,
+                        reference.clone(),
+                    );
+                    (reference, declaration.line(), declaration.has_body())
+                }),
+        );
+        for (reference, target, line) in &profile.imports {
+            let line = u32::try_from(*line).ok();
+            observations.push(SourceObservation::new(
+                path,
+                SemanticRegion::Dependencies,
+                RegionCoverage::Observed,
+                GO_ANALYZER,
+                reference,
+                line,
+            ));
+            facts.push(SourceProfileFact::new(
+                GO_SOURCE_PROFILE_ID,
+                "IMPORT_DECLARATION",
+                Some(target.clone()),
+                None,
+                RegionCoverage::Observed,
+                reference,
+                line,
+            ));
+        }
+        Ok(go_profile(
+            path,
+            format!("{}/package_span", profile.reference),
+            observations,
+            facts,
+        ))
     }
 
     fn observe(
@@ -486,6 +512,74 @@ fn go_workspace_regions(
     Ok((availability, receipt, observations))
 }
 
+fn add_go_declaration(
+    facts: &mut Vec<SourceProfileFact>,
+    name: String,
+    kind: &str,
+    line: usize,
+    has_body: bool,
+    visibility: Option<String>,
+    reference: String,
+) {
+    facts.push(SourceProfileFact::new(
+        GO_SOURCE_PROFILE_ID,
+        kind,
+        Some(name.clone()),
+        visibility,
+        RegionCoverage::Observed,
+        &reference,
+        u32::try_from(line).ok(),
+    ));
+    if has_body {
+        facts.push(SourceProfileFact::new(
+            GO_SOURCE_PROFILE_ID,
+            "SOURCE_BODY",
+            Some(name),
+            None,
+            RegionCoverage::Observed,
+            reference,
+            u32::try_from(line).ok(),
+        ));
+    }
+}
+
+fn go_profile(
+    path: &str,
+    package_reference: String,
+    mut observations: Vec<SourceObservation>,
+    mut facts: Vec<SourceProfileFact>,
+) -> NativeProfileObservation {
+    observations.push(SourceObservation::new(
+        path,
+        SemanticRegion::Declarations,
+        RegionCoverage::Observed,
+        GO_ANALYZER,
+        &package_reference,
+        None,
+    ));
+    facts.push(SourceProfileFact::new(
+        GO_SOURCE_PROFILE_ID,
+        "PACKAGE_CLAUSE",
+        None,
+        None,
+        RegionCoverage::Observed,
+        &package_reference,
+        None,
+    ));
+    facts.sort();
+    facts.dedup();
+    NativeProfileObservation {
+        observations,
+        archetype: Some(SourceArchetypeObservation::new(
+            path,
+            GO_SOURCE_PROFILE_ID,
+            ["GO_PACKAGE_SOURCE"],
+            GO_ANALYZER,
+            package_reference,
+        )),
+        facts,
+    }
+}
 fn go_availability(status: &GoStatus) -> Result<NativeRegionAvailability, NativeRegionError> {
     Ok(match status {
         GoStatus::Observed => NativeRegionAvailability::Observed,
