@@ -178,6 +178,8 @@ impl GoNativeWorkspaceObservation {
                     .get(&(package.import_path.clone(), access.caller.clone()))
                     .ok_or(GoObservationError::InvalidResponse)?;
                 state_accesses.push(NativeStateAccess {
+                    boolean_field: access.boolean_field,
+                    exit_bool: access.exit_bool,
                     symbol: symbol.clone(),
                     root: graph_span(&access.root),
                     field: access.name.clone(),

@@ -34,6 +34,10 @@ Defines the opt-in function effect-policy rule evaluated from supported direct a
 
 Defines the typestate obligation rule evaluated from supported state contracts, transitions, and calls.
 
+### [`state_contract_schema_v2.json`](../_data/state_contract_schema_v2.json)
+
+Go `go_nominal:v1:<import path>.<type>` selects a compiler-declared struct in the owning Module. A v6 Function Contract can require a named state on `self` for a pointer method. The evaluator needs observed Boolean fields and a final value for every predicate field on normal return. Missing exit evidence yields unknown.
+
 ### [`state_contract_schema_v1.json`](../_data/state_contract_schema_v1.json)
 
 Defines canonical distributed declarations of finite states over direct nominal fields and Semantic Value Domains.

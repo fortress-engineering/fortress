@@ -872,6 +872,17 @@ pub fn load_function_contracts(
                         detail: "multiple compiler declarations".into(),
                     })?;
                 let owner = native.fortress_module.as_str();
+                if !contract.state_ensures.is_empty()
+                    && (native.kind != "METHOD"
+                        || !native
+                            .receiver_type
+                            .as_deref()
+                            .is_some_and(|r| r.starts_with('*')))
+                {
+                    return Err(FunctionContractError::UnsupportedSchema(
+                        source.path.clone(),
+                    ));
+                }
                 if let Some(required) = contract.go_boolean_requirement() {
                     use crate::program_semantics::{
                         native_body::NativeScalar, native_callable::go_slot,
@@ -1009,11 +1020,17 @@ fn validate_effect_schema(
     for contract in &document.functions {
         if contract.symbol.starts_with(GO_FUNCTION_PREFIX) {
             if document.schema_version != 6
-                || (contract.effects.is_none() && contract.ensures.is_empty())
+                || (contract.effects.is_none()
+                    && contract.ensures.is_empty()
+                    && contract.state_ensures.is_empty())
                 || !contract.requires.is_empty()
                 || (!contract.ensures.is_empty() && contract.go_boolean_requirement().is_none())
                 || !contract.state_requires.is_empty()
-                || !contract.state_ensures.is_empty()
+                || contract.state_ensures.len() > 1
+                || contract
+                    .state_ensures
+                    .iter()
+                    .any(|item| item.target() != "self")
                 || contract.information_flow.is_some()
             {
                 return Err(FunctionContractError::UnsupportedSchema(path.into()));
@@ -1055,7 +1072,7 @@ pub fn resolve_domain(
 }
 
 #[allow(clippy::too_many_lines)]
-fn resolve_domain_for_semantic(
+pub(crate) fn resolve_domain_for_semantic(
     specification: &DomainSpecification,
     type_id: &str,
     semantic: &SemanticType,

@@ -152,6 +152,7 @@
     "engine/semantic_analysis/_data/semantic_analysis_schema_v1.json",
     "engine/semantic_analysis/_data/semantic_analysis_schema_v2.json",
     "engine/state_effect_analysis/_data/state_contract_schema_v1.json",
+    "engine/state_effect_analysis/_data/state_contract_schema_v2.json",
     "engine/state_effect_analysis/_data/state_effect_schema_v1.json",
     "engine/state_effect_analysis/_data/state_effect_schema_v2.json",
     "engine/state_effect_analysis/_data/state_effect_schema_v3.json",

@@ -1456,7 +1456,12 @@ fn analyze_state_effects_with_summaries_core(
             )
         });
         if let (Some(contract), Some(output)) = (contract, output.as_ref()) {
-            violations.extend(postcondition_violations(symbol, contract, output));
+            violations.extend(postcondition_violations(
+                symbol.id(),
+                (symbol.source_path(), 1, 1),
+                contract,
+                output,
+            ));
         }
         let work = effect_work
             .remove(symbol.id())
@@ -1517,6 +1522,7 @@ fn analyze_state_effects_with_summaries_core(
         psm,
         &native_operation_effects,
         function_contracts,
+        state_contracts,
         &mut violations,
         &mut summaries,
     )?);
@@ -1532,7 +1538,15 @@ fn analyze_state_effects_with_summaries_core(
     let state_findings = violations
         .iter()
         .filter(|item| item.rule_id == PROGRAM_STATE_RULE_ID)
-        .map(|item| finding(item, standard_edition, None))
+        .map(|item| {
+            finding(
+                item,
+                standard_edition,
+                function_contracts
+                    .get(&item.symbol)
+                    .and_then(|c| c.native_subject.as_ref()),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let effect_findings = violations
         .iter()
@@ -1667,6 +1681,7 @@ fn append_native_effects(
     psm: &ProgramSemanticModel,
     operations: &[native_filesystem::NativeOperationEffect],
     contracts: &ResolvedFunctionContracts,
+    state_contracts: &ResolvedStateContracts,
     violations: &mut Vec<StateEffectViolation>,
     summaries: &mut Vec<StateEffectSummary>,
 ) -> Result<usize, StateEffectAnalysisError> {
@@ -1694,7 +1709,14 @@ fn append_native_effects(
             .map(|symbol| (symbol.id.as_str(), symbol))
             .collect::<BTreeMap<_, _>>();
         let mut ordinals = BTreeMap::new();
+        let mut exits = BTreeMap::<&str, BTreeMap<String, SemanticDomain>>::new();
         for access in &graph.state_accesses {
+            if let Some(value) = access.exit_bool {
+                exits.entry(&access.symbol).or_default().insert(
+                    access.field.clone(),
+                    SemanticDomain::boolean(crate::semantic_analysis::NATIVE_BOOL, [value]),
+                );
+            }
             let symbol = symbols.get(access.symbol.as_str()).ok_or_else(|| {
                 StateEffectAnalysisError::InvalidSummarySite(access.symbol.clone())
             })?;
@@ -1791,7 +1813,21 @@ fn append_native_effects(
                     &work,
                 ));
             }
-            summaries.push(effect_summary(&id, work, policy.is_some()));
+            let mut summary = effect_summary(&id, work, policy.is_some());
+            if graph.language == "go" {
+                let symbol = symbols
+                    .get(id.as_str())
+                    .ok_or_else(|| StateEffectAnalysisError::InvalidSummarySite(id.clone()))?;
+                apply_receiver_state(
+                    symbol,
+                    state_contracts,
+                    contracts.get(&id),
+                    exits.get(id.as_str()),
+                    &mut summary,
+                    violations,
+                )?;
+            }
+            summaries.push(summary);
         }
     }
     Ok(rounds)
@@ -3260,8 +3296,74 @@ fn validate_function_state_references(
     Ok(())
 }
 
+fn apply_receiver_state(
+    symbol: &crate::program_semantics::native_graph::NativeGraphSymbol,
+    states: &ResolvedStateContracts,
+    contract: Option<&FunctionContract>,
+    fields: Option<&BTreeMap<String, SemanticDomain>>,
+    summary: &mut StateEffectSummary,
+    violations: &mut Vec<StateEffectViolation>,
+) -> Result<(), StateEffectAnalysisError> {
+    let Some(receiver) = symbol
+        .receiver_type
+        .as_deref()
+        .filter(|r| r.starts_with('*'))
+    else {
+        return Ok(());
+    };
+    let ty = states
+        .get_type(&state_contract::go_nominal(receiver))
+        .filter(|ty| ty.owner() == symbol.fortress_module);
+    let obligation = contract.and_then(|c| c.state_ensures().first());
+    if let Some(required) = obligation
+        && !ty.is_some_and(|t| t.states().iter().any(|s| s.id() == required.state()))
+    {
+        return Err(StateEffectAnalysisError::InvalidFunctionState {
+            symbol: symbol.id.clone(),
+            target: required.target().into(),
+            state: required.state().into(),
+        });
+    }
+    let Some(ty) = ty else { return Ok(()) };
+    // A positive store on one field is insufficient for a multi-field state.
+    // Missing exit facts are uncertainty, never counterexamples.
+    let output = match fields {
+        Some(values)
+            if ty
+                .states()
+                .iter()
+                .flat_map(|s| s.predicates())
+                .all(|p| values.contains_key(p.field())) =>
+        {
+            classify_fields(ty, values)
+        }
+        _ => TypestateClassification::Unknown,
+    };
+    summary.stateful = true;
+    if let (Some(contract), Some(_)) = (contract, obligation) {
+        let site = &symbol.declaration;
+        let line = u32::try_from(site.start_line)
+            .map_err(|_| StateEffectAnalysisError::InvalidSummarySite(symbol.id.clone()))?;
+        let column = u32::try_from(site.start_byte_column)
+            .map_err(|_| StateEffectAnalysisError::InvalidSummarySite(symbol.id.clone()))?;
+        let failures =
+            postcondition_violations(&symbol.id, (&site.path, line, column), contract, &output);
+        summary.state_postconditions = match output {
+            TypestateClassification::Unknown => StateEffectCoverage::Unknown,
+            TypestateClassification::Exact { .. } if failures.is_empty() => {
+                StateEffectCoverage::Proven
+            }
+            _ => StateEffectCoverage::Partial,
+        };
+        violations.extend(failures);
+    }
+    summary.output_receiver_state = Some(output);
+    Ok(())
+}
+
 fn postcondition_violations(
-    symbol: &ExecutableSymbol,
+    symbol: &str,
+    (path, line, column): (&str, u32, u32),
     contract: &FunctionContract,
     output: &TypestateClassification,
 ) -> Vec<StateEffectViolation> {
@@ -3279,7 +3381,7 @@ fn postcondition_violations(
             violation(
                 PROGRAM_STATE_RULE_ID,
                 StateEffectViolationKind::StatePostcondition,
-                symbol.id(),
+                symbol,
                 None,
                 format!(
                     "implementation does not prove state postcondition `{}` for `{}`",
@@ -3289,9 +3391,9 @@ fn postcondition_violations(
                 actual.clone(),
                 None,
                 vec![item.state().into()],
-                symbol.source_path(),
-                1,
-                1,
+                path,
+                line,
+                column,
             )
         })
         .collect()
@@ -3702,7 +3804,17 @@ fn finding(
             violation.column.max(1),
         )?)
         .with_symbol(&violation.symbol)?;
-    let occurrence = if let (Some((owner, reference)), Some(effect)) =
+    let occurrence = if let Some((owner, reference)) = native_subject
+        && violation.kind == StateEffectViolationKind::StatePostcondition
+    {
+        let material = serde_json::to_vec(&(reference, &violation.evidence))
+            .map_err(FindingError::Serialization)?;
+        FindingOccurrence::new(vec![owner.clone()], location, &violation.message)?
+            .with_discriminator(format!(
+                "RECEIVER_POSTCONDITION:v1:sha256:{:x}",
+                Sha256::digest(material)
+            ))?
+    } else if let (Some((owner, reference)), Some(effect)) =
         (native_subject, violation.forbidden_effect)
     {
         // The exact symbol belongs in the location. Stable identity covers

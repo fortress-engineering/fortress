@@ -139,6 +139,12 @@ impl NativeLanguageGraph {
 /// Field access supported by a compiler memory operation and an exact source binding.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeStateAccess {
+    /// The receiver field has the compiler's Boolean type.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub boolean_field: bool,
+    /// Final receiver value on normal return under the admitted SSA conditions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_bool: Option<bool>,
     /// Executable symbol containing the access.
     pub symbol: String,
     /// Declaration of the accessed storage or receiver.

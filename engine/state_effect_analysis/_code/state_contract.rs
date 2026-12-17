@@ -1,4 +1,4 @@
-//! Distributed State Contract v1 loading and validation.
+//! Distributed State Contract loading and validation.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -7,13 +7,76 @@ use std::fmt::{self, Display, Formatter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::program_semantics::{NominalField, ProgramSemanticModel, ProgramType};
-use crate::semantic_analysis::{DomainSpecification, SemanticDomain, resolve_domain};
+use crate::program_semantics::{ProgramSemanticModel, SemanticType};
+use crate::semantic_analysis::{
+    DomainSpecification, NATIVE_BOOL, SemanticDomain, resolve_domain_for_semantic,
+};
 
-/// Canonical State Contract v1 schema identity.
-pub const STATE_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v1:state-contracts";
+/// Canonical State Contract schema identity.
+pub const STATE_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v2:state-contracts";
 /// Canonical State Contract schema version.
-pub const STATE_CONTRACT_SCHEMA_VERSION: u16 = 1;
+pub const STATE_CONTRACT_SCHEMA_VERSION: u16 = 2;
+
+type Fields<'a> = BTreeMap<&'a str, (&'a str, &'a SemanticType)>;
+
+pub(super) fn go_nominal(receiver: &str) -> String {
+    format!(
+        "go_nominal:v1:{}",
+        receiver.strip_prefix('*').unwrap_or(receiver)
+    )
+}
+
+// A receiver's type and fields must both come from compiler observations.
+// Never infer a declaration or its type from authored state names.
+fn go_fields(
+    psm: &ProgramSemanticModel,
+) -> Result<BTreeMap<String, (&str, Fields<'_>)>, StateContractError> {
+    let mut types = BTreeMap::new();
+    for graph in psm
+        .native_graphs()
+        .into_iter()
+        .flatten()
+        .filter(|g| g.language == "go")
+    {
+        for decl in graph
+            .source_declarations
+            .iter()
+            .flatten()
+            .filter(|d| d.kind == "TYPE" && d.type_form.as_deref() == Some("STRUCT"))
+        {
+            let id = go_nominal(&decl.type_string);
+            if types
+                .insert(id.clone(), (decl.fortress_module.as_str(), Fields::new()))
+                .is_some()
+            {
+                return Err(StateContractError::DuplicateType(id));
+            }
+        }
+        let symbols = graph
+            .symbols
+            .iter()
+            .map(|s| (s.id.as_str(), s))
+            .collect::<BTreeMap<_, _>>();
+        for access in graph
+            .state_accesses
+            .iter()
+            .filter(|a| a.receiver && a.boolean_field)
+        {
+            let Some(symbol) = symbols.get(access.symbol.as_str()) else {
+                continue;
+            };
+            let Some(receiver) = &symbol.receiver_type else {
+                continue;
+            };
+            if let Some((owner, fields)) = types.get_mut(&go_nominal(receiver))
+                && *owner == symbol.fortress_module
+            {
+                fields.insert(&access.field, (NATIVE_BOOL, &SemanticType::Bool));
+            }
+        }
+    }
+    Ok(types)
+}
 
 /// One snapshot-bound State Contract source with declared Module provenance.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -132,6 +195,10 @@ pub struct ResolvedStateType {
 }
 
 impl ResolvedStateType {
+    pub(super) fn owner(&self) -> &str {
+        &self.module_id
+    }
+
     /// Returns the PSM nominal type identity.
     #[must_use]
     pub fn nominal_type(&self) -> &str {
@@ -208,6 +275,7 @@ pub fn load_state_contracts(
         .map(|item| (item.id(), item))
         .collect::<BTreeMap<_, _>>();
     let mut resolved_types = BTreeMap::new();
+    let mut native = None;
     let mut state_owners = BTreeMap::new();
     for source in &sources {
         let document: StateContractDocument = crate::wire::parse_strict_json(&source.source)
@@ -215,8 +283,10 @@ pub fn load_state_contracts(
                 path: source.path.clone(),
                 detail: error.to_string(),
             })?;
-        if document.schema != STATE_CONTRACT_SCHEMA
-            || document.schema_version != STATE_CONTRACT_SCHEMA_VERSION
+        if !((document.schema == STATE_CONTRACT_SCHEMA
+            && document.schema_version == STATE_CONTRACT_SCHEMA_VERSION)
+            || (document.schema == "urn:fortress:schema:v1:state-contracts"
+                && document.schema_version == 1))
         {
             return Err(StateContractError::UnsupportedSchema(source.path.clone()));
         }
@@ -225,28 +295,56 @@ pub fn load_state_contracts(
         }
         validate_order(&document, &source.path)?;
         for declaration in document.types {
-            let nominal = nominals.get(declaration.type_id.as_str()).ok_or_else(|| {
-                StateContractError::UnknownType {
-                    path: source.path.clone(),
-                    type_id: declaration.type_id.clone(),
+            let unknown = || StateContractError::UnknownType {
+                path: source.path.clone(),
+                type_id: declaration.type_id.clone(),
+            };
+            let rust_fields;
+            let (owner, fields) = if document.schema_version == 2
+                && declaration.type_id.starts_with("go_nominal:v1:")
+            {
+                if native.is_none() {
+                    native = Some(go_fields(psm)?);
                 }
-            })?;
-            if nominal.fortress_module() != source.module_id {
+                let (owner, fields) = native
+                    .as_ref()
+                    .and_then(|index| index.get(&declaration.type_id))
+                    .ok_or_else(unknown)?;
+                (*owner, fields)
+            } else {
+                let nominal = nominals
+                    .get(declaration.type_id.as_str())
+                    .ok_or_else(unknown)?;
+                let referenced = declaration
+                    .states
+                    .iter()
+                    .flat_map(|state| &state.when)
+                    .map(|predicate| predicate.field.as_str())
+                    .collect::<BTreeSet<_>>();
+                rust_fields = nominal
+                    .fields()
+                    .iter()
+                    .filter(|field| referenced.contains(field.name()))
+                    .map(|field| {
+                        let ty = types
+                            .get(field.field_type().type_id())
+                            .ok_or_else(|| StateContractError::MissingType(source.path.clone()))?;
+                        Ok((field.name(), (ty.id(), ty.semantic())))
+                    })
+                    .collect::<Result<Fields<'_>, StateContractError>>()?;
+                (nominal.fortress_module(), &rust_fields)
+            };
+            if owner != source.module_id {
                 return Err(StateContractError::ForeignType {
                     path: source.path.clone(),
                     type_id: declaration.type_id.clone(),
-                    owner: nominal.fortress_module().into(),
+                    owner: owner.into(),
                     declaring_module: source.module_id.clone(),
                 });
             }
             if resolved_types.contains_key(&declaration.type_id) {
                 return Err(StateContractError::DuplicateType(declaration.type_id));
             }
-            let fields = nominal
-                .fields()
-                .iter()
-                .map(|field| (field.name(), field))
-                .collect::<BTreeMap<_, _>>();
             let mut states = Vec::new();
             for state in declaration.states {
                 if state.id.len() <= 6 || !state.id.starts_with("STATE-") {
@@ -258,7 +356,7 @@ pub fn load_state_contracts(
                 {
                     return Err(StateContractError::DuplicateState(state.id));
                 }
-                let predicates = resolve_predicates(&source.path, &state, &fields, &types)?;
+                let predicates = resolve_predicates(&source.path, &state, fields)?;
                 if states
                     .iter()
                     .any(|known: &ResolvedState| known.predicates == predicates)
@@ -297,8 +395,7 @@ pub fn load_state_contracts(
 fn resolve_predicates(
     path: &str,
     state: &StateSpecification,
-    fields: &BTreeMap<&str, &NominalField>,
-    types: &BTreeMap<&str, &ProgramType>,
+    fields: &Fields<'_>,
 ) -> Result<Vec<ResolvedStatePredicate>, StateContractError> {
     let mut resolved = Vec::new();
     let mut seen = BTreeSet::new();
@@ -310,24 +407,21 @@ fn resolve_predicates(
                 field: predicate.field.clone(),
             });
         }
-        let field = fields.get(predicate.field.as_str()).ok_or_else(|| {
+        let &(field_type, semantic) = fields.get(predicate.field.as_str()).ok_or_else(|| {
             StateContractError::UnknownField {
                 path: path.into(),
                 type_id: state.id.clone(),
                 field: predicate.field.clone(),
             }
         })?;
-        let type_fact = types
-            .get(field.field_type().type_id())
-            .ok_or_else(|| StateContractError::MissingType(path.into()))?;
-        let domain = resolve_domain(&predicate.domain, type_fact).map_err(|detail| {
-            StateContractError::InvalidPredicate {
+        let domain = resolve_domain_for_semantic(&predicate.domain, field_type, semantic).map_err(
+            |detail| StateContractError::InvalidPredicate {
                 path: path.into(),
                 state: state.id.clone(),
                 field: predicate.field.clone(),
                 detail,
-            }
-        })?;
+            },
+        )?;
         if domain.is_bottom() {
             return Err(StateContractError::ImpossiblePredicate {
                 path: path.into(),
@@ -337,7 +431,7 @@ fn resolve_predicates(
         }
         resolved.push(ResolvedStatePredicate {
             field: predicate.field.clone(),
-            field_type: type_fact.id().into(),
+            field_type: field_type.into(),
             domain,
         });
     }
@@ -546,7 +640,7 @@ impl Display for StateContractError {
                 "State Contract `{path}` is invalid JSON: {detail}"
             ),
             Self::UnsupportedSchema(path) => {
-                write!(formatter, "State Contract `{path}` does not use schema v1")
+                write!(formatter, "unsupported State Contract schema in `{path}`")
             }
             Self::NonCanonical(path) => {
                 write!(formatter, "State Contract `{path}` is not canonical JSON")

@@ -23,6 +23,7 @@ use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
 pub use domain::{IntegerInterval, SemanticDomain};
+pub(crate) use function_contract::resolve_domain_for_semantic;
 pub use function_contract::{
     DomainSpecification, FUNCTION_CONTRACT_SCHEMA, FUNCTION_CONTRACT_SCHEMA_VERSION,
     FunctionContract, FunctionContractError, FunctionContractSource, FunctionEffect,
@@ -710,7 +711,7 @@ impl<'a> BodySubject<'a> {
     }
 }
 
-const NATIVE_BOOL: &str = "native_scalar:bool";
+pub(crate) const NATIVE_BOOL: &str = "native_scalar:bool";
 const NATIVE_GO_INT64: &str = "native_scalar:go:int64";
 const NATIVE_PYTHON_LITERAL: &str = "native_scalar:python:bounded_integer_literal";
 const NATIVE_PYTHON_INTEGER: &str = "native_scalar:python:bounded_integer";

@@ -16,6 +16,7 @@ use fortress_core::state_effect_analysis::{
 use serde_json::Value;
 
 const NATIVE_SCHEMAS: &[&str] = &[
+    "engine/state_effect_analysis/_data/state_contract_schema_v2.json",
     "engine/semantic_analysis/_data/function_contract_schema_v6.json",
     "engine/snapshot_governance/_data/python_fs_policy_v1.json",
     "engine/snapshot_governance/_data/go_fs_policy_v1.json",
@@ -222,6 +223,26 @@ fn go_effect_contracts_use_registered_policy_vocabulary() {
         doc["functions"][0]["ensures"][0]["domain"]["include"] = invalid;
         assert!(!validator.is_valid(&doc));
     }
+    doc["functions"][0]["ensures"] = json!([]);
+    doc["functions"][0]["symbol"] =
+        json!("go_function:v1:example.test/sample#*example.test/sample.Gate#Unlock");
+    doc["functions"][0]["state_ensures"] = json!([{"target":"self","state":"STATE-OPEN"}]);
+    validator.validate(&doc).unwrap();
+    doc["functions"][0]["state_ensures"][0]["target"] = json!("return");
+    assert!(!validator.is_valid(&doc));
+    let prior = read_json("engine/state_effect_analysis/_data/state_contract_schema_v1.json");
+    let schema = read_json("engine/state_effect_analysis/_data/state_contract_schema_v2.json");
+    let states = jsonschema::draft202012::options()
+        .with_resource(
+            prior["$id"].as_str().unwrap().to_owned(),
+            jsonschema::Resource::from_contents(prior).unwrap(),
+        )
+        .build(&schema)
+        .unwrap();
+    states.validate(&json!({"$schema":schema["$id"],"schema_version":2,"types":[{
+        "type":"go_nominal:v1:example.test/sample.Gate",
+        "states":[{"id":"STATE-OPEN","when":[{"field":"Open","domain":{"kind":"boolean","include":[true]}}]}]
+    }]})).unwrap();
 }
 
 #[allow(clippy::too_many_lines)]

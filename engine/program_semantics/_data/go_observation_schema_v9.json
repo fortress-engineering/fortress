@@ -792,9 +792,15 @@
               "base": {"$ref": "#/$defs/span"},
               "field": {"$ref": "#/$defs/span"},
               "name": {"type": "string", "minLength": 1},
+              "boolean_field": {"const": true},
+              "exit_bool": {"type": "boolean"},
               "receiver": {"type": "boolean"},
               "read": {"type": "boolean"},
               "write": {"type": "boolean"}
+            },
+            "dependentSchemas": {
+              "boolean_field": {"properties":{"receiver":{"const":true}}},
+              "exit_bool": {"required":["boolean_field"],"properties":{"write":{"const":true}}}
             },
             "anyOf": [
               { "properties": { "read": { "const": true } } },

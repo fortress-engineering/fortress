@@ -1459,12 +1459,7 @@ pub fn evaluate_semantic_conformance_with_scopes(
     }
     let legacy_symbol_ids = symbols
         .iter()
-        .filter_map(|(id, symbol)| {
-            symbol
-                .legacy_ids()
-                .first()
-                .map(|legacy| (*id, legacy.as_str()))
-        })
+        .map(|(id, symbol)| (*id, symbol.legacy_ids().first().map_or(*id, String::as_str)))
         .collect::<BTreeMap<_, _>>();
     let declared = ccg
         .modules()
@@ -2687,24 +2682,23 @@ fn forbidden_finding(
         Some(observation),
         standard_edition,
     )?;
-    let legacy_entry = legacy_symbol_ids
-        .get(observation.entry_symbol.as_str())
-        .copied()
-        .unwrap_or(observation.entry_symbol.as_str());
-    let legacy_source = legacy_symbol_ids
-        .get(observation.source_symbol.as_str())
-        .copied()
-        .unwrap_or(observation.source_symbol.as_str());
-    let legacy_chain = observation
+    // The legacy Rust discriminator predates native graphs and omits the
+    // operation site. Inventing aliases for native operations collapses
+    // distinct occurrences in the same function into one governance ID.
+    let (Some(legacy_entry), Some(legacy_source)) = (
+        legacy_symbol_ids.get(observation.entry_symbol.as_str()),
+        legacy_symbol_ids.get(observation.source_symbol.as_str()),
+    ) else {
+        return Ok(finding);
+    };
+    let Some(legacy_chain) = observation
         .call_chain
         .iter()
-        .map(|symbol| {
-            legacy_symbol_ids
-                .get(symbol.as_str())
-                .copied()
-                .unwrap_or(symbol.as_str())
-        })
-        .collect::<Vec<_>>();
+        .map(|symbol| legacy_symbol_ids.get(symbol.as_str()).copied())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(finding);
+    };
     let legacy_material = format!(
         "{kind}\0{module_id}\0{target}\0{legacy_entry}\0{legacy_source}\0{}\0{}",
         observation.operation,

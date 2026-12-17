@@ -212,6 +212,10 @@ struct SourceDeclaration {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StateAccess {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    boolean_field: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exit_bool: Option<bool>,
     caller: Span,
     body: Span,
     root: Span,
@@ -1096,6 +1100,7 @@ impl GoModuleRequest<'_> {
             .map(|decl| (&decl.span, decl.name.as_str()))
             .collect::<BTreeMap<_, _>>();
         let mut sites = BTreeSet::new();
+        let mut exits = BTreeSet::new();
         for access in &package.state_accesses {
             let path = access.field.path.as_str();
             let mut enclosing = declarations
@@ -1111,6 +1116,15 @@ impl GoModuleRequest<'_> {
             let body = self.base.span(&access.body)?;
             let base = self.base.span(&access.base)?;
             if !(access.read || access.write)
+                || (access.boolean_field && !access.receiver)
+                || (access.exit_bool.is_some()
+                    && (!access.boolean_field
+                        || !access.write
+                        || !caller
+                            .receiver_type
+                            .as_deref()
+                            .is_some_and(|r| r.starts_with('*'))
+                        || !exits.insert((&access.caller, &access.name))))
                 || !sites.insert(&access.field)
                 || access.body.path != access.caller.path
                 || access.base.path != access.body.path

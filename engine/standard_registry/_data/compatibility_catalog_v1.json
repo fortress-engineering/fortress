@@ -3237,6 +3237,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:schema:v2:state-contracts",
+      "schema_path": "engine/state_effect_analysis/_data/state_contract_schema_v2.json",
+      "version": 2,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/state_effect_analysis/_code/state_contract.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "literal-authored-identity-fields",
+        "source": "engine/state_effect_analysis/_code/state_contract.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-distributed-exact-source-material",
+        "source": "engine/state_effect_analysis/_code/state_contract.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:schema:v1:state-effect-analysis",
       "schema_path": "engine/state_effect_analysis/_data/state_effect_schema_v1.json",
       "version": 1,

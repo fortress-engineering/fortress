@@ -406,6 +406,55 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
             "stale_exports_refused": True}
 
 
+def check_go_receiver_states(run, exe, project, registration):
+    """Exercise final stores, incomplete evidence and receiver alias controls."""
+    config = project / "__fortress/.fsconfig"
+    policy = json.loads(config.read_bytes())
+    policy["logical_modules"][0]["bindings"].insert(0, {"kind":"directory","path":"authoring/sample"})
+    config.write_bytes(distribution.canonical(policy))
+    authored = project / "authoring/sample/data"
+    authored.mkdir(parents=True)
+    (project / "src/gate.go").write_bytes(b'''package sample
+type Gate struct { Open, Dirty bool }
+func (g *Gate) Unlock() { g.Open = false; g.Open = 2 + 3 == 5; g.Dirty = false }
+func (g *Gate) Lock() { g.Open = false; g.Dirty = false }
+func (g *Gate) Toggle() { g.Open = !g.Open }
+func (g *Gate) Choose(v bool) { if v { g.Open = true }; g.Dirty = false }
+func (g *Gate) Later() { defer g.Lock(); g.Open = true }
+func (g Gate) Copy() { g.Open = true }
+func (g *Gate) Replace(other *Gate) { g = other; g.Open = true }
+func (g *Gate) Indirect(other *Gate) { g.Open = true; other.Open = false }
+func (g *Gate) Incomplete() { g.Open = true }
+''')
+
+    def document(name, version, **body):
+        data = {"$schema": f"urn:fortress:schema:v{version}:" + name.replace("_", "-"),
+                "schema_version": version, **body}
+        (authored / (name + ".json")).write_bytes((json.dumps(data, indent=2) + "\n").encode())
+
+    def state(name, opened):
+        return dict(id=name, when=[dict(field=field, domain=dict(kind="boolean", include=[value]))
+                                   for field, value in (("Dirty", False), ("Open", opened))])
+
+    typ = "example.test/sample.Gate"
+    document("state_contracts", 2, types=[dict(type="go_nominal:v1:" + typ,
+             states=[state("STATE-CLOSED", False), state("STATE-OPEN", True)])])
+    names = ["Choose", "Incomplete", "Indirect", "Later", "Lock", "Replace", "Toggle", "Unlock"]
+    document("function_contracts", 6, functions=[
+        dict(symbol=f"go_function:v1:example.test/sample#*{typ}#{name}", requires=[], ensures=[],
+             state_requires=[], state_ensures=[dict(target="self", state="STATE-OPEN")], effects=None)
+        for name in names])
+    before = snapshot(project)
+    report = json.loads(run(exe, "state-effect", project, "--go-host", registration,
+                            "--format", "json", success=(1,)))
+    [failure] = report["violations"]
+    assert failure["rule_id"] == "PROGRAM-STATE-001" and failure["counter_states"] == ["STATE-CLOSED"]
+    assert failure["path"] == "src/gate.go" and failure["line"] == 4
+    assert report["coverage"]["exact_states"] == 2 and report["coverage"]["unknown_states"] == 6
+    assert report["coverage"]["state_postcondition_checks"] == 2
+    assert snapshot(project) == before
+
+
 def selected_go_workspace_worker(run, exe, slot, manifest, results):
     """Check compiler-bound Go calls alongside the installed Rust fixture."""
     attachment = manifest["build"].get("native_go_filesystem")
@@ -492,7 +541,7 @@ func UnreachableCall() { if false { Inc() } }
         original = source.read_bytes()
         change = original.replace(b'import "errors"', b'import ("errors"; "os")')
         change += b'func Try(path string) error { return os.WriteFile(path, nil, 0600) }\n'
-        change += b'''func Read(path string) ([]byte,error) { return os.ReadFile(path) }
+        change += b'''func Read(path string) ([]byte,error) { os.ReadFile(path); return os.ReadFile(path) }
 func Indirect(path string) ([]byte,error) { read := os.ReadFile; return read(path) }
 func List(path string) ([]os.DirEntry,error) { return os.ReadDir(path) }
 type localFS struct{}
@@ -513,11 +562,11 @@ func Dead(path string) { if false { os.ReadFile(path) } }
         [prior] = lifecycle["base_raw_findings"]
         assert prior["location"]["path"] == "src/lib.rs"
         predicted = lifecycle["predicted_raw_findings"]
-        assert len(predicted) == 5
+        assert len(predicted) == len({row["finding_id"] for row in predicted}) == 6
         assert sum(row["finding_id"] == prior["finding_id"] for row in predicted) == 1
         go = [row for row in predicted if row["location"]["path"] == "src/sample.go"]
-        assert len(go) == 4 and all(row["enforcement_eligibility"] == "BLOCK_SUPPORTED" for row in go)
-        for operation, effect, count in (("WriteFile", "write", 1), ("ReadFile", "read", 2), ("ReadDir", "read", 1)):
+        assert len(go) == 5 and all(row["enforcement_eligibility"] == "BLOCK_SUPPORTED" for row in go)
+        for operation, effect, count in (("WriteFile", "write", 1), ("ReadFile", "read", 3), ("ReadDir", "read", 1)):
             assert sum(f"filesystem.{effect}" in row["message"] and f"::os::{operation}:" in row["message"]
                        for row in go) == count
         assert "state-effect" in proposal["affected_analysis"]["affected_projections"]
@@ -526,6 +575,8 @@ func Dead(path string) { if false { os.ReadFile(path) } }
     assert call["resolution"] == "UNRESOLVED_DECLARATION" and call["callee"] is None
     assert "STANDARD_LIBRARY_IMPORTS_TYPED_FROM_PINNED_EXPORTS" in graph["limitations"]
     assert snapshot(project) == before
+    if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
+        check_go_receiver_states(run, exe, project, registration)
     source.write_bytes(source.read_bytes().replace(b'New("x")', b'New(1)'))
     assert run(exe, *args, success=(2,)) == b""
     return {"status": "PASS", "model": "sha256:" + distribution.digest(data),

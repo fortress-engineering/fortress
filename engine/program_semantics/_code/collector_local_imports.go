@@ -64,6 +64,7 @@ type goModuleIdentity struct {
 type goFieldAccess struct {
 	root        *types.Var
 	read, write bool
+	exitBool    *bool
 }
 
 type goSSAObservations struct {
@@ -116,15 +117,17 @@ type goSourceDeclaration struct {
 }
 
 type goStateAccess struct {
-	Caller   sourceSpan `json:"caller"`
-	Body     sourceSpan `json:"body"`
-	Root     sourceSpan `json:"root"`
-	Base     sourceSpan `json:"base"`
-	Field    sourceSpan `json:"field"`
-	Name     string     `json:"name"`
-	Receiver bool       `json:"receiver"`
-	Read     bool       `json:"read"`
-	Write    bool       `json:"write"`
+	BooleanField bool       `json:"boolean_field,omitempty"`
+	ExitBool     *bool      `json:"exit_bool,omitempty"`
+	Caller       sourceSpan `json:"caller"`
+	Body         sourceSpan `json:"body"`
+	Root         sourceSpan `json:"root"`
+	Base         sourceSpan `json:"base"`
+	Field        sourceSpan `json:"field"`
+	Name         string     `json:"name"`
+	Receiver     bool       `json:"receiver"`
+	Read         bool       `json:"read"`
+	Write        bool       `json:"write"`
 }
 
 type goModuleFacts struct {
@@ -664,7 +667,9 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 								total++
 								root := access.root
 								facts.StateAccesses = append(facts.StateAccesses, goStateAccess{
-									Caller: *callerDeclaration, Body: *callerBody,
+									BooleanField: root.Parent() != entry.pkg.Scope() && types.Identical(sel.Type(), types.Typ[types.Bool]),
+									ExitBool:     access.exitBool,
+									Caller:       *callerDeclaration, Body: *callerBody,
 									Root:  span(graph.positions, root.Pos(), root.Pos()+token.Pos(len(root.Name()))),
 									Base:  span(graph.positions, base.Pos(), base.End()),
 									Field: span(graph.positions, current.Sel.Pos(), current.Sel.End()),

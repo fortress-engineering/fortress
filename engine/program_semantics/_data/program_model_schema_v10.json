@@ -3406,9 +3406,15 @@
               "site": {"$ref": "#/$defs/native_graph_span"},
               "symbol": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
               "field": {"type": "string", "minLength": 1},
+              "boolean_field": {"const": true},
+              "exit_bool": {"type": "boolean"},
               "receiver": {"type": "boolean"},
               "read": {"type": "boolean"},
               "write": {"type": "boolean"}
+            },
+            "dependentSchemas": {
+              "boolean_field": {"properties":{"receiver":{"const":true}}},
+              "exit_bool": {"required":["boolean_field"],"properties":{"write":{"const":true}}}
             },
             "anyOf": [
               { "properties": { "read": { "const": true } } },

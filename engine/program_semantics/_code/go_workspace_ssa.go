@@ -142,6 +142,49 @@ func (out goSSAObservations) observeForward(fn *ssa.Function) {
 	out.forwards[call.Common().Pos()] = true
 }
 
+// Only direct stores through the original pointer receiver may participate.
+// A call, defer, concurrent launch, alternate path or aliased store defeats
+// the whole exit proof. Ordinary positive read/write facts are independent.
+func (out goSSAObservations) observeReceiverExit(fn *ssa.Function) {
+	recv := fn.Signature.Recv()
+	if recv == nil || len(fn.Blocks) != 1 || fn.Recover != nil {
+		return
+	}
+	if _, ok := recv.Type().(*types.Pointer); !ok {
+		return
+	}
+	instructions := fn.Blocks[0].Instrs
+	if _, ok := instructions[len(instructions)-1].(*ssa.Return); !ok {
+		return
+	}
+	last := make(map[int]*ssa.Store)
+	for _, inst := range instructions {
+		switch op := inst.(type) {
+		case ssa.CallInstruction, *ssa.RunDefers:
+			return
+		case *ssa.Store:
+			field, ok := op.Addr.(*ssa.FieldAddr)
+			if !ok || field.X != fn.Params[0] {
+				return
+			}
+			last[field.Field] = op
+		}
+	}
+	for _, store := range last {
+		value, ok := store.Val.(*ssa.Const)
+		if !ok || value.Value == nil || value.Value.Kind() != constant.Bool || !types.Identical(value.Type(), types.Typ[types.Bool]) {
+			continue
+		}
+		pos := store.Addr.Pos()
+		access := out.fields[pos]
+		if access.write && access.root == recv {
+			result := constant.BoolVal(value.Value)
+			access.exitBool = &result
+			out.fields[pos] = access
+		}
+	}
+}
+
 func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	program := ssa.NewProgram(graph.positions, ssa.BuildSerially)
 	var workspace []*ssa.Package
@@ -202,6 +245,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 				calls[pos] = object
 			}
 		}
+		out.observeReceiverExit(fn)
 	}
 	for _, pkg := range workspace {
 		pkg.Build()
