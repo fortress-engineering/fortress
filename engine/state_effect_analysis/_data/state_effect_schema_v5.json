@@ -70,6 +70,7 @@
         "properties": {
           "call": { "$ref": "#/$defs/digest" },
           "caller": { "$ref": "#/$defs/digest" },
+          "operation_site_id": { "type": "string", "pattern": "^native_operation_site:v1:sha256:[0-9a-f]{64}$" },
           "declaration_sha256": { "$ref": "#/$defs/digest" },
           "catalog_digest": { "$ref": "#/$defs/digest" },
           "summary_id": { "type": "string", "minLength": 1 },
@@ -217,7 +218,7 @@
             "properties": {
               "operation_site_id": {
                 "type": "string",
-                "pattern": "^rust_operation_site:v1:sha256:[0-9a-f]{64}$"
+                "pattern": "^(rust|native)_operation_site:v1:sha256:[0-9a-f]{64}$"
               },
               "entry_execution_provenance": {
                 "enum": [

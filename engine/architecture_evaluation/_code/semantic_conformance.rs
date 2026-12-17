@@ -320,15 +320,15 @@ pub fn compute_semantic_source_coverage(
             .insert(ownership.source_path().to_owned());
     }
     let mut analysed_paths = BTreeMap::<String, BTreeSet<String>>::new();
-    for symbol in psm.symbols() {
+    for (_, owner, path) in psm.executable_origins() {
         if governed_paths
-            .get(symbol.fortress_module())
-            .is_some_and(|paths| paths.contains(symbol.source_path()))
+            .get(owner)
+            .is_some_and(|paths| paths.contains(path))
         {
             analysed_paths
-                .entry(symbol.fortress_module().to_owned())
+                .entry(owner.to_owned())
                 .or_default()
-                .insert(symbol.source_path().to_owned());
+                .insert(path.to_owned());
         }
     }
     governed_paths
@@ -365,11 +365,11 @@ fn module_universe_digests(
             paths.insert(ownership.source_path().into());
         }
     }
-    for symbol in psm.symbols() {
-        if let Some((paths, entries)) = universe.get_mut(symbol.fortress_module())
-            && paths.contains(symbol.source_path())
+    for (id, owner, path) in psm.executable_origins() {
+        if let Some((paths, entries)) = universe.get_mut(owner)
+            && paths.contains(path)
         {
-            entries.insert(symbol.id().into());
+            entries.insert(id.into());
         }
     }
     universe
@@ -385,12 +385,7 @@ fn module_universe_digests(
         .collect()
 }
 
-/// Index every entry that can reach one uncertainty through a resolved call.
-/// Unsupported and dynamic calls retain unknown upper bounds at their source.
-fn reverse_opaque_reachability(
-    psm: &ProgramSemanticModel,
-    opaque_by_symbol: &BTreeMap<String, BTreeSet<String>>,
-) -> BTreeMap<String, BTreeMap<String, BTreeSet<String>>> {
+fn resolved_callers(psm: &ProgramSemanticModel) -> BTreeMap<String, BTreeSet<String>> {
     let mut callers = BTreeMap::<String, BTreeSet<String>>::new();
     for call in psm.calls() {
         if call.state() == CallResolutionState::ResolvedStatic
@@ -402,6 +397,26 @@ fn reverse_opaque_reachability(
                 .insert(call.caller().into());
         }
     }
+    for graph in psm.native_graphs().into_iter().flatten() {
+        for call in &graph.calls {
+            if let Some(callee) = &call.callee {
+                callers
+                    .entry(callee.clone())
+                    .or_default()
+                    .insert(call.caller.clone());
+            }
+        }
+    }
+    callers
+}
+
+/// Index every entry that can reach one uncertainty through a resolved call.
+/// Unsupported and dynamic calls retain unknown upper bounds at their source.
+fn reverse_opaque_reachability(
+    psm: &ProgramSemanticModel,
+    opaque_by_symbol: &BTreeMap<String, BTreeSet<String>>,
+) -> BTreeMap<String, BTreeMap<String, BTreeSet<String>>> {
+    let callers = resolved_callers(psm);
     let mut reachable = BTreeMap::<String, BTreeMap<String, BTreeSet<String>>>::new();
     for (cause, reasons) in opaque_by_symbol {
         let mut queue = VecDeque::from([cause.clone()]);
@@ -434,17 +449,7 @@ fn summary_proof_support(
     psm: &ProgramSemanticModel,
     state_effect: &StateEffectAnalysisModel,
 ) -> BTreeMap<String, NegativeClaimSupport> {
-    let mut callers = BTreeMap::<String, BTreeSet<String>>::new();
-    for call in psm.calls() {
-        if call.state() == CallResolutionState::ResolvedStatic
-            && let Some(callee) = call.callee()
-        {
-            callers
-                .entry(callee.into())
-                .or_default()
-                .insert(call.caller().into());
-        }
-    }
+    let callers = resolved_callers(psm);
     let mut reachable = BTreeMap::<String, NegativeClaimSupport>::new();
     for summary in state_effect.summaries() {
         let mut support = NegativeClaimSupport::default();
@@ -1426,17 +1431,32 @@ pub fn evaluate_semantic_conformance_with_scopes(
         .collect::<BTreeMap<_, _>>();
     let mut symbols_by_module = BTreeMap::<String, Vec<String>>::new();
     let mut source_path_by_symbol = BTreeMap::<String, String>::new();
-    for symbol in psm.symbols() {
+    let mut owners = BTreeMap::new();
+    for (id, owner, path) in psm.executable_origins() {
+        owners.insert(id, owner);
         symbols_by_module
-            .entry(symbol.fortress_module().into())
+            .entry(owner.into())
             .or_default()
-            .push(symbol.id().into());
-        source_path_by_symbol.insert(symbol.id().into(), symbol.source_path().into());
+            .push(id.into());
+        source_path_by_symbol.insert(id.into(), path.into());
     }
-    let symbol_display_names = symbols
+    let mut symbol_display_names = symbols
         .iter()
         .map(|(id, symbol)| ((*id).to_owned(), symbol.qualified_name().to_owned()))
-        .collect();
+        .collect::<BTreeMap<_, _>>();
+    for graph in psm.native_graphs().into_iter().flatten() {
+        for symbol in &graph.symbols {
+            let receiver = symbol
+                .receiver_type
+                .as_ref()
+                .map(|ty| format!("({ty})."))
+                .unwrap_or_default();
+            symbol_display_names.insert(
+                symbol.id.clone(),
+                format!("{}.{receiver}{}", symbol.package, symbol.name),
+            );
+        }
+    }
     let legacy_symbol_ids = symbols
         .iter()
         .filter_map(|(id, symbol)| {
@@ -1455,9 +1475,9 @@ pub fn evaluate_semantic_conformance_with_scopes(
     for scope in scopes {
         if !declared.contains(scope.module_id.as_str())
             || scope.entry_symbols.iter().any(|id| {
-                symbols
+                owners
                     .get(id.as_str())
-                    .is_none_or(|symbol| symbol.fortress_module() != scope.module_id)
+                    .is_none_or(|owner| *owner != scope.module_id)
             })
         {
             return Err(SemanticConformanceError::InvalidScope(format!(
@@ -1478,15 +1498,21 @@ pub fn evaluate_semantic_conformance_with_scopes(
         }
     }
     let source_coverage = compute_semantic_source_coverage(ownerships, psm);
+    // Claims share Certification's canonical context. Native symbol IDs already
+    // bind the admitted receipt inside the governed universe below.
     let context_digest = psm.program_context().digest();
-    let context_family = psm.program_context().language_frontend_id();
+    let mut context_family = psm.program_context().language_frontend_id().to_owned();
+    for graph in psm.native_graphs().into_iter().flatten() {
+        context_family.push('+');
+        context_family.push_str(&graph.language);
+    }
     let universe_digests = module_universe_digests(ccg, ownerships, psm);
     let mut by_module = BTreeMap::<String, Vec<ModuleEffectObservation>>::new();
     let mut opaque_by_symbol = BTreeMap::<String, BTreeSet<String>>::new();
     let mut analysis_only_observations = 0;
 
     for summary in state_effect.summaries() {
-        let Some(symbol) = symbols.get(summary.symbol()) else {
+        let Some(&owner) = owners.get(summary.symbol()) else {
             continue;
         };
         for reason in summary.uncertainty().iter().filter(|reason| {
@@ -1505,7 +1531,6 @@ pub fn evaluate_semantic_conformance_with_scopes(
                 .or_default()
                 .insert(reason.clone());
         }
-        let owner = symbol.fortress_module();
         if !declared.contains(owner) {
             analysis_only_observations += summary.effect_evidence().len();
             continue;
@@ -1636,7 +1661,7 @@ pub fn evaluate_semantic_conformance_with_scopes(
                 &state_effect_digest,
                 &legacy_symbol_ids,
                 &context_digest,
-                context_family,
+                &context_family,
                 universe_digests.get(module_id).ok_or_else(|| {
                     SemanticConformanceError::InvalidScope(
                         "declared Module universe was not indexed".into(),

@@ -507,7 +507,7 @@
       "properties": {
         "operation_site_id": {
           "type": "string",
-          "pattern": "^rust_operation_site:v1:sha256:[0-9a-f]{64}$"
+          "pattern": "^(rust|native)_operation_site:v1:sha256:[0-9a-f]{64}$"
         },
         "entry_execution_provenance": {
           "enum": [

@@ -2481,6 +2481,26 @@ impl ProgramSemanticModel {
         self.native_graphs.as_deref()
     }
 
+    /// Symbol identity, governing Module and physical source across admitted frontends.
+    pub(crate) fn executable_origins(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.symbols
+            .iter()
+            .map(|symbol| (symbol.id(), symbol.fortress_module(), symbol.source_path()))
+            .chain(
+                self.native_graphs()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|graph| graph.symbols.iter())
+                    .map(|symbol| {
+                        (
+                            symbol.id.as_str(),
+                            symbol.fortress_module.as_str(),
+                            symbol.declaration.path.as_str(),
+                        )
+                    }),
+            )
+    }
+
     /// Attaches a verified Go workspace graph to this exact-snapshot model.
     ///
     /// The v6 Rust projection remains intact. A selected v5 receipt uses the

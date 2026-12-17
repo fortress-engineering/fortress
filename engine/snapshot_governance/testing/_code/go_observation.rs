@@ -5637,6 +5637,19 @@ func Shadow() (string, bool) {
 "#,
         )
         .unwrap();
+        fs::write(
+            fixture.root.join("gamma/gamma.go"),
+            r#"package gamma
+import "example.test/beta"
+func Top(path string) error { return Relay(path, 1) }
+func Relay(path string, n int) error {
+    if n > 0 { return Relay(path, n-1) }
+    return beta.Save(path)
+}
+func Isolated() (string, bool) { return beta.Shadow() }
+"#,
+        )
+        .unwrap();
         let selection = || GoWorkspaceSelection {
             workspace_path: "go.work",
             members: &MEMBERS_V7,
@@ -5698,6 +5711,46 @@ func Shadow() (string, bool) {
                     .ends_with(":windows-amd64")
             );
         }
+        let summaries = model["summaries"].as_array().unwrap();
+        let mut lengths = Vec::new();
+        for summary in summaries {
+            let evidence = summary["effect_evidence"].as_array().unwrap();
+            if evidence.is_empty() {
+                assert_eq!(summary["effects"], "UNSUPPORTED");
+                assert!(!summary["uncertainty"].as_array().unwrap().is_empty());
+                continue;
+            }
+            assert_eq!(summary["effects"], "PARTIAL");
+            assert_eq!(evidence.len(), 2);
+            assert_eq!(summary["transitive_effects"].as_array().unwrap().len(), 2);
+            let direct = summary["symbol"] == sites[0]["caller"];
+            assert_eq!(
+                summary["direct_effects"].as_array().unwrap().len(),
+                if direct { 2 } else { 0 }
+            );
+            for item in evidence {
+                let chain = item["call_chain"].as_array().unwrap();
+                assert_eq!(chain[0], summary["symbol"]);
+                assert_eq!(chain.last().unwrap(), &sites[0]["caller"]);
+                assert_eq!(
+                    chain
+                        .iter()
+                        .map(|id| id.as_str().unwrap())
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len(),
+                    chain.len()
+                );
+                assert_eq!(item["source_execution_provenance"], "PRODUCTION_CAPABLE");
+                assert!(
+                    sites
+                        .iter()
+                        .any(|site| site["operation_site_id"] == item["operation_site_id"])
+                );
+                lengths.push(chain.len());
+            }
+        }
+        lengths.sort_unstable();
+        assert_eq!(lengths, [1, 1, 2, 2, 3, 3]);
         for (field, replacement) in [
             ("package", json!("example.test/alpha")),
             ("identifier/start_byte", json!(178)),
@@ -5711,6 +5764,51 @@ func Shadow() (string, bool) {
             bytes.push(b'\n');
             assert!(analyze(&bytes).is_err(), "{field}");
         }
+
+        let path = fixture
+            .root
+            .join("_data/logical_modules/gamma/contract.json");
+        let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        document["$schema"] = json!("urn:fortress:schema:v3:module-contract");
+        document["schema_version"] = json!(3);
+        document["semantic_policy"] = json!({
+            "default":"UNDECLARED", "capabilities":{"allow":[],"deny":[]},
+            "effects":{"allow":[],"deny":["filesystem.write"]}
+        });
+        let contract: fortress_core::contract_coherency::ModuleContract =
+            serde_json::from_value(document).unwrap();
+        fs::write(path, contract.to_canonical_json().unwrap()).unwrap();
+        let audit = fortress_core::audit::audit_repository_with_go_workspace_version(
+            &fixture.root,
+            selection(),
+            context(),
+            &pin,
+            |request| {
+                assert_eq!(
+                    response["request_sha256"],
+                    fortress_core::portable::digest(request)
+                );
+                Ok(wire.to_vec())
+            },
+            9,
+        )
+        .unwrap();
+        let report = serde_json::to_value(audit).unwrap();
+        assert!(
+            report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|finding| finding["rule_id"] == "ARCH-SEMANTIC-001"
+                    && finding["enforcement_eligibility"] == "BLOCK_SUPPORTED"
+                    && finding["message"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("AF-GO-GAMMA-0001")
+                            && text.contains("filesystem.write")
+                            && text.contains("transitive"))),
+            "{}",
+            report["findings"]
+        );
     }
 
     /// `T-GO-WORKSPACE-V8-SOURCE-001`

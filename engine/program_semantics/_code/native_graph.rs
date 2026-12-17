@@ -111,6 +111,17 @@ pub struct NativeGraphCall {
     pub site: NativeGraphSpan,
 }
 
+impl NativeLanguageGraph {
+    pub(crate) fn execution_provenance(&self) -> super::ExecutionProvenance {
+        // Go workspace admission rejects SelectedGoSource for every Test file.
+        // Separate Test inventories never enter this executable graph.
+        match self.language.as_str() {
+            "go" => super::ExecutionProvenance::ProductionCapable,
+            _ => super::ExecutionProvenance::Unknown,
+        }
+    }
+}
+
 /// Exact source-bound graph from one qualified language frontend.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeLanguageGraph {

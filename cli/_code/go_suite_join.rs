@@ -793,11 +793,20 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         "  ],"
     );
     assert!(beta_bytes.contains("  \"requires\": [],"));
-    fs::write(
-        &beta_contract,
-        beta_bytes.replace("  \"requires\": [],", requires),
-    )
-    .unwrap();
+    // Exercise application claim binding alongside the separate Test inventory.
+    // A Go graph must not change the canonical context digest seen by Certification.
+    let mut beta: serde_json::Value =
+        serde_json::from_str(&beta_bytes.replace("  \"requires\": [],", requires)).unwrap();
+    beta["$schema"] = serde_json::json!("urn:fortress:schema:v3:module-contract");
+    beta["schema_version"] = serde_json::json!(3);
+    beta["semantic_policy"] = serde_json::json!({
+        "default": "UNDECLARED",
+        "capabilities": {"allow": [], "deny": []},
+        "effects": {"allow": ["environment.read"], "deny": []}
+    });
+    let beta: fortress_core::contract_coherency::ModuleContract =
+        serde_json::from_value(beta).unwrap();
+    fs::write(&beta_contract, beta.to_canonical_json().unwrap()).unwrap();
     assert!(
         fortress_core::audit::compile_repository_go_projection_bundle(&project, &go_ccg).is_err()
     );

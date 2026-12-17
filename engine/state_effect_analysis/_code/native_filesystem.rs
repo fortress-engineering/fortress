@@ -115,13 +115,14 @@ impl SummaryContext {
 /// A positive call-site observation leaves the caller's effect boundary open.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(super) struct NativeOperationEffect {
-    call: String,
+    pub(super) call: String,
     caller: String,
     declaration_sha256: String,
-    catalog_digest: String,
-    summary_id: String,
+    pub(super) catalog_digest: String,
+    pub(super) summary_id: String,
     context: SummaryContext,
-    effects: Vec<FunctionEffect>,
+    pub(super) effects: Vec<FunctionEffect>,
+    pub(super) operation_site_id: String,
     upper_bound: SummaryEffectBound,
     qualification_refs: Vec<String>,
 }
@@ -140,7 +141,15 @@ pub(super) fn native_operation_effects(
         .flatten()
         .filter(|graph| graph.language == "go")
     {
-        for call in &graph.calls {
+        let symbols = graph
+            .symbols
+            .iter()
+            .map(|symbol| (symbol.id.as_str(), symbol))
+            .collect::<BTreeMap<_, _>>();
+        let mut calls = graph.calls.iter().collect::<Vec<_>>();
+        calls.sort_by_key(|call| &call.site);
+        let mut ordinals = BTreeMap::new();
+        for call in calls {
             let Some(target) = &call.standard_function else {
                 continue;
             };
@@ -197,8 +206,30 @@ pub(super) fn native_operation_effects(
                 ..
             } = disposition
             {
+                let symbol = symbols
+                    .get(call.caller.as_str())
+                    .ok_or_else(|| Error::InvalidSummarySite(call.id.clone()))?;
+                // Physical coordinates and receipt hashes change after unrelated edits.
+                // Use source order only to distinguish repeated operations in one scope.
+                let key = (
+                    &graph.language,
+                    &symbol.package,
+                    &call.site.path,
+                    &symbol.kind,
+                    &symbol.receiver_type,
+                    &symbol.name,
+                    operation.selector(),
+                );
+                let ordinal = ordinals.entry(key).or_insert(0usize);
+                let identity = serde_json::to_vec(&(key, *ordinal))?;
+                *ordinal += 1;
+                let operation_site_id = format!(
+                    "native_operation_site:v1:sha256:{:x}",
+                    Sha256::digest(identity)
+                );
                 rows.push(NativeOperationEffect {
                     call: call.id.clone(),
+                    operation_site_id,
                     caller: call.caller.clone(),
                     declaration_sha256,
                     catalog_digest: catalog.digest().into(),

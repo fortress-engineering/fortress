@@ -661,6 +661,18 @@ struct GoProgramSelection<'a> {
     ownerships: &'a [SourceOwnership],
 }
 
+fn conformance_ownerships<'a>(
+    rust: &'a [SourceOwnership],
+    go: Option<GoProgramSelection<'_>>,
+) -> std::borrow::Cow<'a, [SourceOwnership]> {
+    match go {
+        None => std::borrow::Cow::Borrowed(rust),
+        Some(selected) => {
+            std::borrow::Cow::Owned(rust.iter().chain(selected.ownerships).cloned().collect())
+        }
+    }
+}
+
 /// Audits one exact repository state with an explicitly pinned Go workspace host.
 ///
 /// The selected workspace receipt contributes verified source profiles and
@@ -4763,7 +4775,7 @@ fn compile_certification_stack_from_prepared(
         &models.psm,
         models.state_effect.model(),
         &architecture_realization,
-        &prepared.ownerships,
+        &conformance_ownerships(&prepared.ownerships, go_program),
         prepared.standard.bundle.edition(),
     )
     .map_err(AuditError::SemanticConformance)?;
@@ -6445,7 +6457,7 @@ fn audit_repository_with_prepared_selected(
                 &models.psm,
                 models.state_effect.model(),
                 &architecture_realization,
-                &prepared.ownerships,
+                &conformance_ownerships(&prepared.ownerships, go_program),
                 standard.edition(),
             )
         })
@@ -6729,6 +6741,8 @@ fn build_affected_snapshot(
     // Affected-unit identity must survive unrelated exact-source changes.
     // Native PSM IDs remain exact-snapshot identities; translate only this
     // dependency graph to stable source-location keys and semantic digests.
+    let mut stable_symbols = BTreeMap::<&str, String>::new();
+    let mut native_effect_dependencies = BTreeMap::<&str, Vec<String>>::new();
     if let Some(graphs) = psm.native_graphs() {
         let native_owned_paths = prepared
             .native_source_ownerships
@@ -6736,7 +6750,6 @@ fn build_affected_snapshot(
             .map(SourceOwnership::source_path)
             .collect::<BTreeSet<_>>();
         for graph in graphs {
-            let mut stable_symbols = BTreeMap::<&str, String>::new();
             for symbol in &graph.symbols {
                 if !native_owned_paths.contains(symbol.declaration.path.as_str()) {
                     continue;
@@ -6822,6 +6835,13 @@ fn build_affected_snapshot(
                     call.site.path.as_str(),
                     call.site.start_byte,
                 ))?;
+                let links = native_effect_dependencies
+                    .entry(call.caller.as_str())
+                    .or_default();
+                links.push(format!("call:native:{identity}"));
+                if let Some(key) = callee_key.filter(|key| *key != caller_key) {
+                    links.push(format!("effect:{}", key.trim_start_matches("symbol:")));
+                }
                 let target = callee_key.map(String::as_str).or(call.callee.as_deref());
                 units.push(affected_unit(
                     format!("call:native:{identity}"),
@@ -6829,6 +6849,7 @@ fn build_affected_snapshot(
                     serialized_digest(&(
                         caller_key,
                         target,
+                        &call.standard_function,
                         &call.resolution,
                         &call.activation,
                         &call.site,
@@ -6854,10 +6875,19 @@ fn build_affected_snapshot(
     );
     let effect_symbols = summaries_by_symbol.keys().copied().collect::<BTreeSet<_>>();
     for (symbol, summaries) in summaries_by_symbol {
+        let native_key = stable_symbols
+            .get(symbol)
+            .map(|key| key.trim_start_matches("symbol:"));
+        let unit_key = native_key.unwrap_or(symbol);
         let mut dependencies = vec![
-            format!("symbol:{symbol}"),
+            format!("symbol:{unit_key}"),
             "authority:installed-operation-summaries".into(),
         ];
+        dependencies.extend(
+            native_effect_dependencies
+                .remove(symbol)
+                .unwrap_or_default(),
+        );
         dependencies.extend(
             prepared
                 .observed_files
@@ -6878,10 +6908,50 @@ fn build_affected_snapshot(
                 dependencies.push(format!("effect:{callee}"));
             }
         }
+        let digest = if native_key.is_some() {
+            let mut observations = Vec::new();
+            for summary in &summaries {
+                for evidence in summary.effect_evidence() {
+                    let chain = evidence
+                        .call_chain()
+                        .iter()
+                        .map(|id| {
+                            stable_symbols.get(id.as_str()).ok_or_else(|| {
+                                AuditError::AffectedAnalysis(
+                                    "native effect witness lacks a stable symbol".into(),
+                                )
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    observations.push(serialized_digest(&(
+                        evidence.operation_site_id(),
+                        evidence.effect(),
+                        evidence.classification_authority(),
+                        evidence.entry_execution_provenance(),
+                        evidence.source_execution_provenance(),
+                        chain,
+                    ))?);
+                }
+            }
+            observations.sort();
+            let facts = summaries
+                .iter()
+                .map(|summary| {
+                    (
+                        summary.direct_effects(),
+                        summary.transitive_effects(),
+                        summary.uncertainty(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            serialized_digest(&(facts, observations))?
+        } else {
+            serialized_digest(&summaries)?
+        };
         units.push(affected_unit(
-            format!("effect:{symbol}"),
+            format!("effect:{unit_key}"),
             AffectedUnitKind::Effect,
-            serialized_digest(&summaries)?,
+            digest,
             dependencies,
         )?);
         let capabilities = summaries
@@ -6894,10 +6964,10 @@ fn build_affected_snapshot(
             })
             .collect::<Vec<_>>();
         units.push(affected_unit(
-            format!("capability:{symbol}"),
+            format!("capability:{unit_key}"),
             AffectedUnitKind::Capability,
             serialized_digest(&capabilities)?,
-            vec![format!("effect:{symbol}")],
+            vec![format!("effect:{unit_key}")],
         )?);
     }
 
@@ -6953,6 +7023,12 @@ fn build_affected_snapshot(
                     .iter()
                     .filter(|symbol| symbol.fortress_module() == module_id)
                     .map(|symbol| format!("effect:{}", symbol.id())),
+            );
+            dependencies.extend(
+                psm.executable_origins()
+                    .filter(|(_, owner, _)| *owner == module_id)
+                    .filter_map(|(id, _, _)| stable_symbols.get(id))
+                    .map(|key| format!("effect:{}", key.trim_start_matches("symbol:"))),
             );
             units.push(affected_unit(
                 format!("module:{module_id}"),

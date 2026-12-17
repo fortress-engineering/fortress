@@ -1258,7 +1258,11 @@ pub fn analyze_state_effects_with_summaries(
         instantiations,
         |symbols, execution_provenance| {
             let mut effect_work = direct_effects(psm, symbols, catalog, instantiations);
-            let iterations = close_effects(psm.calls(), execution_provenance, &mut effect_work);
+            let iterations = close_effects(
+                &effect_edges(psm.calls()),
+                execution_provenance,
+                &mut effect_work,
+            );
             Ok((effect_work, iterations))
         },
     )
@@ -1352,7 +1356,7 @@ pub fn analyze_state_effects_with_summaries_prepared_with_retention(
         },
     )?;
     let (preparation, mut work) = prepared.expect("validated owner derivation executed");
-    work.final_summaries_rebuilt = psm.symbols().len();
+    work.final_summaries_rebuilt = evaluation.model().summaries().len();
     Ok((evaluation, preparation, work))
 }
 
@@ -1492,42 +1496,27 @@ fn analyze_state_effects_with_summaries_core(
             } else {
                 StateEffectCoverage::Unsupported
             };
-        let effects = if contract.and_then(FunctionContract::effects).is_some()
-            && work.uncertain.is_empty()
-        {
-            StateEffectCoverage::Proven
-        } else if !work.direct.is_empty() || !work.transitive.is_empty() {
-            StateEffectCoverage::Partial
-        } else if work.uncertain.is_empty() {
-            StateEffectCoverage::Unknown
-        } else {
-            StateEffectCoverage::Unsupported
-        };
         summaries.push(StateEffectSummary {
-            symbol: symbol.id().into(),
             stateful,
             input_receiver_state: input,
             output_receiver_state: output,
             field_reads,
             field_writes,
-            direct_effects: work.direct.iter().copied().collect(),
-            transitive_effects: work.transitive.iter().copied().collect(),
-            direct_capabilities: effect_capabilities(work.direct.iter().copied()),
-            transitive_capabilities: effect_capabilities(work.transitive.iter().copied()),
-            effect_evidence: work
-                .evidence
-                .values()
-                .flat_map(|witnesses| witnesses.values())
-                .map(|evidence| evidence.as_ref().clone())
-                .collect(),
-            operation_classifications: work.operations.into_iter().collect(),
-            operation_summaries: work.operation_summaries.into_values().collect(),
             state_preconditions,
             state_postconditions,
-            effects,
-            uncertainty: work.uncertain.into_values().collect(),
+            ..effect_summary(
+                symbol.id(),
+                work,
+                contract.and_then(FunctionContract::effects).is_some(),
+            )
         });
     }
+    let native_operation_effects = native_filesystem::native_operation_effects(psm)?;
+    let effect_iterations = effect_iterations.max(append_native_effects(
+        psm,
+        &native_operation_effects,
+        &mut summaries,
+    )?);
     summaries.sort_by(|left, right| left.symbol.cmp(&right.symbol));
     violations.sort();
     violations.dedup();
@@ -1575,7 +1564,7 @@ fn analyze_state_effects_with_summaries_core(
         operation_summary_catalog_digest: catalog.digest().into(),
         effect_catalog: effect_catalog(),
         summaries,
-        native_operation_effects: native_filesystem::native_operation_effects(psm)?,
+        native_operation_effects,
         violations,
         direct_effect_counts,
         transitive_effect_counts,
@@ -1592,6 +1581,112 @@ fn analyze_state_effects_with_summaries_core(
         state_findings,
         effect_findings,
     })
+}
+
+fn effect_summary(symbol: &str, work: EffectWork, has_policy: bool) -> StateEffectSummary {
+    let effects = if has_policy && work.uncertain.is_empty() {
+        StateEffectCoverage::Proven
+    } else if !work.direct.is_empty() || !work.transitive.is_empty() {
+        StateEffectCoverage::Partial
+    } else if work.uncertain.is_empty() {
+        StateEffectCoverage::Unknown
+    } else {
+        StateEffectCoverage::Unsupported
+    };
+    StateEffectSummary {
+        symbol: symbol.into(),
+        stateful: false,
+        input_receiver_state: None,
+        output_receiver_state: None,
+        field_reads: Vec::new(),
+        field_writes: Vec::new(),
+        direct_effects: work.direct.iter().copied().collect(),
+        transitive_effects: work.transitive.iter().copied().collect(),
+        direct_capabilities: effect_capabilities(work.direct.iter().copied()),
+        transitive_capabilities: effect_capabilities(work.transitive.iter().copied()),
+        effect_evidence: work
+            .evidence
+            .values()
+            .flat_map(|witnesses| witnesses.values())
+            .map(|evidence| evidence.as_ref().clone())
+            .collect(),
+        operation_classifications: work.operations.into_iter().collect(),
+        operation_summaries: work.operation_summaries.into_values().collect(),
+        state_preconditions: StateEffectCoverage::Unsupported,
+        state_postconditions: StateEffectCoverage::Unsupported,
+        effects,
+        uncertainty: work.uncertain.into_values().collect(),
+    }
+}
+
+/// The native graphs have disjoint symbol identities and no cross-language
+/// edges. Use the same closure and evidence budgets as ordinary PSM calls.
+fn append_native_effects(
+    psm: &ProgramSemanticModel,
+    operations: &[native_filesystem::NativeOperationEffect],
+    summaries: &mut Vec<StateEffectSummary>,
+) -> Result<usize, StateEffectAnalysisError> {
+    let by_call = operations
+        .iter()
+        .map(|row| (row.call.as_str(), row))
+        .collect::<BTreeMap<_, _>>();
+    let mut rounds = 0;
+    for graph in psm.native_graphs().into_iter().flatten() {
+        let mut work = BTreeMap::new();
+        let mut provenance = BTreeMap::new();
+        let mut edges = BTreeSet::new();
+        for symbol in &graph.symbols {
+            let mut seed = empty_effect_work();
+            // Native operation catalogs provide positive facts only. Even
+            // a function with no visible call cannot prove an effect absent.
+            seed.uncertain
+                .insert_borrowed("unsupported_construct:native_effect_upper_bound");
+            work.insert(symbol.id.clone(), seed);
+            provenance.insert(symbol.id.clone(), graph.execution_provenance());
+        }
+        for call in &graph.calls {
+            if let Some(callee) = &call.callee {
+                edges.insert((call.caller.clone(), callee.clone()));
+                continue;
+            }
+            let Some(operation) = by_call.get(call.id.as_str()) else {
+                if let Some(seed) = work.get_mut(&call.caller) {
+                    seed.uncertain
+                        .insert(format!("opaque_call:{}", call.resolution));
+                }
+                continue;
+            };
+            let site = &call.site;
+            let source = format!("operation_summary:{}", operation.catalog_digest);
+            for &effect in &operation.effects {
+                add_effect(
+                    &mut work,
+                    &call.caller,
+                    provenance[&call.caller],
+                    effect,
+                    &operation.summary_id,
+                    &operation.operation_site_id,
+                    &source,
+                    &site.path,
+                    u32::try_from(site.start_line).map_err(|_| {
+                        StateEffectAnalysisError::InvalidSummarySite(call.id.clone())
+                    })?,
+                    u32::try_from(site.start_byte_column).map_err(|_| {
+                        StateEffectAnalysisError::InvalidSummarySite(call.id.clone())
+                    })?,
+                );
+            }
+        }
+        for seed in work.values_mut() {
+            seed.transitive.clone_from(&seed.direct);
+        }
+        rounds = rounds.max(close_effects(&edges, &provenance, &mut work));
+        summaries.extend(
+            work.into_iter()
+                .map(|(id, work)| effect_summary(&id, work, false)),
+        );
+    }
+    Ok(rounds)
 }
 
 fn empty_effect_work() -> EffectWork {
@@ -2238,16 +2333,15 @@ fn symbol_execution_provenance(
 }
 
 fn close_effects(
-    calls: &[ProgramCall],
+    edges: &BTreeSet<(String, String)>,
     execution_provenance: &BTreeMap<String, ExecutionProvenance>,
     work: &mut BTreeMap<String, EffectWork>,
 ) -> usize {
-    let edges = effect_edges(calls);
     let mut iterations = 0;
     loop {
         iterations += 1;
         let snapshot = effect_snapshot(work);
-        let changed = close_effect_round(&edges, execution_provenance, work, &snapshot, None);
+        let changed = close_effect_round(edges, execution_provenance, work, &snapshot, None);
         if changed.is_empty() || iterations > work.len().saturating_add(1) {
             return iterations;
         }
