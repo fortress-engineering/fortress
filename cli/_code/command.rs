@@ -154,7 +154,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "projections",
         aliases: &[],
         description: "Materialize canonical static projections without executing project code or issuing certification.",
-        usage: "fortress projections [path] --output-dir new-external-directory [--format human|json]",
+        usage: "fortress projections [path] [--go-host registration] --output-dir new-external-directory [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-SNAPSHOT-AUDIT",
@@ -168,14 +168,14 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "check",
         aliases: &[],
         description: "Evaluate progressive finding enforcement without rewriting conformance.",
-        usage: "fortress check [path] [--format human|json]",
+        usage: "fortress check [path] [--go-host registration] [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-FINDING-LIST",
         name: "findings",
         aliases: &[],
         description: "List current stable finding identities and lifecycle governance.",
-        usage: "fortress findings [path] [--format human|json]",
+        usage: "fortress findings [path] [--go-host registration] [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-FINDING-BASELINE",
@@ -266,7 +266,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "information-flow",
         aliases: &[],
         description: "Compile and render deterministic information-flow analysis.",
-        usage: "fortress information-flow [path] [--format human|json] [--output path]; fortress information-flow --compose-program-flows project registration sha256",
+        usage: "fortress information-flow [path] [--go-host registration] [--format human|json] [--output path]; fortress information-flow --compose-program-flows project registration sha256",
     },
     CommandDescriptor {
         id: "CMD-BEHAVIOR-AUTHOR",

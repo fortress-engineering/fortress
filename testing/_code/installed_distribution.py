@@ -562,6 +562,15 @@ func Negated() bool { return !Agree() }
     summaries = {row["symbol"]: row for row in flow["summaries"]}
     assert summaries[results["Negated"]]["sink_verification"] == "UNKNOWN"
     assert not summaries[results["Negated"]]["return_labels"]
+    options = (project, "--go-host", registration, "--format", "json")
+    audit = json.loads(run(exe, "audit", *options, success=(1,)))
+    assert "PROGRAM-INFOFLOW-001" in {item["rule_id"] for item in audit["findings"]}
+    for command in ("check", "findings"):
+        assert json.loads(run(exe, command, *options, success=(1,))) == audit
+    folder = project.parent / "workspace-projections"
+    manifest = json.loads(run(exe, "projections", *options, "--output-dir", folder))
+    assert manifest["execution"] == "NOT_RUN" and manifest["certification"] == "NOT_ISSUED"
+    assert json.loads((folder / "information_flow_analysis.json").read_bytes()) == flow
     assert snapshot(project) == before
 
 

@@ -4102,7 +4102,55 @@ pub fn compile_repository_projection_bundle(
     let prepared = prepare_audit(root.as_ref())?;
     measurements.record("source_preparation");
     let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
-    let projections = certification_artifacts(&stack)?.1;
+    projection_bundle(&stack, measurements)
+}
+
+/// Builds the ordinary static projections from a pinned, complete workspace.
+///
+/// # Errors
+/// Rejects unsupported hosts, source drift and inconsistent semantic evidence.
+pub fn compile_projection_bundle_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<RepositoryProjectionBundle, AuditError> {
+    require_complete_workspace(version)?;
+    let mut measurements = EvaluationPhaseRecorder::new();
+    let (evidence, prepared, native) = prepare_selected_go_workspace_audit(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )?;
+    measurements.record("source_preparation");
+    let stack = compile_transient_certification_stack_selected(
+        prepared,
+        &mut measurements,
+        evidence.observed.as_ref(),
+        Some(GoProgramSelection {
+            receipt: &evidence.receipt,
+            ownerships: &evidence.native_ownerships,
+        }),
+        &native,
+    )?;
+    let bundle = projection_bundle(&stack, measurements)?;
+    evidence
+        .source
+        .revalidate()
+        .map_err(native_program_capture_error)?;
+    Ok(bundle)
+}
+
+fn projection_bundle(
+    stack: &CertificationSemanticStack,
+    mut measurements: EvaluationPhaseRecorder,
+) -> Result<RepositoryProjectionBundle, AuditError> {
+    let projections = certification_artifacts(stack)?.1;
     let audit_json = stack
         .audit
         .to_json_pretty()

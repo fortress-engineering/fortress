@@ -189,8 +189,10 @@ where
         "CMD-REPOSITORY-LAYOUT" => layout_command::run(&arguments[1..], output, error),
         "CMD-SNAPSHOT-PROJECTIONS" => projection_command::run(&arguments[1..], output, error),
         "CMD-SNAPSHOT-AUDIT" => run_audit(&arguments[1..], output, error),
-        "CMD-FINDING-CHECK" => run_check(&arguments[1..], output, error),
-        "CMD-FINDING-LIST" => run_findings(&arguments[1..], output, error),
+        "CMD-FINDING-CHECK" => run_finding_view(FindingView::Check, &arguments[1..], output, error),
+        "CMD-FINDING-LIST" => {
+            run_finding_view(FindingView::Inventory, &arguments[1..], output, error)
+        }
         "CMD-FINDING-BASELINE" => run_baseline(&arguments[1..], output, error),
         "CMD-FINDING-EXCEPTION" => run_exceptions(&arguments[1..], output, error),
         "CMD-REPOSITORY-INIT" => run_init(&arguments[1..], output, error),
@@ -2308,61 +2310,58 @@ enum AuditFormat {
     Json,
 }
 
-fn run_check<O: Write, E: Write>(
-    arguments: &[String],
-    output: &mut O,
-    error: &mut E,
-) -> io::Result<u8> {
-    let (root, format) = match parse_audit_arguments(arguments) {
-        Ok(value) => value,
-        Err(message) => {
-            writeln!(error, "{message}")?;
-            return Ok(EXIT_USAGE);
-        }
-    };
-    let result = match audit_repository(&root) {
-        Ok(result) => result,
-        Err(audit_error) => {
-            writeln!(error, "check failed: {audit_error}")?;
-            return Ok(EXIT_VIOLATION);
-        }
-    };
-    match format {
-        AuditFormat::Human => write!(output, "{}", result.to_check_human())?,
-        AuditFormat::Json => writeln!(
-            output,
-            "{}",
-            result.to_json_pretty().map_err(io::Error::other)?
-        )?,
-    }
-    Ok(if result.enforcement_success() {
-        EXIT_SUCCESS
-    } else {
-        EXIT_VIOLATION
-    })
+#[derive(Clone, Copy)]
+enum FindingView {
+    Check,
+    Inventory,
 }
 
-fn run_findings<O: Write, E: Write>(
+fn run_finding_view<O: Write, E: Write>(
+    view: FindingView,
     arguments: &[String],
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    let (root, format) = match parse_audit_arguments(arguments) {
+    let (root, format, host) = match parse_finding_arguments(arguments) {
         Ok(value) => value,
         Err(message) => {
             writeln!(error, "{message}")?;
             return Ok(EXIT_USAGE);
         }
     };
-    let result = match audit_repository(&root) {
+    let analysis = if let Some(registration) = host.as_deref() {
+        go_observation_command::collect_workspace_projection(
+            &root,
+            registration,
+            fortress_core::audit::audit_repository_with_go_workspace_version,
+        )
+    } else {
+        audit_repository(&root).map_err(|e| e.to_string())
+    };
+    let result = match analysis {
         Ok(result) => result,
-        Err(audit_error) => {
-            writeln!(error, "finding inventory failed: {audit_error}")?;
-            return Ok(EXIT_VIOLATION);
+        Err(failure) => {
+            let name = match view {
+                FindingView::Check => "check",
+                FindingView::Inventory => "finding inventory",
+            };
+            writeln!(error, "{name} failed: {failure}")?;
+            return Ok(if host.is_some() {
+                EXIT_USAGE
+            } else {
+                EXIT_VIOLATION
+            });
         }
     };
     match format {
-        AuditFormat::Human => write!(output, "{}", result.to_findings_human())?,
+        AuditFormat::Human => write!(
+            output,
+            "{}",
+            match view {
+                FindingView::Check => result.to_check_human(),
+                FindingView::Inventory => result.to_findings_human(),
+            }
+        )?,
         AuditFormat::Json => writeln!(
             output,
             "{}",
@@ -2474,12 +2473,30 @@ fn run_audit<O: Write, E: Write>(
 }
 
 fn parse_audit_arguments(arguments: &[String]) -> Result<(PathBuf, AuditFormat), &'static str> {
+    let (root, format, host) = parse_finding_arguments(arguments)?;
+    if host.is_some() {
+        return Err("registered audits require workspace selection");
+    }
+    Ok((root, format))
+}
+
+fn parse_finding_arguments(
+    arguments: &[String],
+) -> Result<(PathBuf, AuditFormat, Option<PathBuf>), &'static str> {
+    let mut host = None;
     let mut root = None;
     let mut format = AuditFormat::Human;
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
-        if argument == "--format" {
+        if argument == "--go-host" {
+            index += 1;
+            let value = arguments
+                .get(index)
+                .filter(|v| !v.is_empty() && !v.starts_with('-') && host.is_none())
+                .ok_or("expected one --go-host registration")?;
+            host = Some(PathBuf::from(value));
+        } else if argument == "--format" {
             index += 1;
             let Some(value) = arguments.get(index) else {
                 return Err("usage: fortress audit [path] [--format human|json]");
@@ -2494,7 +2511,7 @@ fn parse_audit_arguments(arguments: &[String]) -> Result<(PathBuf, AuditFormat),
         }
         index += 1;
     }
-    Ok((root.unwrap_or_else(|| PathBuf::from(".")), format))
+    Ok((root.unwrap_or_else(|| PathBuf::from(".")), format, host))
 }
 
 fn parse_audit_format(value: &str) -> Result<AuditFormat, &'static str> {

@@ -11,16 +11,30 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-const USAGE: &str =
-    "usage: fortress projections [path] --output-dir new-external-directory [--format human|json]";
+const USAGE: &str = "usage: fortress projections [path] [--go-host registration] --output-dir new-external-directory [--format human|json]";
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_MEMBER_BYTES: usize = 512 * 1024 * 1024;
 
-fn parse(arguments: &[String]) -> Result<(PathBuf, PathBuf, bool), String> {
+struct Options {
+    root: PathBuf,
+    destination: PathBuf,
+    human: bool,
+    host: Option<PathBuf>,
+}
+fn parse(arguments: &[String]) -> Result<Options, String> {
+    let mut host = None;
     let (mut root, mut destination, mut human) = (None, None, true);
     let mut arguments = arguments.iter();
     while let Some(value) = arguments.next() {
         match value.as_str() {
+            "--go-host" if host.is_none() => {
+                host = Some(PathBuf::from(
+                    arguments
+                        .next()
+                        .filter(|v| !v.starts_with('-') && !v.is_empty())
+                        .ok_or(USAGE)?,
+                ));
+            }
             "--output-dir" if destination.is_none() => {
                 destination = Some(PathBuf::from(arguments.next().ok_or(USAGE)?));
             }
@@ -35,11 +49,12 @@ fn parse(arguments: &[String]) -> Result<(PathBuf, PathBuf, bool), String> {
             _ => return Err(USAGE.into()),
         }
     }
-    Ok((
-        root.unwrap_or_else(|| PathBuf::from(".")),
-        destination.ok_or(USAGE)?,
+    Ok(Options {
+        root: root.unwrap_or_else(|| PathBuf::from(".")),
+        destination: destination.ok_or(USAGE)?,
         human,
-    ))
+        host,
+    })
 }
 
 pub(super) fn admit_destination(
@@ -115,10 +130,19 @@ fn admit_measurements(
     Ok(())
 }
 
-fn materialize(root: &Path, destination: &Path) -> io::Result<Value> {
+fn materialize(root: &Path, destination: &Path, host: Option<&Path>) -> io::Result<Value> {
     let (destination, parent) = admit_destination(root, destination)?;
     let before = prepare_repository_certification_source(root).map_err(io::Error::other)?;
-    let bundle = compile_repository_projection_bundle(root).map_err(io::Error::other)?;
+    let bundle = if let Some(host) = host {
+        super::go_observation_command::collect_workspace_projection(
+            root,
+            host,
+            fortress_core::audit::compile_projection_bundle_with_go_workspace_version,
+        )
+        .map_err(io::Error::other)?
+    } else {
+        compile_repository_projection_bundle(root).map_err(io::Error::other)?
+    };
     if bundle.source_ref != before.digest
         || prepare_repository_certification_source(root).map_err(io::Error::other)? != before
     {
@@ -209,14 +233,19 @@ pub(super) fn run(
     output: &mut impl Write,
     error: &mut impl Write,
 ) -> io::Result<u8> {
-    let (root, destination, human) = match parse(arguments) {
+    let Options {
+        root,
+        destination,
+        human,
+        host,
+    } = match parse(arguments) {
         Ok(v) => v,
         Err(e) => {
             writeln!(error, "{e}")?;
             return Ok(super::EXIT_USAGE);
         }
     };
-    match materialize(&root, &destination) {
+    match materialize(&root, &destination, host.as_deref()) {
         Ok(result) => {
             if human {
                 writeln!(
