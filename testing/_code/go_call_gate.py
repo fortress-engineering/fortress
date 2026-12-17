@@ -162,6 +162,10 @@ func Loop(n int) bool {
  for i := 0; i < n; i++ { f = alpha.Flag }
  return f()
 }
+func Copied() bool { f := alpha.Flag; return f() }
+func Typed() bool { var f Predicate = alpha.Flag; return f() }
+func Flipped() bool { var f Predicate = alpha.Flag; return !f() }
+func Mutating() bool { alpha.Choice = false; f := alpha.Flag; return f() }
 """,
 }
 
@@ -199,6 +203,8 @@ func TestWitnesses(t *testing.T) {
    if Unknown(s) != 3 || Unknown(alpha.Other{}) != 7 { t.Fatal("parameter receiver") }
   }
  }
+ alpha.Choice = true
+ if !Copied() || !Typed() || Flipped() || !Mutating() || alpha.Choice { t.Fatal("alias returns") }
  if alpha.Calc(-2) != 2 || alpha.Calc(3) != 6 { t.Fatal("integer arithmetic") }
  for _, operation := range []func(){func(){MaybeNil(&alpha.Switch{},false)}, func(){Conditional(false)}, func(){alpha.Divide(0)}, func(){alpha.Shift(-1)}, func(){alpha.Read(nil)}} {
   func() {
@@ -247,7 +253,10 @@ def check_ssa(go, worker, digest, environment, directory):
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {"Same": False, "Flag": True}
     rows = {row["caller_declaration"]["start_line"]: row for row in beta["calls"]}
-    assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48}, rows.keys()
+    assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48, 53, 54, 55, 56}, rows.keys()
+    for line in (53, 54, 55, 56):
+        assert rows[line]["resolution"] == "STATIC_FUNCTION_VALUE"
+        assert bool(rows[line].get("forwards_result")) == (line in (53, 54))
     for line in (29, 48):
         assert rows[line]["resolution"] == "STATIC_FUNCTION_VALUE", rows[line]
         assert rows[line]["declaration_package"] == "example.test/alpha"

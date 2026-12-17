@@ -174,6 +174,17 @@ enum CallerKind {
 }
 
 impl ModuleCall {
+    fn eligible_forwarder(&self) -> bool {
+        !self.constant_unreachable
+            && matches!(self.activation, Activation::Ordinary)
+            && matches!(self.caller_kind, Some(CallerKind::Function))
+            && self.caller_body.is_some()
+            && self.declaration.is_some()
+            && (matches!(self.resolution, Resolution::DirectFunction)
+                || (matches!(self.resolution, Resolution::StaticFunctionValue)
+                    && self.local_function.is_some()))
+    }
+
     fn observed(&self) -> Call {
         // Check the proved target against the same declaration inventory as a
         // direct call. The wire and native graph retain the dispatch kind.
@@ -1204,14 +1215,7 @@ impl GoModuleRequest<'_> {
             {
                 return Err(GoObservationError::InvalidResponse);
             }
-            if call.forwards_result
-                && (!allow_standard_library
-                    || call.constant_unreachable
-                    || !matches!(call.activation, Activation::Ordinary)
-                    || !matches!(call.caller_kind, Some(CallerKind::Function))
-                    || !matches!(call.resolution, Resolution::DirectFunction)
-                    || call.caller_body.is_none())
-            {
+            if call.forwards_result && (!allow_standard_library || !call.eligible_forwarder()) {
                 return Err(GoObservationError::InvalidResponse);
             }
             if call.constant_unreachable && (!allow_standard_library || call.caller_body.is_none())

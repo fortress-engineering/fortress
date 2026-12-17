@@ -710,7 +710,6 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 								observed.Declaration = &decl.Span
 							}
 						}
-						observed.ForwardsResult = callerKind == "FUNCTION" && row.Resolution == "DIRECT_FUNCTION" && observations.forwards[current.Lparen]
 						fn := row.externalFunction
 						expression := goCalleeExpression(current.Fun, entry.info)
 						var binding *goStaticBinding
@@ -744,6 +743,8 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						}
 						if graph.callOwnership {
 							observed.CallerKind = callerKind
+							observed.ForwardsResult = callerKind == "FUNCTION" && observations.forwards[current.Lparen] &&
+								(observed.Resolution == "DIRECT_FUNCTION" || observed.Resolution == "STATIC_FUNCTION_VALUE")
 							observed.CallerDeclaration = callerDeclaration
 							observed.CallerBody = callerBody
 						}

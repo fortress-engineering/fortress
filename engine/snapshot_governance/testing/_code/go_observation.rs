@@ -6483,6 +6483,20 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 .unwrap() = replacement;
             assert!(observe(&encode(&altered)).is_err(), "{field}");
         }
+        // Exact dispatch alone cannot prove a Boolean return transfer.
+        let mut forged = response.clone();
+        forged["observed_packages"][2]["calls"][2]["forwards_result"] = json!(true);
+        assert!(
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                |_| Ok(encode(&forged)),
+                9,
+            )
+            .is_err()
+        );
         let resolved =
             fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
                 &fixture.root,

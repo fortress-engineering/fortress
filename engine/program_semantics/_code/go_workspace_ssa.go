@@ -210,24 +210,35 @@ func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []boo
 	}
 }
 
-// Require an exact value identity and no other control or side effects.
-// Indirect calls, conversions, deferred mutation and conditional returns
-// must not acquire an unconditional transfer.
+// Only the callee's function type may change. The wrapper must return
+// the call itself, without additional work, branches or deferred mutation.
 func (out goSSAObservations) observeForward(fn *ssa.Function) {
-	if len(fn.Blocks) != 1 || len(fn.Blocks[0].Instrs) != 2 || fn.Synthetic != "" {
+	if len(fn.Blocks) != 1 || fn.Synthetic != "" || !nullaryBool(fn.Signature) {
 		return
 	}
 	instructions := fn.Blocks[0].Instrs
-	call, ok := instructions[0].(*ssa.Call)
-	if !ok || !call.Common().Pos().IsValid() {
+	n := len(instructions)
+	if n < 2 {
 		return
 	}
-	ret, ok := instructions[1].(*ssa.Return)
+	call, ok := instructions[n-2].(*ssa.Call)
+	if !ok || !call.Common().Pos().IsValid() || call.Common().IsInvoke() {
+		return
+	}
+	ret, ok := instructions[n-1].(*ssa.Return)
 	if !ok || len(ret.Results) != 1 || ret.Results[0] != call {
 		return
 	}
-	callee := call.Common().StaticCallee()
-	if callee == nil || callee.Synthetic != "" || !nullaryBool(fn.Signature) || !nullaryBool(callee.Signature) {
+	value := call.Common().Value
+	for i := n - 3; i >= 0; i-- {
+		change, ok := instructions[i].(*ssa.ChangeType)
+		if !ok || value != change {
+			return
+		}
+		value = change.X
+	}
+	callee, ok := value.(*ssa.Function)
+	if !ok || callee.Synthetic != "" || !nullaryBool(callee.Signature) {
 		return
 	}
 	out.forwards[call.Common().Pos()] = true

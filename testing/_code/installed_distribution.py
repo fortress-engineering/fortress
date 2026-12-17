@@ -497,12 +497,15 @@ func Shift(x int) int { return 1 << x }
 func Load(p *int) int { return *p }
 func Panic() { panic("stop") }
 func Negated() bool { return !Agree() }
+type Predicate func() bool
+func TypedWrapper() bool { var f Predicate = Agree; return f() }
+func CopiedWrapper() bool { f := Lifted; return f() }
 ''')
     functions = [
         dict(symbol=f"go_function:v1:example.test/sample#*{typ}#{name}", requires=[], ensures=[],
              state_requires=[], state_ensures=[dict(target="self", state="STATE-OPEN")], effects=None)
         for name in names]
-    for name in ["Agree", "Dead", "Deferred", "Disagree", "DynamicResult", "Lifted", "Wrapped"]:
+    for name in ["Agree", "Dead", "Deferred", "Disagree", "DynamicResult", "Lifted", "TypedWrapper", "CopiedWrapper", "Wrapped"]:
         functions.append(dict(symbol="go_function:v1:example.test/sample##" + name, requires=[],
                               ensures=[{"return": True, "domain": {"kind": "boolean", "include": [True]}}],
                               state_requires=[], state_ensures=[], effects={"allowed": []}))
@@ -521,7 +524,7 @@ func Negated() bool { return !Agree() }
     target = dict(target={"kind": "return"}, facet=facet)
     for function in functions:
         name = function["symbol"].split("#")[-1]
-        if name in ("Agree", "Wrapped", "Negated"):
+        if name in ("Agree", "Wrapped", "TypedWrapper", "Negated"):
             function["information_flow"] = dict(
                 sources=[dict(target, level="SECRET")] if name == "Agree" else [],
                 requires=[] if name == "Agree" else [dict(target, maximum="PUBLIC")],
@@ -533,7 +536,8 @@ func Negated() bool { return !Agree() }
     returns = {row["provenance"]["line"]: row["possible_domain"]["values"]
                for row in semantic["checks"] if row["provenance"]["path"] == "src/results.go"}
     both = [False, True]
-    assert returns == {3: [False], 4: both, 5: [True], 6: both, 7: [False], 8: [True], 9: both}
+    assert returns == {3: [False], 4: both, 5: [True], 6: both, 7: [False], 8: [True], 9: both,
+                       19: [False], 20: [True]}
     report = json.loads(run(exe, "state-effect", project, "--go-host", registration,
                             "--format", "json", success=(1,)))
     assert sorted(f["line"] for f in report["violations"]) == [4, 16]
@@ -546,8 +550,8 @@ func Negated() bool { return !Agree() }
     results = {row["name"]: row["id"] for row in graph["symbols"]
                if row["declaration"]["path"] == "src/results.go"}
     summaries = {row["symbol"]: row for row in report["summaries"]}
-    proved = {"Arithmetic", "Lifted", "Dead", "PureWrapper"}
-    opaque = {"Agree", "Deferred", "Disagree", "DynamicResult", "Wrapped", "Cycle",
+    proved = {"Arithmetic", "Lifted", "Dead", "PureWrapper", "CopiedWrapper"}
+    opaque = {"Agree", "Deferred", "Disagree", "DynamicResult", "Wrapped", "TypedWrapper", "Cycle",
               "Divide", "Load", "Panic", "Shift"}
     assert report["semantic_version"] == "5.3.0"
     for name in proved | opaque:
@@ -556,11 +560,12 @@ func Negated() bool { return !Agree() }
         assert bool(summary["uncertainty"]) == (name in opaque), (name, summary)
     flow = json.loads(run(exe, "information-flow", project, "--go-host", registration,
                           "--format", "json", success=(1,)))
-    [failure] = flow["violations"]
-    assert failure["symbol"] == results["Wrapped"] and failure["contradicting_levels"] == ["SECRET"]
-    assert failure["path"] == "src/results.go" and failure["line"] == 7
+    assert sorted((row["line"], row["symbol"]) for row in flow["violations"]) == [
+        (7, results["Wrapped"]), (19, results["TypedWrapper"])]
+    assert all(row["contradicting_levels"] == ["SECRET"] and row["path"] == "src/results.go"
+               for row in flow["violations"])
     coverage = flow["coverage"]
-    assert coverage["declared_sinks"] == 2 and coverage["sink_checks"] == coverage["unknown_sinks"] == 1
+    assert coverage["declared_sinks"] == 3 and coverage["sink_checks"] == 2 and coverage["unknown_sinks"] == 1
     summaries = {row["symbol"]: row for row in flow["summaries"]}
     assert summaries[results["Negated"]]["sink_verification"] == "UNKNOWN"
     assert not summaries[results["Negated"]]["return_labels"]
