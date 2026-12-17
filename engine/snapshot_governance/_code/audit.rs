@@ -798,22 +798,30 @@ fn prepare_selected_go_workspace_audit<'a>(
         ));
     }
     let binding = NativeRegionContext {
+        actual: true,
         view: &analysis.observed_files,
         manifest_ref: analysis.source_manifest.entries_digest(),
         authority_ref: &authority,
     };
-    let selected_files = evidence
-        .receipt
+    let native = workspace_artifacts(&binding, &evidence.receipt, &[])?;
+    let prepared = prepare_audit_from_analysis(root, analysis)?;
+    Ok((evidence, prepared, native))
+}
+
+fn workspace_artifacts(
+    binding: &NativeRegionContext<'_>,
+    receipt: &GoNativeWorkspaceObservation,
+    inventories: &[GoSelectedTestInventory],
+) -> Result<NativeArtifactProjection, AuditError> {
+    let selected_files = receipt
         .selected_source_paths()
         .map(|path| NativeSourceArtifactInput {
             path,
-            receipt: NativeRegionInput::GoWorkspace(&evidence.receipt),
+            receipt: NativeRegionInput::GoWorkspace(receipt),
         })
         .collect::<Vec<_>>();
-    let native = selected_native_source_observations(&binding, &selected_files)
-        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
-    let prepared = prepare_audit_from_analysis(root, analysis)?;
-    Ok((evidence, prepared, native))
+    selected_native_source_observations_with_tests(binding, &selected_files, inventories)
+        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))
 }
 
 /// Uses the selected Go worker protocol with the shared Snapshot pipeline.
@@ -2786,6 +2794,7 @@ pub fn compile_repository_source_artifact_model_with_native(
     validate_native_observation_authority(&prepared, "native source model")?;
     let authority = prepared_authority_binding(&prepared)?.digest();
     let binding = NativeRegionContext {
+        actual: true,
         view: &view,
         manifest_ref: prepared.source_manifest.entries_digest(),
         authority_ref: &authority,
@@ -4364,20 +4373,12 @@ fn compile_source_bound_go_stack_selected<'a>(
             ));
         }
         let binding = NativeRegionContext {
+            actual: true,
             view: &prepared.observed_files,
             manifest_ref: &source_manifest_digest,
             authority_ref: physical.authority_digest(),
         };
-        let files = evidence
-            .receipt
-            .selected_source_paths()
-            .map(|path| NativeSourceArtifactInput {
-                path,
-                receipt: NativeRegionInput::GoWorkspace(&evidence.receipt),
-            })
-            .collect::<Vec<_>>();
-        let native = selected_native_source_observations_with_tests(&binding, &files, inventories)
-            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+        let native = workspace_artifacts(&binding, &evidence.receipt, inventories)?;
         compile_transient_certification_stack_selected(
             prepared,
             measurements,
@@ -7594,6 +7595,14 @@ pub(crate) fn bind_native_observation_source(
     scope: NativeAuthorityScope<'_>,
 ) -> Result<NativeObservationBinding, AuditError> {
     let prepared = prepare_analysis_from_view(source.clone())?;
+    bind_prepared_native_source(prepared, language, scope)
+}
+
+fn bind_prepared_native_source(
+    prepared: PreparedAnalysis,
+    language: &str,
+    scope: NativeAuthorityScope<'_>,
+) -> Result<NativeObservationBinding, AuditError> {
     validate_native_observation_authority(&prepared, language)?;
     let authority_digest = prepared_authority_binding(&prepared)?.digest();
     let dependency_ownership = match scope {
@@ -10038,13 +10047,28 @@ pub(crate) fn evaluate_candidate_source(
         &AffectedSnapshot,
     )>,
 ) -> Result<CandidateEndpoint, AuditError> {
+    evaluate_selected_candidate(source, resident, None)
+}
+
+pub(crate) fn evaluate_selected_candidate(
+    source: &SourceView,
+    resident: Option<(
+        &SourceView,
+        &crate::state_governance::ComparisonState,
+        &AuditResult,
+        &AffectedSnapshot,
+    )>,
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
+) -> Result<CandidateEndpoint, AuditError> {
     // Canonical parsing also observes test syntax. A joined per-request worker
     // bounds its thread-local token/span storage across repeated cold requests
     // and resident projection assembly; finished owner facts are Send + Sync.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name("fortress-candidate-canonical".into())
-            .spawn_scoped(scope, || evaluate_candidate_source_inner(source, resident))
+            .spawn_scoped(scope, || {
+                evaluate_candidate_source_inner(source, resident, go)
+            })
             .map_err(|e| {
                 AuditError::InputMismatch(
                     format!("Canonical candidate worker unavailable: {e}").into(),
@@ -10067,12 +10091,22 @@ fn evaluate_candidate_source_inner(
         &AuditResult,
         &AffectedSnapshot,
     )>,
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
 ) -> Result<CandidateEndpoint, AuditError> {
     use crate::migration_governance::{
         MigrationEvaluation, MigrationValidation as V, MigrationValidationFact as Fact,
         MigrationValidationState as S,
     };
     let analysis = prepare_analysis_from_view(source.clone())?;
+    if go.is_some()
+        && (resident.is_some()
+            || analysis.project_state != ProjectGovernanceState::Declared
+            || &analysis.observed_files != source)
+    {
+        return Err(AuditError::InputMismatch(
+            "Go overlays require an exact declared source view without exclusions".into(),
+        ));
+    }
     let evaluated_source = analysis.observed_files.clone();
     let ownership = migration_ownership(&analysis, source)?;
     let mut validations = BTreeMap::from([(
@@ -10131,7 +10165,7 @@ fn evaluate_candidate_source_inner(
             }),
         )
     } else {
-        evaluate_declared_migration(analysis, &mut validations)?
+        evaluate_declared_migration(analysis, &mut validations, go)?
     };
     state
         .validate()
@@ -10279,6 +10313,7 @@ fn evaluate_declared_migration(
         crate::migration_governance::MigrationValidation,
         crate::migration_governance::MigrationValidationFact,
     >,
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
 ) -> Result<
     (
         crate::state_governance::ComparisonState,
@@ -10302,7 +10337,35 @@ fn evaluate_declared_migration(
     let affected_inputs = analysis.clone();
     let prepared = prepare_audit_from_analysis(Path::new("."), analysis)?;
     let mut measurements = EvaluationPhaseRecorder::new();
-    let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
+    let stack = if let Some((host, actual)) = go {
+        let binding = bind_prepared_native_source(
+            affected_inputs.clone(),
+            "Go",
+            NativeAuthorityScope::Dependencies,
+        )?;
+        let facts = host
+            .observe(&prepared.observed_files, &binding, actual)
+            .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
+        let context = NativeRegionContext {
+            actual,
+            view: &prepared.observed_files,
+            manifest_ref: &binding.source_manifest_digest,
+            authority_ref: &binding.authority_digest,
+        };
+        let native = workspace_artifacts(&context, &facts.receipt, &[])?;
+        compile_transient_certification_stack_selected(
+            prepared,
+            &mut measurements,
+            facts.observed.as_ref(),
+            Some(GoProgramSelection {
+                receipt: &facts.receipt,
+                ownerships: &facts.native_ownerships,
+            }),
+            &native,
+        )?
+    } else {
+        compile_transient_certification_stack(prepared, &mut measurements)?
+    };
     let state = lifecycle_comparison(&stack, &ownerships)?;
     let affected_snapshot = build_affected_snapshot(
         &affected_inputs,

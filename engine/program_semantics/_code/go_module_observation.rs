@@ -502,8 +502,7 @@ fn validate_setup(
     {
         return Err(GoObservationError::InvalidTrustedBinding);
     }
-    if !closed.actual
-        || !exact_module_path(selection.module_path)
+    if !exact_module_path(selection.module_path)
         || !portable_ascii_path(selection.entry_path)
         || (!selection.directory.is_empty()
             && (!portable_ascii_path(selection.directory)
@@ -686,6 +685,9 @@ pub(crate) fn admit_go_module<'a>(
     pin: &'a GoCollectorPin<'a>,
     mut build_context: GoBuildContext,
 ) -> Result<GoModuleRequest<'a>, GoObservationError> {
+    if !closed.actual {
+        return Err(GoObservationError::UnsupportedContext);
+    }
     validate_setup(closed, selected, pin, &mut build_context)?;
     let prefix = if selected.directory.is_empty() {
         String::new()

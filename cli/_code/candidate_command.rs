@@ -367,6 +367,7 @@ fn parse(args: &[String]) -> Result<OverlayRequest<'_>, MigrationError> {
             "--candidate",
             "--format",
             "--original-state",
+            "--go-host",
             "--native-inspection",
         ]
         .contains(&key)
@@ -392,7 +393,9 @@ fn parse(args: &[String]) -> Result<OverlayRequest<'_>, MigrationError> {
     }
     let mut allowed = vec!["--root", "--format"];
     allowed.extend(match mode {
+        "base" => vec!["--go-host"],
         "evaluate" => vec![
+            "--go-host",
             "--request",
             "--base-selection",
             "--storage-root",
@@ -453,7 +456,16 @@ fn execute<O: Write>(args: &[String], output: &mut O) -> Result<(), MigrationErr
             serde_json::to_value(candidate).map_err(convert)?
         }
     } else {
-        let mut workspace = if let Some(storage) = options.get("--storage-root") {
+        let mut workspace = if let Some(registration) = options.get("--go-host") {
+            if options.contains_key("--storage-root") {
+                return Err(error(
+                    "Go overlay evaluations require a fresh workspace without resident storage",
+                ));
+            }
+            let host = super::go_observation_command::overlay_host(&root, Path::new(registration))
+                .map_err(convert)?;
+            CandidateWorkspace::open_with_go(&root, host)?
+        } else if let Some(storage) = options.get("--storage-root") {
             CandidateWorkspace::open(
                 &root,
                 Path::new(storage),

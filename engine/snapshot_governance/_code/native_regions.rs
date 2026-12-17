@@ -136,6 +136,7 @@ pub fn project_native_source_regions(
     }
     let source = NativeSource::capture(project_root, input.language())?;
     let context = NativeRegionContext {
+        actual: true,
         view: &source.view,
         manifest_ref: &source.binding.source_manifest_digest,
         authority_ref: &source.binding.authority_digest,
@@ -174,6 +175,7 @@ pub(crate) struct NativeProfileObservation {
 }
 
 pub(crate) struct NativeRegionContext<'a> {
+    pub(crate) actual: bool,
     pub(crate) view: &'a SourceView,
     pub(crate) manifest_ref: &'a str,
     pub(crate) authority_ref: &'a str,
@@ -471,7 +473,7 @@ fn go_workspace_regions(
         .region_source(path)
         .ok_or(NativeRegionError::SubjectMismatch)?;
     if received != source_ref
-        || !admitted.matches_actual_source(source.view.digest(), source.authority_ref)
+        || !admitted.matches_source(source.view.digest(), source.authority_ref, source.actual)
     {
         return Err(NativeRegionError::StaleReceipt);
     }

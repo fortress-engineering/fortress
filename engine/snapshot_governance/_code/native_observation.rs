@@ -151,7 +151,7 @@ impl<'a> NativeSource<'a> {
     }
 }
 
-fn dependency_input<'binding, 'path>(
+pub(crate) fn dependency_input<'binding, 'path>(
     view: &SourceView,
     binding: &'binding NativeObservationBinding,
     paths: impl IntoIterator<Item = &'path str>,

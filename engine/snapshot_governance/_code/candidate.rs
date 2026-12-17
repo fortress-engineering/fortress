@@ -416,6 +416,7 @@ struct RetainedCandidate {
 /// A bounded, physical-repository-bound owner of isolated client buffers.
 /// It never changes files, publishes actual evidence, or implements a transaction engine.
 pub struct CandidateWorkspace {
+    go_host: Option<crate::go_observation::GoOverlayHost>,
     root: PathBuf,
     physical_base: SourceView,
     base: MigrationEvaluation,
@@ -435,17 +436,28 @@ impl CandidateWorkspace {
         storage: &Path,
         options: SessionOptions,
     ) -> Result<Self, MigrationError> {
-        Self::open_internal(root, Some((storage, options)))
+        Self::open_internal(root, Some((storage, options)), None)
     }
     /// Opens a read-only full-evaluation workspace without resident storage or reuse.
     /// # Errors
     /// Refuses unsafe, incomplete or changing physical inputs.
     pub fn open_cold(root: &Path) -> Result<Self, MigrationError> {
-        Self::open_internal(root, None)
+        Self::open_internal(root, None, None)
+    }
+    /// Evaluates the original workspace and proposed changes with one pinned Go compiler.
+    ///
+    /// # Errors
+    /// Rejects ungoverned, incomplete, changing or unsupported workspace inputs.
+    pub fn open_with_go(
+        root: &Path,
+        host: crate::go_observation::GoOverlayHost,
+    ) -> Result<Self, MigrationError> {
+        Self::open_internal(root, None, Some(host))
     }
     fn open_internal(
         root: &Path,
         resident: Option<(&Path, SessionOptions)>,
+        go_host: Option<crate::go_observation::GoOverlayHost>,
     ) -> Result<Self, MigrationError> {
         let root = root.canonicalize().map_err(convert)?;
         crate::heavy_admission::assert_no_incomplete_migration(&root).map_err(convert)?;
@@ -486,7 +498,12 @@ impl CandidateWorkspace {
             // A missing complete dependency proof reconstructs all owners.
             // Drop the unproven resident preparation before that work.
             session = None;
-            crate::audit::evaluate_candidate_source(&physical_base, None).map_err(convert)?
+            crate::audit::evaluate_selected_candidate(
+                &physical_base,
+                None,
+                go_host.as_ref().map(|host| (host, true)),
+            )
+            .map_err(convert)?
         };
         let context_ref = base
             .state
@@ -498,6 +515,17 @@ impl CandidateWorkspace {
                 "UNGOVERNED_CONTEXT",
                 base.state.governing_identity().map_err(convert)?,
             ))?);
+        let context_ref = if let Some(host) = &go_host {
+            digest(&(
+                "go-workspace-v9",
+                context_ref,
+                host.context(),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+            ))?
+        } else {
+            context_ref
+        };
         if crate::audit::observe_candidate_source(&root).map_err(convert)? != physical_base {
             return Err(error(
                 "STALE_BASE",
@@ -512,6 +540,7 @@ impl CandidateWorkspace {
             ));
         }
         Ok(Self {
+            go_host,
             root,
             physical_base,
             base,
@@ -963,8 +992,12 @@ impl CandidateWorkspace {
             )
         } else {
             {
-                let (endpoint, facts) =
-                    crate::audit::evaluate_candidate_source(target, None).map_err(convert)?;
+                let (endpoint, facts) = crate::audit::evaluate_selected_candidate(
+                    target,
+                    None,
+                    self.go_host.as_ref().map(|host| (host, false)),
+                )
+                .map_err(convert)?;
                 (endpoint, facts, None, "FULL_REEVALUATION_REQUIRED", vec!["No qualified resident generation; complete canonical immutable evaluation performed.".into()])
             }
         })

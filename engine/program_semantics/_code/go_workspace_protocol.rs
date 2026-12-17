@@ -294,7 +294,16 @@ impl GoNativeWorkspaceObservation {
     }
 
     pub(crate) fn matches_actual_source(&self, view_digest: &str, authority_digest: &str) -> bool {
-        self.provenance["actual"] == true
+        self.matches_source(view_digest, authority_digest, true)
+    }
+
+    pub(crate) fn matches_source(
+        &self,
+        view_digest: &str,
+        authority_digest: &str,
+        actual: bool,
+    ) -> bool {
+        self.provenance["actual"] == actual
             && self.provenance["source_view_sha256"] == view_digest
             && self.provenance["authority_sha256"] == authority_digest
     }
@@ -674,7 +683,10 @@ fn admit_go_workspace_version<'a>(
         .members
         .first()
         .ok_or(GoObservationError::UnsupportedContext)?;
-    if selected.workspace_path != "go.work" || selected.members.len() > MAX_PACKAGES {
+    if (!closed.actual && version != 9)
+        || selected.workspace_path != "go.work"
+        || selected.members.len() > MAX_PACKAGES
+    {
         return Err(GoObservationError::UnsupportedContext);
     }
     validate_setup(

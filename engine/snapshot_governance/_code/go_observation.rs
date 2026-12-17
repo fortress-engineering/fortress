@@ -768,6 +768,128 @@ pub(crate) fn observe_go_workspace_snapshot_evidence_version<'a>(
 ) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
     let source = NativeSource::capture_with(project_root, "Go", NativeAuthorityScope::Dependencies)
         .map_err(source_failure)?;
+    let facts = observe_workspace_view(
+        &source.view,
+        &source.binding,
+        true,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+    )?;
+    source.revalidate().map_err(source_failure)?;
+    Ok(GoWorkspaceSnapshotEvidence {
+        source,
+        receipt: facts.receipt,
+        dependencies: facts.dependencies,
+        observed: facts.observed,
+        native_ownerships: facts.native_ownerships,
+        ownership_diagnostics: facts.ownership_diagnostics,
+    })
+}
+
+pub(crate) struct WorkspaceFacts {
+    pub(crate) receipt: GoNativeWorkspaceObservation,
+    dependencies: Option<serde_json::Value>,
+    pub(crate) observed: Option<ObservedImplementation>,
+    pub(crate) native_ownerships: Vec<SourceOwnership>,
+    ownership_diagnostics: Vec<SourceOwnershipDiagnostic>,
+}
+
+/// Pinned compiler input for read-only Go workspace overlays. The caller
+/// supplies a trusted worker independently of the proposed source.
+pub struct GoOverlayHost {
+    build: GoBuildContext,
+    executable: String,
+    supervisor: String,
+    toolchain: String,
+    launch: Box<dyn Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Send + Sync>,
+}
+
+impl GoOverlayHost {
+    /// Pins one host configuration for the complete base and every proposed edit.
+    pub fn new(
+        build: GoBuildContext,
+        pin: &GoCollectorPin<'_>,
+        launch: impl Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            build,
+            executable: pin.executable_sha256.into(),
+            supervisor: pin.supervisor_context_sha256.into(),
+            toolchain: pin.go_toolchain.into(),
+            launch: Box::new(launch),
+        }
+    }
+
+    pub(crate) fn context(&self) -> (&GoBuildContext, GoCollectorPin<'_>) {
+        (
+            &self.build,
+            GoCollectorPin {
+                executable_sha256: &self.executable,
+                supervisor_context_sha256: &self.supervisor,
+                go_toolchain: &self.toolchain,
+            },
+        )
+    }
+
+    pub(crate) fn observe(
+        &self,
+        view: &SourceView,
+        binding: &NativeObservationBinding,
+        actual: bool,
+    ) -> Result<WorkspaceFacts, GoObservationError> {
+        if std::env::consts::ARCH != "x86_64" {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let modules = crate::program_semantics::go_observation::authored_workspace_modules(view)?;
+        let members = modules
+            .iter()
+            .map(|module| GoWorkspaceMember {
+                directory: module.directory(),
+                module_path: module.module_path(),
+            })
+            .collect::<Vec<_>>();
+        let selected = GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &members,
+            entry_path: members
+                .iter()
+                .map(|member| member.module_path)
+                .min()
+                .ok_or(GoObservationError::UnsupportedContext)?,
+            target_os: std::env::consts::OS,
+            target_arch: "amd64",
+            comparison: None,
+        };
+        let (build, pin) = self.context();
+        observe_workspace_view(
+            view,
+            binding,
+            actual,
+            selected,
+            build.clone(),
+            &pin,
+            &self.launch,
+            9,
+        )
+    }
+}
+
+/// The overlay owner supplies immutable bytes and a pinned launch capability.
+/// Only the physical snapshot entry point can return actual source evidence.
+#[allow(clippy::too_many_arguments)]
+fn observe_workspace_view(
+    view: &SourceView,
+    binding: &NativeObservationBinding,
+    actual: bool,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<WorkspaceFacts, GoObservationError> {
     let entry = GoPackageSelection {
         directory: "",
         package_path: selected.entry_path,
@@ -777,37 +899,37 @@ pub(crate) fn observe_go_workspace_snapshot_evidence_version<'a>(
     };
     let admitted = match version {
         4 => admit_go_workspace(
-            closed_package(&source, entry),
+            scoped_package(view, binding, entry, actual),
             selected,
             collector,
             build_context,
         )?,
         5 => admit_go_workspace_v5(
-            closed_package(&source, entry),
+            scoped_package(view, binding, entry, actual),
             selected,
             collector,
             build_context,
         )?,
         6 => admit_go_workspace_v6(
-            closed_package(&source, entry),
+            scoped_package(view, binding, entry, actual),
             selected,
             collector,
             build_context,
         )?,
         7 => admit_go_workspace_v7(
-            closed_package(&source, entry),
+            scoped_package(view, binding, entry, actual),
             selected,
             collector,
             build_context,
         )?,
         8 => admit_go_workspace_v8(
-            closed_package(&source, entry),
+            scoped_package(view, binding, entry, actual),
             selected,
             collector,
             build_context,
         )?,
         9 => admit_go_workspace_v9(
-            closed_package(&source, entry),
+            scoped_package(view, binding, entry, actual),
             selected,
             collector,
             build_context,
@@ -816,13 +938,13 @@ pub(crate) fn observe_go_workspace_snapshot_evidence_version<'a>(
     };
     let output = launch(admitted.request_bytes())?;
     let receipt = admitted.verify(collector, &output)?;
-    let (input, diagnostics) = source
-        .dependency_input(admitted.dependency_paths())
-        .map_err(source_failure)?;
+    let (input, diagnostics) =
+        crate::native_observation::dependency_input(view, binding, admitted.dependency_paths())
+            .map_err(source_failure)?;
     let context = NativeDependencyContext {
-        snapshot_fingerprint: &source.binding.source_fingerprint,
-        source_view_sha256: source.view.digest(),
-        authority_sha256: &source.binding.authority_digest,
+        snapshot_fingerprint: &binding.source_fingerprint,
+        source_view_sha256: view.digest(),
+        authority_sha256: &binding.authority_digest,
         context_sha256: admitted.dependency_context(),
     };
     let mut observed = None;
@@ -833,16 +955,13 @@ pub(crate) fn observe_go_workspace_snapshot_evidence_version<'a>(
     let ownership_diagnostics = diagnostics.to_vec();
     let native_ownerships = input.ownerships().to_vec();
     drop(admitted);
-    let evidence = GoWorkspaceSnapshotEvidence {
-        source,
+    Ok(WorkspaceFacts {
         receipt,
         dependencies,
         observed,
         native_ownerships,
         ownership_diagnostics,
-    };
-    evidence.source.revalidate().map_err(source_failure)?;
-    Ok(evidence)
+    })
 }
 
 #[derive(Serialize)]

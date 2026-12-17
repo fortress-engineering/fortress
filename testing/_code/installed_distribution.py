@@ -426,6 +426,10 @@ def selected_go_workspace_worker(run, exe, slot, manifest, results):
     source = project / "src/sample.go"
     source.write_bytes(b'package sample\nimport "errors"\nfunc Failure() error { return errors.New("x") }\n')
     if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
+        contract = project / "_data/logical_modules/semantic_scope/contract.json"
+        intent = json.loads(contract.read_bytes())
+        intent["semantic_policy"]["effects"]["deny"].append("filesystem.write")
+        contract.write_bytes((json.dumps(intent, indent=2) + "\n").encode())
         source.write_bytes(source.read_bytes() + b'''
 func Bound() error { makeError := errors.New; return makeError("x") }
 func Dynamic(other func(string) error, choose bool) error {
@@ -480,6 +484,27 @@ func UnreachableCall() { if false { Inc() } }
         assert len({row["psm_digest"] for row in projections}) == 1
         assert any(row["symbol"] in names and "owned_state_write" in row["direct_effects"]
                    for row in projections[1]["summaries"])
+        selection = ("--root", project, "--go-host", registration, "--format", "json")
+        base = json.loads(run(exe, "overlay", "base", *selection))
+        original = source.read_bytes()
+        change = original.replace(b'import "errors"', b'import ("errors"; "os")')
+        change += b'func Try(path string) error { return os.WriteFile(path, nil, 0600) }\n'
+        request = results / "go-overlay-request.json"
+        request.write_bytes(distribution.canonical({
+            "schema_version": 1, "base_source_ref": base["base_source_ref"], "context_ref": base["context_ref"],
+            "operations": [{"kind": "REPLACE_FILE", "path": "src/sample.go",
+                            "preimage": list(original), "postimage": list(change)}],
+        }))
+        proposal = json.loads(run(exe, "overlay", "evaluate", *selection, "--request", request))
+        assert proposal["status"] == "PROPOSED" and proposal["actual_state"] is False
+        lifecycle = proposal["finding_lifecycle"]
+        [prior] = lifecycle["base_raw_findings"]
+        assert prior["location"]["path"] == "src/lib.rs"
+        predicted = {row["location"]["path"]: row for row in lifecycle["predicted_raw_findings"]}
+        assert predicted["src/lib.rs"]["finding_id"] == prior["finding_id"]
+        assert predicted["src/sample.go"]["enforcement_eligibility"] == "BLOCK_SUPPORTED"
+        assert "filesystem.write" in predicted["src/sample.go"]["message"]
+        assert "state-effect" in proposal["affected_analysis"]["affected_projections"]
     else:
         [call] = ordered
     assert call["resolution"] == "UNRESOLVED_DECLARATION" and call["callee"] is None

@@ -1134,6 +1134,42 @@ pub(super) fn observe_registered_workspace_tests(
     })
 }
 
+/// Recheck the external registration and executable for every immutable view.
+pub(super) fn overlay_host(
+    root: &Path,
+    registration: &Path,
+) -> Result<fortress_core::go_observation::GoOverlayHost, String> {
+    with_registered_collector(root, registration, Mode::WorkspaceV9, |context, pin, _| {
+        let root = root.to_owned();
+        let registration = registration.to_owned();
+        let build = context.ok_or("MISSING_GO_BUILD_CONTEXT")?;
+        let expected = serde_json::to_vec(&(pin, &build)).map_err(|e| e.to_string())?;
+        Ok(fortress_core::go_observation::GoOverlayHost::new(
+            build,
+            pin,
+            move |bytes| {
+                with_registered_collector(
+                    &root,
+                    &registration,
+                    Mode::WorkspaceV9,
+                    |context, selected, command| {
+                        if serde_json::to_vec(&(selected, context)).map_err(|e| e.to_string())?
+                            != expected
+                        {
+                            return Err(
+                                "SOURCE_DRIFT: Go overlay collector registration changed".into()
+                            );
+                        }
+                        run_collector(command, bytes, selected.executable_sha256)
+                            .map_err(|e| e.to_string())
+                    },
+                )
+                .map_err(GoObservationError::Execution)
+            },
+        ))
+    })
+}
+
 fn with_registered_collector<T>(
     root: &Path,
     registration: &Path,
