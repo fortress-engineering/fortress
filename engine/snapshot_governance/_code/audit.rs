@@ -4223,19 +4223,47 @@ pub fn compile_repository_go_projection_bundle(
     let mut measurements = EvaluationPhaseRecorder::new();
     let (stack, physical) =
         compile_source_bound_go_stack(root.as_ref(), go_ccg, &mut measurements)?;
-    let projections = certification_artifacts(&stack)?.1;
-    let audit_json = stack
-        .audit
-        .to_json_pretty()
-        .map_err(CertificationError::Json)?;
+    let bundle = projection_bundle(&stack, measurements)?;
     physical.revalidate()?;
-    measurements.record("canonical_serialization");
-    Ok(RepositoryProjectionBundle {
-        source_ref: go_ccg.source().digest.clone(),
-        projections,
-        audit_json,
-        phase_measurements: measurements.finish(),
-    })
+    Ok(bundle)
+}
+
+/// Computes static projections from a pinned production graph and native
+/// selected Test declarations. No suite execution or issuance is admitted.
+///
+/// # Errors
+/// Rejects inconsistent source, selection, toolchain, or governance facts.
+pub fn compile_repository_go_projection_bundle_with_workspace_version(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<RepositoryProjectionBundle, AuditError> {
+    let mut measurements = EvaluationPhaseRecorder::new();
+    let evidence = observe_test_workspace(
+        root,
+        toolchain,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+    )?;
+    let (stack, physical) = compile_source_bound_go_stack_selected(
+        root,
+        go_ccg,
+        &mut measurements,
+        Some((&evidence, test_inventories)),
+    )?;
+    let bundle = projection_bundle(&stack, measurements)?;
+    physical.revalidate()?;
+    evidence
+        .source
+        .revalidate()
+        .map_err(native_program_capture_error)?;
+    Ok(bundle)
 }
 
 /// Compiles shared repository Certification with complete governed Go execution.
@@ -4308,6 +4336,64 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    suite_execution
+        .validate()
+        .map_err(AuditError::Certification)?;
+    let selection_digest = crate::go_suite::selected_inventory_digest(test_inventories)
+        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    if test_inventories.len() != suite_execution.packages.len()
+        || selection_digest != suite_execution.selection_digest
+        || test_inventories
+            .iter()
+            .zip(&suite_execution.packages)
+            .any(|(inventory, package)| {
+                inventory.package_path() != package.package
+                    || inventory.native_list_digest() != package.native_list_digest
+            })
+    {
+        return Err(AuditError::InputMismatch(
+            "Go Test import inventories differ from native suite package closure".into(),
+        ));
+    }
+    let evidence = observe_test_workspace(
+        root,
+        &suite_execution.toolchain,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+    )?;
+    if test_inventories.iter().any(|inventory| {
+        suite_execution
+            .package_paths
+            .binary_search_by(|path| path.as_str().cmp(inventory.package_path()))
+            .is_err()
+    }) {
+        return Err(AuditError::InputMismatch(
+            "Go native suite package paths differ from Test selection".into(),
+        ));
+    }
+    let bundle = compile_repository_go_certification_bundle_selected(
+        root,
+        go_ccg,
+        suite_execution,
+        Some((&evidence, test_inventories)),
+    )?;
+    evidence
+        .source
+        .revalidate()
+        .map_err(native_program_capture_error)?;
+    Ok(bundle)
+}
+
+fn observe_test_workspace<'a>(
+    root: &'a Path,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<GoWorkspaceSnapshotEvidence<'a>, AuditError> {
     let GoCertificationWorkspace {
         selected,
         build_context,
@@ -4318,9 +4404,6 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
             "complete Go workspace protocol required".into(),
         ));
     }
-    suite_execution
-        .validate()
-        .map_err(AuditError::Certification)?;
     // The controlled suite runs native Go with the default gc/amd64 v1
     // production context, no user tags, and cgo disabled. A separately
     // registered collector must select those same implementation files.
@@ -4346,40 +4429,21 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
     )
     .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     if evidence.observed.is_none()
-        || !evidence
-            .receipt
-            .matches_native_toolchain(&suite_execution.toolchain)
+        || !evidence.receipt.matches_native_toolchain(toolchain)
         || evidence
             .receipt
             .selected_library_package_paths()
             .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?
             .iter()
             .any(|package| {
-                suite_execution
-                    .package_paths
-                    .binary_search(package)
+                test_inventories
+                    .binary_search_by(|inventory| inventory.package_path().cmp(package.as_str()))
                     .is_err()
             })
     {
         return Err(AuditError::InputMismatch(
             "Go implementation observation differs from the native suite toolchain or packages"
                 .into(),
-        ));
-    }
-    let selection_digest = crate::go_suite::selected_inventory_digest(test_inventories)
-        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
-    if test_inventories.len() != suite_execution.packages.len()
-        || selection_digest != suite_execution.selection_digest
-        || test_inventories
-            .iter()
-            .zip(&suite_execution.packages)
-            .any(|(inventory, package)| {
-                inventory.package_path() != package.package
-                    || inventory.native_list_digest() != package.native_list_digest
-            })
-    {
-        return Err(AuditError::InputMismatch(
-            "Go Test import inventories differ from native suite package closure".into(),
         ));
     }
     let workspace_modules = selected
@@ -4390,17 +4454,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
     evidence
         .admit_test_imports(test_inventories, &workspace_modules)
         .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
-    let bundle = compile_repository_go_certification_bundle_selected(
-        root,
-        go_ccg,
-        suite_execution,
-        Some((&evidence, test_inventories)),
-    )?;
-    evidence
-        .source
-        .revalidate()
-        .map_err(native_program_capture_error)?;
-    Ok(bundle)
+    Ok(evidence)
 }
 
 fn compile_repository_go_certification_bundle_selected(
@@ -4488,6 +4542,21 @@ fn compile_source_bound_go_stack_selected<'a>(
     }
     measurements.record("source_preparation");
     let stack = if let Some((evidence, inventories)) = observation {
+        let selected_facts = crate::go_test_analyzer::observe_go_test_governance(
+            inventories,
+            physical.source_files(),
+        )
+        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+        let mut ids = selected_facts
+            .iter()
+            .filter_map(crate::go_test_analyzer::GoTestGovernanceFact::id)
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        if ids.len() != selected_facts.len() || ids != go_ccg.source().eligible_test_ids {
+            return Err(AuditError::InputMismatch(
+                "Go workspace Test declarations differ from CCG".into(),
+            ));
+        }
         if evidence.source.view.digest() != physical.source_view_digest()
             || evidence.source.binding.authority_digest != physical.authority_digest()
             || !evidence.receipt.matches_actual_source(

@@ -11,7 +11,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-const USAGE: &str = "usage: fortress projections [path] [--go-host registration] --output-dir new-external-directory [--format human|json]";
+const USAGE: &str = "usage: fortress projections [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]] --output-dir new-external-directory [--format human|json]";
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_MEMBER_BYTES: usize = 512 * 1024 * 1024;
 
@@ -20,9 +20,11 @@ struct Options {
     destination: PathBuf,
     human: bool,
     host: Option<PathBuf>,
+    tests: Option<super::GoCertificationHost>,
 }
 fn parse(arguments: &[String]) -> Result<Options, String> {
     let mut host = None;
+    let (mut registration, mut tool, mut sha, mut scratch) = (None, None, None, None);
     let (mut root, mut destination, mut human) = (None, None, true);
     let mut arguments = arguments.iter();
     while let Some(value) = arguments.next() {
@@ -34,6 +36,21 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
                         .filter(|v| !v.starts_with('-') && !v.is_empty())
                         .ok_or(USAGE)?,
                 ));
+            }
+            flag @ ("--go-test-host" | "--go-tool" | "--go-tool-sha" | "--go-scratch") => {
+                let value = arguments
+                    .next()
+                    .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                    .ok_or(USAGE)?;
+                match flag {
+                    "--go-test-host" if registration.is_none() => {
+                        registration = Some(PathBuf::from(value));
+                    }
+                    "--go-tool" if tool.is_none() => tool = Some(PathBuf::from(value)),
+                    "--go-tool-sha" if sha.is_none() => sha = Some(value.clone()),
+                    "--go-scratch" if scratch.is_none() => scratch = Some(PathBuf::from(value)),
+                    _ => return Err(USAGE.into()),
+                }
             }
             "--output-dir" if destination.is_none() => {
                 destination = Some(PathBuf::from(arguments.next().ok_or(USAGE)?));
@@ -49,7 +66,13 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             _ => return Err(USAGE.into()),
         }
     }
+    let tests =
+        super::certification_host(registration, None, tool, sha, scratch).map_err(|()| USAGE)?;
+    if tests.is_some() && host.is_none() {
+        return Err(USAGE.into());
+    }
     Ok(Options {
+        tests,
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         destination: destination.ok_or(USAGE)?,
         human,
@@ -130,10 +153,62 @@ fn admit_measurements(
     Ok(())
 }
 
-fn materialize(root: &Path, destination: &Path, host: Option<&Path>) -> io::Result<Value> {
+fn static_workspace(
+    root: &Path,
+    host: &Path,
+    tests: &super::GoCertificationHost,
+) -> Result<fortress_core::audit::RepositoryProjectionBundle, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let declarations = super::go_native_suite::observe_authored_go_workspace_test_declarations(
+        super::go_native_suite::GoSuiteHost {
+            project_root: &root,
+            go_executable: &tests.tool,
+            go_sha256: &tests.tool_sha,
+            scratch_parent: &tests.scratch,
+        },
+        &tests.registration,
+    )?;
+    let (prepared, inventories) = declarations.selected_test_preparation(&root)?;
+    let ccg = fortress_core::audit::compile_repository_go_ccg(
+        &root,
+        prepared.facts(),
+        prepared.identity(),
+        prepared.source_view_digest(),
+        prepared.authority_digest(),
+    )
+    .map_err(|e| e.to_string())?;
+    super::go_observation_command::collect_workspace_projection(
+        &root,
+        host,
+        |root, selected, build_context, collector, launch, version| {
+            fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
+                root,
+                &ccg,
+                declarations.closure().native().toolchain(),
+                &inventories,
+                fortress_core::audit::GoCertificationWorkspace {
+                    selected,
+                    build_context,
+                    collector,
+                },
+                launch,
+                version,
+            )
+        },
+    )
+}
+
+fn materialize(
+    root: &Path,
+    destination: &Path,
+    host: Option<&Path>,
+    tests: Option<&super::GoCertificationHost>,
+) -> io::Result<Value> {
     let (destination, parent) = admit_destination(root, destination)?;
     let before = prepare_repository_certification_source(root).map_err(io::Error::other)?;
-    let bundle = if let Some(host) = host {
+    let bundle = if let (Some(host), Some(tests)) = (host, tests) {
+        static_workspace(root, host, tests).map_err(io::Error::other)?
+    } else if let Some(host) = host {
         super::go_observation_command::collect_workspace_projection(
             root,
             host,
@@ -238,6 +313,7 @@ pub(super) fn run(
         destination,
         human,
         host,
+        tests,
     } = match parse(arguments) {
         Ok(v) => v,
         Err(e) => {
@@ -245,7 +321,7 @@ pub(super) fn run(
             return Ok(super::EXIT_USAGE);
         }
     };
-    match materialize(&root, &destination, host.as_deref()) {
+    match materialize(&root, &destination, host.as_deref(), tests.as_ref()) {
         Ok(result) => {
             if human {
                 writeln!(

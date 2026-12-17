@@ -363,6 +363,14 @@ impl GoAuthoredWorkspaceTestObservations {
         &self,
         root: &Path,
     ) -> Result<GoCertificationTestPreparation, String> {
+        self.selected_test_preparation(root)
+            .map(|(prepared, _)| prepared)
+    }
+
+    pub(super) fn selected_test_preparation(
+        &self,
+        root: &Path,
+    ) -> Result<(GoCertificationTestPreparation, Vec<GoSelectedTestInventory>), String> {
         let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
         if source.source_view_digest() != self.closure.source_view_digest()
             || source.authority_digest() != self.closure.authority_digest()
@@ -426,12 +434,15 @@ impl GoAuthoredWorkspaceTestObservations {
             ignored_test_ids,
         };
         source.revalidate().map_err(|error| error.to_string())?;
-        Ok(GoCertificationTestPreparation {
-            identity,
-            source_view_digest: source.source_view_digest().into(),
-            authority_digest: source.authority_digest().into(),
-            facts,
-        })
+        Ok((
+            GoCertificationTestPreparation {
+                identity,
+                source_view_digest: source.source_view_digest().into(),
+                authority_digest: source.authority_digest().into(),
+                facts,
+            },
+            inventories,
+        ))
     }
 }
 

@@ -509,9 +509,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .map(String::as_str)
             .collect::<Vec<_>>()
     );
-    let prepared = authored_tests
-        .certification_test_preparation(&project)
-        .unwrap();
+    let (prepared, inventories) = authored_tests.selected_test_preparation(&project).unwrap();
     assert_eq!(prepared.facts().len(), 4);
     assert_eq!(
         prepared.identity().eligible_test_ids,
@@ -561,6 +559,43 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     );
     let audit: serde_json::Value = serde_json::from_str(&projection.audit_json).unwrap();
     assert!(audit["summary"]["unsupported"].as_u64().unwrap() > 0);
+    let workspace = || fortress_core::audit::GoCertificationWorkspace {
+        selected: GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &members,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        },
+        build_context: context.clone(),
+        collector: &pin,
+    };
+    let launch = |bytes: &[u8]| {
+        let (answer, status) = crate::verifier_process::run_pinned_input(
+            worker_command(&worker, &fixture.host()),
+            bytes.to_vec(),
+            Duration::from_secs(10),
+            &worker_sha,
+        )
+        .map_err(|error| GoObservationError::Execution(error.code))?;
+        if status != 0 {
+            return Err(GoObservationError::Execution("worker failed".into()));
+        }
+        Ok(answer)
+    };
+    let selected_static =
+        fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
+            &project,
+            &go_ccg,
+            authored_tests.closure().native().toolchain(),
+            &inventories,
+            workspace(),
+            launch,
+            8,
+        )
+        .unwrap();
+    assert_eq!(selected_static.source_ref, prepared.identity().digest);
     let full = execute_authored_governed_workspace_suite(
         GoSuiteHost {
             project_root: &project,
@@ -643,33 +678,17 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             &go_ccg,
             execution.clone(),
             full.certification_test_import_inventories().unwrap(),
-            fortress_core::audit::GoCertificationWorkspace {
-                selected: GoWorkspaceSelection {
-                    workspace_path: "go.work",
-                    members: &members,
-                    entry_path: "example.test/alpha",
-                    target_os: "windows",
-                    target_arch: "amd64",
-                    comparison: None,
-                },
-                build_context: context.clone(),
-                collector: &pin,
-            },
-            |bytes| {
-                let (answer, status) = crate::verifier_process::run_pinned_input(
-                    worker_command(&worker, &fixture.host()),
-                    bytes.to_vec(),
-                    Duration::from_secs(10),
-                    &worker_sha,
-                )
-                .map_err(|error| GoObservationError::Execution(error.code))?;
-                if status != 0 {
-                    return Err(GoObservationError::Execution("worker failed".into()));
-                }
-                Ok(answer)
-            },
+            workspace(),
+            launch,
         )
         .unwrap();
+    for (name, bytes) in &selected_static.projections {
+        assert_eq!(
+            observed_certified.projections().get(name),
+            Some(bytes),
+            "{name}"
+        );
+    }
     assert_eq!(
         observed_certified.products().certification.status(),
         fortress_core::certification::CertificationStatus::Fail,

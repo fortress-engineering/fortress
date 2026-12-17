@@ -154,7 +154,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "projections",
         aliases: &[],
         description: "Materialize canonical static projections without executing project code or issuing certification.",
-        usage: "fortress projections [path] [--go-host registration] --output-dir new-external-directory [--format human|json]",
+        usage: "fortress projections [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]] --output-dir new-external-directory [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-SNAPSHOT-AUDIT",
