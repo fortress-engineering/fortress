@@ -1,10 +1,18 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"os"
+	"path/filepath"
+	"strings"
 
+	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/passes/buildssa"
+	"golang.org/x/tools/go/analysis/unitchecker"
 	"golang.org/x/tools/go/ssa"
 )
 
@@ -12,8 +20,144 @@ import (
 // before any worker init function dispatches the selected protocol.
 var _ = func() bool {
 	workspaceSSA = observeWorkspaceSSA
+	goTestSSAMode = runTestSSA
 	return true
 }()
+
+// The Go driver selects the real augmented and external test packages and
+// supplies their export data to unitchecker. Never infer a target from text,
+// diagnostics, or a successful build. Only structured files in fresh host
+// scratch are candidates for reconciliation with the selected inventory.
+type testSSAFile struct {
+	Version int           `json:"schema_version"`
+	Package string        `json:"package"`
+	File    string        `json:"file"`
+	Digest  string        `json:"sha256"`
+	Bodies  []testSSABody `json:"bodies"`
+}
+
+type testSSABody struct {
+	Name      string        `json:"name"`
+	Offset    int           `json:"offset"`
+	Signature string        `json:"signature"`
+	Receiver  string        `json:"receiver,omitempty"`
+	Calls     []testSSACall `json:"calls"`
+}
+
+type testSSACall struct {
+	Offset     int    `json:"offset"`
+	Activation string `json:"activation"`
+	Package    string `json:"package,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Receiver   string `json:"receiver,omitempty"`
+}
+
+func testSSAReceiver(fn *types.Func) string {
+	if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+		return types.TypeString(recv.Type(), nil)
+	}
+	return ""
+}
+
+func testSSACalls(fn *ssa.Function, file *token.File, count *int) ([]testSSACall, error) {
+	calls := []testSSACall{}
+	for _, block := range fn.Blocks {
+		for _, inst := range block.Instrs {
+			call, ok := inst.(ssa.CallInstruction)
+			if !ok || !call.Common().Pos().IsValid() {
+				continue
+			}
+			pos := call.Common().Pos()
+			if fn.Prog.Fset.File(pos) != file || *count >= maxRecords {
+				return nil, errors.New("test call outside evidence bounds")
+			}
+			*count++
+			row := testSSACall{Offset: file.Offset(pos), Activation: "ORDINARY"}
+			switch call.(type) {
+			case *ssa.Go:
+				row.Activation = "GO"
+			case *ssa.Defer:
+				row.Activation = "DEFER"
+			}
+			if target := workspaceCallTarget(fn.Prog, call.Common()); target != nil && target.Pkg() != nil {
+				row.Package, row.Name = target.Pkg().Path(), target.Name()
+				row.Receiver = testSSAReceiver(target)
+			}
+			calls = append(calls, row)
+		}
+	}
+	return calls, nil
+}
+
+func writeTestSSA(directory string, row testSSAFile) error {
+	wire, err := json.Marshal(row)
+	if err != nil || len(wire) > maxWireBytes {
+		return errors.New("test observation exceeds byte bound")
+	}
+	key := sha([]byte(row.Package + "\x00" + row.File))[7:]
+	f, err := os.OpenFile(filepath.Join(directory, key+".json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(wire); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func observeTestSSA(pass *analysis.Pass) (any, error) {
+	rows := make(map[*token.File]*testSSAFile)
+	count := 0
+	for _, syntax := range pass.Files {
+		file := pass.Fset.File(syntax.Pos())
+		if !strings.HasSuffix(file.Name(), "_test.go") {
+			continue
+		}
+		if file.Size() > maxFileBytes {
+			return nil, errors.New("test file exceeds byte bound")
+		}
+		data, err := os.ReadFile(file.Name())
+		if err != nil || len(data) != file.Size() {
+			return nil, errors.New("test file changed while reading")
+		}
+		rows[file] = &testSSAFile{1, pass.Pkg.Path(), filepath.Base(file.Name()), sha(data), []testSSABody{}}
+	}
+	for _, fn := range pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA).SrcFuncs {
+		file := pass.Fset.File(fn.Pos())
+		row := rows[file]
+		obj, ok := fn.Object().(*types.Func)
+		// Nested functions have no top-level selected declaration. Their
+		// operations cannot be attributed to the enclosing body.
+		if row == nil || !ok || obj.Name() == "_" || len(fn.Blocks) == 0 {
+			continue
+		}
+		count++
+		if count > maxRecords {
+			return nil, errors.New("test body count exceeds bound")
+		}
+		calls, err := testSSACalls(fn, file, &count)
+		if err != nil {
+			return nil, err
+		}
+		row.Bodies = append(row.Bodies, testSSABody{
+			obj.Name(), file.Offset(fn.Pos()), types.TypeString(fn.Signature, nil), testSSAReceiver(obj), calls,
+		})
+	}
+	for _, row := range rows {
+		if err := writeTestSSA(os.Getenv("FORTRESS_GO_TEST_SSA_DIR"), *row); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func runTestSSA() {
+	unitchecker.Main(&analysis.Analyzer{
+		Name: "fortresstestssa", Doc: "collect source-bound Go test call targets",
+		Requires: []*analysis.Analyzer{buildssa.Analyzer}, Run: observeTestSSA,
+	})
+}
 
 // Field selection alone does not establish a read or write. Follow actual
 // SSA memory operations only when their root still has a unique identity.

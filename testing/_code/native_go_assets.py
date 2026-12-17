@@ -32,7 +32,9 @@ def stage_ssa(home):
     if digest(data) != GO_TOOLS_SHA256:
         raise PackageError("Go analysis archive differs from pinned x/tools v0.22.0")
     root = home / "src/golang.org/x/tools"
-    packages = {"go/ssa", "go/ast/astutil", "go/types/typeutil", "internal/aliases",
+    packages = {"go/analysis", "go/analysis/internal/analysisflags", "go/analysis/unitchecker",
+                "go/analysis/passes/buildssa", "internal/analysisinternal", "internal/facts",
+                "go/types/objectpath", "go/ssa", "go/ast/astutil", "go/types/typeutil", "internal/aliases",
                 "internal/typeparams", "internal/stdlib", "internal/versions", "internal/typesinternal"}
     prefix = "golang.org/x/tools@v0.22.0/"
     with ZipFile(BytesIO(data)) as module:

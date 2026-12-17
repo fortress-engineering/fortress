@@ -498,10 +498,15 @@ var goWorkspaceV7Mode func() int
 var goWorkspaceV8Mode func() int
 var goWorkspaceV9Mode func() int
 var goTestDeclarationsMode func() int
+var goTestSSAMode func()
 
 // This file is linked only into trusted builds exposing the explicit v2 mode.
 // The single-file v1 collector and its byte identity remain untouched.
 func init() {
+	if goTestSSAMode != nil && os.Getenv("FORTRESS_GO_TEST_SSA_DIR") != "" {
+		goTestSSAMode()
+		os.Exit(2)
+	}
 	if len(os.Args) == 1 {
 		return
 	}

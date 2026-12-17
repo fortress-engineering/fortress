@@ -237,6 +237,59 @@ def check_native_results(go, request, environment, directory):
         process.stdout, process.stderr)
 
 
+def check_test_ssa(go, worker, environment, directory):
+    """Compare native internal and external test variants with exact source offsets."""
+    scratch = directory / "observations"
+    scratch.mkdir()
+    internal = b"""package alpha
+import "testing"
+func TestFlag(t *testing.T) { if !Flag() { t.Fatal("flag") } }
+"""
+    external = b"""package beta_test
+import "example.test/beta"
+func copied() bool { f := beta.Copied; return f() }
+func mixed(b bool) bool { f := beta.Copied; if b { f = beta.Typed }; return f() }
+func parameter(f func() bool) bool { return f() }
+type runner struct{}
+func (runner) helper() bool { return copied() }
+func init() { panic("must never run") }
+"""
+    selected = {"alpha/flag_test.go": internal, "beta/other_test.go": external}
+    for name, raw in selected.items():
+        (directory / name).write_bytes(raw)
+    result = subprocess.run(
+        [go, "vet", "-vettool=" + str(worker.resolve()), "./alpha", "./beta"],
+        cwd=directory, capture_output=True, timeout=180,
+        env=dict(environment, GO111MODULE="on", GOWORK=str(directory / "go.work"),
+                 FORTRESS_GO_TEST_SSA_DIR=str(scratch)),
+    )
+    assert result.returncode == 0, result.stderr[-1000:]
+    files = {row["file"]: row for path in scratch.glob("*.json")
+             for row in [json.loads(path.read_bytes())]}
+    assert set(files) == {"flag_test.go", "other_test.go", "oracle_test.go"}
+    for name, raw in selected.items():
+        row = files[Path(name).name]
+        assert row["schema_version"] == 1 and row["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+        assert (directory / name).read_bytes() == raw
+        for body in row["bodies"]:
+            assert raw[body["offset"]:].startswith(body["name"].encode())
+            assert all(raw[call["offset"]] == ord("(") for call in body["calls"])
+    assert files["flag_test.go"]["package"] == "example.test/alpha"
+    calls = files["flag_test.go"]["bodies"][0]["calls"]
+    assert [(c["package"], c["name"]) for c in calls] == [
+        ("example.test/alpha", "Flag"), ("testing", "Fatal")]
+    assert files["other_test.go"]["package"] == "example.test/beta_test"
+    bodies = {body["name"]: body for body in files["other_test.go"]["bodies"]}
+    assert set(bodies) == {"copied", "mixed", "parameter", "helper", "init"}
+    assert bodies["helper"]["receiver"] == "example.test/beta_test.runner"
+    assert bodies["helper"]["calls"][0]["name"] == "copied"
+    target, = bodies["copied"]["calls"]
+    assert (target["package"], target["name"]) == ("example.test/beta", "Copied")
+    for name in ("mixed", "parameter"):
+        unknown, = bodies[name]["calls"]
+        assert set(unknown) == {"activation", "offset"}
+
+
 def check_ssa(go, worker, digest, environment, directory):
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
     request = json.loads(request_with_source(SSA_SOURCES["beta/beta.go"], SSA_SOURCES))
@@ -279,6 +332,7 @@ def check_ssa(go, worker, digest, environment, directory):
     exits = [(item["caller"]["start_line"], item["name"], item["exit_bool"])
              for item in alpha["state_accesses"] if "exit_bool" in item]
     assert sorted(exits) == [(4, "On", True), (7, "On", False)], exits
+    check_test_ssa(go, worker, environment, directory)
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
     print(f"native Go v9 SSA gate passed on {request['target_os']}/amd64, worker {digest}")
 
