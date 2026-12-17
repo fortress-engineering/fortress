@@ -1144,6 +1144,51 @@ fn test_only_internal_and_external_packages_match_native_selection() {
     );
 }
 
+/// `T-GO-CONTROLLED-SUITE-005`
+/// Fortress classification: infrastructure
+#[test]
+fn static_test_compilation_checks_bodies_without_running_initializers() {
+    let Some(go) = super::test_go_executable() else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let project = fixture.project();
+    let scratch = fixture.host();
+    let pin = file_digest(&go);
+    let host = GoSuiteHost {
+        project_root: &project,
+        go_executable: &go,
+        go_sha256: &pin,
+        scratch_parent: &scratch,
+    };
+    let path = project.join("beta/beta_test.go");
+    let source = r#"package beta_test
+import ("testing"; "example.test/beta")
+func init() { panic("static analysis executed test code") }
+func TestUse(t *testing.T) { if beta.Use(2) != 4 { t.Fatal("wrong") } }
+"#;
+    fs::write(&path, source).unwrap();
+    let selected = observe_authored_go_workspace_packages(host).unwrap();
+    selected.native().check_test_bodies(host).unwrap();
+    fs::write(&path, source.replace("beta.Use(2)", "beta.Use(true)")).unwrap();
+    assert!(
+        selected
+            .native()
+            .check_test_bodies(host)
+            .unwrap_err()
+            .contains("differs from selected source")
+    );
+    let changed = observe_authored_go_workspace_packages(host).unwrap();
+    assert!(
+        changed
+            .native()
+            .check_test_bodies(host)
+            .unwrap_err()
+            .contains("native test compilation failed for example.test/beta")
+    );
+    assert!(fs::read_dir(&scratch).unwrap().next().is_none());
+}
+
 /// `T-GO-CONTROLLED-SUITE-004`
 /// Fortress classification: infrastructure
 #[test]

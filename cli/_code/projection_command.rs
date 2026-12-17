@@ -159,16 +159,21 @@ fn static_workspace(
     tests: &super::GoCertificationHost,
 ) -> Result<fortress_core::audit::RepositoryProjectionBundle, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let suite_host = super::go_native_suite::GoSuiteHost {
+        project_root: &root,
+        go_executable: &tests.tool,
+        go_sha256: &tests.tool_sha,
+        scratch_parent: &tests.scratch,
+    };
     let declarations = super::go_native_suite::observe_authored_go_workspace_test_declarations(
-        super::go_native_suite::GoSuiteHost {
-            project_root: &root,
-            go_executable: &tests.tool,
-            go_sha256: &tests.tool_sha,
-            scratch_parent: &tests.scratch,
-        },
+        suite_host,
         &tests.registration,
     )?;
     let (prepared, inventories) = declarations.selected_test_preparation(&root)?;
+    declarations
+        .closure()
+        .native()
+        .check_test_bodies(suite_host)?;
     let ccg = fortress_core::audit::compile_repository_go_ccg(
         &root,
         prepared.facts(),

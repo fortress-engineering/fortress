@@ -414,7 +414,10 @@ impl GoAuthoredWorkspaceTestObservations {
         }
         let facts = observe_go_test_governance(&inventories, source.source_files())
             .map_err(|error| error.to_string())?;
-        if facts.is_empty() || facts.iter().any(|fact| fact.governed_fact().is_none()) {
+        if facts.is_empty() {
+            return Err("Go Certification requires at least one selected Test".into());
+        }
+        if facts.iter().any(|fact| fact.governed_fact().is_none()) {
             return Err("Go Certification selection contains an ungoverned Test".into());
         }
         let mut eligible_test_ids = facts
@@ -656,35 +659,7 @@ pub fn observe_native_go_workspace_packages(
     if module_paths.len() > 8 || !package_names_valid(module_paths) {
         return Err("native Go module paths must be sorted and canonical".into());
     }
-    let root = host
-        .project_root
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    if !root.join("go.work").is_file() {
-        return Err("selected Go workspace lacks root go.work".into());
-    }
-    super::verifier_process::require_external_asset(host.go_executable, &root)?;
-    super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
-    let scratch_parent = host
-        .scratch_parent
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    let scratch = ScratchSession::create(&scratch_parent)?;
-    let before = source_digest(&root)?;
-    let mut version_command = go_command(host.go_executable, &root, &scratch.path);
-    version_command.arg("version");
-    let (version_bytes, status) = run_go(version_command, host.go_sha256, 4096, false)?;
-    let version = std::str::from_utf8(&version_bytes)
-        .map_err(|error| error.to_string())?
-        .trim();
-    let expected = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => "go version go1.22.12 windows/amd64",
-        ("linux", "x86_64") => "go version go1.22.2 linux/amd64",
-        _ => return Err("native Go package discovery is unsupported on this host".into()),
-    };
-    if status != 0 || version != expected {
-        return Err("native Go toolchain differs from the qualified pin".into());
-    }
+    let (root, scratch, before, version) = prepare_native_go(host)?;
     let mut modules = Vec::new();
     let mut packages = Vec::new();
     for module_path in module_paths {
@@ -1316,6 +1291,97 @@ fn package_names_valid(packages: &[String]) -> bool {
         })
 }
 
+fn prepare_native_go(
+    host: GoSuiteHost<'_>,
+) -> Result<(PathBuf, ScratchSession, String, &'static str), String> {
+    let root = host
+        .project_root
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !root.join("go.work").is_file() {
+        return Err("selected Go workspace lacks root go.work".into());
+    }
+    super::verifier_process::require_external_asset(host.go_executable, &root)?;
+    super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
+    let scratch_parent = host
+        .scratch_parent
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !scratch_parent.is_dir() {
+        return Err("trusted scratch parent is not a directory".into());
+    }
+    let scratch = ScratchSession::create(&scratch_parent)?;
+    let before = source_digest(&root)?;
+    let mut version = go_command(host.go_executable, &root, &scratch.path);
+    version.arg("version");
+    let (version_bytes, status) = run_go(version, host.go_sha256, 4096, false)?;
+    let version = std::str::from_utf8(&version_bytes)
+        .map_err(|error| error.to_string())?
+        .trim();
+    let expected = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "go version go1.22.12 windows/amd64",
+        ("linux", "x86_64") => "go version go1.22.2 linux/amd64",
+        _ => return Err("native Go suite is unsupported on this host".into()),
+    };
+    if status != 0 || version != expected {
+        return Err("native Go toolchain differs from the qualified pin".into());
+    }
+    Ok((root, scratch, before, expected))
+}
+
+fn compile_test_package(
+    host: GoSuiteHost<'_>,
+    root: &Path,
+    scratch: &ScratchSession,
+    index: usize,
+    package: &str,
+    before: &str,
+) -> Result<GoCompiledTestRun, String> {
+    let binary = scratch.path.join("binaries").join(format!("{index}.test"));
+    let mut compile = go_command(host.go_executable, root, &scratch.path);
+    compile
+        .arg("test")
+        .arg("-c")
+        .arg("-o")
+        .arg(&binary)
+        .arg(package);
+    let (_, status) = run_go(compile, host.go_sha256, 4096, true)?;
+    if status != 0 {
+        return Err(format!("native test compilation failed for {package}"));
+    }
+    let digest = native_binary_digest(&binary)?;
+    if source_digest(root)? != before {
+        return Err("Go source changed during selected-file discovery or compilation".into());
+    }
+    Ok(GoCompiledTestRun {
+        package: package.into(),
+        digest,
+    })
+}
+
+impl GoNativeWorkspacePackageList {
+    // Static projections must type-check selected Test bodies, but cannot run
+    // initializers or publish these binaries as evidence of Test execution.
+    pub(super) fn check_test_bodies(&self, host: GoSuiteHost<'_>) -> Result<(), String> {
+        let (root, scratch, before, version) = prepare_native_go(host)?;
+        if before != self.source_digest
+            || version != self.toolchain
+            || host.go_sha256 != self.tool_digest
+        {
+            return Err("Go Test compilation differs from selected source or toolchain".into());
+        }
+        for (index, package) in self.packages.iter().enumerate() {
+            if !package.internal_test_files().is_empty()
+                || !package.external_test_files().is_empty()
+            {
+                compile_test_package(host, &root, &scratch, index, package.package(), &before)?;
+            }
+        }
+        super::verifier_process::require_external_asset(host.go_executable, &root)?;
+        super::verifier_process::require_external_asset(host.scratch_parent, &root)
+    }
+}
+
 fn go_command(go: &Path, root: &Path, scratch: &Path) -> Command {
     let mut command = Command::new(go);
     command
@@ -1425,38 +1491,7 @@ pub fn execute_selected_go_suite(
     if !package_names_valid(packages) {
         return Err("selected native Go packages must be sorted and canonical".into());
     }
-    let root = host
-        .project_root
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    if !root.join("go.work").is_file() {
-        return Err("selected Go workspace lacks root go.work".into());
-    }
-    super::verifier_process::require_external_asset(host.go_executable, &root)?;
-    super::verifier_process::require_external_asset(host.scratch_parent, &root)?;
-    let scratch_parent = host
-        .scratch_parent
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    if !scratch_parent.is_dir() {
-        return Err("trusted scratch parent is not a directory".into());
-    }
-    let scratch = ScratchSession::create(&scratch_parent)?;
-    let before = source_digest(&root)?;
-    let mut version = go_command(host.go_executable, &root, &scratch.path);
-    version.arg("version");
-    let (version_bytes, status) = run_go(version, host.go_sha256, 4096, false)?;
-    let version = std::str::from_utf8(&version_bytes)
-        .map_err(|error| error.to_string())?
-        .trim();
-    let expected = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => "go version go1.22.12 windows/amd64",
-        ("linux", "x86_64") => "go version go1.22.2 linux/amd64",
-        _ => return Err("native Go suite is unsupported on this host".into()),
-    };
-    if status != 0 || version != expected {
-        return Err("native Go toolchain differs from the qualified pin".into());
-    }
+    let (root, scratch, before, version) = prepare_native_go(host)?;
     let mut native_lists = Vec::new();
     let mut compiled_tests = Vec::new();
     for (index, package) in packages.iter().enumerate() {
@@ -1471,25 +1506,9 @@ pub fn execute_selected_go_suite(
             digest: digest(&raw_json),
             raw_json,
         });
-        let binary = scratch.path.join("binaries").join(format!("{index}.test"));
-        let mut compile = go_command(host.go_executable, &root, &scratch.path);
-        compile
-            .arg("test")
-            .arg("-c")
-            .arg("-o")
-            .arg(&binary)
-            .arg(package);
-        let (_, status) = run_go(compile, host.go_sha256, 4096, true)?;
-        if status != 0 {
-            return Err(format!("native test compilation failed for {package}"));
-        }
-        compiled_tests.push(GoCompiledTestRun {
-            package: package.clone(),
-            digest: native_binary_digest(&binary)?,
-        });
-        if source_digest(&root)? != before {
-            return Err("Go source changed during selected-file discovery or compilation".into());
-        }
+        compiled_tests.push(compile_test_package(
+            host, &root, &scratch, index, package, &before,
+        )?);
     }
     let mut execute = go_command(host.go_executable, &root, &scratch.path);
     execute.args(["test", "-json", "-count=1"]);
