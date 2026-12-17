@@ -117,6 +117,26 @@ func Union(s *alpha.Switch, b bool) int { var a alpha.Stepper = s; if b { a = al
 func Unknown(a alpha.Stepper) int { return a.Step() }
 func Relay() bool { return alpha.Flag() }
 func Invert() bool { return !alpha.Flag() }
+func Merged(s, t *alpha.Switch, b bool) int {
+ var a alpha.Stepper = s
+ if b { a = t }
+ return a.Step()
+}
+func MaybeNil(s *alpha.Switch, b bool) int {
+ var a alpha.Stepper
+ if b { a = s }
+ return a.Step()
+}
+func Mixed(s *alpha.Switch, x alpha.Stepper, b bool) int {
+ var a alpha.Stepper = s
+ if b { a = x }
+ return a.Step()
+}
+type Named interface { Step() int; Name() string }
+type NamedSwitch struct{}
+func (NamedSwitch) Step() int { return 9 }
+func (NamedSwitch) Name() string { return "n" }
+func Narrow() int { var n Named = NamedSwitch{}; var a alpha.Stepper = n; return a.Step() }
 """,
 }
 
@@ -142,13 +162,17 @@ func TestWitnesses(t *testing.T) {
    s.ViaAlias(&alpha.Switch{})
    if s.On { t.Fatal("disjoint") }
    if Exact(s) != 3 || !s.On { t.Fatal("concrete receiver") }
+   left, right := &alpha.Switch{}, &alpha.Switch{}
+   if Merged(left, right, b) != 3 || left.On == b || right.On != b { t.Fatal("merged receiver") }
+   if Mixed(s, alpha.Other{}, b) != 3+4*n || Narrow() != 9 { t.Fatal("interface conversion") }
+   if b && MaybeNil(s, b) != 3 { t.Fatal("conditional assignment") }
    s.On = false
    if Union(s, b) != 3+4*n || s.On == b { t.Fatal("conditional receiver") }
    if Unknown(s) != 3 || Unknown(alpha.Other{}) != 7 { t.Fatal("parameter receiver") }
   }
  }
  if alpha.Calc(-2) != 2 || alpha.Calc(3) != 6 { t.Fatal("integer arithmetic") }
- for _, operation := range []func(){func(){alpha.Divide(0)}, func(){alpha.Shift(-1)}, func(){alpha.Read(nil)}} {
+ for _, operation := range []func(){func(){MaybeNil(&alpha.Switch{},false)}, func(){alpha.Divide(0)}, func(){alpha.Shift(-1)}, func(){alpha.Read(nil)}} {
   func() {
    defer func(){ if recover()==nil { t.Fatal("expected panic") } }()
    operation()
@@ -195,11 +219,15 @@ def check_ssa(go, worker, digest, environment, directory):
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {"Same": False, "Flag": True}
     rows = {row["caller_declaration"]["start_line"]: row for row in beta["calls"]}
-    assert set(rows) == {3, 4, 5, 6, 7}
+    assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27}, rows.keys()
+    for line, package, method in [(8, "alpha", 4), (27, "beta", 25)]:
+        assert rows[line]["resolution"] == "STATIC_INTERFACE_METHOD", rows[line]
+        assert rows[line]["declaration_package"] == "example.test/" + package
+        assert rows[line]["declaration"]["start_line"] == method
     assert rows[3]["resolution"] == "STATIC_INTERFACE_METHOD"
     assert rows[3]["declaration_package"] == "example.test/alpha"
     assert rows[3]["declaration"]["start_line"] == 4
-    for line in (4, 5):
+    for line in (4, 5, 13, 18):
         assert rows[line]["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH"
         assert rows[line].get("declaration") is None
     assert rows[6]["forwards_result"] and not rows[7].get("forwards_result")

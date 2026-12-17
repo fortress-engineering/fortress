@@ -298,7 +298,49 @@ func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []b
 	}
 }
 
-// Resolve an invoke only when SSA supplies the concrete box at this use.
+// An SSA merge may select different objects without changing dispatch.
+// Follow only compiler-provided merges and interface-to-interface conversions.
+// Nil, parameters, loads, opaque producers and conflicting types stay unknown.
+func concreteReceiver(value ssa.Value) types.Type {
+	var concrete types.Type
+	pending := []ssa.Value{value}
+	seen := make(map[ssa.Value]bool)
+	const maxOperands = 256
+	remaining := maxOperands
+	for len(pending) > 0 {
+		last := len(pending) - 1
+		current := pending[last]
+		pending = pending[:last]
+		if seen[current] {
+			continue
+		}
+		seen[current] = true
+		switch op := current.(type) {
+		case *ssa.MakeInterface:
+			typ := op.X.Type()
+			if concrete != nil && !types.Identical(typ, concrete) {
+				return nil
+			}
+			concrete = typ
+		case *ssa.ChangeInterface:
+			if remaining == 0 {
+				return nil
+			}
+			remaining--
+			pending = append(pending, op.X)
+		case *ssa.Phi:
+			if len(op.Edges) == 0 || len(op.Edges) > remaining {
+				return nil
+			}
+			remaining -= len(op.Edges)
+			pending = append(pending, op.Edges...)
+		default:
+			return nil
+		}
+	}
+	return concrete
+}
+
 // Method-set lookup retains Go visibility and pointer receiver semantics.
 // Promoted methods and implicit receiver wrappers remain opaque.
 func workspaceCallTarget(program *ssa.Program, call *ssa.CallCommon) *types.Func {
@@ -306,11 +348,13 @@ func workspaceCallTarget(program *ssa.Program, call *ssa.CallCommon) *types.Func
 		object, _ := callee.Object().(*types.Func)
 		return object
 	}
-	box, ok := call.Value.(*ssa.MakeInterface)
-	if !ok || !call.IsInvoke() {
+	if !call.IsInvoke() {
 		return nil
 	}
-	concrete := box.X.Type()
+	concrete := concreteReceiver(call.Value)
+	if concrete == nil {
+		return nil
+	}
 	selection := program.MethodSets.MethodSet(concrete).Lookup(call.Method.Pkg(), call.Method.Name())
 	if selection == nil || len(selection.Index()) != 1 {
 		return nil

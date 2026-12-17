@@ -421,18 +421,20 @@ func Unknown(action Action) int { return action.Apply() }
 func Either(c *TallyBox, b bool) int { var action Action = c; if b { action = FixedAction{} }; return action.Apply() }
 func Promoted() int { var action Action = Outer{}; return action.Apply() }
 func Adapted() int { var action Action = &FixedAction{}; return action.Apply() }
+func Merged(c, d *TallyBox, b bool) int { var action Action = c; if b { action = d }; return action.Apply() }
+func MaybeNil(c *TallyBox, b bool) int { var action Action; if b { action = c }; return action.Apply() }
 ''')
     before = snapshot(project)
     [graph] = json.loads(run(exe, *args))["native_graphs"]
     symbols = {row["id"]: row for row in graph["symbols"]}
     invokes = {symbols[row["caller"]]["name"]: row for row in graph["calls"]
                if row["site"]["path"] == "src/invoke.go"}
-    assert set(invokes) == {"Known", "Value", "Unknown", "Either", "Promoted", "Adapted"}
-    for name, line in (("Known", 4), ("Value", 6)):
+    assert set(invokes) == {"Known", "Value", "Unknown", "Either", "Promoted", "Adapted", "Merged", "MaybeNil"}
+    for name, line in (("Known", 4), ("Value", 6), ("Merged", 4)):
         assert invokes[name]["resolution"] == "STATIC_INTERFACE_METHOD"
         method = symbols[invokes[name]["callee"]]
         assert method["name"] == "Apply" and method["declaration"]["start_line"] == line
-    for name in ("Unknown", "Either", "Promoted", "Adapted"):
+    for name in ("Unknown", "Either", "Promoted", "Adapted", "MaybeNil"):
         assert invokes[name]["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH"
         assert invokes[name].get("callee") is None
     assert snapshot(project) == before
