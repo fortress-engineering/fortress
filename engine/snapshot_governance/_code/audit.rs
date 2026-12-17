@@ -7087,6 +7087,23 @@ fn build_affected_snapshot(
     // dependency graph to stable source-location keys and semantic digests.
     let mut stable_symbols = BTreeMap::<&str, String>::new();
     let mut native_effect_dependencies = BTreeMap::<&str, Vec<String>>::new();
+    // A catalog revision can change the witness without changing its effect label.
+    let mut native_catalogs = BTreeSet::new();
+    for (caller, digest) in state_effect.model().native_catalog_dependencies() {
+        let id = format!("authority:native-operation-summaries:{digest}");
+        if native_catalogs.insert(id.clone()) {
+            units.push(affected_unit(
+                &id,
+                AffectedUnitKind::AuthorityInput,
+                digest,
+                Vec::new(),
+            )?);
+        }
+        native_effect_dependencies
+            .entry(caller)
+            .or_default()
+            .push(id);
+    }
     if let Some(graphs) = psm.native_graphs() {
         let native_owned_paths = prepared
             .native_source_ownerships
@@ -7632,6 +7649,7 @@ fn build_affected_snapshot(
                 value.extend(state_contract_units.clone());
                 value.extend(summary_authority_units.clone());
                 value.push("authority:installed-operation-summaries".into());
+                value.extend(native_catalogs.iter().cloned());
                 value
             }
             ProjectionKind::InformationFlow => {

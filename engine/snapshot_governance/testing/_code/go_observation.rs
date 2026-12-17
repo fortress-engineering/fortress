@@ -6242,6 +6242,43 @@ func Isolated() (string, bool) { return beta.Shadow() }
             "legacy workers supply no indirect call evidence"
         );
         assert_eq!(sites[0]["caller"], sites[1]["caller"]);
+        let affected =
+            fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                |_| Ok(wire.to_vec()),
+                9,
+            )
+            .unwrap();
+        assert_ne!(sites[0]["catalog_digest"], sites[1]["catalog_digest"]);
+        for site in sites {
+            let digest = site["catalog_digest"].as_str().unwrap();
+            let id = format!("authority:native-operation-summaries:{digest}");
+            let units = affected.units();
+            assert_eq!(
+                units.iter().find(|unit| unit.id() == id).unwrap().digest(),
+                digest
+            );
+            let depends = |name: &str| {
+                units
+                    .iter()
+                    .find(|unit| unit.id() == name)
+                    .unwrap()
+                    .dependencies()
+                    .contains(&id)
+            };
+            assert!(depends("projection:state-effect"));
+            assert!(!depends("projection:psm"));
+            assert_eq!(
+                units
+                    .iter()
+                    .filter(|unit| unit.id().starts_with("effect:native:") && depends(unit.id()))
+                    .count(),
+                1
+            );
+        }
         assert_ne!(sites[0]["call"], sites[1]["call"]);
         for effect in ["environment.read", "filesystem.write"] {
             let site = sites

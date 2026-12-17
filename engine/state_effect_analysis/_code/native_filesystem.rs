@@ -151,7 +151,7 @@ impl SummaryContext {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(super) struct NativeOperationEffect {
     pub(super) call: String,
-    caller: String,
+    pub(super) caller: String,
     declaration_sha256: String,
     pub(super) catalog_digest: String,
     pub(super) summary_id: String,

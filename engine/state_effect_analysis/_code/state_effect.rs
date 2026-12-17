@@ -739,6 +739,13 @@ impl StateEffectAnalysisModel {
     pub fn effect_catalog(&self) -> &[EffectDescriptor] {
         &self.effect_catalog
     }
+    /// Binds each modeled native caller to the exact catalog supplying its evidence.
+    pub(crate) fn native_catalog_dependencies(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.native_operation_effects
+            .iter()
+            .map(|site| (site.caller.as_str(), site.catalog_digest.as_str()))
+    }
+
     /// Returns canonical summaries.
     #[must_use]
     pub fn summaries(&self) -> &[StateEffectSummary] {
@@ -1590,15 +1597,10 @@ fn analyze_state_effects_with_summaries_core(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: STATE_EFFECT_ANALYSIS_SCHEMA.into(),
         schema_version: STATE_EFFECT_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: if psm
-            .native_graphs()
-            .into_iter()
-            .flatten()
-            .any(|graph| {
-                graph.symbols.iter().any(|symbol| symbol.effect_free_body)
-                    || graph.effect_calls().any(|call| call.forwards_result)
-            })
-        {
+        semantic_version: if psm.native_graphs().into_iter().flatten().any(|graph| {
+            graph.symbols.iter().any(|symbol| symbol.effect_free_body)
+                || graph.effect_calls().any(|call| call.forwards_result)
+        }) {
             NATIVE_SCALAR_EFFECT_VERSION
         } else if psm
             .native_graphs()
