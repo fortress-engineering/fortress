@@ -5918,7 +5918,8 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
             )
             .unwrap();
         let effects = serde_json::to_value(result.model()).unwrap();
-        assert_eq!(effects["semantic_version"], "5.1.0");
+        assert_eq!(effects["semantic_version"], "5.2.0");
+        assert_eq!(effects["coverage"]["stateful_functions"], 4);
         for (name, direct, transitive) in [
             (
                 "Set",
@@ -5967,6 +5968,19 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                 .unwrap();
             assert_eq!(summary["direct_effects"], direct, "{name}");
             assert_eq!(summary["transitive_effects"], transitive, "{name}");
+            let reads = matches!(name, "Get" | "Load");
+            let writes = matches!(name, "Set" | "Save");
+            assert_eq!(summary["stateful"], reads || writes, "{name}");
+            assert_eq!(
+                summary["field_reads"],
+                if reads { json!(["Count"]) } else { json!([]) },
+                "{name}"
+            );
+            assert_eq!(
+                summary["field_writes"],
+                if writes { json!(["Count"]) } else { json!([]) },
+                "{name}"
+            );
             assert_eq!(
                 summary["effects"],
                 if name == "Local" {
@@ -6012,11 +6026,19 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         };
         let top = "go_function:v1:example.test/beta##Top";
         let denied = evaluate(top, json!(["owned_state_read"])).unwrap();
+        assert_eq!(
+            serde_json::to_value(denied.model()).unwrap()["coverage"]["effect_policy_checks"],
+            1
+        );
         assert_eq!(denied.effect_findings().len(), 1);
         let violations = serde_json::to_value(denied.model().violations()).unwrap();
         assert_eq!(violations[0]["forbidden_effect"], "owned_state_write");
         assert_eq!(violations[0]["rule_id"], "PROGRAM-EFFECT-001");
         let stricter = evaluate(top, json!([])).unwrap();
+        assert_eq!(
+            serde_json::to_value(stricter.model()).unwrap()["coverage"]["effect_policy_checks"],
+            1
+        );
         let identities = stricter
             .effect_findings()
             .iter()

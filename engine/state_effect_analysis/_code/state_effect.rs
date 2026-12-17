@@ -73,9 +73,8 @@ pub const STATE_EFFECT_ANALYSIS_SCHEMA: &str = "urn:fortress:schema:v5:state-eff
 pub const STATE_EFFECT_ANALYSIS_SCHEMA_VERSION: u16 = 5;
 /// Semantic version of the shared state/effect analyzer.
 pub const STATE_EFFECT_ANALYSIS_VERSION: &str = "5.0.1";
-/// Native field operations extend the shared analysis without changing
-/// the producer of existing Rust-only evidence.
-const NATIVE_FIELD_EFFECT_VERSION: &str = "5.1.0";
+/// Shared field membership and policy checks from native graph observations.
+const NATIVE_FIELD_EFFECT_VERSION: &str = "5.2.0";
 /// Stable analyzer identity.
 pub const STATE_EFFECT_ANALYZER_ID: &str = "fortress-state-effect-analysis";
 /// Normative typestate rule identity.
@@ -1441,7 +1440,6 @@ fn analyze_state_effects_with_summaries_core(
     let (mut effect_work, effect_iterations) = effect_deriver(&symbols, &execution_provenance)?;
     let mut violations =
         state_call_violations(psm, function_contracts, &owner_states, &symbols, &types);
-    let field_projection = field_projection_index(psm, &symbols, FIELD_PROJECTION_SCRATCH_BYTES);
     let mut summaries = Vec::new();
     for symbol in psm.symbols() {
         let contract = function_contracts.get(symbol.id());
@@ -1473,9 +1471,6 @@ fn analyze_state_effects_with_summaries_core(
                 &work,
             ));
         }
-        let [field_reads, field_writes] =
-            symbol_fields(psm, symbol.id(), field_projection.as_ref());
-        let stateful = state_type.is_some() || !field_reads.is_empty() || !field_writes.is_empty();
         let state_postconditions =
             if contract.is_some_and(|value| !value.state_ensures().is_empty()) {
                 if violations.iter().any(|item| {
@@ -1505,11 +1500,9 @@ fn analyze_state_effects_with_summaries_core(
                 StateEffectCoverage::Unsupported
             };
         summaries.push(StateEffectSummary {
-            stateful,
+            stateful: state_type.is_some(),
             input_receiver_state: input,
             output_receiver_state: output,
-            field_reads,
-            field_writes,
             state_preconditions,
             state_postconditions,
             ..effect_summary(
@@ -1528,6 +1521,12 @@ fn analyze_state_effects_with_summaries_core(
         &mut summaries,
     )?);
     summaries.sort_by(|left, right| left.symbol.cmp(&right.symbol));
+    let fields = field_projection_index(psm, &symbols, FIELD_PROJECTION_SCRATCH_BYTES);
+    for summary in &mut summaries {
+        [summary.field_reads, summary.field_writes] =
+            symbol_fields(psm, &summary.symbol, fields.as_ref());
+        summary.stateful |= !summary.field_reads.is_empty() || !summary.field_writes.is_empty();
+    }
     violations.sort();
     violations.dedup();
     let state_findings = violations
@@ -1565,7 +1564,13 @@ fn analyze_state_effects_with_summaries_core(
             .iter()
             .flat_map(|item| item.transitive_capabilities.iter().copied()),
     );
-    let coverage = coverage(&summaries, state_contracts, &violations, effect_iterations);
+    let coverage = coverage(
+        &summaries,
+        state_contracts,
+        function_contracts,
+        &violations,
+        effect_iterations,
+    );
     let model = StateEffectAnalysisModel {
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: STATE_EFFECT_ANALYSIS_SCHEMA.into(),
@@ -1575,6 +1580,9 @@ fn analyze_state_effects_with_summaries_core(
             .into_iter()
             .flatten()
             .any(|graph| !graph.state_accesses.is_empty())
+            || function_contracts
+                .contracts()
+                .any(|contract| contract.native_subject.is_some() && contract.effects().is_some())
         {
             NATIVE_FIELD_EFFECT_VERSION
         } else {
@@ -3712,7 +3720,14 @@ fn finding(
     CanonicalFinding::failure(
         definition,
         occurrence,
-        EvaluatorProvenance::new(STATE_EFFECT_ANALYZER_ID, STATE_EFFECT_ANALYSIS_VERSION)?,
+        EvaluatorProvenance::new(
+            STATE_EFFECT_ANALYZER_ID,
+            if native_subject.is_some() {
+                NATIVE_FIELD_EFFECT_VERSION
+            } else {
+                STATE_EFFECT_ANALYSIS_VERSION
+            },
+        )?,
         edition,
     )
 }
@@ -3720,6 +3735,7 @@ fn finding(
 fn coverage(
     summaries: &[StateEffectSummary],
     contracts: &ResolvedStateContracts,
+    function_contracts: &ResolvedFunctionContracts,
     violations: &[StateEffectViolation],
     iterations: usize,
 ) -> StateEffectCoverageSummary {
@@ -3760,9 +3776,18 @@ fn coverage(
                 )
             })
             .count(),
+        // Retain the original producer's proof count. Native policies also
+        // check positive evidence when the full upper bound remains unknown.
         effect_policy_checks: summaries
             .iter()
-            .filter(|item| item.effects == StateEffectCoverage::Proven)
+            .filter(|item| {
+                item.effects == StateEffectCoverage::Proven
+                    || function_contracts
+                        .get(&item.symbol)
+                        .filter(|contract| contract.native_subject.is_some())
+                        .and_then(FunctionContract::effects)
+                        .is_some()
+            })
             .count(),
         alias_escape_uncertainties: summaries
             .iter()

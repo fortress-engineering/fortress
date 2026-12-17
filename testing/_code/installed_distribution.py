@@ -484,6 +484,9 @@ func UnreachableCall() { if false { Inc() } }
         assert len({row["psm_digest"] for row in projections}) == 1
         assert any(row["symbol"] in names and "owned_state_write" in row["direct_effects"]
                    for row in projections[1]["summaries"])
+        fields = {names[row["symbol"]]: (row["field_reads"], row["field_writes"])
+                  for row in projections[1]["summaries"] if row["symbol"] in names and row["stateful"]}
+        assert fields == {"Inc": (["N"], ["N"]), "Read": (["N"], []), "Write": ([], ["N"])}
         selection = ("--root", project, "--go-host", registration, "--format", "json")
         base = json.loads(run(exe, "overlay", "base", *selection))
         original = source.read_bytes()
