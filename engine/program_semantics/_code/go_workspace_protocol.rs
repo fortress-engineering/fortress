@@ -281,6 +281,24 @@ impl GoNativeWorkspaceObservation {
         ))
     }
 
+    // External imports may execute initialization outside the admitted graph.
+    pub(crate) fn binds_closed_graph(
+        &self,
+        graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
+    ) -> bool {
+        self.schema_version == 9
+            && self.is_observed()
+            && graph.language == "go"
+            && graph.receipt_binding_sha256 == self.binding_sha256
+            && graph.response_sha256 == self.response_sha256
+            && self.observation.observed_packages.iter().all(|package| {
+                package
+                    .imports
+                    .iter()
+                    .all(|import| !import.standard_library)
+            })
+    }
+
     pub(crate) fn selected_source_paths(&self) -> impl Iterator<Item = &str> {
         self.observation
             .selection

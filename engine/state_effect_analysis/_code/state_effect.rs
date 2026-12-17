@@ -739,6 +739,26 @@ impl StateEffectAnalysisModel {
     pub fn effect_catalog(&self) -> &[EffectDescriptor] {
         &self.effect_catalog
     }
+    pub(crate) fn covers_native_bodies(
+        &self,
+        graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
+        require_policy: bool,
+    ) -> bool {
+        let covered = self
+            .summaries
+            .iter()
+            .filter(|summary| {
+                summary.uncertainty.is_empty()
+                    && (!require_policy || summary.effects == StateEffectCoverage::Proven)
+            })
+            .map(StateEffectSummary::symbol)
+            .collect::<BTreeSet<_>>();
+        graph
+            .symbols
+            .iter()
+            .all(|symbol| covered.contains(symbol.id.as_str()))
+    }
+
     /// Binds each modeled native caller to the exact catalog supplying its evidence.
     pub(crate) fn native_catalog_dependencies(&self) -> impl Iterator<Item = (&str, &str)> {
         self.native_operation_effects

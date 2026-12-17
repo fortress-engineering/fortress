@@ -26,6 +26,7 @@ use crate::information_flow::{InformationFlowEvaluation, PROGRAM_INFOFLOW_RULE_I
 use crate::ownership::{ARCH_OWNERSHIP_RULE_ID, evaluate_file_ownership};
 use crate::placement::{REPO_MODULE_RULE_ID, evaluate_module_grammar};
 use crate::profile::ResolvedProfiles;
+use crate::program_semantics::native_graph::NativeLanguageGraph;
 use crate::reference_resolution::{REPO_REFERENCE_RULE_ID, ReferenceResolutionEvaluation};
 use crate::rust_test_analyzer::RustTestObservation;
 use crate::semantic_analysis::{PROGRAM_DOMAIN_RULE_ID, SemanticAnalysisEvaluation};
@@ -224,6 +225,7 @@ pub struct CompleteEvaluationInputs<'a> {
     reference_resolution: &'a ReferenceResolutionEvaluation,
     source_architecture: &'a SourceArchitectureEvaluation,
     go_workspace_receipt_v8: bool,
+    go_graph: Option<&'a NativeLanguageGraph>,
 }
 
 /// Program-analysis evidence grouped as one semantic layer for rule evaluation.
@@ -314,6 +316,7 @@ impl<'a> CompleteEvaluationInputs<'a> {
             reference_resolution: repository.reference_resolution,
             source_architecture: repository.source_architecture,
             go_workspace_receipt_v8: false,
+            go_graph: None,
         }
     }
 
@@ -339,7 +342,23 @@ impl<'a> CompleteEvaluationInputs<'a> {
             reference_resolution: repository.reference_resolution,
             source_architecture: repository.source_architecture,
             go_workspace_receipt_v8: false,
+            go_graph: None,
         }
+    }
+
+    pub(crate) fn with_go_workspace(
+        mut self,
+        receipt: Option<&crate::go_observation::GoNativeWorkspaceObservation>,
+        program: Option<&'a crate::program_semantics::ProgramSemanticModel>,
+    ) -> Self {
+        if let Some(receipt) = receipt {
+            self.go_workspace_receipt_v8 = matches!(receipt.schema_version(), 8 | 9);
+            self.go_graph = program.and_then(|psm| match psm.native_graphs()? {
+                [graph] if receipt.binds_closed_graph(graph) => Some(graph),
+                _ => None,
+            });
+        }
+        self
     }
 
     /// Adds verified Go v8 workspace authority for rule-specific coverage.
@@ -376,6 +395,7 @@ struct EvaluationInputs<'a> {
     reference_resolution: Option<&'a ReferenceResolutionEvaluation>,
     source_architecture: Option<&'a SourceArchitectureEvaluation>,
     go_workspace_receipt_v8: bool,
+    go_graph: Option<&'a NativeLanguageGraph>,
 }
 
 impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
@@ -395,6 +415,7 @@ impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
             reference_resolution: Some(inputs.reference_resolution),
             source_architecture: Some(inputs.source_architecture),
             go_workspace_receipt_v8: inputs.go_workspace_receipt_v8,
+            go_graph: inputs.go_graph,
         }
     }
 }
@@ -516,12 +537,9 @@ impl SnapshotRuleEngine {
                     )?
                 };
             if go_source_present
-                && requires_go_coverage(rule.id(), go_test_present)
-                && !(matches!(
-                    rule.id(),
-                    SOURCE_PROFILE_RULE_ID | SOURCE_ARTIFACT_RULE_ID | ARCH_REALIZATION_RULE_ID
-                ) && go_v8_source_coverage_admitted(snapshot, inputs, rule.id()))
                 && execution.state == RuleExecutionState::Passed
+                && requires_go_coverage(rule.id(), go_test_present)
+                && !go_rule_covered(snapshot, inputs, rule.id())
             {
                 execution.state = RuleExecutionState::Unsupported;
                 execution.detail = format!(
@@ -541,6 +559,66 @@ impl SnapshotRuleEngine {
             rules,
             findings,
         })
+    }
+}
+
+fn go_rule_covered(
+    snapshot: &RepositorySnapshot,
+    inputs: EvaluationInputs<'_>,
+    rule_id: &str,
+) -> bool {
+    match rule_id {
+        SOURCE_PROFILE_RULE_ID | SOURCE_ARTIFACT_RULE_ID | ARCH_REALIZATION_RULE_ID => {
+            return go_v8_source_coverage_admitted(snapshot, inputs, rule_id);
+        }
+        PROGRAM_DOMAIN_RULE_ID | PROGRAM_EFFECT_RULE_ID | ARCH_SEMANTIC_RULE_ID => {}
+        _ => return false,
+    }
+    let (Some(graph), Some(semantic), Some(effects)) = (
+        inputs.go_graph,
+        inputs.semantic_analysis,
+        inputs.state_effect_analysis,
+    ) else {
+        return false;
+    };
+    // A resolved source profile alone does not prove executable coverage.
+    // In particular, separate Test inventories do not supply body proofs.
+    let selected = graph
+        .packages
+        .iter()
+        .flat_map(|package| &package.source_files)
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    if graph.symbols.is_empty()
+        || graph
+            .symbols
+            .iter()
+            .any(|symbol| !symbol.has_body || symbol.kind != "FUNCTION")
+        || !graph.source_declarations.as_ref().is_some_and(|items| {
+            items
+                .iter()
+                .all(|item| matches!(item.kind.as_str(), "TYPE" | "CONSTANT"))
+        })
+        || snapshot.files().iter().any(|file| {
+            file.path().strip_suffix(".go").is_some() && !selected.contains(file.path())
+        })
+        || !go_v8_source_coverage_admitted(snapshot, inputs, rule_id)
+        || semantic.model().psm_digest() != effects.model().psm_digest()
+        || !effects
+            .model()
+            .covers_native_bodies(graph, rule_id == PROGRAM_EFFECT_RULE_ID)
+    {
+        return false;
+    }
+    match rule_id {
+        PROGRAM_DOMAIN_RULE_ID => semantic.model().proves_native_returns(graph),
+        PROGRAM_EFFECT_RULE_ID => true,
+        ARCH_SEMANTIC_RULE_ID => inputs.semantic_conformance.is_some_and(|result| {
+            let summary = result.model().summary();
+            summary.deny_claims_passed() > 0
+                && summary.deny_claims_passed() == summary.evaluative_deny_claims()
+        }),
+        _ => false,
     }
 }
 

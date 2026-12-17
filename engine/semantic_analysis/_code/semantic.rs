@@ -324,6 +324,26 @@ impl SemanticAnalysisModel {
         &self.psm_digest
     }
 
+    pub(crate) fn proves_native_returns(
+        &self,
+        graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
+    ) -> bool {
+        let proved = self
+            .checks
+            .iter()
+            .filter(|check| {
+                check.kind == DomainCheckKind::FunctionPostcondition
+                    && check.state == AnalysisCoverageState::Proven
+                    && check.provenance.derivation == NATIVE_BOOLEAN_RETURN
+            })
+            .map(|check| check.producer_symbol.as_str())
+            .collect::<BTreeSet<_>>();
+        graph
+            .symbols
+            .iter()
+            .all(|symbol| proved.contains(symbol.id.as_str()))
+    }
+
     /// Returns function summaries in canonical symbol order.
     #[must_use]
     pub fn summaries(&self) -> &[FunctionSemanticSummary] {
@@ -3009,7 +3029,7 @@ impl AnalysisState {
                     line,
                     column,
                     symbol: symbol.id.clone(),
-                    derivation: "native_boolean_return".into(),
+                    derivation: NATIVE_BOOLEAN_RETURN.into(),
                     inputs,
                 },
                 flow,
@@ -3610,6 +3630,8 @@ fn integer_arithmetic(
     Some(SemanticDomain::integer(type_id, intervals, []))
 }
 
+const NATIVE_BOOLEAN_RETURN: &str = "native_boolean_return";
+
 fn aggregate_coverage(
     summaries: &[FunctionSemanticSummary],
     function_contracts: usize,
@@ -3640,7 +3662,14 @@ fn aggregate_coverage(
         }
     }
     SemanticAnalysisCoverage {
-        functions_analyzed: summaries.len(),
+        functions_analyzed: summaries.len()
+            + state
+                .checks
+                .iter()
+                .filter(|check| check.provenance.derivation == NATIVE_BOOLEAN_RETURN)
+                .map(|check| check.producer_symbol.as_str())
+                .collect::<BTreeSet<_>>()
+                .len(),
         function_contracts,
         function_summaries: summaries.len(),
         interprocedural_transfers,

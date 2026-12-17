@@ -440,6 +440,43 @@ func MaybeNil(c *TallyBox, b bool) int { var action Action; if b { action = c };
     assert snapshot(project) == before
 
 
+def check_go_contract_coverage(run, exe, project, registration, document):
+    """Separate proved returns and effects from missing and open claims."""
+    source = project / "src/sample.go"
+    original = source.read_bytes()
+    body = b"""package sample
+func Ready() bool { return true }
+type Predicate func() bool
+func Relay() bool { var f Predicate = Ready; return f() }
+"""
+    functions = [dict(symbol="go_function:v1:example.test/sample##" + name, requires=[],
+                      ensures=[{"return": True, "domain": {"kind": "boolean", "include": [True]}}],
+                      state_requires=[], state_ensures=[], effects={"allowed": []})
+                 for name in ("Ready", "Relay")]
+
+    def states():
+        audit = json.loads(run(exe, "audit", project, "--go-host", registration,
+                               "--format", "json", success=(1,)))
+        rules = {row["rule_id"]: row["state"] for row in audit["rules"]}
+        assert rules["ARCH-SEMANTIC-001"] == "FAILED"  # inherited Rust denial
+        return rules["PROGRAM-DOMAIN-001"], rules["PROGRAM-EFFECT-001"]
+
+    try:
+        source.write_bytes(body)
+        document("function_contracts", 6, functions=functions)
+        assert states() == ("PASSED", "PASSED")
+        source.write_bytes(body.replace(b"return true", b"return false"))
+        assert states() == ("FAILED", "PASSED")
+        source.write_bytes(body.replace(b"return f()", b"return !f()"))
+        assert states() == ("UNSUPPORTED", "UNSUPPORTED")
+        source.write_bytes(body)
+        functions[1]["effects"] = None
+        document("function_contracts", 6, functions=functions)
+        assert states() == ("PASSED", "UNSUPPORTED")
+    finally:
+        source.write_bytes(original)
+
+
 def check_go_receiver_states(run, exe, project, registration, args):
     """Exercise final stores, incomplete evidence and receiver alias controls."""
     config = project / "__fortress/.fsconfig"
@@ -448,6 +485,12 @@ def check_go_receiver_states(run, exe, project, registration, args):
     config.write_bytes(distribution.canonical(policy))
     authored = project / "authoring/sample/data"
     authored.mkdir(parents=True)
+    def document(name, version, **body):
+        data = {"$schema": f"urn:fortress:schema:v{version}:" + name.replace("_", "-"),
+                "schema_version": version, **body}
+        (authored / (name + ".json")).write_bytes((json.dumps(data, indent=2) + "\n").encode())
+
+    check_go_contract_coverage(run, exe, project, registration, document)
     (project / "src/gate.go").write_bytes(b'''package sample
 type Gate struct { Open, Dirty bool }
 func (g *Gate) Unlock() { g.Open = false; g.Open = 2 + 3 == 5; g.Dirty = false }
@@ -465,11 +508,6 @@ func (g *Gate) Early(v bool) { if v { return }; g.Open = true; g.Dirty = false }
 func (g *Gate) Rewrite(v bool) { g.Open = true; g.Dirty = false; if v { g.Open = false } }
 func (g *Gate) Close(v bool) int { g.Open = false; g.Dirty = false; if v { return 1 }; return 0 }
 ''')
-
-    def document(name, version, **body):
-        data = {"$schema": f"urn:fortress:schema:v{version}:" + name.replace("_", "-"),
-                "schema_version": version, **body}
-        (authored / (name + ".json")).write_bytes((json.dumps(data, indent=2) + "\n").encode())
 
     def state(name, opened):
         return dict(id=name, when=[dict(field=field, domain=dict(kind="boolean", include=[value]))
