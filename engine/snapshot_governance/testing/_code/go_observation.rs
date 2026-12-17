@@ -98,6 +98,25 @@ mod test_declarations {
             )
         };
         assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
+        let workspace = fixture.root.join("go.work");
+        for invalid in [
+            "go 1.22\nuse ../src\n",
+            "go 1.22\nuse ./src\nreplace example.org/a => ./src\n",
+            "go 1.22\ruse ./src\n",
+            "go 1.22\nuse (\n./src\n./src\n)\n",
+        ] {
+            fs::write(&workspace, invalid).unwrap();
+            assert!(
+                fortress_core::audit::GoWorkspaceAuthoredSource::capture(&fixture.root).is_err(),
+                "{invalid}"
+            );
+        }
+        fs::write(&workspace, b"go 1.22\r\n\r\nuse ./src\r\n").unwrap();
+        let source =
+            fortress_core::audit::GoWorkspaceAuthoredSource::capture(&fixture.root).unwrap();
+        assert_eq!(source.modules().len(), 1);
+        assert_eq!(source.modules()[0].module_path(), "example.test/sample");
+        assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
         for (name, data) in [
             ("foreign.c", ""),
             ("foreign.s", ""),

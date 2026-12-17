@@ -115,22 +115,28 @@ func workspaceDefinition(file *sourceFile, modules []goModuleInput) *goModuleRef
 		len(decoded) > maxGoModuleBytes || sha(decoded) != file.SHA256 {
 		return refuseGoModule("INVALID_WORKSPACE_DEFINITION", "INVALID_REQUEST", nil)
 	}
-	if !utf8.Valid(decoded) || strings.Contains(string(decoded), "\r") {
+	text := strings.ReplaceAll(string(decoded), "\r\n", "\n")
+	if !utf8.Valid(decoded) || strings.Contains(text, "\r") {
 		return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
 	}
 	lines := make([]string, 0, len(modules)+3)
-	for _, line := range strings.Split(string(decoded), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			lines = append(lines, line)
 		}
 	}
-	if len(lines) != len(modules)+3 || lines[0] != "go 1.22" || lines[1] != "use (" ||
-		lines[len(lines)-1] != ")" {
+	var entries []string
+	switch {
+	case len(modules) == 1 && len(lines) == 2 && lines[0] == "go 1.22" && strings.HasPrefix(lines[1], "use ./"):
+		entries = []string{strings.TrimPrefix(lines[1], "use ")}
+	case len(lines) == len(modules)+3 && lines[0] == "go 1.22" && lines[1] == "use (" && lines[len(lines)-1] == ")":
+		entries = lines[2 : len(lines)-1]
+	default:
 		return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
 	}
 	declared := make(map[string]bool, len(modules))
-	for _, line := range lines[2 : len(lines)-1] {
+	for _, line := range entries {
 		if !strings.HasPrefix(line, "./") || len(strings.Fields(line)) != 1 || declared[line[2:]] {
 			return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
 		}

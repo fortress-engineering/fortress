@@ -591,7 +591,9 @@ def selected_go_workspace_worker(run, exe, slot, manifest, results):
     policy = json.loads(config.read_bytes())
     policy["observation_exclusions"] = []
     config.write_bytes(distribution.canonical(policy))
-    (project / "go.work").write_bytes(b"go 1.22\n\nuse (\n ./src\n)\n")
+    workspace = (b"go 1.22\r\n\r\nuse ./src\r\n" if attachment["format"] == distribution.GO_WORKSPACE_FORMAT
+                 else b"go 1.22\n\nuse (\n ./src\n)\n")
+    (project / "go.work").write_bytes(workspace)
     (project / "src/go.mod").write_bytes(b"module example.test/sample\n\ngo 1.22\n")
     source = project / "src/sample.go"
     source.write_bytes(b'package sample\nimport "errors"\nfunc Failure() error { return errors.New("x") }\n')

@@ -1,6 +1,5 @@
 //! Explicit, read-only host admission for bounded Go compiler observations.
 
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -627,52 +626,40 @@ pub(super) fn run_workspace_audit_auto<O: Write, E: Write>(
         )?;
         return Ok(super::EXIT_USAGE);
     }
-    let root_path = Path::new(root);
-    let entry = selected_workspace_members(root_path)
-        .ok()
-        .and_then(|members| members.into_iter().map(|(_, path)| path).min());
-    let Some(entry) = entry else {
-        writeln!(
-            error,
-            "Go workspace audit failed: no supported root go.work members"
+    let result = (|| {
+        let format = match options {
+            [] => super::AuditFormat::Human,
+            [flag, value] if flag == "--format" => {
+                super::parse_audit_format(value).map_err(str::to_owned)?
+            }
+            _ => return Err("Unsupported Go workspace audit arguments.".into()),
+        };
+        let registration = Path::new(registration);
+        let mode = match workspace_host_mode(registration)? {
+            9 => Mode::WorkspaceV9,
+            8 => Mode::WorkspaceV8,
+            7 => Mode::WorkspaceV7,
+            _ => return Err("Unsupported Go workspace version".into()),
+        };
+        let audit = with_workspace_selection(
+            Path::new(root),
+            registration,
+            mode,
+            |root, selected, context, pin, command| {
+                fortress_core::audit::audit_repository_with_go_workspace_version(
+                    root,
+                    selected,
+                    context,
+                    pin,
+                    |bytes| run_collector(command, bytes, pin.executable_sha256),
+                    mode.workspace_version()?,
+                )
+                .map_err(|e| e.to_string())
+            },
         )?;
-        return Ok(super::EXIT_USAGE);
-    };
-    let target_os = std::env::consts::OS;
-    let target_arch = if std::env::consts::ARCH == "x86_64" {
-        "amd64"
-    } else {
-        "unsupported"
-    };
-    let version = match workspace_host_mode(Path::new(registration)) {
-        Ok(version) => version,
-        Err(failure) => {
-            writeln!(
-                error,
-                "Go workspace audit failed: {}",
-                readable_text(&failure)
-            )?;
-            return Ok(super::EXIT_USAGE);
-        }
-    };
-    let (flag, mode) = if version == 9 {
-        ("--go-workspace-v9", Mode::WorkspaceV9)
-    } else if version == 8 {
-        ("--go-workspace-v8", Mode::WorkspaceV8)
-    } else {
-        ("--go-workspace-v7", Mode::WorkspaceV7)
-    };
-    let mut selected = vec![
-        root.to_owned(),
-        flag.into(),
-        registration.to_owned(),
-        "go.work".into(),
-        entry,
-        target_os.into(),
-        target_arch.into(),
-    ];
-    selected.extend_from_slice(options);
-    run_workspace_audit_mode(&selected, output, error, mode)
+        Ok((audit, format))
+    })();
+    write_workspace_audit(result, output, error)
 }
 
 fn run_workspace_audit_mode<O: Write, E: Write>(
@@ -681,7 +668,15 @@ fn run_workspace_audit_mode<O: Write, E: Write>(
     error: &mut E,
     mode: Mode,
 ) -> io::Result<u8> {
-    match collect_workspace_audit(arguments, mode) {
+    write_workspace_audit(collect_workspace_audit(arguments, mode), output, error)
+}
+
+fn write_workspace_audit(
+    result: Result<(fortress_core::audit::AuditResult, super::AuditFormat), String>,
+    output: &mut impl Write,
+    error: &mut impl Write,
+) -> io::Result<u8> {
+    match result {
         Ok((result, format)) => {
             match format {
                 super::AuditFormat::Human => write!(output, "{}", result.to_human())?,
@@ -897,46 +892,18 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
 }
 
 fn selected_workspace_members(root: &Path) -> Result<Vec<(String, String)>, String> {
-    let text = fs::read_to_string(root.join("go.work")).map_err(|error| error.to_string())?;
-    let lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>();
-    if lines.len() < 4 || lines[0] != "go 1.22" || lines[1] != "use (" || lines.last() != Some(&")")
-    {
-        return Err("UNSUPPORTED_GO_WORKSPACE_DECLARATIONS".into());
-    }
-    let mut members = Vec::new();
-    for line in &lines[2..lines.len() - 1] {
-        let directory = line
-            .strip_prefix("./")
-            .ok_or("UNSUPPORTED_GO_WORKSPACE_MEMBER")?;
-        if !is_canonical_relative_path(directory) || directory.split('/').any(|part| part == "..") {
-            return Err("UNSUPPORTED_GO_WORKSPACE_MEMBER".into());
-        }
-        let mod_text = fs::read_to_string(root.join(directory).join("go.mod"))
-            .map_err(|error| error.to_string())?;
-        let mod_lines = mod_text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>();
-        let [module, version] = mod_lines.as_slice() else {
-            return Err("UNSUPPORTED_GO_MODULE_DECLARATIONS".into());
-        };
-        let module_path = module
-            .strip_prefix("module ")
-            .ok_or("UNSUPPORTED_GO_MODULE_DECLARATIONS")?;
-        if *version != "go 1.22" || module_path.is_empty() {
-            return Err("UNSUPPORTED_GO_MODULE_DECLARATIONS".into());
-        }
-        members.push((directory.to_owned(), module_path.to_owned()));
-    }
-    if members.len() > 8 || members.is_empty() {
-        return Err("GO_WORKSPACE_MEMBER_LIMIT".into());
-    }
-    Ok(members)
+    let source = fortress_core::audit::GoWorkspaceAuthoredSource::capture(root)
+        .map_err(|e| e.to_string())?;
+    Ok(source
+        .modules()
+        .iter()
+        .map(|member| {
+            (
+                member.directory().to_owned(),
+                member.module_path().to_owned(),
+            )
+        })
+        .collect())
 }
 
 fn run_mode<O: Write, E: Write>(

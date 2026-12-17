@@ -457,15 +457,12 @@ pub(crate) struct GoWorkspaceRequest<'a> {
     version: u16,
 }
 
-fn workspace_definition(
-    bytes: &[u8],
-    members: &[GoWorkspaceMember<'_>],
-) -> Result<(), GoObservationError> {
+fn workspace_directories(bytes: &[u8]) -> Result<Vec<&str>, GoObservationError> {
     if bytes.len() > MAX_MOD {
         return Err(GoObservationError::ResourceLimit);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| GoObservationError::UnsupportedContext)?;
-    if text.contains('\r') {
+    if !text.is_ascii() || text.replace("\r\n", "\n").contains('\r') {
         return Err(GoObservationError::UnsupportedContext);
     }
     let lines = text
@@ -473,21 +470,29 @@ fn workspace_definition(
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
-    if lines.len() != members.len() + 3
-        || lines.first() != Some(&"go 1.22")
-        || lines.get(1) != Some(&"use (")
-        || lines.last() != Some(&")")
-    {
-        return Err(GoObservationError::UnsupportedContext);
-    }
-    let declared = lines[2..lines.len() - 1]
+    let entries = match lines.as_slice() {
+        ["go 1.22", single] => std::slice::from_ref(single),
+        ["go 1.22", "use (", entries @ .., ")"] if (1..=MAX_PACKAGES).contains(&entries.len()) => {
+            entries
+        }
+        _ => return Err(GoObservationError::UnsupportedContext),
+    };
+    let prefix = if lines.len() == 2 { "use ./" } else { "./" };
+    entries
         .iter()
         .map(|line| {
-            line.strip_prefix("./")
-                .filter(|rest| !rest.contains(char::is_whitespace))
+            line.strip_prefix(prefix)
+                .filter(|path| !path.is_empty() && !path.contains(char::is_whitespace))
+                .ok_or(GoObservationError::UnsupportedContext)
         })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(GoObservationError::UnsupportedContext)?;
+        .collect()
+}
+
+fn workspace_definition(
+    bytes: &[u8],
+    members: &[GoWorkspaceMember<'_>],
+) -> Result<(), GoObservationError> {
+    let declared = workspace_directories(bytes)?;
     let expected = members
         .iter()
         .map(|member| member.directory)
@@ -535,31 +540,11 @@ pub(crate) fn authored_workspace_modules(
     let definition = source
         .bytes("go.work")
         .ok_or(GoObservationError::UnsupportedContext)?;
-    if definition.len() > MAX_MOD {
-        return Err(GoObservationError::ResourceLimit);
-    }
-    let text =
-        std::str::from_utf8(definition).map_err(|_| GoObservationError::UnsupportedContext)?;
-    let lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>();
-    if lines.len() < 4
-        || lines.len() > 11
-        || lines.first() != Some(&"go 1.22")
-        || lines.get(1) != Some(&"use (")
-        || lines.last() != Some(&")")
-    {
-        return Err(GoObservationError::UnsupportedContext);
-    }
+    let directories = workspace_directories(definition)?;
     let mut modules = Vec::new();
     let mut seen_directories = BTreeSet::new();
     let mut seen_paths = BTreeSet::new();
-    for line in &lines[2..lines.len() - 1] {
-        let directory = line
-            .strip_prefix("./")
-            .ok_or(GoObservationError::UnsupportedContext)?;
+    for directory in directories {
         if !portable_ascii_path(directory)
             || directory.split('/').any(reserved)
             || !seen_directories.insert(directory.to_ascii_lowercase())
@@ -601,14 +586,6 @@ pub(crate) fn authored_workspace_modules(
     }) {
         return Err(GoObservationError::UnsupportedContext);
     }
-    let borrowed = modules
-        .iter()
-        .map(|module| GoWorkspaceMember {
-            directory: &module.directory,
-            module_path: &module.module_path,
-        })
-        .collect::<Vec<_>>();
-    workspace_definition(definition, &borrowed)?;
     modules.sort_by(|left, right| left.module_path.cmp(&right.module_path));
     Ok(modules)
 }
