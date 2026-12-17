@@ -73,6 +73,7 @@ pub const STATE_EFFECT_ANALYSIS_SCHEMA: &str = "urn:fortress:schema:v5:state-eff
 pub const STATE_EFFECT_ANALYSIS_SCHEMA_VERSION: u16 = 5;
 /// Semantic version of the shared state/effect analyzer.
 pub const STATE_EFFECT_ANALYSIS_VERSION: &str = "5.0.1";
+const NATIVE_EFFECT_UPPER_BOUND: &str = "unsupported_construct:native_effect_upper_bound";
 /// Shared field membership and policy checks from native graph observations.
 const NATIVE_FIELD_EFFECT_VERSION: &str = "5.2.0";
 const NATIVE_SCALAR_EFFECT_VERSION: &str = "5.3.0";
@@ -739,6 +740,68 @@ impl StateEffectAnalysisModel {
     pub fn effect_catalog(&self) -> &[EffectDescriptor] {
         &self.effect_catalog
     }
+    /// Check normal-return state guarantees independently of effect policies.
+    /// The frontend rejects state preconditions. Until receiver call composition
+    /// is supported, require every stateful operation to be a direct exit store.
+    pub(crate) fn proves_native_state(
+        &self,
+        graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
+    ) -> bool {
+        let methods = graph
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "METHOD")
+            .map(|s| s.id.as_str())
+            .collect::<BTreeSet<_>>();
+        if methods.is_empty()
+            || graph.effect_calls().any(|call| {
+                methods.contains(call.caller.as_str())
+                    || call.callee.as_deref().is_none_or(|id| methods.contains(id))
+            })
+        {
+            return false;
+        }
+        let mut exits = BTreeSet::new();
+        for access in &graph.state_accesses {
+            if !methods.contains(access.symbol.as_str())
+                || !access.receiver
+                || access.read
+                || !access.write
+                || access.exit_bool.is_none()
+            {
+                return false;
+            }
+            exits.insert(access.symbol.as_str());
+        }
+        if exits != methods {
+            return false;
+        }
+        let summaries = self
+            .summaries
+            .iter()
+            .map(|s| (s.symbol(), s))
+            .collect::<BTreeMap<_, _>>();
+        graph.symbols.iter().all(|symbol| {
+            let Some(summary) = summaries.get(symbol.id.as_str()) else {
+                return false;
+            };
+            if !methods.contains(symbol.id.as_str()) {
+                return summary.uncertainty.is_empty() && !summary.stateful;
+            }
+            summary.stateful
+                && summary.state_postconditions == StateEffectCoverage::Proven
+                && matches!(
+                    summary.output_receiver_state,
+                    Some(TypestateClassification::Exact { .. })
+                )
+                && summary.direct_effects == [FunctionEffect::ReceiverStateWrite]
+                && summary
+                    .uncertainty
+                    .iter()
+                    .all(|reason| reason == NATIVE_EFFECT_UPPER_BOUND)
+        })
+    }
+
     pub(crate) fn covers_native_bodies(
         &self,
         graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
@@ -1832,8 +1895,7 @@ fn append_native_effects(
         for symbol in &graph.symbols {
             let mut seed = empty_effect_work();
             if !symbol.effect_free_body && !wrappers.contains(symbol.id.as_str()) {
-                seed.uncertain
-                    .insert_borrowed("unsupported_construct:native_effect_upper_bound");
+                seed.uncertain.insert_borrowed(NATIVE_EFFECT_UPPER_BOUND);
             }
             work.insert(symbol.id.clone(), seed);
             provenance.insert(symbol.id.clone(), graph.execution_provenance(symbol));

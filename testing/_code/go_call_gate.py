@@ -109,6 +109,9 @@ func Calc(x int) int { if x > 0 { return 2*x }; return -x }
 func Divide(x int) int { return 7/x }
 func Shift(x int) int { return 1<<x }
 func Read(p *int) int { return *p }
+type Gate struct { Dirty, Open bool }
+func (g *Gate) Unlock() { g.Dirty = false; g.Open = true }
+func (g *Gate) Partial(skip bool) { g.Dirty = false; if skip { return }; g.Open = true }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -182,6 +185,14 @@ func TestWitnesses(t *testing.T) {
   if !Loop(0) || !Loop(3) { t.Fatal("loop function") }
   if alpha.Same() || alpha.Diff() == b || !Relay() || Invert() { t.Fatal("returns", b) }
   for _, initial := range []bool{false, true} {
+   g := alpha.Gate{Dirty:b, Open:initial}
+   g.Unlock()
+   if g.Dirty || !g.Open { t.Fatal("two-field exit", initial, b) }
+   for _, skip := range []bool{false,true} {
+    g = alpha.Gate{Dirty:b, Open:initial}
+    g.Partial(skip)
+    if g.Dirty || g.Open != (initial || !skip) { t.Fatal("partial exit", initial, b, skip) }
+   }
    s := &alpha.Switch{On:initial}
    n := 0
    if b { n = 1 }
@@ -366,7 +377,10 @@ def check_ssa(go, worker, digest, environment, directory):
     assert rows[6]["forwards_result"] and not rows[7].get("forwards_result")
     exits = [(item["caller"]["start_line"], item["name"], item["exit_bool"])
              for item in alpha["state_accesses"] if "exit_bool" in item]
-    assert sorted(exits) == [(4, "On", True), (7, "On", False)], exits
+    assert sorted(exits) == [
+        (4, "On", True), (7, "On", False), (19, "Dirty", False),
+        (19, "Open", True), (20, "Dirty", False),
+    ], exits
     check_test_ssa(go, worker, environment, directory)
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
     print(f"native Go v9 SSA gate passed on {request['target_os']}/amd64, worker {digest}")

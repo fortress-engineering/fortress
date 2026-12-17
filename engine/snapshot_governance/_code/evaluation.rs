@@ -573,6 +573,7 @@ fn go_rule_covered(
         }
         PROGRAM_DOMAIN_RULE_ID
         | PROGRAM_EFFECT_RULE_ID
+        | PROGRAM_STATE_RULE_ID
         | PROGRAM_INFOFLOW_RULE_ID
         | ARCH_SEMANTIC_RULE_ID => {}
         _ => return false,
@@ -594,10 +595,12 @@ fn go_rule_covered(
         .collect::<std::collections::BTreeSet<_>>();
     let closed = graph.closed_test_files();
     selected.extend(closed.iter().copied());
-    if !graph.symbols.iter().any(|symbol| symbol.kind == "FUNCTION")
+    let production =
+        |kind: &str| kind == "FUNCTION" || (rule_id == PROGRAM_STATE_RULE_ID && kind == "METHOD");
+    if !graph.symbols.iter().any(|symbol| production(&symbol.kind))
         || graph.symbols.iter().any(|symbol| {
             !symbol.has_body
-                || !(symbol.kind == "FUNCTION"
+                || !(production(&symbol.kind)
                     || (symbol.kind == "TEST_FUNCTION"
                         && (rule_id == ARCH_SEMANTIC_RULE_ID || symbol.test_predicate.is_some())
                         && closed.contains(symbol.declaration.path.as_str())))
@@ -612,9 +615,15 @@ fn go_rule_covered(
         })
         || !go_v8_source_coverage_admitted(snapshot, inputs, rule_id)
         || semantic.model().psm_digest() != effects.model().psm_digest()
-        || !effects
-            .model()
-            .covers_native_bodies(graph, rule_id == PROGRAM_EFFECT_RULE_ID)
+    {
+        return false;
+    }
+    if rule_id == PROGRAM_STATE_RULE_ID {
+        return effects.model().proves_native_state(graph);
+    }
+    if !effects
+        .model()
+        .covers_native_bodies(graph, rule_id == PROGRAM_EFFECT_RULE_ID)
     {
         return false;
     }
