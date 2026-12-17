@@ -234,9 +234,9 @@ pub(super) fn boolean_marker<'de, D: serde::Deserializer<'de>>(
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct StateAccess {
+pub(super) struct StateAccess {
     #[serde(
         default,
         deserialize_with = "boolean_marker",
@@ -244,16 +244,86 @@ struct StateAccess {
     )]
     boolean_field: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    exit_bool: Option<bool>,
+    pub(super) exit_bool: Option<bool>,
     caller: Span,
     body: Span,
-    root: Span,
+    pub(super) root: Span,
     base: Span,
-    field: Span,
-    name: String,
-    receiver: bool,
+    pub(super) field: Span,
+    pub(super) name: String,
+    pub(super) receiver: bool,
     read: bool,
     write: bool,
+}
+
+impl StateAccess {
+    // Production and Test workers emit the same physical field witnesses.
+    fn verify_site<'a>(
+        &self,
+        source: &'a SourceText<'_>,
+        receiver: Option<&str>,
+    ) -> Result<&'a str, GoObservationError> {
+        let body = source.span(&self.body)?;
+        let base = source.span(&self.base)?;
+        if !(self.read || self.write)
+            || (self.boolean_field.is_some() && !self.receiver)
+            || (self.exit_bool.is_some()
+                && (self.boolean_field.is_none()
+                    || !self.write
+                    || !receiver.is_some_and(|r| r.starts_with('*'))))
+            || self.body.path != self.caller.path
+            || self.base.path != self.body.path
+            || self.field.path != self.body.path
+            || self.caller.end_byte > self.body.start_byte
+            || self.body.start_byte >= self.base.start_byte
+            || self.base.end_byte >= self.field.start_byte
+            || self.field.end_byte >= self.body.end_byte
+            || !body.starts_with('{')
+            || !body.ends_with('}')
+            || !display_name(base)
+            || !display_name(&self.name)
+            || self.name != source.span(&self.field)?
+            || (self.receiver
+                && (receiver.is_none()
+                    || self.root.path != self.caller.path
+                    || self.root.end_byte >= self.caller.start_byte
+                    || source.span(&self.root)? != base))
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        Ok(base)
+    }
+
+    pub(super) fn bind_test_site<'a>(
+        &mut self,
+        source: &'a SourceText<'_>,
+        caller: &Span,
+        extent: &Span,
+        receiver: Option<&str>,
+    ) -> Result<&'a str, GoObservationError> {
+        let (parent, name) = caller
+            .path
+            .rsplit_once('/')
+            .map_or(("", caller.path.as_str()), |(dir, name)| {
+                (&caller.path[..=dir.len()], name)
+            });
+        for site in [
+            &mut self.caller,
+            &mut self.body,
+            &mut self.field,
+            &mut self.base,
+        ] {
+            if site.path != name {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            site.path.clone_from(&caller.path);
+        }
+        if self.root.path.contains(['/', '\\']) || &self.caller != caller || &self.body != extent {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        self.root.path.insert_str(0, parent);
+        self.verify_site(source, receiver)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1155,40 +1225,20 @@ impl GoModuleRequest<'_> {
                     decl.span == access.caller && decl.implementation == Implementation::SourceBody
                 })
                 .ok_or(GoObservationError::InvalidResponse)?;
-            let body = self.base.span(&access.body)?;
-            let base = self.base.span(&access.base)?;
-            if !(access.read || access.write)
-                || (access.boolean_field.is_some() && !access.receiver)
-                || (access.exit_bool.is_some()
-                    && (access.boolean_field.is_none()
-                        || !access.write
-                        || !caller
-                            .receiver_type
-                            .as_deref()
-                            .is_some_and(|r| r.starts_with('*'))
-                        || !exits.insert((&access.caller, &access.name))))
-                || !sites.insert(&access.field)
-                || access.body.path != access.caller.path
-                || access.base.path != access.body.path
-                || access.field.path != access.body.path
-                || access.caller.end_byte > access.body.start_byte
-                || access.body.start_byte >= access.base.start_byte
-                || access.base.end_byte >= access.field.start_byte
-                || access.field.end_byte >= access.body.end_byte
-                || !body.starts_with('{')
-                || !body.ends_with('}')
-                || !display_name(base)
+            let source = self
+                .base
+                .files
+                .get(path)
+                .ok_or(GoObservationError::InvalidResponse)?;
+            let base = access.verify_site(source, caller.receiver_type.as_deref())?;
+            if !sites.insert(&access.field)
                 || base != self.base.span(&access.root)?
-                || !display_name(&access.name)
-                || access.name != self.base.span(&access.field)?
+                || (access.exit_bool.is_some() && !exits.insert((&access.caller, &access.name)))
             {
                 return Err(GoObservationError::InvalidResponse);
             }
             if access.receiver {
                 if caller.kind != DeclarationKind::Method
-                    || caller.receiver_type.is_none()
-                    || access.root.path != access.caller.path
-                    || access.root.end_byte >= access.caller.start_byte
                     || enclosing
                         .next()
                         .is_some_and(|(_, prev)| prev.span.end_byte > access.root.start_byte)

@@ -77,6 +77,7 @@ impl TestSourceDeclaration {
 pub(crate) struct GoTestSourceProfile {
     pub(super) body_ref: Option<String>,
     pub(super) bodies: BTreeMap<usize, TestBodyEvidence>,
+    pub(super) storage: BTreeMap<Span, String>,
     pub(crate) external: bool,
     pub(crate) path: String,
     pub(crate) digest: String,
@@ -266,6 +267,8 @@ pub(super) struct TestBodyEvidence {
     pub(super) signature: String,
     pub(super) receiver: Option<String>,
     pub(super) calls: Vec<TestCallEvidence>,
+    #[serde(default)]
+    pub(super) state_accesses: Vec<super::module_observation::StateAccess>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -304,14 +307,9 @@ impl GoTestSourceProfile {
             return Err(GoObservationError::InvalidResponse);
         }
         let mut positions = BTreeSet::new();
-        let lines = std::iter::once(0)
-            .chain(
-                source
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, b)| (*b == b'\n').then_some(i + 1)),
-            )
-            .collect::<Vec<_>>();
+        let text = super::SourceText::new(source)?;
+        let lines = &text.line_starts;
+        let mut previous_end = 0;
         for (mut body, decl) in file
             .bodies
             .into_iter()
@@ -356,6 +354,26 @@ impl GoTestSourceProfile {
                 call.line = lines.partition_point(|start| *start <= call.offset);
                 call.column = 1 + call.offset - lines[call.line - 1];
             }
+            let mut exits = BTreeSet::new();
+            for access in &mut body.state_accesses {
+                let base =
+                    access.bind_test_site(&text, &decl.span, extent, body.receiver.as_deref())?;
+                if !positions.insert(access.field.start_byte)
+                    || (access.receiver && access.root.start_byte < previous_end)
+                    || (access.exit_bool.is_some() && !exits.insert(access.name.as_str()))
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                if !access.receiver
+                    && self
+                        .storage
+                        .insert(access.root.clone(), base.to_owned())
+                        .is_some_and(|prior| prior != base)
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+            }
+            previous_end = extent.end_byte;
             self.bodies.insert(body.offset, body);
         }
         Ok(())
@@ -383,7 +401,11 @@ impl GoSelectedTestInventory {
             }
             let file: TestFileEvidence =
                 parse_strict_json_bytes(raw).map_err(|_| GoObservationError::InvalidResponse)?;
-            count += file.bodies.iter().map(|b| 1 + b.calls.len()).sum::<usize>();
+            count += file
+                .bodies
+                .iter()
+                .map(|b| 1 + b.calls.len() + b.state_accesses.len())
+                .sum::<usize>();
             if count > MAX_RECORDS {
                 return Err(GoObservationError::ResourceLimit);
             }
@@ -409,6 +431,7 @@ impl GoSelectedTestInventory {
                     .ok_or(GoObservationError::InvalidResponse)?;
                 let source = read(&profile.path)?;
                 profile.bodies.clear();
+                profile.storage.clear();
                 profile.reconcile_bodies(file, &source)?;
                 profile.body_ref = Some(sha256(
                     format!("go-test-ssa-v1\0{worker}\0{driver}\0{hash}").as_bytes(),
@@ -736,6 +759,7 @@ impl GoNativeTestObservation {
                     GoTestSourceProfile {
                         body_ref: None,
                         bodies: BTreeMap::new(),
+                        storage: BTreeMap::new(),
                         external: file.package_role == Some(PackageRole::ExternalTest),
                         path: file.path.clone(),
                         digest: file.sha256.clone(),

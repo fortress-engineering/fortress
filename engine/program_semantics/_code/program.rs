@@ -2573,7 +2573,7 @@ impl ProgramSemanticModel {
                 7 => (PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, 9, "9.0.0", "3.0.0"),
                 8 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.0.0", "4.0.0"),
                 9 if graph.symbols.iter().any(|s| s.test_body_ref.is_some()) => {
-                    (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.3.0", "5.3.0")
+                    (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.4.0", "5.4.0")
                 }
                 9 if graph.symbols.iter().any(|s| s.test_source_ref.is_some()) => {
                     (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.2.0", "5.2.0")

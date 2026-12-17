@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
@@ -37,11 +38,12 @@ type testSSAFile struct {
 }
 
 type testSSABody struct {
-	Name      string        `json:"name"`
-	Offset    int           `json:"offset"`
-	Signature string        `json:"signature"`
-	Receiver  string        `json:"receiver,omitempty"`
-	Calls     []testSSACall `json:"calls"`
+	Name      string          `json:"name"`
+	Offset    int             `json:"offset"`
+	Signature string          `json:"signature"`
+	Receiver  string          `json:"receiver,omitempty"`
+	Calls     []testSSACall   `json:"calls"`
+	State     []goStateAccess `json:"state_accesses,omitempty"`
 }
 
 type testSSACall struct {
@@ -59,17 +61,23 @@ func testSSAReceiver(fn *types.Func) string {
 	return ""
 }
 
-func testSSACalls(fn *ssa.Function, file *token.File, count *int) ([]testSSACall, error) {
+func testSSAOperations(pass *analysis.Pass, fn *ssa.Function, file *token.File, count *int) ([]testSSACall, []goStateAccess, error) {
+	out := goSSAObservations{fields: make(map[token.Pos]goFieldAccess)}
+	reachable := reachableBlocks(fn)
 	calls := []testSSACall{}
 	for _, block := range fn.Blocks {
+		if !reachable[block.Index] {
+			continue
+		}
 		for _, inst := range block.Instrs {
+			out.observeField(fn, inst)
 			call, ok := inst.(ssa.CallInstruction)
 			if !ok || !call.Common().Pos().IsValid() {
 				continue
 			}
 			pos := call.Common().Pos()
 			if fn.Prog.Fset.File(pos) != file || *count >= maxRecords {
-				return nil, errors.New("test call outside evidence bounds")
+				return nil, nil, errors.New("test call outside evidence bounds")
 			}
 			*count++
 			row := testSSACall{Offset: file.Offset(pos), Activation: "ORDINARY"}
@@ -86,7 +94,36 @@ func testSSACalls(fn *ssa.Function, file *token.File, count *int) ([]testSSACall
 			calls = append(calls, row)
 		}
 	}
-	return calls, nil
+	out.observeReceiverExit(fn, reachable)
+	decl, ok := fn.Syntax().(*ast.FuncDecl)
+	if !ok || decl.Body == nil {
+		return nil, nil, errors.New("missing test declaration")
+	}
+	caller := span(pass.Fset, decl.Name.Pos(), decl.Name.End())
+	body := span(pass.Fset, decl.Body.Pos(), decl.Body.End())
+	var accesses []goStateAccess
+	ast.Inspect(decl.Body, func(node ast.Node) bool {
+		if _, nested := node.(*ast.FuncLit); nested {
+			return false
+		}
+		if expr, ok := node.(*ast.SelectorExpr); ok {
+			if access, found := out.stateAccess(expr, pass.TypesInfo, pass.Pkg, pass.Fset, caller, body); found {
+				*count++
+				if *count > maxRecords {
+					return false
+				}
+				for _, site := range []*sourceSpan{&access.Caller, &access.Body, &access.Base, &access.Field, &access.Root} {
+					site.Path = filepath.Base(site.Path)
+				}
+				accesses = append(accesses, access)
+			}
+		}
+		return true
+	})
+	if *count > maxRecords {
+		return nil, nil, errors.New("test state count exceeds bound")
+	}
+	return calls, accesses, nil
 }
 
 func writeTestSSA(directory string, row testSSAFile) error {
@@ -136,12 +173,12 @@ func observeTestSSA(pass *analysis.Pass) (any, error) {
 		if count > maxRecords {
 			return nil, errors.New("test body count exceeds bound")
 		}
-		calls, err := testSSACalls(fn, file, &count)
+		calls, accesses, err := testSSAOperations(pass, fn, file, &count)
 		if err != nil {
 			return nil, err
 		}
 		row.Bodies = append(row.Bodies, testSSABody{
-			obj.Name(), file.Offset(fn.Pos()), types.TypeString(fn.Signature, nil), testSSAReceiver(obj), calls,
+			obj.Name(), file.Offset(fn.Pos()), types.TypeString(fn.Signature, nil), testSSAReceiver(obj), calls, accesses,
 		})
 	}
 	for _, row := range rows {

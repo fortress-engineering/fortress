@@ -534,6 +534,31 @@ func nullaryBool(sig *types.Signature) bool {
 		sig.Results().At(0).Name() == ""
 }
 
+// Join SSA memory operations to direct source selectors in the owning package.
+// A selector alone is insufficient evidence of either a load or a store.
+func (out goSSAObservations) stateAccess(expr *ast.SelectorExpr, info *types.Info, pkg *types.Package, positions *token.FileSet, caller, body sourceSpan) (goStateAccess, bool) {
+	access, ok := out.fields[expr.Sel.Pos()]
+	if !ok {
+		return goStateAccess{}, false
+	}
+	base, simple := ast.Unparen(expr.X).(*ast.Ident)
+	sel := info.Selections[expr]
+	root := access.root
+	if !simple || sel == nil || sel.Kind() != types.FieldVal || len(sel.Index()) != 1 ||
+		info.Uses[base] != root || root.Pkg() != pkg {
+		return goStateAccess{}, false
+	}
+	return goStateAccess{
+		BooleanField: root.Parent() != pkg.Scope() && types.Identical(sel.Type(), types.Typ[types.Bool]),
+		ExitBool:     access.exitBool, Caller: caller, Body: body,
+		Root:  span(positions, root.Pos(), root.Pos()+token.Pos(len(root.Name()))),
+		Base:  span(positions, base.Pos(), base.End()),
+		Field: span(positions, expr.Sel.Pos(), expr.Sel.End()),
+		Name:  expr.Sel.Name, Receiver: root.Parent() != pkg.Scope(),
+		Read: access.read, Write: access.write,
+	}, true
+}
+
 func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 	packages := []goModuleFacts{}
 	var observations goSSAObservations
@@ -659,23 +684,10 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 					}
 					switch current := node.(type) {
 					case *ast.SelectorExpr:
-						if access, ok := observations.fields[current.Sel.Pos()]; ok && callerKind == "FUNCTION" {
-							base, simple := ast.Unparen(current.X).(*ast.Ident)
-							sel := entry.info.Selections[current]
-							if simple && sel != nil && sel.Kind() == types.FieldVal && len(sel.Index()) == 1 &&
-								entry.info.Uses[base] == access.root && access.root.Pkg() == entry.pkg {
+						if callerKind == "FUNCTION" {
+							if access, ok := observations.stateAccess(current, entry.info, entry.pkg, graph.positions, *callerDeclaration, *callerBody); ok {
 								total++
-								root := access.root
-								facts.StateAccesses = append(facts.StateAccesses, goStateAccess{
-									BooleanField: root.Parent() != entry.pkg.Scope() && types.Identical(sel.Type(), types.Typ[types.Bool]),
-									ExitBool:     access.exitBool,
-									Caller:       *callerDeclaration, Body: *callerBody,
-									Root:  span(graph.positions, root.Pos(), root.Pos()+token.Pos(len(root.Name()))),
-									Base:  span(graph.positions, base.Pos(), base.End()),
-									Field: span(graph.positions, current.Sel.Pos(), current.Sel.End()),
-									Name:  current.Sel.Name, Receiver: root.Parent() != entry.pkg.Scope(),
-									Read: access.read, Write: access.write,
-								})
+								facts.StateAccesses = append(facts.StateAccesses, access)
 							}
 						}
 						if staticCalls != nil && entry.info.Selections[current] == nil {

@@ -17,6 +17,20 @@ use super::{
 };
 type Declarations = BTreeMap<(String, Span), String>;
 
+fn graph_state_access(symbol: &str, access: &super::StateAccess) -> NativeStateAccess {
+    NativeStateAccess {
+        boolean_field: access.boolean_field,
+        exit_bool: access.exit_bool,
+        symbol: symbol.to_owned(),
+        root: graph_span(&access.root),
+        field: access.name.clone(),
+        site: graph_span(&access.field),
+        receiver: access.receiver,
+        read: access.read,
+        write: access.write,
+    }
+}
+
 fn graph_span(span: &Span) -> NativeGraphSpan {
     NativeGraphSpan {
         path: span.path.clone(),
@@ -190,17 +204,7 @@ impl GoNativeWorkspaceObservation {
                 let symbol = declarations
                     .get(&(package.import_path.clone(), access.caller.clone()))
                     .ok_or(GoObservationError::InvalidResponse)?;
-                state_accesses.push(NativeStateAccess {
-                    boolean_field: access.boolean_field,
-                    exit_bool: access.exit_bool,
-                    symbol: symbol.clone(),
-                    root: graph_span(&access.root),
-                    field: access.name.clone(),
-                    site: graph_span(&access.field),
-                    receiver: access.receiver,
-                    read: access.read,
-                    write: access.write,
-                });
+                state_accesses.push(graph_state_access(symbol, access));
             }
             for call in &package.calls {
                 let caller_kind = call
@@ -354,10 +358,64 @@ impl GoNativeWorkspaceObservation {
         })
     }
 
-    fn append_test_calls(
+    // Package storage can be declared in another selected file. Match the
+    // complete declaration span and package, including the external test suffix.
+    fn verify_test_storage(
+        &self,
+        tests: &[GoSelectedTestInventory],
+    ) -> Result<(), GoObservationError> {
+        let mut variables = BTreeMap::new();
+        for package in &self.observation.observed_packages {
+            for decl in package
+                .source_declarations
+                .iter()
+                .flatten()
+                .filter(|d| d.kind == "VARIABLE")
+            {
+                variables.insert(
+                    &decl.span,
+                    (package.import_path.clone(), decl.name.as_str()),
+                );
+            }
+        }
+        for inventory in tests {
+            for file in &inventory.profiles {
+                for decl in file
+                    .declarations
+                    .iter()
+                    .filter(|d| d.kind == "VARIABLE_DECLARATION")
+                {
+                    variables.insert(
+                        &decl.span,
+                        (
+                            file.import_path(inventory.package_path()),
+                            decl.name.as_str(),
+                        ),
+                    );
+                }
+            }
+        }
+        for inventory in tests {
+            for file in &inventory.profiles {
+                let package = file.import_path(inventory.package_path());
+                for (root, name) in &file.storage {
+                    if !variables
+                        .get(root)
+                        .is_some_and(|(owner, var)| owner == &package && *var == name.as_str())
+                    {
+                        return Err(GoObservationError::InvalidResponse);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn append_test_operations(
         tests: &[GoSelectedTestInventory],
         symbols: &[NativeGraphSymbol],
         calls: &mut Vec<NativeGraphCall>,
+        state_accesses: &mut Vec<NativeStateAccess>,
     ) -> Result<(), GoObservationError> {
         let mut targets = BTreeMap::new();
         let mut callers = BTreeMap::new();
@@ -388,6 +446,12 @@ impl GoNativeWorkspaceObservation {
                 let caller = callers
                     .get(&(file.path.as_str(), *offset))
                     .ok_or(GoObservationError::InvalidResponse)?;
+                for access in &body.state_accesses {
+                    if state_accesses.len() >= super::MAX_RECORDS {
+                        return Err(GoObservationError::ResourceLimit);
+                    }
+                    state_accesses.push(graph_state_access(&caller.id, access));
+                }
                 for call in &body.calls {
                     if calls.len() >= super::MAX_RECORDS {
                         return Err(GoObservationError::ResourceLimit);
@@ -521,7 +585,8 @@ impl GoNativeWorkspaceObservation {
         let packages = self.graph_packages()?;
         let source_declarations = self.graph_declarations(&owners)?;
         let (mut symbols, declarations) = self.graph_symbols(&owners)?;
-        let (mut calls, state_accesses) = self.graph_calls(&owners, &declarations, &mut symbols)?;
+        let (mut calls, mut state_accesses) =
+            self.graph_calls(&owners, &declarations, &mut symbols)?;
         let mut limitations = self.observation.limitations.clone();
         if self.schema_version == 9 && !tests.is_empty() {
             let production_count = symbols.len();
@@ -531,7 +596,12 @@ impl GoNativeWorkspaceObservation {
                     .iter()
                     .any(|s| s.test_body_ref.is_some())
                 {
-                    Self::append_test_calls(tests, &symbols, &mut calls)?;
+                    self.verify_test_storage(tests)?;
+                    let previous = state_accesses.len();
+                    Self::append_test_operations(tests, &symbols, &mut calls, &mut state_accesses)?;
+                    if previous < state_accesses.len() {
+                        limitations.push("SELECTED_TEST_FIELD_OPERATIONS_PARTIAL".into());
+                    }
                     limitations.push("TEST_SSA_CALLS_DO_NOT_ESTABLISH_EFFECT_BOUNDS".into());
                 } else {
                     limitations.push("SELECTED_TEST_DECLARATIONS_ONLY".into());

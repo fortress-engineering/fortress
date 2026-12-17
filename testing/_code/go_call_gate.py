@@ -244,6 +244,13 @@ def check_test_ssa(go, worker, environment, directory):
     internal = b"""package alpha
 import "testing"
 func TestFlag(t *testing.T) { if !Flag() { t.Fatal("flag") } }
+var state Switch
+func update() { state.On = !state.On }
+func (s *Switch) clear() { s.On = false }
+func (s Switch) copyOnly() { s.On = false }
+func shadow() { var state Switch; state.On = true }
+func dead() { if false { state.On = true; Flag() } }
+func nested() { _ = func() { state.On = true } }
 """
     external = b"""package beta_test
 import "example.test/beta"
@@ -278,6 +285,14 @@ func init() { panic("must never run") }
     calls = files["flag_test.go"]["bodies"][0]["calls"]
     assert [(c["package"], c["name"]) for c in calls] == [
         ("example.test/alpha", "Flag"), ("testing", "Fatal")]
+    local = {body["name"]: body for body in files["flag_test.go"]["bodies"]}
+    writes = local["update"]["state_accesses"]
+    assert [(a["name"], a["read"], a["write"], a["receiver"]) for a in writes] == [
+        ("On", False, True, False), ("On", True, False, False)]
+    cleared, = local["clear"]["state_accesses"]
+    assert cleared["receiver"] and cleared["write"] and cleared["exit_bool"] is False
+    assert all(not local[name].get("state_accesses") for name in ("copyOnly", "shadow", "dead", "nested"))
+    assert not local["dead"]["calls"]
     assert files["other_test.go"]["package"] == "example.test/beta_test"
     bodies = {body["name"]: body for body in files["other_test.go"]["bodies"]}
     assert set(bodies) == {"copied", "mixed", "parameter", "helper", "init"}
