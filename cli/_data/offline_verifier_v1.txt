@@ -325,6 +325,130 @@ def legacy_json(value):
     return value
 
 
+def native_execution_nodes(nodes, root, binding, obligations):
+    """Resolve native Test edges and preserve the legacy single-suite root."""
+    def matching(kind):
+        return [n for n in nodes.values() if n["kind"] == kind]
+
+    groups = matching("native_suite_collection")
+    suites = matching("go_workspace_suite_execution") + matching("rust_workspace_suite_execution")
+    providers = matching("controlled_go_provider_envelope") + matching("controlled_cargo_provider_envelope")
+    tests = matching("go_test_execution") + matching("rust_test_execution")
+    if not suites:
+        require(not groups and not providers and not tests and "test_execution_digest" not in root["payload"],
+                "MISSING_REFERENCE", "native suite absent")
+        return set(), False
+    source, = matching("certification_source_snapshot")
+    require(len(suites) <= 2 and len(groups) == len(suites) - 1 and
+            all(n["subject"] == root["subject"] for n in suites + providers + groups),
+            "BINDING_MISMATCH", "native suite subject or multiplicity differs")
+    combined = bool(groups)
+    parent = groups[0] if combined else suites[0]
+    require(root["payload"].get("test_execution_digest") == parent["id"],
+            "BINDING_MISMATCH", "native execution digest differs")
+    passed = all(n["result"] == "PASS" for n in suites)
+    if combined:
+        require(parent["inputs"] == sorted(n["id"] for n in suites) and parent["evidence_class"] == "AGGREGATE"
+                and parent["payload"] == source["payload"] and parent["producer"] == root["producer"]
+                and parent["producer_semantic_version"] == root["producer_semantic_version"]
+                and parent["result"] == ("PASS" if passed else "FAIL"),
+                "INCONSISTENT_RESULT", "native suite collection differs")
+    claimed, expected, used = set(), {}, set()
+    for suite in suites:
+        go = suite["kind"] == "go_workspace_suite_execution"
+        provider_kind = "controlled_go_provider_envelope" if go else "controlled_cargo_provider_envelope"
+        records = matching(provider_kind)
+        payload = suite["payload"]
+        require(suite["evidence_class"] == "EXECUTED_TEST" and suite["result"] in ("PASS", "FAIL")
+                and suite["inputs"] == sorted([source["id"], *[r["id"] for r in records]])
+                and (not combined or (len(records) == 1 and payload["canonical_unfiltered"] is True)),
+                "MISSING_REFERENCE", "native suite provider or source edge differs")
+        if records:
+            record, = records
+            used.add(record["id"])
+            envelope = record["payload"]["envelope"]
+            raw = record["payload"]["raw_execution_record"]
+            require(record["inputs"] == [source["id"]] and record["result"] == "OBSERVED"
+                    and record["evidence_class"] == "OBSERVATION"
+                    and envelope["format"] == ("GO_SUITE" if go else "CARGO_SUITE")
+                    and envelope["run_manifest"]["binding"] == binding
+                    and envelope["payload_digest"] == hashed(raw),
+                    "BINDING_MISMATCH", "controlled provider differs")
+            require(raw["certification_source_digest"] == binding["subject_ref"]
+                    and all(raw[k] == payload[k] for k in ("toolchain", "certification_source_digest",
+                        "test_inventory_digest", "eligible_test_ids", "ignored_test_ids", "canonical_unfiltered"))
+                    and raw["executor"] == suite["producer"] and raw["executor_version"] == suite["producer_semantic_version"]
+                    and raw["passed"] is (suite["result"] == "PASS"),
+                    "INCONSISTENT_RESULT", "suite differs from provider execution")
+            if go:
+                require(payload["go_execution"] == raw and payload["command"] == envelope["run_manifest"]["execution"]["arguments"],
+                        "BINDING_MISMATCH", "Go execution differs")
+            elif combined:
+                require(raw["executor"] == "fortress-cargo-artifact-executor" and raw["toolchain"] == "1.97.1"
+                        and payload["command"] == ["cargo", "+1.97.1", "--config", "_data/cargo_config.toml", "test",
+                         "--manifest-path", "_data/Cargo.toml", "--workspace", "--all-targets", "--all-features",
+                         "--message-format=json-render-diagnostics"], "BINDING_MISMATCH", "Cargo artifact execution differs")
+        eligible, ignored = payload["eligible_test_ids"], payload["ignored_test_ids"]
+        ordered(eligible)
+        ordered(ignored)
+        ids = set(eligible) | set(ignored)
+        require(not claimed.intersection(ids) and len(ids) == len(eligible) + len(ignored)
+                and payload["test_inventory_digest"] == hashed(dict(eligible=eligible, ignored=ignored)),
+                "BINDING_MISMATCH", "duplicate or substituted native inventory")
+        claimed.update(ids)
+        if suite["result"] == "PASS" and payload["canonical_unfiltered"] is True:
+            for identity in eligible:
+                expected[identity] = suite
+    require(used == {n["id"] for n in providers} and len(tests) == len(expected),
+            "MISSING_REFERENCE", "unbound provider or missing native Test")
+    for test in tests:
+        suite = expected.pop(test["subject"], None)
+        require(suite is not None and test["inputs"] == [suite["id"]] and test["result"] == "PASS"
+                and test["kind"] == suite["kind"].replace("workspace_suite", "test")
+                and test["evidence_class"] == "EXECUTED_TEST" and test["producer"] == suite["producer"]
+                and test["producer_semantic_version"] == suite["producer_semantic_version"],
+                "BINDING_MISMATCH", "Test not executed by its selected suite")
+    refs = {n["id"] for n in tests}
+    for row in obligations:
+        if row["kind"] == "FEATURE_REQUIREMENT":
+            support = row["evidence_refs"]
+            require(len(support) == len(set(support)) and set(support) <= refs
+                    and (row["status"] != "PASS" or (passed and support)),
+                    "INCONSISTENT_RESULT", "requirement execution support differs")
+    return ({parent["id"]} if combined else set()), not passed
+
+
+def native_requirement_check(artifacts, raw, nodes):
+    """Check retained requirement-to-test bindings without deriving intent from execution."""
+    if "ccg" not in artifacts or "certification" not in artifacts:
+        return
+    cert, ccg = artifacts["certification"], artifacts["ccg"]
+    root = nodes[cert["certification_digest"]]
+    ccg_id = root["payload"]["semantic_artifacts"]["ccg"]
+    artifact = nodes[ccg_id]
+    digest = sha(raw["ccg"])
+    descriptors = [a for a in artifacts["conformance-declaration"]["proof_manifest"] if a["id"] == "ccg"]
+    require(artifact["kind"] == "semantic_artifact:ccg" and artifact["payload"]["artifact_digest"] == digest
+            and descriptors == [dict(id="ccg", byte_count=len(raw["ccg"]), content_digest=digest)],
+            "DIGEST_MISMATCH", "CCG differs from certification or declaration")
+    verification = ccg["verification"]
+    require(verification["observed_test_source_resolution_supported"] is True,
+            "MISSING_REFERENCE", "CCG lacks observed Test declarations")
+    declared = {}
+    for support in verification["requirement_support"]:
+        identity = support["requirement"]
+        ids = support["declared_tests"]
+        require(identity not in declared and len(ids) == len(set(ids)), "DUPLICATE_IDENTITY", "ambiguous requirement")
+        declared[identity] = set(ids)
+    rows = [r for r in cert["obligations"] if r["kind"] == "FEATURE_REQUIREMENT"]
+    require({r["subject"] for r in rows} == set(declared), "MISSING_REFERENCE", "requirement inventory differs")
+    for row in rows:
+        actual = {nodes[ref]["subject"] for ref in row["evidence_refs"]}
+        expected = declared[row["subject"]]
+        require(actual <= expected and (row["status"] != "PASS" or actual == expected),
+                "BINDING_MISMATCH", "execution evidence differs from declared Tests")
+
+
 def graph_check(graph, certification, graph_bytes, binding):
     closed(graph, "$schema schema_version subject standard profile nodes root_obligations coverage provenance")
     closed(graph["standard"], "id edition")
@@ -371,6 +495,7 @@ def graph_check(graph, certification, graph_bytes, binding):
     require(root["payload"]["standard"] == graph["standard"] and root["payload"]["profile"] == graph["profile"]["id"],
             "BINDING_MISMATCH", "native root authority differs from graph")
     profile_node = native_authority_nodes(nodes, graph, root, binding)
+    suite_roots, native_failed = native_execution_nodes(by_id, root, binding, certification["obligations"])
     states = []
     obligation_ids=set()
     for obligation in certification["obligations"]:
@@ -379,7 +504,9 @@ def graph_check(graph, certification, graph_bytes, binding):
         identity=(obligation["kind"],obligation["subject"])
         require(identity not in obligation_ids,"DUPLICATE_IDENTITY","duplicate certification obligation")
         obligation_ids.add(identity)
-        require(obligation["evidence_refs"] and all(i in by_id for i in obligation["evidence_refs"]), "MISSING_REFERENCE", "certification support absent")
+        failed_suite = native_failed and obligation["kind"] == "FEATURE_REQUIREMENT" and obligation["status"] == "FAIL"
+        require((obligation["evidence_refs"] or failed_suite) and all(i in by_id for i in obligation["evidence_refs"]),
+                "MISSING_REFERENCE", "certification support absent")
         require(obligation["status"] in ["INVALID", "FAIL", "STALE", "MISSING", "PASS"], "UNSUPPORTED_VERSION", "unknown certification status")
         states.append(obligation["status"])
     aggregate = next((s for s in ["INVALID", "FAIL", "STALE", "MISSING"] if s in states), "PASS")
@@ -396,7 +523,7 @@ def graph_check(graph, certification, graph_bytes, binding):
     trusted = root["payload"]["trusted_assertion_dependencies"]
     require(len(trusted) == len(set(trusted)) and all(ref in by_id and by_id[ref]["evidence_class"] == "TRUSTED_ASSERTION" for ref in trusted),
             "MISSING_REFERENCE", "trusted assertion dependency differs")
-    require(set(root["inputs"]) == {n["id"] for n in wrappers} | set(trusted)
+    require(set(root["inputs"]) == {n["id"] for n in wrappers} | set(trusted) | suite_roots
             and certification["trusted_assertion_dependencies"] == [by_id[ref]["subject"] for ref in trusted],
             "MISSING_REFERENCE", "certification trust closure differs")
     summary = {state.lower(): states.count(state) for state in ["PASS", "FAIL", "STALE", "MISSING", "INVALID"]}
@@ -1191,6 +1318,65 @@ def _provider_reference_ordered(values, identity):
     _provider_xml_require(keys == sorted(set(keys), key=_provider_reference_order), 'duplicate/unordered native records')
     return keys
 
+def _provider_reference_go_suite_rows(suite, manifest):
+    """Reconstruct controlled Go observations and selection from the retained record."""
+    fields = {"authority": "authority_digest", "certification-source": "certification_source_digest",
+              "mapping": "mapping_digest", "native-report": "report_digest", "repository": "repository_digest",
+              "selection": "selection_digest", "source-view": "source_view_digest", "test-inventory": "test_inventory_digest"}
+    _provider_reference_shape(suite, "executor executor_version toolchain tool_digest canonical_unfiltered complete fresh passed "
+          "eligible_test_ids ignored_test_ids package_paths packages tests " + " ".join(fields.values()))
+    _provider_xml_require(manifest is not None and manifest["invocation_scope"] == "canonical-unfiltered-go-workspace",
+            "controlled Go manifest")
+    _provider_xml_require(suite["toolchain"] in ("go version go1.22.12 windows/amd64", "go version go1.22.2 linux/amd64")
+            and all(type(suite[k]) is str and suite[k] for k in ("executor", "executor_version")), "Go executor")
+    _provider_xml_require(suite["fresh"] is True and suite["complete"] is True and type(suite["canonical_unfiltered"]) is bool,
+            "incomplete or stale Go suite")
+    ids = suite["eligible_test_ids"]
+    paths = suite["package_paths"]
+    for values in (paths, ids):
+        _provider_xml_require(type(values) is list and values and all(type(v) is str and v for v in values)
+                and values == sorted(set(values)), "Go selection order")
+    _provider_xml_require(suite["ignored_test_ids"] == [] and suite["test_inventory_digest"] ==
+            _provider_reference_digest(_provider_reference_canonical(dict(eligible=ids, ignored=[]))), "Go inventory identity")
+    _provider_xml_require(suite["certification_source_digest"] == manifest["binding"]["subject_ref"], "Go subject")
+    inputs = {name: suite[field] for name, field in fields.items()}
+    _provider_xml_require(type(suite["packages"]) is list and len(suite["packages"]) == len(paths), "Go package closure")
+    for index, (package, path) in enumerate(zip(suite["packages"], paths)):
+        _provider_reference_shape(package, "package native_list_digest compiled_binary_digest")
+        _provider_xml_require(package["package"] == path, "Go package identity")
+        inputs[f"package-{index:06}-binary"] = package["compiled_binary_digest"]
+        inputs[f"package-{index:06}-listing"] = package["native_list_digest"]
+    _provider_xml_require(all(type(v) is str and _provider_reference_DIGEST.fullmatch(v) for v in [suite["tool_digest"], *inputs.values()]),
+            "Go input digest")
+    expected = dict(arguments=["go", "test", "-json", "-count=1", *paths], tool_digest=suite["tool_digest"],
+                    binary_digest=None, dependencies_complete=False, environment_dependencies=[], working_directory=None,
+                    inputs=[dict(name=k, digest=v) for k, v in sorted(inputs.items())])
+    _provider_xml_require(_provider_reference_canonical(manifest["execution"]) == _provider_reference_canonical(expected), "Go execution descriptor")
+    outcomes = {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED"}
+    rows = []
+    seen = set()
+    packages = set(paths)
+    _provider_xml_require(type(suite["tests"]) is list and len(suite["tests"]) == len(ids), "Go test closure")
+    for test, identity in zip(suite["tests"], ids):
+        _provider_reference_shape(test, "id package name outcome")
+        pair = (test["package"], test["name"])
+        _provider_xml_require(test["id"] == identity and pair[0] in packages and type(pair[1]) is str and pair[1]
+                and pair not in seen and test["outcome"] in outcomes, "Go test identity or outcome")
+        seen.add(pair)
+        member = dict(namespace="GOVERNED_TEST_ID", package=None, target=None, qualified_name=identity)
+        rows.append(dict(key=member, outcome=outcomes[test["outcome"]] if suite["canonical_unfiltered"] else "UNKNOWN",
+                         attempts=None, retry_metadata_present=False, finding_count=None))
+    _provider_xml_require(suite["passed"] is all(t["outcome"] == "PASS" for t in suite["tests"]), "Go verdict")
+    _provider_xml_require(manifest["inventory"] == [dict(key=r["key"], enabled=True) for r in rows]
+            and manifest["inventory_complete"] is True and manifest["filters"] == [] and manifest["assumptions"] == []
+            and manifest["filtering_known"] is suite["canonical_unfiltered"]
+            and manifest["attempts_complete"] is suite["canonical_unfiltered"], "Go inventory or filters")
+    attempts = [dict(key=r["key"], count=1) for r in rows] if suite["canonical_unfiltered"] else []
+    _provider_xml_require(manifest["attempts"] == attempts and manifest["invocation"] == dict(succeeded=suite["passed"], exit_code=None),
+            "Go attempts or invocation")
+    return rows
+
+
 def _provider_reference_verify(envelope, raw):
     _provider_reference_shape(envelope, '$schema schema_version normalizer_semantic_version format provider provider_version media_type payload_digest run_manifest observations invocation invocation_basis limitations authenticity')
     _provider_xml_require(envelope['$schema'] == 'urn:fortress:derived:v1:provider-evidence' and type(envelope['schema_version']) is int and (envelope['schema_version'] == 1), 'provider edition')
@@ -1246,6 +1432,12 @@ def _provider_reference_verify(envelope, raw):
         _provider_xml_require(envelope['media_type'] == 'application/sarif+json', 'media type')
         rows, limits, invocation, provider, version = _provider_sarif_parse(raw, manifest)
         basis = 'UNKNOWN' if invocation == _provider_reference_UNKNOWN else 'PAYLOAD'
+    elif kind == 'GO_SUITE':
+        _provider_xml_require(envelope["media_type"] == "application/vnd.fortress.go-suite+json", "Go media type")
+        suite = _provider_xml_unique_json(raw)
+        rows = _provider_reference_go_suite_rows(suite, manifest)
+        invocation = dict(succeeded=suite["passed"], exit_code=None)
+        provider, version, basis = suite["executor"], suite["executor_version"], "PAYLOAD"
     elif kind == 'CARGO_SUITE':
         _provider_xml_require(envelope['media_type'] == 'application/vnd.fortress.cargo-suite+json', 'media type')
         suite = _provider_xml_unique_json(raw)
@@ -1336,7 +1528,7 @@ def provider_check(artifacts, raw, replay, graph):
                 envelopes[selected["envelope_digest"]] = (envelope, rows, accounted)
     if graph:
         for node in graph["nodes"]:
-            if node["kind"] == "controlled_cargo_provider_envelope":
+            if node["kind"] in ("controlled_cargo_provider_envelope", "controlled_go_provider_envelope"):
                 envelope = node["payload"]["envelope"]
                 record = canonical(node["payload"]["raw_execution_record"])
                 rows, accounted = _provider_reference_verify(envelope, record)
@@ -1469,6 +1661,9 @@ def verify(path, predicate_type, expected_binding=None, expected_profile=None):
             unavailable.append("implementation certification unavailable")
         if "evidence-graph" in artifacts:
             by_id = graph_check(artifacts["evidence-graph"], artifacts.get("certification"), raw["evidence-graph"], binding)
+            native_requirement_check(artifacts, raw, by_id)
+            if "ccg" not in artifacts and any(n["kind"] == "native_suite_collection" for n in by_id.values()):
+                unavailable.append("mixed native requirement-to-Test bindings unavailable")
             if certification_availability == "NOT_APPLICABLE_APPLICATION":
                 require(artifacts["evidence-graph"]["profile"] == dict(id=manifest["profile_digest"],version=1),
                         "BINDING_MISMATCH", "application graph profile differs")

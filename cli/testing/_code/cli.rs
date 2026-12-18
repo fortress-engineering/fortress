@@ -2197,6 +2197,15 @@ fn certification_command_is_registered_with_exact_profile_surface() {
     assert!(descriptor.usage().contains("--with-rust-suite"));
     for args in [
         vec!["certify", "--with-rust-suite"],
+        vec!["certify", "--bundle-output", "missing-predicate"],
+        vec!["certify", "--predicate-type", "https://example.invalid/test/v1"],
+        vec![
+            "certify",
+            "--bundle-output",
+            "invalid",
+            "--predicate-type",
+            "http://example.invalid/test/v1",
+        ],
         vec![
             "certify",
             "--go-host",

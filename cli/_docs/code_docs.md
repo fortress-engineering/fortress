@@ -113,6 +113,12 @@ Each suite contributes its own Test evidence to the same snapshot. Follow a
 requirement’s evidence references to inspect the native executions. A passing
 pair of local tests leaves any untested interaction between the programs open.
 
+To retain the exact products from that run, add `--bundle-output DIRECTORY`
+and `--predicate-type URI` with the owner’s versioned HTTPS predicate.
+Run `fortress bundle verify DIRECTORY --predicate-type URI` offline to
+check the evidence against the declared Tests. Integrity alone establishes
+neither the signer’s identity nor a passing certification verdict.
+
 Select the original Go module and target context using the existing module
 inspection arguments. Append `--authored-return FUNCTION BODY_REGISTRATION`
 to compare a zero-argument Boolean callable with its original requirement.

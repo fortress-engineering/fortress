@@ -147,6 +147,35 @@ fn load(root: &Path, options: &Options) -> Result<LoadedArtifacts, PortableError
     Ok((Some(generation), artifacts))
 }
 
+/// Publish the exact in-memory products without altering CONTROL selections.
+pub(super) fn export_certification(
+    destination: &Path,
+    predicate: &str,
+    projections: &BTreeMap<String, String>,
+    graph: &str,
+    certificate: &str,
+) -> Result<(), PortableError> {
+    let mut artifacts = BTreeMap::from([
+        ("evidence-graph".into(), graph.as_bytes().to_vec()),
+        ("certification".into(), certificate.as_bytes().to_vec()),
+    ]);
+    for (role, source) in [
+        (
+            "conformance-declaration",
+            "_info/conformance_declaration.json",
+        ),
+        ("profile-assessment", "_info/profile_assessment.json"),
+        ("ccg", "_info/contract_coherency_graph.json"),
+    ] {
+        let document = projections
+            .get(source)
+            .ok_or_else(|| failure("MISSING_ARTIFACT", role))?;
+        artifacts.insert(role.into(), document.as_bytes().to_vec());
+    }
+    let bundle = fortress_core::bundle::PortableBundle::assemble(artifacts, None, predicate)?;
+    fortress_core::portable_load::write_portable_bundle(&bundle, destination)
+}
+
 fn export(root: &Path, options: &Options) -> Result<(Value, u8), PortableError> {
     allowed(
         options,

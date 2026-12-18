@@ -66,6 +66,38 @@ class PortableControls(unittest.TestCase):
         graph,certificate=fixture(True)
         with self.assertRaises(consumer.Invalid):check(graph,certificate)
 
+    def test_go_replay_binds_package_binary_inventory_and_actual_outcome(self):
+        identity = "T-EXCHANGE-001"
+        key = dict(namespace="GOVERNED_TEST_ID", package=None, target=None, qualified_name=identity)
+        package = dict(package="example.test/wire", compiled_binary_digest=D, native_list_digest=D)
+        inventory = consumer.hashed(dict(eligible=[identity], ignored=[]))
+        suite = dict(executor="fortress-controlled-go-executor", executor_version="0.1.0",
+                     toolchain="go version go1.22.2 linux/amd64", tool_digest=D, complete=True, fresh=True,
+                     canonical_unfiltered=True, passed=False, eligible_test_ids=[identity], ignored_test_ids=[],
+                     packages=[package], package_paths=[package["package"]], test_inventory_digest=inventory,
+                     tests=[dict(id=identity, package=package["package"], name="TestExchange", outcome="FAIL")],
+                     authority_digest=D, certification_source_digest=D, selection_digest=D, source_view_digest=D,
+                     repository_digest=D, mapping_digest=D, report_digest=D)
+        names = ["authority", "certification-source", "mapping", "native-report",
+                 "package-000000-binary", "package-000000-listing", "repository", "selection", "source-view"]
+        descriptor = dict(arguments=["go", "test", "-json", "-count=1", package["package"]], binary_digest=None,
+                          tool_digest=D, dependencies_complete=False, environment_dependencies=[], working_directory=None,
+                          inputs=[dict(name=n, digest=D) for n in names]+[dict(name="test-inventory", digest=inventory)])
+        manifest = dict(invocation_scope="canonical-unfiltered-go-workspace", execution=descriptor,
+                        binding=dict(subject_ref=D), inventory=[dict(key=key, enabled=True)], inventory_complete=True,
+                        filters=[], filtering_known=True, assumptions=[], invocation=dict(succeeded=False, exit_code=None),
+                        attempts_complete=True, attempts=[dict(key=key, count=1)])
+        rows = consumer._provider_reference_go_suite_rows(suite, manifest)
+        self.assertEqual([row["outcome"] for row in rows], ["FAILED"])
+        for change in (lambda s: s.update(passed=True), lambda s: s.update(fresh=False),
+                       lambda s: s["packages"][0].update(compiled_binary_digest="sha256:"+"b"*64),
+                       lambda s: s["tests"][0].update(package="foreign"),
+                       lambda s: s.update(eligible_test_ids=[])):
+            altered = copy.deepcopy(suite)
+            change(altered)
+            with self.assertRaises(ValueError):
+                consumer._provider_reference_go_suite_rows(altered, manifest)
+
     def test_public_provider_vectors_match_independent_raw_replay(self):
         vectors=json.loads((ROOT/'engine/certification/testing/_data/provider_vectors_v1.json').read_text(encoding='utf-8'))
         checked=0

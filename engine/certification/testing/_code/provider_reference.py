@@ -71,6 +71,65 @@ def ordered(values,identity):
     require(keys==sorted(set(keys),key=order),'duplicate/unordered native records')
     return keys
 
+def go_suite_rows(suite, manifest):
+    """Reconstruct controlled Go observations and selection from the retained record."""
+    fields = {"authority": "authority_digest", "certification-source": "certification_source_digest",
+              "mapping": "mapping_digest", "native-report": "report_digest", "repository": "repository_digest",
+              "selection": "selection_digest", "source-view": "source_view_digest", "test-inventory": "test_inventory_digest"}
+    shape(suite, "executor executor_version toolchain tool_digest canonical_unfiltered complete fresh passed "
+          "eligible_test_ids ignored_test_ids package_paths packages tests " + " ".join(fields.values()))
+    require(manifest is not None and manifest["invocation_scope"] == "canonical-unfiltered-go-workspace",
+            "controlled Go manifest")
+    require(suite["toolchain"] in ("go version go1.22.12 windows/amd64", "go version go1.22.2 linux/amd64")
+            and all(type(suite[k]) is str and suite[k] for k in ("executor", "executor_version")), "Go executor")
+    require(suite["fresh"] is True and suite["complete"] is True and type(suite["canonical_unfiltered"]) is bool,
+            "incomplete or stale Go suite")
+    ids = suite["eligible_test_ids"]
+    paths = suite["package_paths"]
+    for values in (paths, ids):
+        require(type(values) is list and values and all(type(v) is str and v for v in values)
+                and values == sorted(set(values)), "Go selection order")
+    require(suite["ignored_test_ids"] == [] and suite["test_inventory_digest"] ==
+            digest(canonical(dict(eligible=ids, ignored=[]))), "Go inventory identity")
+    require(suite["certification_source_digest"] == manifest["binding"]["subject_ref"], "Go subject")
+    inputs = {name: suite[field] for name, field in fields.items()}
+    require(type(suite["packages"]) is list and len(suite["packages"]) == len(paths), "Go package closure")
+    for index, (package, path) in enumerate(zip(suite["packages"], paths)):
+        shape(package, "package native_list_digest compiled_binary_digest")
+        require(package["package"] == path, "Go package identity")
+        inputs[f"package-{index:06}-binary"] = package["compiled_binary_digest"]
+        inputs[f"package-{index:06}-listing"] = package["native_list_digest"]
+    require(all(type(v) is str and DIGEST.fullmatch(v) for v in [suite["tool_digest"], *inputs.values()]),
+            "Go input digest")
+    expected = dict(arguments=["go", "test", "-json", "-count=1", *paths], tool_digest=suite["tool_digest"],
+                    binary_digest=None, dependencies_complete=False, environment_dependencies=[], working_directory=None,
+                    inputs=[dict(name=k, digest=v) for k, v in sorted(inputs.items())])
+    require(canonical(manifest["execution"]) == canonical(expected), "Go execution descriptor")
+    outcomes = {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED"}
+    rows = []
+    seen = set()
+    packages = set(paths)
+    require(type(suite["tests"]) is list and len(suite["tests"]) == len(ids), "Go test closure")
+    for test, identity in zip(suite["tests"], ids):
+        shape(test, "id package name outcome")
+        pair = (test["package"], test["name"])
+        require(test["id"] == identity and pair[0] in packages and type(pair[1]) is str and pair[1]
+                and pair not in seen and test["outcome"] in outcomes, "Go test identity or outcome")
+        seen.add(pair)
+        member = dict(namespace="GOVERNED_TEST_ID", package=None, target=None, qualified_name=identity)
+        rows.append(dict(key=member, outcome=outcomes[test["outcome"]] if suite["canonical_unfiltered"] else "UNKNOWN",
+                         attempts=None, retry_metadata_present=False, finding_count=None))
+    require(suite["passed"] is all(t["outcome"] == "PASS" for t in suite["tests"]), "Go verdict")
+    require(manifest["inventory"] == [dict(key=r["key"], enabled=True) for r in rows]
+            and manifest["inventory_complete"] is True and manifest["filters"] == [] and manifest["assumptions"] == []
+            and manifest["filtering_known"] is suite["canonical_unfiltered"]
+            and manifest["attempts_complete"] is suite["canonical_unfiltered"], "Go inventory or filters")
+    attempts = [dict(key=r["key"], count=1) for r in rows] if suite["canonical_unfiltered"] else []
+    require(manifest["attempts"] == attempts and manifest["invocation"] == dict(succeeded=suite["passed"], exit_code=None),
+            "Go attempts or invocation")
+    return rows
+
+
 def verify(envelope,raw):
     shape(envelope,'$schema schema_version normalizer_semantic_version format provider provider_version media_type payload_digest run_manifest observations invocation invocation_basis limitations authenticity')
     require(envelope['$schema']=='urn:fortress:derived:v1:provider-evidence' and type(envelope['schema_version']) is int and envelope['schema_version']==1,'provider edition')
@@ -111,6 +170,12 @@ def verify(envelope,raw):
         require(envelope['media_type']=='application/sarif+json','media type')
         rows,limits,invocation,provider,version=parse_sarif(raw,manifest)
         basis='UNKNOWN' if invocation==UNKNOWN else 'PAYLOAD'
+    elif kind == 'GO_SUITE':
+        require(envelope["media_type"] == "application/vnd.fortress.go-suite+json", "Go media type")
+        suite = unique_json(raw)
+        rows = go_suite_rows(suite, manifest)
+        invocation = dict(succeeded=suite["passed"], exit_code=None)
+        provider, version, basis = suite["executor"], suite["executor_version"], "PAYLOAD"
     elif kind=='CARGO_SUITE':
         require(envelope['media_type']=='application/vnd.fortress.cargo-suite+json','media type')
         suite=unique_json(raw);require(manifest is not None,'controlled Cargo manifest')

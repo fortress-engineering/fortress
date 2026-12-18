@@ -118,7 +118,11 @@ impl PortableBundle {
     }
 }
 
-fn validate_predicate(predicate_type: &str) -> Result<(), PortableError> {
+/// Checks the explicit owner predicate before launching a certification suite.
+///
+/// # Errors
+/// Rejects non-HTTPS, ambiguous or unsupported predicate identifiers.
+pub fn validate_predicate(predicate_type: &str) -> Result<(), PortableError> {
     let authority = predicate_type
         .strip_prefix("https://")
         .and_then(|s| s.split_once('/'))

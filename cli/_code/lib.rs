@@ -1068,6 +1068,7 @@ struct GoCertificationHost {
 
 struct CertificationArguments {
     root: PathBuf,
+    portable: Option<(PathBuf, String)>,
     format: CertificationOutputFormat,
     evidence_output: Option<PathBuf>,
     certification_output: Option<PathBuf>,
@@ -1179,6 +1180,18 @@ fn run_certify<O: Write, E: Write>(
         .verified_bfg
         .to_json_pretty()
         .map_err(io::Error::other)?;
+    if let Some((destination, predicate)) = request.portable
+        && let Err(problem) = portable_command::export_certification(
+            &destination,
+            &predicate,
+            bundle.projections(),
+            &evidence,
+            &certification,
+        )
+    {
+        writeln!(error, "certification bundle export failed: {problem}")?;
+        return Ok(EXIT_USAGE);
+    }
     if let Some(path) = request.evidence_output {
         fs::write(path, evidence)?;
     }
@@ -1621,11 +1634,29 @@ impl CertificationOutputFormat {
         }
     }
 }
+const OUTPUT_FLAGS: &[&str] = &[
+    "--evidence-output",
+    "--certification-output",
+    "--verified-bfg-output",
+    "--projection-output-dir",
+    "--audit-output",
+    "--bundle-output",
+];
+const HOST_FLAGS: &[&str] = &[
+    "--go-host",
+    "--go-tool",
+    "--go-tool-sha",
+    "--go-scratch",
+    "--go-analysis-host",
+];
+
 fn parse_certification_arguments(
     arguments: &[String],
 ) -> Result<CertificationArguments, &'static str> {
     const USAGE: &str = command::CERTIFICATION_USAGE;
     let mut root = None;
+    let mut destination = None;
+    let mut predicate = None;
     let mut with_rust_suite = false;
     let mut format = CertificationOutputFormat::Human;
     let mut evidence_output = None;
@@ -1640,7 +1671,11 @@ fn parse_certification_arguments(
     let mut go_scratch = None;
     let mut args = arguments.iter();
     while let Some(argument) = args.next() {
-        if argument == "--with-rust-suite" && !with_rust_suite {
+        if argument == "--predicate-type" && predicate.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            fortress_core::bundle::validate_predicate(value).map_err(|_| USAGE)?;
+            predicate = Some(value.clone());
+        } else if argument == "--with-rust-suite" && !with_rust_suite {
             with_rust_suite = true;
         } else if argument == "--format" || argument.starts_with("--format=") {
             let value = if let Some(value) = argument.strip_prefix("--format=") {
@@ -1649,35 +1684,20 @@ fn parse_certification_arguments(
                 args.next().ok_or(USAGE)?.as_str()
             };
             format = CertificationOutputFormat::parse(value).ok_or(USAGE)?;
-        } else if [
-            "--evidence-output",
-            "--certification-output",
-            "--verified-bfg-output",
-            "--projection-output-dir",
-            "--audit-output",
-        ]
-        .contains(&argument.as_str())
-        {
+        } else if OUTPUT_FLAGS.contains(&argument.as_str()) {
             let path = PathBuf::from(args.next().ok_or(USAGE)?);
             let slot = match argument.as_str() {
                 "--evidence-output" => &mut evidence_output,
                 "--certification-output" => &mut certification_output,
                 "--verified-bfg-output" => &mut verified_bfg_output,
                 "--projection-output-dir" => &mut projection_output_dir,
+                "--bundle-output" => &mut destination,
                 _ => &mut audit_output,
             };
             if slot.replace(path).is_some() {
                 return Err(USAGE);
             }
-        } else if [
-            "--go-host",
-            "--go-tool",
-            "--go-tool-sha",
-            "--go-scratch",
-            "--go-analysis-host",
-        ]
-        .contains(&argument.as_str())
-        {
+        } else if HOST_FLAGS.contains(&argument.as_str()) {
             let value = args.next().ok_or(USAGE)?;
             let inserted = match argument.as_str() {
                 "--go-host" => go_registration.replace(PathBuf::from(value)).is_none(),
@@ -1697,7 +1717,9 @@ fn parse_certification_arguments(
             root = Some(PathBuf::from(argument));
         }
     }
-    if with_rust_suite && go_analysis_registration.is_none() {
+    if destination.is_some() != predicate.is_some()
+        || (with_rust_suite && go_analysis_registration.is_none())
+    {
         return Err(USAGE);
     }
     let go_host = certification_host(
@@ -1709,6 +1731,7 @@ fn parse_certification_arguments(
     )
     .map_err(|()| USAGE)?;
     Ok(CertificationArguments {
+        portable: destination.zip(predicate),
         with_rust_suite,
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         format,
