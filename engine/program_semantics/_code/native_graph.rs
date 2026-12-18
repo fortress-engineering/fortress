@@ -162,6 +162,15 @@ impl NativeGraphSymbol {
 }
 
 impl NativeLanguageGraph {
+    /// Admitted complete bodies containing only constant receiver stores.
+    /// The frontend binds the count to the first possible dereference.
+    pub(crate) fn receiver_store_bodies(&self) -> impl Iterator<Item = &str> {
+        self.state_accesses
+            .iter()
+            .filter(|a| a.receiver_stores.is_some())
+            .map(|a| a.symbol.as_str())
+    }
+
     /// The frontend must close the whole selected file before its test
     /// functions can support a favorable architecture coverage decision.
     pub(crate) fn closed_test_files(&self) -> BTreeSet<&str> {

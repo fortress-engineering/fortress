@@ -53,7 +53,7 @@ pub const INFORMATION_FLOW_ANALYSIS_SCHEMA: &str =
 pub const INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the information-flow analyzer.
 pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.0";
-const NATIVE_FLOW_VERSION: &str = "2.2.0";
+const NATIVE_FLOW_VERSION: &str = "2.3.0";
 /// Stable analyzer identity.
 pub const INFORMATION_FLOW_ANALYZER_ID: &str = "fortress-information-flow";
 /// Normative information-flow rule identity.
@@ -1623,13 +1623,21 @@ fn native_return_sinks_closed(
     let Some([graph]) = psm.native_graphs() else {
         return false;
     };
-    if !psm.symbols().is_empty() || !graph.state_accesses.is_empty() {
+    // A closed constant write consumes no explicit label and returns no
+    // value. Any read, other state access, or call through it stays open.
+    let stores = graph.receiver_store_bodies().collect::<BTreeSet<_>>();
+    if !psm.symbols().is_empty()
+        || graph
+            .state_accesses
+            .iter()
+            .any(|a| !stores.contains(a.symbol.as_str()) || a.read || a.exit_bool.is_none())
+    {
         return false;
     }
     let symbols = graph
         .symbols
         .iter()
-        .filter(|s| s.test_source_ref.is_none())
+        .filter(|s| s.test_source_ref.is_none() && !stores.contains(s.id.as_str()))
         .map(|s| (s.id.as_str(), s))
         .collect::<BTreeMap<_, _>>();
     let mut transfers = BTreeMap::new();

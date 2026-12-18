@@ -595,13 +595,7 @@ fn go_rule_covered(
         .collect::<std::collections::BTreeSet<_>>();
     let closed = graph.closed_test_files();
     selected.extend(closed.iter().copied());
-    let production = |kind: &str| {
-        kind == "FUNCTION"
-            || (matches!(
-                rule_id,
-                PROGRAM_STATE_RULE_ID | PROGRAM_EFFECT_RULE_ID | ARCH_SEMANTIC_RULE_ID
-            ) && kind == "METHOD")
-    };
+    let production = |kind: &str| matches!(kind, "FUNCTION" | "METHOD");
     if !graph.symbols.iter().any(|symbol| production(&symbol.kind))
         || graph.symbols.iter().any(|symbol| {
             !symbol.has_body
@@ -633,7 +627,11 @@ fn go_rule_covered(
         return false;
     }
     match rule_id {
-        PROGRAM_DOMAIN_RULE_ID => semantic.model().proves_native_returns(graph),
+        PROGRAM_DOMAIN_RULE_ID => {
+            semantic.model().proves_native_domains(graph)
+                && (!graph.symbols.iter().any(|s| s.kind == "METHOD")
+                    || effects.model().proves_native_state(graph))
+        }
         PROGRAM_EFFECT_RULE_ID => true,
         PROGRAM_INFOFLOW_RULE_ID => inputs.information_flow_analysis.is_some_and(|flow| {
             flow.model()

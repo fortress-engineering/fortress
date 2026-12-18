@@ -844,7 +844,7 @@ fn bind_go_contract<'a>(
         }
         validate_flow_bounds(flow, contract, &source.path)?;
     }
-    if !contract.state_ensures.is_empty()
+    if (!contract.state_ensures.is_empty() || !contract.state_requires.is_empty())
         && (native.kind != "METHOD"
             || !native
                 .receiver_type
@@ -1042,15 +1042,21 @@ fn validate_effect_schema(
                 || (contract.effects.is_none()
                     && contract.ensures.is_empty()
                     && contract.state_ensures.is_empty()
+                    && contract.state_requires.is_empty()
                     && contract.information_flow.is_none())
                 || !contract.requires.is_empty()
                 || (!contract.ensures.is_empty() && contract.go_boolean_requirement().is_none())
-                || !contract.state_requires.is_empty()
+                || contract.state_requires.len() > 1
                 || contract.state_ensures.len() > 1
                 || contract
                     .state_ensures
                     .iter()
-                    .any(|item| item.target() != "self")
+                    .chain(&contract.state_requires)
+                    .any(|item| {
+                        item.target() != "self"
+                            || !item.state().starts_with("STATE-")
+                            || item.state().len() <= 6
+                    })
                 || contract.information_flow.as_ref().is_some_and(|flow| {
                     (flow.sources.is_empty() && flow.requires.is_empty())
                         || !flow.transforms.is_empty()

@@ -324,7 +324,7 @@ impl SemanticAnalysisModel {
         &self.psm_digest
     }
 
-    pub(crate) fn proves_native_returns(
+    pub(crate) fn proves_native_domains(
         &self,
         graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
     ) -> bool {
@@ -332,9 +332,14 @@ impl SemanticAnalysisModel {
             .checks
             .iter()
             .filter(|check| {
-                check.kind == DomainCheckKind::FunctionPostcondition
-                    && check.state == AnalysisCoverageState::Proven
-                    && check.provenance.derivation == NATIVE_BOOLEAN_RETURN
+                check.state == AnalysisCoverageState::Proven
+                    && matches!(
+                        (check.kind, check.provenance.derivation.as_str()),
+                        (
+                            DomainCheckKind::FunctionPostcondition,
+                            NATIVE_BOOLEAN_RETURN
+                        ) | (DomainCheckKind::PartialOperation, NATIVE_RECEIVER_PRESENT)
+                    )
             })
             .map(|check| check.producer_symbol.as_str())
             .collect::<BTreeSet<_>>();
@@ -602,6 +607,7 @@ fn assemble_program_domains(
         .map(|symbol| context.summarize(symbol, outputs, &mut state))
         .collect::<Vec<_>>();
     state.check_native_returns(psm, contracts);
+    state.check_receiver_dereferences(psm, contracts);
     summaries.sort();
     state.checks.sort();
     state.checks.dedup();
@@ -642,7 +648,16 @@ fn assemble_program_domains(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: SEMANTIC_ANALYSIS_SCHEMA.into(),
         schema_version: SEMANTIC_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: SEMANTIC_ANALYSIS_VERSION.into(),
+        semantic_version: if state
+            .checks
+            .iter()
+            .any(|check| check.provenance.derivation == NATIVE_RECEIVER_PRESENT)
+        {
+            RECEIVER_DOMAIN_VERSION
+        } else {
+            SEMANTIC_ANALYSIS_VERSION
+        }
+        .into(),
         project_id: psm.project_id().map(str::to_owned),
         psm_digest: psm.digest().map_err(SemanticAnalysisError::Serialization)?,
         function_contract_digest: contracts.digest().into(),
@@ -2955,6 +2970,57 @@ struct ViolationIdentity<'a> {
 }
 
 impl AnalysisState {
+    // A receiver state is defined by a nonempty set of field predicates.
+    // A nil pointer cannot satisfy one. State analysis validates the named
+    // state and the snapshot evaluator separately gates incoming calls.
+    fn check_receiver_dereferences(
+        &mut self,
+        psm: &ProgramSemanticModel,
+        contracts: &ResolvedFunctionContracts,
+    ) {
+        for access in psm
+            .native_graphs()
+            .into_iter()
+            .flatten()
+            .flat_map(|graph| &graph.state_accesses)
+            .filter(|access| access.receiver_stores.is_some())
+        {
+            let id = &access.symbol;
+            let site = &access.site;
+            let (Ok(line), Ok(column)) = (
+                u32::try_from(site.start_line),
+                u32::try_from(site.start_byte_column),
+            ) else {
+                continue;
+            };
+            let precondition = contracts.get(id).and_then(|c| c.state_requires().first());
+            let mut inputs = vec![contracts.digest().to_owned(), access.field.clone()];
+            let possible = if let Some(required) = precondition {
+                inputs.push(required.state().to_owned());
+                SemanticDomain::boolean(NATIVE_BOOL, [true])
+            } else {
+                SemanticDomain::boolean(NATIVE_BOOL, [false, true])
+            };
+            self.add_check(
+                DomainCheckKind::PartialOperation,
+                id,
+                "go.receiver_non_nil",
+                possible,
+                SemanticDomain::boolean(NATIVE_BOOL, [true]),
+                AnalysisCoverageState::Partial,
+                SemanticProvenance {
+                    path: site.path.clone(),
+                    line,
+                    column,
+                    symbol: id.clone(),
+                    derivation: NATIVE_RECEIVER_PRESENT.into(),
+                    inputs,
+                },
+                vec![id.clone(), "go.receiver_non_nil".into()],
+            );
+        }
+    }
+
     // A constant return establishes a postcondition only. It does not supply
     // a complete function summary or admit execution and control-flow events.
     fn check_native_returns(
@@ -3620,6 +3686,8 @@ fn integer_arithmetic(
 }
 
 const NATIVE_BOOLEAN_RETURN: &str = "native_boolean_return";
+const NATIVE_RECEIVER_PRESENT: &str = "native_receiver_non_nil";
+const RECEIVER_DOMAIN_VERSION: &str = "2.1.0";
 
 fn aggregate_coverage(
     summaries: &[FunctionSemanticSummary],
@@ -3655,7 +3723,12 @@ fn aggregate_coverage(
             + state
                 .checks
                 .iter()
-                .filter(|check| check.provenance.derivation == NATIVE_BOOLEAN_RETURN)
+                .filter(|check| {
+                    matches!(
+                        check.provenance.derivation.as_str(),
+                        NATIVE_BOOLEAN_RETURN | NATIVE_RECEIVER_PRESENT
+                    )
+                })
                 .map(|check| check.producer_symbol.as_str())
                 .collect::<BTreeSet<_>>()
                 .len(),
@@ -3741,9 +3814,14 @@ fn finding_from_violation(
         )?)
         .with_symbol(&violation.producer_symbol)?;
     let native = contracts.native_returns.get(&violation.producer_symbol);
+    let receiver = (violation.provenance.derivation == NATIVE_RECEIVER_PRESENT)
+        .then(|| contracts.get(&violation.producer_symbol))
+        .flatten()
+        .and_then(|c| c.native_subject.as_ref());
     let occurrence = FindingOccurrence::new(
         native
             .map(|binding| vec![binding.owner.clone()])
+            .or_else(|| receiver.map(|(owner, _)| vec![owner.clone()]))
             .unwrap_or_default(),
         location,
         format!(
@@ -3761,13 +3839,22 @@ fn finding_from_violation(
             "BOOLEAN_RETURN:v1",
             &(&binding.slot, binding.required),
         ))?
+    } else if let Some((_, subject)) = receiver {
+        occurrence.with_discriminator(fact_id("RECEIVER_NON_NIL:v1", subject))?
     } else {
         occurrence
     };
     CanonicalFinding::failure(
         definition,
         occurrence,
-        EvaluatorProvenance::new(SEMANTIC_ANALYZER_ID, SEMANTIC_ANALYSIS_VERSION)?,
+        EvaluatorProvenance::new(
+            SEMANTIC_ANALYZER_ID,
+            if violation.provenance.derivation == NATIVE_RECEIVER_PRESENT {
+                RECEIVER_DOMAIN_VERSION
+            } else {
+                SEMANTIC_ANALYSIS_VERSION
+            },
+        )?,
         standard_edition,
     )
 }

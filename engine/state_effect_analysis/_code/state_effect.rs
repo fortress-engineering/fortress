@@ -741,7 +741,7 @@ impl StateEffectAnalysisModel {
         &self.effect_catalog
     }
     /// Check normal-return state guarantees independently of effect policies.
-    /// The frontend rejects state preconditions. Until receiver call composition
+    /// Until receiver call composition
     /// is supported, require every stateful operation to be a direct exit store.
     pub(crate) fn proves_native_state(
         &self,
@@ -1900,13 +1900,7 @@ fn native_bounded_bodies(
     }
     // The compiler counted the entire body and admission reconciled all
     // stores. The first dereference also contributes a possible panic.
-    wrappers.extend(
-        graph
-            .state_accesses
-            .iter()
-            .filter(|a| a.receiver_stores.is_some())
-            .map(|a| a.symbol.as_str()),
-    );
+    wrappers.extend(graph.receiver_store_bodies());
     wrappers
 }
 
@@ -3494,16 +3488,24 @@ fn apply_receiver_state(
         .get_type(&state_contract::go_nominal(receiver))
         .filter(|ty| ty.owner() == symbol.fortress_module);
     let obligation = contract.and_then(|c| c.state_ensures().first());
-    if let Some(required) = obligation
-        && !ty.is_some_and(|t| t.states().iter().any(|s| s.id() == required.state()))
+    for required in contract
+        .into_iter()
+        .flat_map(|c| c.state_requires().iter().chain(c.state_ensures()))
     {
-        return Err(StateEffectAnalysisError::InvalidFunctionState {
-            symbol: symbol.id.clone(),
-            target: required.target().into(),
-            state: required.state().into(),
-        });
+        if !ty.is_some_and(|t| t.states().iter().any(|s| s.id() == required.state())) {
+            return Err(StateEffectAnalysisError::InvalidFunctionState {
+                symbol: symbol.id.clone(),
+                target: required.target().into(),
+                state: required.state().into(),
+            });
+        }
     }
     let Some(ty) = ty else { return Ok(()) };
+    if contract.is_some_and(|c| !c.state_requires().is_empty()) {
+        summary.input_receiver_state = Some(initial_classification(contract, ty));
+        // This is an entry assumption. Incoming calls still need separate evidence.
+        summary.state_preconditions = StateEffectCoverage::Unknown;
+    }
     // A positive store on one field is insufficient for a multi-field state.
     // Missing exit facts are uncertainty, never counterexamples.
     let output = match fields {

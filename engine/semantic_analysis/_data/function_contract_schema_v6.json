@@ -42,7 +42,7 @@
             }
           }
         },
-        "state_requires": { "const": [] },
+        "state_requires": { "$ref": "#/$defs/go_function/properties/state_ensures" },
         "state_ensures": {
           "type": "array", "maxItems": 1,
           "items": {
@@ -68,6 +68,7 @@
       "anyOf": [
         { "required": ["information_flow"] },
         { "properties": { "effects": { "type": "object" } } },
+        { "properties": { "state_requires": { "minItems": 1 } } },
         { "properties": { "state_ensures": { "minItems": 1 } } },
         { "properties": { "ensures": { "minItems": 1 } } }
       ]
