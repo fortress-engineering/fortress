@@ -517,6 +517,11 @@ change that repository's subject. Capture explicitly evaluates installed owners,
 without running project scripts or an old evaluator. Comparison of supplied files
 is read-only and uses the one State Governance comparator.
 
+For a Go workspace, pass the same `--go-host` and optional Test discovery
+arguments as `state-view` to each `transition capture`. Compare the two saved
+files to retain the selected Module bindings and build inputs. Static capture
+does not run the project’s tests or establish cross-language runtime behavior.
+
 ```text
 fortress transition capture . > ../before-state.json
 fortress transition capture . > ../after-state.json

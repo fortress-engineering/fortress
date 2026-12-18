@@ -58,7 +58,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "transition",
         aliases: &[],
         description: "Compare exact subject, intent, authority and governance states without verdict-only causation.",
-        usage: "fortress transition --from file|generation:sha256:...|current --to reference [path] [--format human|json] [--limit count] [--cursor token] [--context file]; fortress transition capture [path]",
+        usage: "fortress transition --from file|generation:sha256:...|current --to reference [path] [--format human|json] [--limit count] [--cursor token] [--context file]; fortress transition capture [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]]",
     },
     CommandDescriptor {
         id: "CMD-GOVERNANCE-STATUS",

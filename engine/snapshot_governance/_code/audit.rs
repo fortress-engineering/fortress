@@ -5142,6 +5142,7 @@ fn certification_bundle_from_stack_with_suite<S: Serialize>(
 }
 
 struct CertificationSemanticStack {
+    ownerships: Vec<SourceOwnership>,
     portable_authority: serde_json::Value,
     observed_files: SourceView,
     rust_tests: Vec<crate::rust_test_analyzer::RustTestFact>,
@@ -5434,8 +5435,13 @@ fn compile_certification_stack_from_prepared(
     )?;
     measurements.record("governance_composition");
     let lifecycle_authority = prepared.finding_governance.clone();
+    let mut ownerships = prepared.ownerships;
+    if go_program.is_some() {
+        ownerships.extend(prepared.native_source_ownerships);
+    }
     let mut completed = PreparedCertificationStack {
         stack: CertificationSemanticStack {
+            ownerships,
             portable_authority: serde_json::json!({
                 "$schema": "urn:fortress:derived:v1:portable-authority",
                 "schema_version": 1,
@@ -10225,6 +10231,65 @@ fn query_toolchain_inputs(files: &SourceView) -> serde_json::Value {
 pub(crate) fn compile_comparison_view(root: &Path) -> Result<StateView, AuditError> {
     compile_repository_state_view_selected(root, None, Some((32 * 1024 * 1024, 50_000)))
 }
+/// Capture a bounded, source-bound comparison endpoint with pinned workspace observations.
+/// Test discovery is optional and never admits a native suite outcome.
+///
+/// # Errors
+/// Rejects mismatched source, unsupported observations and invalid comparison assets.
+pub fn capture_workspace_comparison(
+    root: &Path,
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    tests: Option<(
+        &RepositoryGoCcgPreparation,
+        &str,
+        &[GoSelectedTestInventory],
+    )>,
+) -> Result<crate::state_governance::ComparisonState, AuditError> {
+    let limits = (32 * 1024 * 1024, 50_000);
+    let (files, _) = observe_resident_source_bounded(root, limits.0, limits.1)?;
+    let source = certification_source_digest(&files);
+    drop(files);
+    let capture = |stack: &CertificationSemanticStack, _: EvaluationPhaseRecorder| {
+        if certification_source_digest(&stack.observed_files) != source {
+            return Err(AuditError::InputMismatch(
+                "comparison source changed during capture".into(),
+            ));
+        }
+        let view = finish_state_view(
+            root,
+            empty_state_view(source, None),
+            stack,
+            None,
+            Some(limits),
+        )?;
+        evaluated_comparison(stack, &stack.ownerships, view, true)
+    };
+    if let Some((prepared, toolchain, inventories)) = tests {
+        with_selected_test_stack(
+            root,
+            prepared,
+            toolchain,
+            inventories,
+            workspace,
+            launch,
+            version,
+            capture,
+        )
+    } else {
+        with_go_projection_stack(
+            root,
+            workspace.selected,
+            workspace.build_context,
+            workspace.collector,
+            launch,
+            version,
+            capture,
+        )
+    }
+}
+
 fn lifecycle_comparison(
     stack: &CertificationSemanticStack,
     ownerships: &[SourceOwnership],
@@ -10245,7 +10310,16 @@ fn lifecycle_comparison(
         application: Some(application),
         portable_evidence_graph: None,
     };
-    let assets = crate::transition_load::assets_from_evaluated_source(
+    evaluated_comparison(stack, ownerships, view, false)
+}
+
+fn evaluated_comparison(
+    stack: &CertificationSemanticStack,
+    ownerships: &[SourceOwnership],
+    view: StateView,
+    workspace: bool,
+) -> Result<crate::state_governance::ComparisonState, AuditError> {
+    let mut assets = crate::transition_load::assets_from_evaluated_source(
         &stack.observed_files,
         &view,
         Some(&stack.ccg),
@@ -10254,6 +10328,22 @@ fn lifecycle_comparison(
         Some((&stack.observed_files, stack.reference_resolution.index())),
     )
     .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
+    if workspace {
+        let authorities = ownerships
+            .iter()
+            .map(SourceOwnership::source_path)
+            .filter(|path| path.strip_suffix(".go").is_some())
+            .flat_map(|path| go_source_manifest_dependencies(path, &stack.observed_files))
+            .collect::<BTreeSet<_>>();
+        for input in &mut assets.inputs {
+            if authorities.contains(&format!("authority:{}", input.path)) {
+                input.roles.insert(
+                    crate::state_governance::Axis::Authority,
+                    input.content_ref.clone(),
+                );
+            }
+        }
+    }
     let state=crate::state_governance::ComparisonState{schema:"urn:fortress:derived:v2:comparison-state".into(),schema_version:2,source_ref:Some(view.source_ref.clone()),view:Some(view),retained_application:None,assets:Some(assets),origin_ref:None,limitations:vec!["Read-only lifecycle capture reuses existing compiled owner results; no project execution or producer authentication is inferred.".into()]};
     state
         .validate()

@@ -8,7 +8,7 @@ pub(super) struct ApplicationInputArguments {
     pub(super) arguments: Vec<String>,
     selection: Option<PathBuf>,
     host_policy: Option<PathBuf>,
-    tests: Option<super::GoCertificationHost>,
+    pub(super) tests: Option<super::GoCertificationHost>,
 }
 
 pub(super) fn split(arguments: &[String]) -> Result<ApplicationInputArguments, String> {

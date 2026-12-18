@@ -1039,7 +1039,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     state_args.drain(audit..audit + 2);
     let mut state = Vec::new();
     let mut diagnostics = Vec::new();
-    let status = crate::run(state_args, &mut state, &mut diagnostics).unwrap();
+    let status = crate::run(state_args.clone(), &mut state, &mut diagnostics).unwrap();
     assert_eq!(
         status,
         crate::EXIT_SUCCESS,
@@ -1049,6 +1049,32 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     let view: serde_json::Value = serde_json::from_slice(&state).unwrap();
     assert!(view["application"]["assessment"].is_object());
     assert!(!String::from_utf8_lossy(&diagnostics).contains("canonical_unfiltered"));
+    state_args[0] = "transition".into();
+    state_args.insert(1, "capture".into());
+    let mut captured = Vec::new();
+    let status = crate::run(state_args, &mut captured, &mut diagnostics).unwrap();
+    assert_eq!(
+        status,
+        crate::EXIT_SUCCESS,
+        "{}",
+        String::from_utf8_lossy(&diagnostics)
+    );
+    let endpoint: serde_json::Value = serde_json::from_slice(&captured).unwrap();
+    assert_eq!(endpoint["view"], view);
+    let inputs = endpoint["assets"]["inputs"].as_array().unwrap();
+    let input = |path: &str| inputs.iter().find(|i| i["path"] == path).unwrap();
+    for path in ["beta/beta_test.go", "beta/tests/consumer.rs"] {
+        assert_eq!(
+            input(path)["scope_refs"],
+            serde_json::json!(["TEST-GO-BETA-0001"])
+        );
+    }
+    for path in ["go.work", "alpha/go.mod", "beta/go.mod"] {
+        assert_eq!(
+            input(path)["roles"]["AUTHORITY"],
+            input(path)["content_ref"]
+        );
+    }
     verify_paired_execution(&project, cli_args, &fixture.host());
     fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
     assert!(
