@@ -812,6 +812,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	}
 	calls := make(map[token.Pos]*types.Func)
 	out := goSSAObservations{calls: calls, fields: make(map[token.Pos]goFieldAccess), unreachable: make(map[token.Pos]bool)}
+	out.literals = make(map[token.Pos]*ast.FuncLit)
 	out.forwards = make(map[token.Pos]bool)
 	out.returns = make(map[*types.Func]*bool)
 	out.effectFree = make(map[*types.Func]bool)
@@ -842,6 +843,17 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 					continue
 				}
 				delete(out.unreachable, pos)
+				// StaticCallee understands both direct functions and MakeClosure.
+				// Only bind a literal owned by this lexical caller. Never infer
+				// an invocation merely from constructing or escaping a closure.
+				var literal *ast.FuncLit
+				if target := call.Common().StaticCallee(); target != nil && target.Parent() == fn && target.Synthetic == "" {
+					literal, _ = target.Syntax().(*ast.FuncLit)
+				}
+				if _, seen := calls[pos]; seen && out.literals[pos] != literal {
+					literal = nil
+				}
+				out.literals[pos] = literal
 				object := workspaceCallTarget(program, call.Common())
 				if old, seen := calls[pos]; seen && old != object {
 					object = nil

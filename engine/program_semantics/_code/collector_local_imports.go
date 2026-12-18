@@ -70,6 +70,7 @@ type goFieldAccess struct {
 type goSSAObservations struct {
 	effectFree  map[*types.Func]bool
 	returns     map[*types.Func]*bool
+	literals    map[token.Pos]*ast.FuncLit
 	forwards    map[token.Pos]bool
 	unreachable map[token.Pos]bool
 	calls       map[token.Pos]*types.Func
@@ -90,7 +91,14 @@ type goFunctionReference struct {
 	Qualifier     *sourceSpan      `json:"qualifier,omitempty"`
 }
 
+type goLiteralTarget struct {
+	Declaration sourceSpan  `json:"declaration"`
+	Body        sourceSpan  `json:"body"`
+	Variable    *sourceSpan `json:"variable,omitempty"`
+}
+
 type goModuleCall struct {
+	LiteralTarget       *goLiteralTarget     `json:"literal_target,omitempty"`
 	ForwardsResult      bool                 `json:"forwards_result,omitempty"`
 	ConstantUnreachable bool                 `json:"constant_unreachable,omitempty"`
 	StandardFunction    *goFunctionReference `json:"standard_function,omitempty"`
@@ -727,6 +735,20 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						}
 						fn := row.externalFunction
 						expression := goCalleeExpression(current.Fun, entry.info)
+						if literal := observations.literals[current.Lparen]; literal != nil && callerBody != nil {
+							target := goLiteralTarget{
+								Declaration: span(graph.positions, literal.Type.Func, literal.Type.Func+token.Pos(len("func"))),
+								Body:        span(graph.positions, literal.Body.Lbrace, literal.Body.Rbrace+1),
+							}
+							if variable, ok := expression.(*ast.Ident); ok && row.Resolution == "UNRESOLVED_FUNCTION_VALUE" {
+								id := span(graph.positions, variable.Pos(), variable.End())
+								target.Variable = &id
+							}
+							if target.Variable != nil || expression == literal {
+								observed.LiteralTarget = &target
+								observed.Resolution = "STATIC_FUNCTION_LITERAL"
+							}
+						}
 						var binding *goStaticBinding
 						if variable, ok := expression.(*ast.Ident); ok && row.Resolution == "UNRESOLVED_FUNCTION_VALUE" {
 							if target := staticCalls[current.Lparen]; target != nil && origins[target] != nil && target.Pkg() != nil {

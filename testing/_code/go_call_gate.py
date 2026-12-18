@@ -192,6 +192,13 @@ func Observe() bool { var f Predicate = alpha.Flag; if alpha.Choice { f = alpha.
 func Bypass() bool { for i := 0; i < 3; i++ { if i == 1 { return false } }; return alpha.Flag() }
 func Divisor() bool { x := 1; _ = 1/x; return alpha.Flag() }
 func Extra() bool { alpha.Same(); return alpha.Flag() }
+func Inline() bool { return func() bool { return alpha.Flag() }() }
+func Captured(b bool) bool { f := func() bool { return b && alpha.Flag() }; return f() }
+func DeferredResult() (v bool) { defer func() { v = alpha.Flag() }(); return }
+func Concurrent() bool { c := make(chan bool, 1); go func() { c <- alpha.Flag() }(); return <-c }
+func Ambiguous(b bool) bool { f := func() bool { return true }; if b { f = func() bool { return false } }; return f() }
+func Nested() bool { return func() bool { return func() bool { return alpha.Flag() }() }() }
+func Unused() bool { _ = func() bool { return alpha.Flag() }; return false }
 """,
 }
 
@@ -210,6 +217,9 @@ func TestNilReceiver(t *testing.T) {
 func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
+  if !Inline() || Captured(b) != b || !DeferredResult() || !Concurrent() || Ambiguous(b) == b || !Nested() || Unused() {
+   t.Fatal("literal calls", b)
+  }
   if !NamedCall(b) || Different(b) == b || External(alpha.Same, b) != b { t.Fatal("function selection") }
   if b && !Conditional(b) { t.Fatal("conditional function") }
   if !Loop(0) || !Loop(3) { t.Fatal("loop function") }
@@ -421,14 +431,28 @@ def check_ssa(go, worker, digest, environment, directory):
     packages = {row["import_path"]: row for row in answer["observed_packages"]}
     alpha, beta = (packages["example.test/" + name] for name in ("alpha", "beta"))
     declarations = alpha["declarations"] + beta["declarations"]
-    assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag"}
+    assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag", "Unused"}
     assert {d["name"]: d["constant_bool_return"] for d in declarations
-            if "constant_bool_return" in d} == {"Same": False, "Flag": True, "Joined": False, "LoopJoined": True}
-    rows = {row["caller_declaration"]["start_line"]: row for row in beta["calls"]}
+            if "constant_bool_return" in d} == {
+                "Same": False, "Flag": True, "Joined": False, "LoopJoined": True, "Unused": False}
+    sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
+    literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
+    assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [
+        (63, "ORDINARY"), (64, "ORDINARY"), (65, "DEFERRED"), (66, "GOROUTINE"),
+        (68, "ORDINARY"), (68, "ORDINARY")], sites
+    for call in literals:
+        target = call["literal_target"]
+        assert ("variable" in target) == (call["span"]["start_line"] == 64)
+        child, = [c for c in sites if c["caller_declaration"] == target["declaration"]]
+        assert child["caller_kind"] == "FUNCTION_LITERAL" and child["caller_body"] == target["body"]
+    unknown, = [c for c in sites if c["span"]["start_line"] == 67]
+    assert unknown["resolution"] == "UNRESOLVED_FUNCTION_VALUE" and "literal_target" not in unknown
+    prior = [c for c in beta["calls"] if c["span"]["start_line"] < 63]
+    rows = {row["caller_declaration"]["start_line"]: row for row in prior}
     assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62}, rows.keys()
     assert rows[57]["resolution"] == "STATIC_FUNCTION_VALUE" and rows[57]["forwards_result"]
     assert rows[58]["resolution"] == "UNRESOLVED_FUNCTION_VALUE"
-    controls = [call for call in beta["calls"] if call["caller_declaration"]["start_line"] >= 58]
+    controls = [call for call in prior if call["caller_declaration"]["start_line"] >= 58]
     assert len(controls) == 6 and not any(call.get("forwards_result") for call in controls)
     for line in (53, 54, 55, 56):
         assert rows[line]["resolution"] == "STATIC_FUNCTION_VALUE"

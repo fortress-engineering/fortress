@@ -208,6 +208,51 @@ impl GoNativeWorkspaceObservation {
                     .ok_or(GoObservationError::InvalidResponse)?;
                 state_accesses.push(graph_state_access(symbol, access));
             }
+            let mut scope = |anchor: &Span, literal: bool| -> Result<String, GoObservationError> {
+                let (kind, name) = if literal {
+                    ("FUNCTION_LITERAL", "<function literal>")
+                } else {
+                    ("PACKAGE_INITIALIZER", "<package initializer>")
+                };
+                let key = (
+                    package.import_path.clone(),
+                    anchor.path.clone(),
+                    if literal { anchor.start_byte } else { 0 },
+                );
+                if let Some(id) = synthetic.get(&key) {
+                    Ok(id.clone())
+                } else {
+                    let owner = owners
+                        .get(anchor.path.as_str())
+                        .ok_or(GoObservationError::UnsupportedContext)?;
+                    let id = fact_id(&[
+                        "go-exact-snapshot-scope-v1",
+                        &self.binding_sha256,
+                        &package.import_path,
+                        kind,
+                        &anchor.path,
+                        &key.2.to_string(),
+                    ]);
+                    symbols.push(NativeGraphSymbol {
+                        test_source_ref: None,
+                        test_body_ref: None,
+                        test_predicate: None,
+                        id: id.clone(),
+                        package: package.import_path.clone(),
+                        fortress_module: (*owner).to_owned(),
+                        name: name.into(),
+                        kind: kind.into(),
+                        signature: None,
+                        constant_bool_return: None,
+                        effect_free_body: false,
+                        receiver_type: None,
+                        declaration: graph_span(anchor),
+                        has_body: true,
+                    });
+                    synthetic.insert(key, id.clone());
+                    Ok(id)
+                }
+            };
             for call in &package.calls {
                 let caller_kind = call
                     .caller_kind
@@ -223,63 +268,19 @@ impl GoNativeWorkspaceObservation {
                             .cloned()
                             .ok_or(GoObservationError::InvalidResponse)?
                     }
-                    CallerKind::FunctionLiteral | CallerKind::PackageInitializer => {
-                        let (kind, anchor, name) = if caller_kind == CallerKind::FunctionLiteral {
-                            (
-                                "FUNCTION_LITERAL",
-                                call.caller_declaration
-                                    .as_ref()
-                                    .ok_or(GoObservationError::InvalidResponse)?,
-                                "<function literal>",
-                            )
-                        } else {
-                            ("PACKAGE_INITIALIZER", &call.span, "<package initializer>")
-                        };
-                        let key = (
-                            package.import_path.clone(),
-                            call.span.path.clone(),
-                            if caller_kind == CallerKind::PackageInitializer {
-                                0
-                            } else {
-                                anchor.start_byte
-                            },
-                        );
-                        if let Some(id) = synthetic.get(&key) {
-                            id.clone()
-                        } else {
-                            let owner = owners
-                                .get(call.span.path.as_str())
-                                .ok_or(GoObservationError::UnsupportedContext)?;
-                            let id = fact_id(&[
-                                "go-exact-snapshot-scope-v1",
-                                &self.binding_sha256,
-                                &package.import_path,
-                                kind,
-                                &call.span.path,
-                                &key.2.to_string(),
-                            ]);
-                            symbols.push(NativeGraphSymbol {
-                                test_source_ref: None,
-                                test_body_ref: None,
-                                test_predicate: None,
-                                id: id.clone(),
-                                package: package.import_path.clone(),
-                                fortress_module: (*owner).to_owned(),
-                                name: name.into(),
-                                kind: kind.into(),
-                                signature: None,
-                                constant_bool_return: None,
-                                effect_free_body: false,
-                                receiver_type: None,
-                                declaration: graph_span(anchor),
-                                has_body: true,
-                            });
-                            synthetic.insert(key, id.clone());
-                            id
-                        }
-                    }
+                    CallerKind::FunctionLiteral => scope(
+                        call.caller_declaration
+                            .as_ref()
+                            .ok_or(GoObservationError::InvalidResponse)?,
+                        true,
+                    )?,
+                    CallerKind::PackageInitializer => scope(&call.span, false)?,
                 };
-                calls.push(self.graph_call(&package.import_path, call, caller, declarations)?);
+                let mut edge = self.graph_call(&package.import_path, call, caller, declarations)?;
+                if let Some(target) = &call.literal_target {
+                    edge.callee = Some(scope(&target.declaration, true)?);
+                }
+                calls.push(edge);
             }
         }
         Ok((calls, state_accesses))

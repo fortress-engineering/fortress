@@ -387,6 +387,7 @@
             "DIRECT_FUNCTION",
             "DIRECT_METHOD",
             "STATIC_FUNCTION_VALUE",
+            "STATIC_FUNCTION_LITERAL",
             "STATIC_INTERFACE_METHOD",
             "EXTERNAL_BODY_UNOBSERVED",
             "TYPE_CONVERSION",
@@ -425,6 +426,16 @@
           "minLength": 1,
           "maxLength": 240
         },
+        "literal_target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["declaration", "body"],
+          "properties": {
+            "declaration": { "$ref": "#/$defs/span" },
+            "body": { "$ref": "#/$defs/span" },
+            "variable": { "$ref": "#/$defs/span" }
+          }
+        },
         "local_function": {
           "allOf": [
             { "$ref": "#/$defs/function_reference" },
@@ -449,6 +460,19 @@
         }
       },
       "allOf": [
+        {
+          "if": { "properties": { "resolution": { "const": "STATIC_FUNCTION_LITERAL" } } },
+          "then": {
+            "required": ["literal_target", "caller_body"],
+            "properties": {
+              "declaration": { "type": "null" },
+              "declaration_package": { "type": "null" },
+              "local_function": false, "standard_function": false,
+              "constant_unreachable": false, "forwards_result": false
+            }
+          },
+          "else": { "properties": { "literal_target": false } }
+        },
         {
           "if": {
             "properties": {

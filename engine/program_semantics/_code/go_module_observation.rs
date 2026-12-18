@@ -142,7 +142,18 @@ struct Import {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct LiteralTarget {
+    declaration: Span,
+    body: Span,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variable: Option<Span>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ModuleCall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    literal_target: Option<LiteralTarget>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     forwards_result: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -198,6 +209,14 @@ impl ModuleCall {
                 .or_else(|| self.name.clone()),
             resolution: if binding.is_some() {
                 Resolution::DirectFunction
+            } else if matches!(self.resolution, Resolution::StaticFunctionLiteral) {
+                // The base declaration inventory has no literal entries. Check
+                // the captured lexical target separately in verify_literal_target.
+                if self.name.is_some() {
+                    Resolution::UnresolvedFunctionValue
+                } else {
+                    Resolution::UnresolvedCallForm
+                }
             } else if matches!(self.resolution, Resolution::StaticInterfaceMethod) {
                 Resolution::DirectMethod
             } else {
@@ -1293,12 +1312,70 @@ impl GoModuleRequest<'_> {
         StateAccess::verify_store_bounds(package)
     }
 
+    fn verify_literal_target(
+        &self,
+        call: &ModuleCall,
+        allow_native: bool,
+    ) -> Result<(), GoObservationError> {
+        let invalid = GoObservationError::InvalidResponse;
+        let literal = matches!(call.resolution, Resolution::StaticFunctionLiteral);
+        let Some(target) = &call.literal_target else {
+            return if literal { Err(invalid) } else { Ok(()) };
+        };
+        let Some(scope) = &call.caller_body else {
+            return Err(invalid);
+        };
+        let anchor = &target.declaration;
+        let body = &target.body;
+        if !literal
+            || !allow_native
+            || call.constant_unreachable
+            || call.forwards_result
+            || call.declaration.is_some()
+            || call.declaration_package.is_some()
+            || call.local_function.is_some()
+            || call.standard_function.is_some()
+            || anchor.path != scope.path
+            || body.path != scope.path
+            || anchor.start_byte <= scope.start_byte
+            || anchor.end_byte >= body.start_byte
+            || body.end_byte >= scope.end_byte
+            || self.base.span(anchor)? != "func"
+        {
+            return Err(invalid);
+        }
+        let text = self.base.span(body)?;
+        if !text.starts_with('{') || !text.ends_with('}') {
+            return Err(invalid);
+        }
+        match (&target.variable, &call.name) {
+            (Some(id), Some(name))
+                if display_name(name)
+                    && id.path == scope.path
+                    && body.end_byte <= call.span.start_byte
+                    && call.span.start_byte <= id.start_byte
+                    && id.end_byte < call.span.end_byte
+                    && self.base.span(id)? == name =>
+            {
+                Ok(())
+            }
+            (None, None)
+                if call.span.start_byte <= anchor.start_byte
+                    && body.end_byte < call.span.end_byte =>
+            {
+                Ok(())
+            }
+            _ => Err(invalid),
+        }
+    }
+
     fn verify_package_calls(
         &self,
         package: &Facts,
         allow_standard_library: bool,
     ) -> Result<(), GoObservationError> {
         for call in &package.calls {
+            self.verify_literal_target(call, allow_standard_library)?;
             if matches!(call.resolution, Resolution::StaticInterfaceMethod)
                 && (!allow_standard_library
                     || call.constant_unreachable

@@ -493,6 +493,29 @@ func Relay() bool { var f Predicate = Ready; return f() }
         source.write_bytes(original)
 
 
+def check_go_literal_effects(graph, summaries):
+    symbols = {s["id"]: s for s in graph["symbols"]}
+    ids = {s["name"]: s["id"] for s in graph["symbols"] if s["kind"] == "FUNCTION"}
+    bound = [c for c in graph["calls"] if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
+    assert sorted((c["site"]["path"], c["site"]["start_line"], c["activation"]) for c in bound) == [
+        ("src/closures.go", 2, "ORDINARY"), ("src/closures.go", 3, "ORDINARY"),
+        ("src/closures.go", 4, "DEFERRED"), ("src/closures.go", 5, "GOROUTINE"),
+        ("src/closures.go", 6, "DEFERRED"), ("src/closures.go", 6, "ORDINARY"),
+        ("src/results.go", 6, "DEFERRED"),
+    ]
+    assert all(symbols[c["callee"]]["kind"] == "FUNCTION_LITERAL" for c in bound)
+    for name in ("Inline", "Captured", "Delayed", "Concurrent", "Nested"):
+        summary = summaries[ids[name]]
+        write, = [row for row in summary["effect_evidence"] if row["effect"] == "owned_state_write"]
+        chain = write["call_chain"]
+        assert chain[0] == ids[name] and chain[-1] == ids["Inc"]
+        assert len(chain) == (4 if name == "Nested" else 3)
+        assert all(symbols[item]["kind"] == "FUNCTION_LITERAL" for item in chain[1:-1])
+    for name in ("Unused", "Uncertain"):
+        assert "owned_state_write" not in summaries[ids[name]]["transitive_effects"]
+    assert summaries[ids["Uncertain"]]["uncertainty"]
+
+
 def check_go_receiver_states(run, exe, project, registration, args):
     """Exercise final stores, incomplete evidence and receiver alias controls."""
     config = project / "__fortress/.fsconfig"
@@ -507,6 +530,15 @@ def check_go_receiver_states(run, exe, project, registration, args):
         (authored / (name + ".json")).write_bytes((json.dumps(data, indent=2) + "\n").encode())
 
     check_go_contract_coverage(run, exe, project, registration, document)
+    (project / "src/closures.go").write_bytes(b'''package sample
+func Inline() { func() { Inc() }() }
+func Captured(b bool) { f := func() { if b { Inc() } }; f() }
+func Delayed() { defer func() { Inc() }() }
+func Concurrent() { go func() { Inc() }() }
+func Nested() { func() { defer func() { Inc() }() }() }
+func Unused() { _ = func() { Inc() } }
+func Uncertain(b bool) { f := func() { Inc() }; if b { f = func() {} }; f() }
+''')
     (project / "src/gate.go").write_bytes(b'''package sample
 type Gate struct { Open, Dirty bool }
 func (g *Gate) Unlock() { g.Open = false; g.Open = 2 + 3 == 5; g.Dirty = false }
@@ -607,6 +639,7 @@ func CopiedWrapper() bool { f := Lifted; return f() }
     results = {row["name"]: row["id"] for row in graph["symbols"]
                if row["declaration"]["path"] == "src/results.go"}
     summaries = {row["symbol"]: row for row in report["summaries"]}
+    check_go_literal_effects(graph, summaries)
     proved = {"Arithmetic", "Lifted", "Dead", "PureWrapper", "CopiedWrapper"}
     opaque = {"Agree", "Deferred", "Disagree", "DynamicResult", "Wrapped", "TypedWrapper", "Cycle",
               "Divide", "Load", "Panic", "Shift"}

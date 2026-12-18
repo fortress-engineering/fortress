@@ -6483,6 +6483,18 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 .unwrap() = replacement;
             assert!(observe(&encode(&altered)).is_err(), "{field}");
         }
+        // A function variable and its enclosing body cannot be relabeled as a literal.
+        let mut mislabeled = response.clone();
+        let row = &mut mislabeled["observed_packages"][2]["calls"][2];
+        row["resolution"] = json!("STATIC_FUNCTION_LITERAL");
+        row["literal_target"] = json!({
+            "declaration": row["caller_declaration"], "body": row["caller_body"],
+            "variable": row["local_function"]["static_binding"]["variable"]
+        });
+        for key in ["local_function", "declaration", "declaration_package"] {
+            row.as_object_mut().unwrap().remove(key);
+        }
+        assert!(observe(&encode(&mislabeled)).is_err());
         // Exact dispatch alone cannot prove a Boolean return transfer.
         let mut forged = response.clone();
         forged["observed_packages"][2]["calls"][2]["forwards_result"] = json!(true);
