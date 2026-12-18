@@ -119,7 +119,7 @@ Defines the closed v8 Go workspace receipt with compiler-bound top-level type, c
 
 ### [`go_observation_schema_v9.json`](../_data/go_observation_schema_v9.json)
 
-Defines the closed Go workspace receipt with compiler-typed imports from an exact pinned standard-library export set.
+Defines the closed Go workspace receipt with compiler-typed imports from an exact pinned standard-library export set. For a field accessed through a local pointer that SSA resolves to the original receiver, `receiver_alias_v1` identifies the local declaration, `base` identifies its use, and `root` retains the receiver declaration. A complete `receiver_stores` bound requires a source witness for each store and no retained calls in the method.
 
 ### [`program_model_schema_v10.json`](../_data/program_model_schema_v10.json)
 

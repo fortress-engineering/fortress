@@ -258,6 +258,8 @@ pub(super) fn boolean_marker<'de, D: serde::Deserializer<'de>>(
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StateAccess {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receiver_alias_v1: Option<Span>,
     #[serde(
         default,
         deserialize_with = "boolean_marker",
@@ -327,6 +329,22 @@ impl StateAccess {
     ) -> Result<&'a str, GoObservationError> {
         let body = source.span(&self.body)?;
         let base = source.span(&self.base)?;
+        // The SSA root remains the actual receiver. A distinct local
+        // selector must also bind its declaration in this exact body.
+        let root_name = if let Some(alias) = &self.receiver_alias_v1 {
+            if !self.receiver
+                || !receiver.is_some_and(|r| r.starts_with('*'))
+                || alias.path != self.body.path
+                || alias.start_byte <= self.body.start_byte
+                || alias.end_byte >= self.base.start_byte
+                || source.span(alias)? != base
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            source.span(&self.root)?
+        } else {
+            base
+        };
         if !(self.read || self.write)
             || (self.boolean_field.is_some() && !self.receiver)
             || (self.exit_bool.is_some()
@@ -349,11 +367,12 @@ impl StateAccess {
                 && (receiver.is_none()
                     || self.root.path != self.caller.path
                     || self.root.end_byte >= self.caller.start_byte
-                    || source.span(&self.root)? != base))
+                    || !display_name(root_name)
+                    || source.span(&self.root)? != root_name))
         {
             return Err(GoObservationError::InvalidResponse);
         }
-        Ok(base)
+        Ok(root_name)
     }
 
     pub(super) fn bind_test_site<'a>(
@@ -374,7 +393,10 @@ impl StateAccess {
             &mut self.body,
             &mut self.field,
             &mut self.base,
-        ] {
+        ]
+        .into_iter()
+        .chain(&mut self.receiver_alias_v1)
+        {
             if site.path != name {
                 return Err(GoObservationError::InvalidResponse);
             }

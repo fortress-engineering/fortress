@@ -6427,6 +6427,19 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                 "{name}"
             );
         }
+        for (index, site) in [(0, "base"), (0, "root"), (2, "base")] {
+            let mut forged = response.clone();
+            forged["observed_packages"][0]["state_accesses"][index]["receiver_alias_v1"] =
+                sites[index][site].clone();
+            let mut bytes = serde_json::to_vec(&forged).unwrap();
+            bytes.push(b'\n');
+            assert!(
+                observe_go_native_workspace_v9(&fixture.root, selection(), context(), pin, |_| Ok(
+                    bytes
+                ))
+                .is_err()
+            );
+        }
         let mut untyped = response.clone();
         untyped["observed_packages"][0]["state_accesses"][0]["exit_bool"] = json!(true);
         let mut bytes = serde_json::to_vec(&untyped).unwrap();

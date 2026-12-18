@@ -833,6 +833,7 @@
               "boolean_field": {"const": true},
               "exit_bool": {"type": "boolean"},
               "receiver_stores": {"type":"integer","minimum":1},
+              "receiver_alias_v1": {"$ref":"#/$defs/span"},
               "receiver": {"type": "boolean"},
               "read": {"type": "boolean"},
               "write": {"type": "boolean"}
@@ -840,6 +841,7 @@
             "dependentSchemas": {
               "boolean_field": {"properties":{"receiver":{"const":true}}},
               "exit_bool": {"required":["boolean_field"],"properties":{"write":{"const":true}}},
+              "receiver_alias_v1": {"properties":{"receiver":{"const":true}}},
               "receiver_stores": {"required":["exit_bool"],"properties":{"read":{"const":false}}}
             },
             "anyOf": [

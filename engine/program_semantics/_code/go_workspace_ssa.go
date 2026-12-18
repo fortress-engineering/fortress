@@ -244,6 +244,9 @@ func testSSAOperations(pass *analysis.Pass, fn *ssa.Function, file *token.File, 
 				for _, site := range []*sourceSpan{&access.Caller, &access.Body, &access.Base, &access.Field, &access.Root} {
 					site.Path = filepath.Base(site.Path)
 				}
+				if access.ReceiverAlias != nil {
+					access.ReceiverAlias.Path = filepath.Base(access.ReceiverAlias.Path)
+				}
 				accesses = append(accesses, access)
 			}
 		}

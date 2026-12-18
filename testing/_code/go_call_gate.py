@@ -168,6 +168,13 @@ func SeparatePair() (v bool, err error) {
  return
 }
 func Later() (v bool, err error) { defer func(){v=Choice}(); return true,nil }
+func (g *Gate) WithAlias() { g.Dirty=false; local:=g; next:=local; (*next).Open=false }
+func (g *Gate) Repoint() { local:=g; local=&Gate{}; local.Open=false }
+func (g *Gate) Either(b bool) { local:=g; if b { local=&Gate{} }; local.Open=false }
+func (g *Gate) CopyGate() { local:=*g; local.Open=false }
+func (g *Gate) Indirect() { g.Dirty=false; (*(&g)).Open=false }
+func (g *Gate) Folded() { g.Dirty=false; _=len("x"); g.Open=false }
+func FoldedLength() int { return len("x") }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -283,6 +290,20 @@ func TestNilReceiver(t *testing.T) {
 func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
+  gate:=&alpha.Gate{Open:true,Dirty:true}
+  gate.Repoint(); gate.CopyGate()
+  if !gate.Open { t.Fatal("nonreceiver overwrite") }
+  gate.Either(b)
+  if gate.Open!=b { t.Fatal("conditional overwrite") }
+  gate.Open=true
+  gate.WithAlias()
+  if alpha.FoldedLength()!=1 { t.Fatal("constant built-in") }
+  for _,write := range []func(){gate.Folded,gate.Indirect} {
+   if gate.Open || gate.Dirty { t.Fatal("preceding receiver write") }
+   gate.Open,gate.Dirty=true,true
+   write()
+  }
+  if gate.Open || gate.Dirty { t.Fatal("receiver alias") }
   for _, other := range []bool{false,true} {
    alpha.Alternate = other
    if !PairedLoop() || Paired() || !PairedComplement() || PairedNested() || Separate() != (b && !other) {
@@ -424,6 +445,7 @@ func TestFlag(t *testing.T) { if !Flag() { t.Fatal("flag") } }
 var state Switch
 func update() { state.On = !state.On }
 func (s *Switch) clear() { s.On = false }
+func (s *Switch) alias() { a:=s; a.On = true }
 func (s Switch) copyOnly() { s.On = false }
 func shadow() { var state Switch; state.On = true }
 func dead() { if false { state.On = true; Flag() } }
@@ -524,6 +546,10 @@ func TestNested(t *testing.T) {
     writes = local["update"]["state_accesses"]
     assert [(a["name"], a["read"], a["write"], a["receiver"]) for a in writes] == [
         ("On", False, True, False), ("On", True, False, False)]
+    alias, = local["alias"]["state_accesses"]
+    assert alias["receiver_alias_v1"]["path"] == "flag_test.go"
+    assert alias["receiver_alias_v1"]["start_byte"] == internal.index(b"a:=s")
+    assert alias["exit_bool"] is True
     cleared, = local["clear"]["state_accesses"]
     assert cleared["receiver"] and cleared["write"] and cleared["exit_bool"] is False
     assert all(not local[name].get("state_accesses") for name in ("copyOnly", "shadow", "dead", "nested"))
@@ -631,11 +657,27 @@ def check_ssa(go, worker, digest, environment, directory):
         assert rows[line]["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH"
         assert rows[line].get("declaration") is None
     assert rows[6]["forwards_result"] and not rows[7].get("forwards_result")
+    raw = SSA_SOURCES["alpha/alpha.go"].encode()
+    alias_start = raw.index(b"WithAlias")
+    indirect = raw.index(b"Indirect() { g.Dirty")
+    accesses = [item for item in alpha["state_accesses"] if alias_start <= item["caller"]["start_byte"] < indirect]
+    partial = [item for item in alpha["state_accesses"] if item["caller"]["start_byte"] >= indirect]
+    assert [item["name"] for item in partial] == ["Dirty", "Dirty", "Open"]
+    assert all("receiver_stores" not in item for item in partial)
+    assert any(c["caller_declaration"]["start_byte"] == raw.index(b"FoldedLength")
+               for c in alpha["calls"] if c.get("caller_declaration"))
+    dirty, opened = accesses
+    assert dirty["receiver_stores"] == 2 and "receiver_alias_v1" not in dirty
+    assert opened["receiver_alias_v1"]["start_byte"] == raw.index(b"next:=local")
+    assert opened["base"]["start_byte"] == raw.index(b"next).Open")
+    assert all(a["receiver"] and a["write"] and a["exit_bool"] is False
+               and a["root"]["start_byte"] == raw.rindex(b"g *Gate", 0, alias_start) for a in accesses)
+    previous = [a for a in alpha["state_accesses"] if a["caller"]["start_byte"] < alias_start]
     bounds = [(item["caller"]["start_line"], item["name"], item["receiver_stores"])
-              for item in alpha["state_accesses"] if "receiver_stores" in item]
+              for item in previous if "receiver_stores" in item]
     assert bounds == [(19, "Dirty", 2)], bounds
     exits = [(item["caller"]["start_line"], item["name"], item["exit_bool"])
-             for item in alpha["state_accesses"] if "exit_bool" in item]
+             for item in previous if "exit_bool" in item]
     assert sorted(exits) == [
         (4, "On", True), (7, "On", False), (19, "Dirty", False),
         (19, "Open", True), (20, "Dirty", False), (24, "On", True),

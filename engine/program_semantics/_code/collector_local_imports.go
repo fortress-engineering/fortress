@@ -127,18 +127,19 @@ type goSourceDeclaration struct {
 }
 
 type goStateAccess struct {
-	BooleanField   bool       `json:"boolean_field,omitempty"`
-	ExitBool       *bool      `json:"exit_bool,omitempty"`
-	ReceiverStores int        `json:"receiver_stores,omitempty"`
-	Caller         sourceSpan `json:"caller"`
-	Body           sourceSpan `json:"body"`
-	Root           sourceSpan `json:"root"`
-	Base           sourceSpan `json:"base"`
-	Field          sourceSpan `json:"field"`
-	Name           string     `json:"name"`
-	Receiver       bool       `json:"receiver"`
-	Read           bool       `json:"read"`
-	Write          bool       `json:"write"`
+	ReceiverAlias  *sourceSpan `json:"receiver_alias_v1,omitempty"`
+	BooleanField   bool        `json:"boolean_field,omitempty"`
+	ExitBool       *bool       `json:"exit_bool,omitempty"`
+	ReceiverStores int         `json:"receiver_stores,omitempty"`
+	Caller         sourceSpan  `json:"caller"`
+	Body           sourceSpan  `json:"body"`
+	Root           sourceSpan  `json:"root"`
+	Base           sourceSpan  `json:"base"`
+	Field          sourceSpan  `json:"field"`
+	Name           string      `json:"name"`
+	Receiver       bool        `json:"receiver"`
+	Read           bool        `json:"read"`
+	Write          bool        `json:"write"`
 }
 
 type goModuleFacts struct {
@@ -566,14 +567,35 @@ func (out goSSAObservations) stateAccess(expr *ast.SelectorExpr, info *types.Inf
 	if !ok {
 		return goStateAccess{}, false
 	}
-	base, simple := ast.Unparen(expr.X).(*ast.Ident)
+	operand := ast.Unparen(expr.X)
+	if star, ok := operand.(*ast.StarExpr); ok {
+		operand = ast.Unparen(star.X)
+	}
+	base, simple := operand.(*ast.Ident)
 	sel := info.Selections[expr]
 	root := access.root
 	if !simple || sel == nil || sel.Kind() != types.FieldVal || len(sel.Index()) != 1 ||
-		info.Uses[base] != root || root.Pkg() != pkg {
+		root.Pkg() != pkg {
 		return goStateAccess{}, false
 	}
+	var alias *sourceSpan
+	if info.Uses[base] != root {
+		// observeField traced the field address to the original receiver
+		// parameter. Bind the distinct local spelling to its own declaration.
+		local, ok := info.Uses[base].(*types.Var)
+		_, pointer := root.Type().(*types.Pointer)
+		if !ok || !pointer || root.Parent() == pkg.Scope() || local.Pkg() != pkg ||
+			local.IsField() || !local.Pos().IsValid() || !types.Identical(local.Type(), root.Type()) {
+			return goStateAccess{}, false
+		}
+		declaration := span(positions, local.Pos(), local.Pos()+token.Pos(len(local.Name())))
+		if declaration.Path != body.Path || declaration.StartByte <= body.StartByte || declaration.EndByte >= positions.File(base.Pos()).Offset(base.Pos()) {
+			return goStateAccess{}, false
+		}
+		alias = &declaration
+	}
 	return goStateAccess{
+		ReceiverAlias:  alias,
 		BooleanField:   root.Parent() != pkg.Scope() && types.Identical(sel.Type(), types.Typ[types.Bool]),
 		ReceiverStores: access.receiverStores,
 		ExitBool:       access.exitBool, Caller: caller, Body: body,
@@ -669,24 +691,6 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				}
 				return left.Span.StartByte - right.Span.StartByte
 			})
-		}
-		// The source graph can retain calls folded away before SSA. Never
-		// issue a leaf proof alongside a source call or field witness.
-		if observations.effectFree != nil {
-			occupied := make(map[sourceSpan]bool)
-			for _, call := range facts.Calls {
-				if call.CallerDeclaration != nil {
-					occupied[*call.CallerDeclaration] = true
-				}
-			}
-			for _, access := range facts.StateAccesses {
-				occupied[access.Caller] = true
-			}
-			for i, decl := range facts.Declarations {
-				if occupied[decl.Span] {
-					facts.Declarations[i].EffectFreeBody = false
-				}
-			}
 		}
 		packages = append(packages, facts)
 	}
@@ -846,8 +850,36 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				}
 			}
 		}
+		if observations.effectFree != nil {
+			facts.reconcileBodyBounds()
+		}
 	}
 	return packages, nil
+}
+
+// Reconcile only after the source walk. SSA can fold source calls, and
+// not every field address has a supported source selector. Preserve the
+// individual witnesses without claiming a complete body in either case.
+func (facts *goModuleFacts) reconcileBodyBounds() {
+	counts := make(map[sourceSpan]int)
+	for _, access := range facts.StateAccesses {
+		counts[access.Caller]++
+	}
+	for _, call := range facts.Calls {
+		if call.CallerDeclaration != nil {
+			counts[*call.CallerDeclaration] = -1
+		}
+	}
+	for i, decl := range facts.Declarations {
+		if counts[decl.Span] != 0 {
+			facts.Declarations[i].EffectFreeBody = false
+		}
+	}
+	for i, access := range facts.StateAccesses {
+		if access.ReceiverStores != counts[access.Caller] {
+			facts.StateAccesses[i].ReceiverStores = 0
+		}
+	}
 }
 
 func (graph *goModuleImporter) compare(request *goTypeComparison) (*goTypeComparisonResult, *goModuleRefusal) {
