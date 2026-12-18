@@ -989,7 +989,7 @@ fn check_go_only_cli(
     assert!(!reason.contains("T-AF-CERTIFICATION-0001-R01-102"));
     let certificate = serde_json::from_slice(&cli_output).unwrap();
     let mut review = Vec::new();
-    crate::write_certification_summary(&mut review, &certificate, true, false).unwrap();
+    crate::write_certification_summary(&mut review, &certificate, true, false, &[]).unwrap();
     let review = String::from_utf8(review).unwrap();
     assert!(review.contains("Executed the Go workspace suite"));
     assert!(review.contains("cross-language behavior require separate evidence"));

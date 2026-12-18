@@ -646,7 +646,7 @@ pub struct RustSuiteExecution {
     pub ignored_test_ids: Vec<String>,
 }
 
-/// One governed Go Test and its exact native terminal result.
+/// One governed Go Test and its native result including subtest coverage.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct GoSuiteTestExecution {
     /// Authored Fortress Test ID.
@@ -655,7 +655,7 @@ pub struct GoSuiteTestExecution {
     pub package: String,
     /// Top-level native Go Test name.
     pub name: String,
-    /// Actual selected native result.
+    /// Native result distinguishing skipped descendants of a passing parent.
     pub outcome: crate::go_suite::GoTestOutcome,
 }
 
@@ -731,6 +731,7 @@ impl GoSuiteExecution {
     /// Refuses malformed identities, duplicate or incomplete inventory, and
     /// a success claim that disagrees with native Test outcomes.
     pub fn validate(&self) -> Result<(), CertificationError> {
+        let mut native = BTreeSet::new();
         if self.executor.is_empty()
             || self.executor_version.is_empty()
             || !matches!(
@@ -758,6 +759,7 @@ impl GoSuiteExecution {
                 .zip(&self.package_paths)
                 .any(|(package, path)| {
                     package.package != *path
+                        || !crate::go_suite::valid_package(path)
                         || !valid_suite_digest(&package.native_list_digest)
                         || !valid_suite_digest(&package.compiled_binary_digest)
                 })
@@ -773,7 +775,8 @@ impl GoSuiteExecution {
                 .zip(&self.eligible_test_ids)
                 .any(|(test, id)| {
                     test.id != *id
-                        || test.name.is_empty()
+                        || !crate::go_suite::valid_test(&test.name)
+                        || !native.insert((&test.package, &test.name))
                         || test.outcome == crate::go_suite::GoTestOutcome::Missing
                         || self.package_paths.binary_search(&test.package).is_err()
                 })
@@ -2848,7 +2851,7 @@ impl Display for CertificationError {
             Self::WeakenedFullProfile => formatter
                 .write_str("CERT-FULL-SNAPSHOT-V1 cannot weaken any mandatory obligation class"),
             Self::InvalidSuiteExecution => formatter.write_str(
-                "Rust suite execution evidence is missing executor, version, or toolchain identity",
+                "Native suite execution evidence has an invalid identity, inventory, or outcome",
             ),
             Self::NonCanonicalTestInventory => formatter
                 .write_str("Rust suite eligible/ignored inventories must be strictly sorted"),
@@ -2858,7 +2861,7 @@ impl Display for CertificationError {
             Self::TestInventoryDigestMismatch => formatter
                 .write_str("Rust test inventory digest does not match normalized eligibility"),
             Self::SuiteSubjectMismatch => formatter.write_str(
-                "Rust suite execution evidence refers to a different certification source digest",
+                "Native suite execution evidence refers to a different certification source digest",
             ),
             Self::DuplicateArtifact(value) => {
                 write!(formatter, "duplicate artifact evidence `{value}`")

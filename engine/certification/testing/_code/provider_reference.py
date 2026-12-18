@@ -105,15 +105,20 @@ def go_suite_rows(suite, manifest):
                     binary_digest=None, dependencies_complete=False, environment_dependencies=[], working_directory=None,
                     inputs=[dict(name=k, digest=v) for k, v in sorted(inputs.items())])
     require(canonical(manifest["execution"]) == canonical(expected), "Go execution descriptor")
-    outcomes = {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED"}
+    outcomes = {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED",
+                "PASS_WITH_SKIPPED_SUBTESTS": "SKIPPED"}
     rows = []
     seen = set()
     packages = set(paths)
+    require(all(len(path) <= 1024 and re.fullmatch(r"[a-zA-Z0-9_.~/\-]+", path)
+                and not {"", ".", ".."}.intersection(path.split("/")) for path in paths), "Go package path")
     require(type(suite["tests"]) is list and len(suite["tests"]) == len(ids), "Go test closure")
     for test, identity in zip(suite["tests"], ids):
         shape(test, "id package name outcome")
         pair = (test["package"], test["name"])
-        require(test["id"] == identity and pair[0] in packages and type(pair[1]) is str and pair[1]
+        require(test["id"] == identity and pair[0] in packages and type(pair[1]) is str
+                and pair[1].startswith("Test") and len(pair[1].encode("utf-8")) <= 1024
+                and not pair[1][4:5].islower() and all(c == "_" or c.isalnum() for c in pair[1])
                 and pair not in seen and test["outcome"] in outcomes, "Go test identity or outcome")
         seen.add(pair)
         member = dict(namespace="GOVERNED_TEST_ID", package=None, target=None, qualified_name=identity)

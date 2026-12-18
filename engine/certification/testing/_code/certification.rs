@@ -212,6 +212,16 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         authority_ref: input.suite_execution.authority_digest.clone(),
     };
     check_go_provider_binding(&input, &source, &binding);
+    check_go_native_identity(&input.suite_execution);
+    let mut filtered = input.suite_execution.clone();
+    filtered.canonical_unfiltered = false;
+    let (filtered, _) =
+        fortress_core::provider::normalize_controlled_go(&filtered, &source, &binding).unwrap();
+    assert!(!filtered.inventory_accounted() && !filtered.full_success());
+    assert_eq!(
+        filtered.observations[0].outcome,
+        fortress_core::provider::ProviderOutcome::Unknown
+    );
     input.suite_execution.tests[0].outcome = GoTestOutcome::Fail;
     assert!(
         compile_certification_go(&input).is_err(),
@@ -249,6 +259,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
             .status(),
         CertificationStatus::Fail
     );
+    check_skipped_descendants(&mut input, &source, &binding);
     input.suite_execution.tests[0].outcome = GoTestOutcome::Missing;
     assert!(
         compile_certification_go(&input).is_err(),
@@ -260,6 +271,48 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         compile_certification_go(&input).is_err(),
         "missing native terminal results cannot be treated as a failed complete suite"
     );
+}
+
+fn check_skipped_descendants(
+    input: &mut CertificationInput<GoSuiteExecution>,
+    source: &fortress_core::certification::CertificationSourceIdentity,
+    binding: &fortress_core::declaration::DeclarationBinding,
+) {
+    input.suite_execution.tests[0].outcome = GoTestOutcome::PassWithSkippedSubtests;
+    let (partial, _) =
+        fortress_core::provider::normalize_controlled_go(&input.suite_execution, source, binding)
+            .unwrap();
+    assert_eq!(
+        partial.observations[0].outcome,
+        fortress_core::provider::ProviderOutcome::Skipped
+    );
+    assert!(!partial.inventory_accounted());
+    let partial = compile_certification_go(input).unwrap();
+    assert_eq!(partial.certification.status(), CertificationStatus::Fail);
+    let graph = serde_json::to_value(&partial.evidence_graph).unwrap();
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node["kind"] == "go_workspace_suite_execution"
+                && node["payload"]["go_execution"]["tests"][0]["outcome"]
+                    == "PASS_WITH_SKIPPED_SUBTESTS")
+    );
+    assert!(!nodes.iter().any(|node| node["kind"] == "go_test_execution"));
+}
+fn check_go_native_identity(suite: &GoSuiteExecution) {
+    let mut altered = suite.clone();
+    altered.tests[0].name.push_str("/child");
+    assert!(altered.validate().is_err());
+    let mut duplicate = suite.clone();
+    let mut second = duplicate.tests[0].clone();
+    second.id.push_str("-002");
+    duplicate.eligible_test_ids.push(second.id.clone());
+    duplicate.tests.push(second);
+    duplicate.test_inventory_digest = test_inventory_digest(&duplicate.eligible_test_ids, &[]);
+    assert!(duplicate.validate().is_err());
+    duplicate.tests[1].name = "TestOther".into();
+    duplicate.validate().unwrap();
 }
 
 fn go_certification_input() -> CertificationInput<GoSuiteExecution> {

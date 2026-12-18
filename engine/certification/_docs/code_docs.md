@@ -54,7 +54,7 @@ Unknown, nonapplicable and authorization records emit observation-only metadata,
 
 ### [`go_suite.rs`](../_code/go_suite.rs)
 
-Checks a bounded pinned Go 1.22 `go test -json` stream against independent package and top-level Test inventories. Missing, skipped, failed, cached, and contradictory events cannot establish a successful complete run. It also pairs results with typed source-bound native selected-file inventories and derives a deterministic selection identity. Governed source bindings can be reconciled with the selected native results under a separate mapping digest. These structural readers do not authenticate execution or prove compilation.
+Checks a bounded pinned Go 1.22 `go test -json` stream against independent package and top-level Test inventories. Missing, skipped, failed, cached, and contradictory events cannot establish a successful complete run. A passing parent with a skipped descendant retains its native pass and receives the governed outcome `PASS_WITH_SKIPPED_SUBTESTS`. Only the controlled invocation establishes unfiltered selection. It also pairs results with typed source-bound native selected-file inventories and derives a deterministic selection identity. Governed source bindings can be reconciled with the selected native results under a separate mapping digest. These structural readers do not authenticate execution or prove compilation.
 
 ### [`provider.rs`](../_code/provider.rs)
 

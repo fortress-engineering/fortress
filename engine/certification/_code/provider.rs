@@ -1780,6 +1780,16 @@ fn go_execution_inputs(
     inputs.sort_by(|left, right| left.name.cmp(&right.name));
     inputs
 }
+fn go_provider_outcome(outcome: crate::go_suite::GoTestOutcome) -> ProviderOutcome {
+    use crate::go_suite::GoTestOutcome;
+    match outcome {
+        GoTestOutcome::Pass => ProviderOutcome::Passed,
+        GoTestOutcome::Fail => ProviderOutcome::Failed,
+        GoTestOutcome::Skip | GoTestOutcome::PassWithSkippedSubtests => ProviderOutcome::Skipped,
+        GoTestOutcome::Missing => ProviderOutcome::Unknown,
+    }
+}
+
 fn normalize_controlled_go_payload(
     suite: &crate::certification::GoSuiteExecution,
     expected: &crate::certification::CertificationSourceIdentity,
@@ -1823,12 +1833,7 @@ fn normalize_controlled_go_payload(
         .map(|(test, member)| ProviderObservation {
             key: member.key.clone(),
             outcome: if accounted {
-                match test.outcome {
-                    crate::go_suite::GoTestOutcome::Pass => ProviderOutcome::Passed,
-                    crate::go_suite::GoTestOutcome::Fail => ProviderOutcome::Failed,
-                    crate::go_suite::GoTestOutcome::Skip => ProviderOutcome::Skipped,
-                    crate::go_suite::GoTestOutcome::Missing => ProviderOutcome::Unknown,
-                }
+                go_provider_outcome(test.outcome)
             } else {
                 ProviderOutcome::Unknown
             },

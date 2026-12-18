@@ -810,6 +810,7 @@ fn native_go_json_requires_complete_fresh_selected_execution() {
 #[test]
 fn native_go_json_keeps_skips_separate_from_success() {
     use fortress_core::go_suite::{GoTestIdentity, GoTestOutcome, observe_go_test_json};
+    check_go_subtest_coverage();
 
     let packages = vec!["example.test/alpha".into(), "example.test/beta".into()];
     let tests = vec![
@@ -822,4 +823,67 @@ fn native_go_json_keeps_skips_separate_from_success() {
     assert!(observed.complete() && observed.fresh() && !observed.passed());
     assert_eq!(observed.tests()[0].outcome(), GoTestOutcome::Skip);
     assert_eq!(observed.tests()[1].outcome(), GoTestOutcome::Pass);
+}
+
+fn check_go_subtest_coverage() {
+    use fortress_core::go_suite::{GoTestIdentity, GoTestOutcome, observe_go_test_json};
+    let package = "example.test/alpha";
+    let parse = |controls: &[(&str, &str)]| {
+        let mut raw = Vec::new();
+        for (name, action) in controls {
+            let mut event = serde_json::json!({"Time":"2026-12-18T10:00:00Z","Package":package,"Action":action});
+            if !name.is_empty() {
+                event["Test"] = serde_json::json!(name);
+            }
+            serde_json::to_writer(&mut raw, &event).unwrap();
+            raw.push(b'\n');
+        }
+        observe_go_test_json(
+            &raw,
+            &[package.into()],
+            &[GoTestIdentity::new(package, "TestWire")],
+            0,
+        )
+    };
+    let root = "TestWire";
+    // The runner accepts slashes inside a single user-supplied label.
+    let child = "TestWire//label/one/";
+    let mut events = [
+        ("", "start"),
+        (root, "run"),
+        (child, "run"),
+        (child, "pause"),
+        (child, "cont"),
+        (child, "pass"),
+        (root, "pass"),
+        ("", "pass"),
+    ];
+    assert!(parse(&events).unwrap().passed());
+    events[5] = (child, "skip");
+    let skipped = parse(&events).unwrap();
+    assert!(skipped.fresh() && skipped.complete() && !skipped.passed());
+    assert_eq!(skipped.tests()[0].outcome(), GoTestOutcome::Pass);
+    assert_eq!(
+        skipped.tests()[0].verification_outcome(),
+        GoTestOutcome::PassWithSkippedSubtests
+    );
+    events[5] = (child, "fail");
+    assert!(parse(&events).is_err());
+    events[5] = (child, "pass");
+    for (a, b) in [(1, 2), (3, 4), (5, 6)] {
+        let mut invalid = events;
+        invalid.swap(a, b);
+        assert!(parse(&invalid).is_err());
+    }
+    for (i, event) in [
+        (4, (child, "pause")),
+        (4, (child, "pass")),
+        (5, (child, "cont")),
+    ] {
+        let mut invalid = events;
+        invalid[i] = event;
+        assert!(parse(&invalid).is_err());
+    }
+    let interrupted = parse(&events[..5]).unwrap();
+    assert!(!interrupted.complete() && !interrupted.passed());
 }

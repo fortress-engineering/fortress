@@ -1094,7 +1094,7 @@ fn run_certify<O: Write, E: Write>(
             return Ok(EXIT_USAGE);
         }
     };
-    let bundle = if let Some(host) = request.go_host.as_ref() {
+    let (bundle, go_review) = if let Some(host) = request.go_host.as_ref() {
         match compile_go_certification_request(&request, host, error) {
             Ok(value) => value,
             Err(message) => {
@@ -1139,7 +1139,7 @@ fn run_certify<O: Write, E: Write>(
             return Ok(EXIT_USAGE);
         }
         match compile_repository_certification_bundle(&request.root, execution) {
-            Ok(value) => value,
+            Ok(value) => (value, Vec::new()),
             Err(certification_error) => {
                 writeln!(
                     error,
@@ -1211,6 +1211,7 @@ fn run_certify<O: Write, E: Write>(
                 &products.certification,
                 request.go_host.is_some(),
                 request.with_rust_suite,
+                &go_review,
             )?;
         }
     }
@@ -1238,6 +1239,7 @@ fn write_certification_summary(
     result: &fortress_core::certification::CertificationResult,
     go_selected: bool,
     combined: bool,
+    go_review: &[String],
 ) -> io::Result<()> {
     let summary = result.summary();
     let suite = if go_selected {
@@ -1262,6 +1264,9 @@ fn write_certification_summary(
             output,
             "Executed the {suite} suite. Other native suites and cross-language behavior require separate evidence."
         )?;
+    }
+    for line in go_review {
+        writeln!(output, "  {line}")?;
     }
     writeln!(
         output,
@@ -1293,11 +1298,44 @@ fn write_certification_summary(
     writeln!(output, "Digest: {}", result.certification_digest())
 }
 
+fn go_execution_review(suite: &fortress_core::certification::GoSuiteExecution) -> Vec<String> {
+    use fortress_core::go_suite::GoTestOutcome;
+    let mut review = Vec::new();
+    for test in &suite.tests {
+        let detail = match test.outcome {
+            GoTestOutcome::Pass => continue,
+            GoTestOutcome::PassWithSkippedSubtests => {
+                "passed with skipped subtests, so verification is incomplete"
+            }
+            GoTestOutcome::Fail => "failed",
+            GoTestOutcome::Skip => "was skipped",
+            GoTestOutcome::Missing => "has no terminal result",
+        };
+        if review.len() == 4 {
+            review.push("Use --evidence-output to inspect the remaining Go Test outcomes.".into());
+            break;
+        }
+        review.push(format!(
+            "Go Test {} ({}.{}) {detail}.",
+            test.id.escape_debug(),
+            test.package.escape_debug(),
+            test.name.escape_debug()
+        ));
+    }
+    review
+}
+
 fn compile_go_certification_request<E: Write>(
     request: &CertificationArguments,
     host: &GoCertificationHost,
     error: &mut E,
-) -> Result<fortress_core::audit::RepositoryCertificationBundle, String> {
+) -> Result<
+    (
+        fortress_core::audit::RepositoryCertificationBundle,
+        Vec<String>,
+    ),
+    String,
+> {
     let root = request
         .root
         .canonicalize()
@@ -1325,6 +1363,11 @@ fn compile_go_certification_request<E: Write>(
     let prepared = run.certification_test_preparation()?;
     let go_ccg = prepared.graph();
     let execution = run.certification_suite_execution()?;
+    let review = if matches!(request.format, CertificationOutputFormat::Human) {
+        go_execution_review(&execution)
+    } else {
+        Vec::new()
+    };
     let cargo = if request.with_rust_suite {
         let (inventory, tests) = go_ccg.rust_test_inventory();
         if tests.is_empty() {
@@ -1338,7 +1381,7 @@ fn compile_go_certification_request<E: Write>(
     } else {
         None
     };
-    if let Some(registration) = &host.analysis_registration {
+    let bundle = if let Some(registration) = &host.analysis_registration {
         go_observation_command::collect_test_workspace(
             &root,
             registration,
@@ -1360,7 +1403,8 @@ fn compile_go_certification_request<E: Write>(
     } else {
         compile_repository_go_certification_bundle(&root, go_ccg, execution)
             .map_err(|error| error.to_string())
-    }
+    }?;
+    Ok((bundle, review))
 }
 
 fn controlled_cargo(

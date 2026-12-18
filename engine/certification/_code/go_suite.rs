@@ -52,6 +52,8 @@ impl GoTestIdentity {
 pub enum GoTestOutcome {
     /// The native runner reported a pass.
     Pass,
+    /// The top-level Test passed but a reported descendant skipped.
+    PassWithSkippedSubtests,
     /// The native runner reported a failure.
     Fail,
     /// The native runner reported a skip.
@@ -64,6 +66,7 @@ pub enum GoTestOutcome {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GoTestResult {
     identity: GoTestIdentity,
+    skipped_descendant: bool,
     outcome: GoTestOutcome,
 }
 
@@ -74,7 +77,17 @@ impl GoTestResult {
         &self.identity
     }
 
-    /// Reported terminal result.
+    /// Result for the governed Test, including its observed subtests.
+    #[must_use]
+    pub fn verification_outcome(&self) -> GoTestOutcome {
+        if self.outcome == GoTestOutcome::Pass && self.skipped_descendant {
+            GoTestOutcome::PassWithSkippedSubtests
+        } else {
+            self.outcome
+        }
+    }
+
+    /// Reported terminal result of the top-level Test itself.
     #[must_use]
     pub const fn outcome(&self) -> GoTestOutcome {
         self.outcome
@@ -176,13 +189,33 @@ struct Event {
     failed_build: Option<String>,
 }
 
-#[derive(Default)]
-struct State {
-    started: bool,
-    terminal: Option<GoTestOutcome>,
+#[derive(Default, Clone, Copy, Eq, PartialEq)]
+enum RunPhase {
+    #[default]
+    Pending,
+    Running,
+    Paused,
+    Finished(GoTestOutcome),
 }
 
-fn valid_package(value: &str) -> bool {
+#[derive(Default)]
+struct State {
+    phase: RunPhase,
+    skipped_descendant: bool,
+    failed_descendant: bool,
+}
+
+impl State {
+    fn terminal(&self) -> Option<GoTestOutcome> {
+        if let RunPhase::Finished(outcome) = self.phase {
+            Some(outcome)
+        } else {
+            None
+        }
+    }
+}
+
+pub(crate) fn valid_package(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 1024
         && !value.starts_with('/')
@@ -195,7 +228,7 @@ fn valid_package(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/' | b'~'))
 }
 
-fn valid_test(value: &str) -> bool {
+pub(crate) fn valid_test(value: &str) -> bool {
     let Some(suffix) = value.strip_prefix("Test") else {
         return false;
     };
@@ -209,17 +242,23 @@ fn valid_test(value: &str) -> bool {
 }
 
 fn start(state: &mut State) -> Result<(), GoSuiteError> {
-    if state.started || state.terminal.is_some() {
+    if state.phase != RunPhase::Pending {
         return Err(GoSuiteError::Invalid("duplicate run/start"));
     }
-    state.started = true;
+    state.phase = RunPhase::Running;
     Ok(())
 }
 
 fn terminal(state: &mut State, outcome: GoTestOutcome) -> Result<(), GoSuiteError> {
-    if !state.started || state.terminal.replace(outcome).is_some() {
+    if state.failed_descendant && outcome != GoTestOutcome::Fail {
+        return Err(GoSuiteError::Invalid(
+            "failed subtest without failed parent",
+        ));
+    }
+    if state.phase != RunPhase::Running {
         return Err(GoSuiteError::Invalid("terminal event without one open run"));
     }
+    state.phase = RunPhase::Finished(outcome);
     Ok(())
 }
 fn observe_test_event(
@@ -237,9 +276,16 @@ fn observe_test_event(
     let state = if name == root {
         root_state
     } else {
-        if name.len() > 1024 || name.split('/').any(str::is_empty) {
+        if name.len() > 1024 || name.len() == root.len() + 1 || name.chars().any(char::is_control) {
             return Err(GoSuiteError::Invalid("invalid subtest name"));
         }
+        // A slash can be part of a user-supplied subtest label. Only
+        // the independently selected top-level name identifies a binding.
+        if root_state.phase != RunPhase::Running {
+            return Err(GoSuiteError::Invalid("subtest outside selected Test run"));
+        }
+        root_state.skipped_descendant |= matches!(action, Action::Skip);
+        root_state.failed_descendant |= matches!(action, Action::Fail);
         children
             .entry((package.to_owned(), name.to_owned()))
             .or_default()
@@ -249,8 +295,9 @@ fn observe_test_event(
         Action::Pass => terminal(state, GoTestOutcome::Pass)?,
         Action::Fail => terminal(state, GoTestOutcome::Fail)?,
         Action::Skip => terminal(state, GoTestOutcome::Skip)?,
-        Action::Pause | Action::Cont | Action::Output
-            if state.started && state.terminal.is_none() => {}
+        Action::Pause if state.phase == RunPhase::Running => state.phase = RunPhase::Paused,
+        Action::Cont if state.phase == RunPhase::Paused => state.phase = RunPhase::Running,
+        Action::Output if matches!(state.phase, RunPhase::Running | RunPhase::Paused) => {}
         _ => return Err(GoSuiteError::Invalid("invalid test event sequence")),
     }
     Ok(())
@@ -344,12 +391,12 @@ pub fn observe_go_test_json(
                 Action::Pass => terminal(package, GoTestOutcome::Pass)?,
                 Action::Fail => terminal(package, GoTestOutcome::Fail)?,
                 Action::Skip => terminal(package, GoTestOutcome::Skip)?,
-                Action::Output if package.started && package.terminal.is_none() => {}
+                Action::Output if package.phase == RunPhase::Running => {}
                 _ => return Err(GoSuiteError::Invalid("invalid package event sequence")),
             }
             continue;
         };
-        if !package.started || package.terminal.is_some() {
+        if package.phase != RunPhase::Running {
             return Err(GoSuiteError::Invalid("test event outside package run"));
         }
         observe_test_event(
@@ -360,9 +407,9 @@ pub fn observe_go_test_json(
             &mut children,
         )?;
     }
-    let complete = packages.values().all(|state| state.terminal.is_some())
-        && tests.values().all(|state| state.terminal.is_some())
-        && children.values().all(|state| state.terminal.is_some());
+    let complete = packages.values().all(|state| state.terminal().is_some())
+        && tests.values().all(|state| state.terminal().is_some())
+        && children.values().all(|state| state.terminal().is_some());
     let passed = complete
         && fresh
         && exit_code == 0
@@ -370,7 +417,7 @@ pub fn observe_go_test_json(
             .values()
             .chain(tests.values())
             .chain(children.values())
-            .all(|state| state.terminal == Some(GoTestOutcome::Pass));
+            .all(|state| state.terminal() == Some(GoTestOutcome::Pass));
     Ok(GoSuiteObservation {
         payload_digest: format!("sha256:{:x}", Sha256::digest(raw)),
         packages: packages
@@ -378,18 +425,19 @@ pub fn observe_go_test_json(
             .map(|(name, state)| {
                 (
                     name.to_owned(),
-                    state.terminal.unwrap_or(GoTestOutcome::Missing),
+                    state.terminal().unwrap_or(GoTestOutcome::Missing),
                 )
             })
             .collect(),
         tests: expected_tests
             .iter()
-            .map(|identity| GoTestResult {
-                identity: identity.clone(),
-                outcome: tests
-                    .get(&(identity.package.clone(), identity.name.clone()))
-                    .and_then(|state| state.terminal)
-                    .unwrap_or(GoTestOutcome::Missing),
+            .map(|identity| {
+                let state = &tests[&(identity.package.clone(), identity.name.clone())];
+                GoTestResult {
+                    identity: identity.clone(),
+                    outcome: state.terminal().unwrap_or(GoTestOutcome::Missing),
+                    skipped_descendant: state.skipped_descendant,
+                }
             })
             .collect(),
         complete,
@@ -463,7 +511,7 @@ impl GoGovernedTestResult {
         &self.binding.identity
     }
 
-    /// Native reported outcome; only Pass can later support execution proof.
+    /// Governed outcome including observed subtests. Only Pass supports execution proof.
     #[must_use]
     pub const fn outcome(&self) -> GoTestOutcome {
         self.outcome
@@ -576,7 +624,7 @@ impl GoSelectedSuiteObservation {
             .report
             .tests()
             .iter()
-            .map(|result| (result.identity().clone(), result.outcome()))
+            .map(|result| (result.identity().clone(), result.verification_outcome()))
             .collect::<BTreeMap<_, _>>();
         let mut seen_native = BTreeSet::new();
         let mut by_id = BTreeMap::new();
