@@ -547,18 +547,7 @@ fn a_go_module_manifest_edit_invalidates_its_declared_module() {
 #[test]
 fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module() {
     let repository = mixed_native_artifact_repository(false);
-    repository.write("go.mod", "module example.test/root\n\ngo 1.22\n");
-    repository.write("go.sum", "root checksum\n");
-    repository.write("left/go.mod", "module example.test/left\n\ngo 1.22\n");
-    repository.write("left/go.sum", "left checksum\n");
-    repository.write("go.work", "go 1.22\nuse ./left\n");
-    repository.write("go.work.sum", "root workspace checksum\n");
-    repository.write("left/go.work", "go 1.22\nuse .\n");
-    repository.write("left/go.work.sum", "left workspace checksum\n");
-    repository.write("outside/go.work", "go 1.22\nuse .\n");
-    repository.write("vendor/modules.txt", "## workspace\n");
-    repository.write("left/vendor/modules.txt", "## workspace\n");
-    repository.write("outside/vendor/modules.txt", "## workspace\n");
+    write_nested_workspace_inputs(&repository);
 
     let key = |kind| {
         prepare_repository_projection_cache(repository.path(), kind)
@@ -655,6 +644,21 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
             "{projection}"
         );
     }
+}
+
+fn write_nested_workspace_inputs(repository: &TestRepository) {
+    repository.write("go.mod", "module example.test/root\n\ngo 1.22\n");
+    repository.write("go.sum", "root checksum\n");
+    repository.write("left/go.mod", "module example.test/left\n\ngo 1.22\n");
+    repository.write("left/go.sum", "left checksum\n");
+    repository.write("go.work", "go 1.22\nuse ./left\n");
+    repository.write("go.work.sum", "root workspace checksum\n");
+    repository.write("left/go.work", "go 1.22\nuse .\n");
+    repository.write("left/go.work.sum", "left workspace checksum\n");
+    repository.write("outside/go.work", "go 1.22\nuse .\n");
+    repository.write("vendor/modules.txt", "## workspace\n");
+    repository.write("left/vendor/modules.txt", "## workspace\n");
+    repository.write("outside/vendor/modules.txt", "## workspace\n");
 }
 
 /// `T-NATIVE-GO-PHYSICAL-MANIFEST-AFFECTED-001`

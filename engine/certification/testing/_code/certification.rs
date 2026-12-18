@@ -183,9 +183,89 @@ fn input() -> CertificationInput {
 /// Controlled Go evidence enters the same obligation evaluator with distinct identity.
 #[test]
 fn go_suite_uses_shared_certification_without_rust_execution_claims() {
+    let mut input = go_certification_input();
+    let products = compile_certification_go(&input).unwrap();
+    assert_eq!(products.certification.status(), CertificationStatus::Pass);
+    let graph = serde_json::to_value(&products.evidence_graph).unwrap();
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node["kind"] == "go_workspace_suite_execution"
+                && node["payload"]["go_execution"]["tests"][0]["outcome"] == "PASS")
+    );
+    assert!(nodes.iter().any(|node| node["kind"] == "go_test_execution"));
+    assert!(
+        !nodes
+            .iter()
+            .any(|node| node["kind"] == "rust_workspace_suite_execution")
+    );
+    let source = fortress_core::certification::CertificationSourceIdentity {
+        digest: input.source_digest.clone(),
+        test_inventory_digest: input.suite_execution.test_inventory_digest.clone(),
+        eligible_test_ids: input.suite_execution.eligible_test_ids.clone(),
+        ignored_test_ids: Vec::new(),
+    };
+    let binding = fortress_core::declaration::DeclarationBinding {
+        subject_ref: input.source_digest.clone(),
+        context_ref: format!("sha256:{}", "a".repeat(64)),
+        authority_ref: input.suite_execution.authority_digest.clone(),
+    };
+    check_go_provider_binding(&input, &source, &binding);
+    input.suite_execution.tests[0].outcome = GoTestOutcome::Fail;
+    assert!(
+        compile_certification_go(&input).is_err(),
+        "a passing suite claim cannot conceal a failed native Test"
+    );
+    input.suite_execution.outcome.passed = false;
+    let (failed, _) =
+        fortress_core::provider::normalize_controlled_go(&input.suite_execution, &source, &binding)
+            .unwrap();
+    assert_eq!(
+        failed.observations[0].outcome,
+        fortress_core::provider::ProviderOutcome::Failed
+    );
+    assert!(!failed.full_success());
+    assert_eq!(
+        compile_certification_go(&input)
+            .unwrap()
+            .certification
+            .status(),
+        CertificationStatus::Fail
+    );
+    input.suite_execution.tests[0].outcome = GoTestOutcome::Skip;
+    let (skipped, _) =
+        fortress_core::provider::normalize_controlled_go(&input.suite_execution, &source, &binding)
+            .unwrap();
+    assert_eq!(
+        skipped.observations[0].outcome,
+        fortress_core::provider::ProviderOutcome::Skipped
+    );
+    assert!(!skipped.inventory_accounted());
+    assert_eq!(
+        compile_certification_go(&input)
+            .unwrap()
+            .certification
+            .status(),
+        CertificationStatus::Fail
+    );
+    input.suite_execution.tests[0].outcome = GoTestOutcome::Missing;
+    assert!(
+        compile_certification_go(&input).is_err(),
+        "missing terminal Go result cannot claim a complete suite"
+    );
+    input.suite_execution.tests[0].outcome = GoTestOutcome::Fail;
+    input.suite_execution.outcome.complete = false;
+    assert!(
+        compile_certification_go(&input).is_err(),
+        "missing native terminal results cannot be treated as a failed complete suite"
+    );
+}
+
+fn go_certification_input() -> CertificationInput<GoSuiteExecution> {
     let mut base = input();
     let subject = format!("sha256:{}", "0".repeat(64));
-    base.source_digest = subject.clone();
+    base.source_digest.clone_from(&subject);
     let id = base.requirements[0].test_ids[0].clone();
     let eligible_test_ids = vec![id.clone()];
     let go = GoSuiteExecution {
@@ -251,7 +331,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         trusted_assertions,
         behavioral_projection,
     } = base;
-    let mut input = CertificationInput {
+    CertificationInput {
         project_id,
         source_digest,
         standard,
@@ -270,36 +350,16 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         verification_bindings,
         trusted_assertions,
         behavioral_projection,
-    };
-    let products = compile_certification_go(&input).unwrap();
-    assert_eq!(products.certification.status(), CertificationStatus::Pass);
-    let graph = serde_json::to_value(&products.evidence_graph).unwrap();
-    let nodes = graph["nodes"].as_array().unwrap();
-    assert!(
-        nodes
-            .iter()
-            .any(|node| node["kind"] == "go_workspace_suite_execution"
-                && node["payload"]["go_execution"]["tests"][0]["outcome"] == "PASS")
-    );
-    assert!(nodes.iter().any(|node| node["kind"] == "go_test_execution"));
-    assert!(
-        !nodes
-            .iter()
-            .any(|node| node["kind"] == "rust_workspace_suite_execution")
-    );
-    let source = fortress_core::certification::CertificationSourceIdentity {
-        digest: input.source_digest.clone(),
-        test_inventory_digest: input.suite_execution.test_inventory_digest.clone(),
-        eligible_test_ids: input.suite_execution.eligible_test_ids.clone(),
-        ignored_test_ids: Vec::new(),
-    };
-    let binding = fortress_core::declaration::DeclarationBinding {
-        subject_ref: input.source_digest.clone(),
-        context_ref: format!("sha256:{}", "a".repeat(64)),
-        authority_ref: input.suite_execution.authority_digest.clone(),
-    };
+    }
+}
+
+fn check_go_provider_binding(
+    input: &CertificationInput<GoSuiteExecution>,
+    source: &fortress_core::certification::CertificationSourceIdentity,
+    binding: &fortress_core::declaration::DeclarationBinding,
+) {
     let (envelope, _) =
-        fortress_core::provider::normalize_controlled_go(&input.suite_execution, &source, &binding)
+        fortress_core::provider::normalize_controlled_go(&input.suite_execution, source, binding)
             .unwrap();
     assert_eq!(
         envelope.format,
@@ -310,7 +370,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
     distinct_application.authority_ref = format!("sha256:{}", "b".repeat(64));
     let (reconciled, _) = fortress_core::provider::normalize_controlled_go_reconciled(
         &input.suite_execution,
-        &source,
+        source,
         &distinct_application,
         &input.suite_execution.authority_digest,
         &distinct_application.authority_ref,
@@ -320,7 +380,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
     assert!(
         fortress_core::provider::normalize_controlled_go_reconciled(
             &input.suite_execution,
-            &source,
+            source,
             &distinct_application,
             "sha256:forged-authored-authority",
             &distinct_application.authority_ref,
@@ -330,7 +390,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
     assert!(
         fortress_core::provider::normalize_controlled_go_reconciled(
             &input.suite_execution,
-            &source,
+            source,
             &distinct_application,
             &input.suite_execution.authority_digest,
             "sha256:forged-application-authority",
@@ -338,7 +398,7 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
         .is_err()
     );
     let with_provider = fortress_core::certification::compile_certification_go_with_provider(
-        &input, &source, &binding, &envelope,
+        input, source, binding, &envelope,
     )
     .unwrap();
     assert_eq!(
@@ -357,57 +417,9 @@ fn go_suite_uses_shared_certification_without_rust_execution_claims() {
     forged.observations[0].outcome = fortress_core::provider::ProviderOutcome::Failed;
     assert!(
         fortress_core::certification::compile_certification_go_with_provider(
-            &input, &source, &binding, &forged,
+            input, source, binding, &forged,
         )
         .is_err()
-    );
-    input.suite_execution.tests[0].outcome = GoTestOutcome::Fail;
-    assert!(
-        compile_certification_go(&input).is_err(),
-        "a passing suite claim cannot conceal a failed native Test"
-    );
-    input.suite_execution.outcome.passed = false;
-    let (failed, _) =
-        fortress_core::provider::normalize_controlled_go(&input.suite_execution, &source, &binding)
-            .unwrap();
-    assert_eq!(
-        failed.observations[0].outcome,
-        fortress_core::provider::ProviderOutcome::Failed
-    );
-    assert!(!failed.full_success());
-    assert_eq!(
-        compile_certification_go(&input)
-            .unwrap()
-            .certification
-            .status(),
-        CertificationStatus::Fail
-    );
-    input.suite_execution.tests[0].outcome = GoTestOutcome::Skip;
-    let (skipped, _) =
-        fortress_core::provider::normalize_controlled_go(&input.suite_execution, &source, &binding)
-            .unwrap();
-    assert_eq!(
-        skipped.observations[0].outcome,
-        fortress_core::provider::ProviderOutcome::Skipped
-    );
-    assert!(!skipped.inventory_accounted());
-    assert_eq!(
-        compile_certification_go(&input)
-            .unwrap()
-            .certification
-            .status(),
-        CertificationStatus::Fail
-    );
-    input.suite_execution.tests[0].outcome = GoTestOutcome::Missing;
-    assert!(
-        compile_certification_go(&input).is_err(),
-        "missing terminal Go result cannot claim a complete suite"
-    );
-    input.suite_execution.tests[0].outcome = GoTestOutcome::Fail;
-    input.suite_execution.outcome.complete = false;
-    assert!(
-        compile_certification_go(&input).is_err(),
-        "missing native terminal results cannot be treated as a failed complete suite"
     );
 }
 

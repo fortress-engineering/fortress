@@ -209,6 +209,37 @@ mod test_declarations {
             inventory.native_list_digest(),
             fortress_core::portable::digest(native_list)
         );
+        reject_incomplete_package_selection(&result, native_list);
+        let mut events = Vec::new();
+        let package = inventory.package_path();
+        events.push(
+            json!({"Time":"2026-12-15T00:00:00Z","Action":"start","Package":package}).to_string(),
+        );
+        for declaration in inventory.tests().iter().take(6) {
+            for action in ["run", "pass"] {
+                events.push(json!({"Time":"2026-12-15T00:00:01Z","Action":action,"Package":package,"Test":declaration.name()}).to_string());
+            }
+        }
+        events.push(
+            json!({"Time":"2026-12-15T00:00:02Z","Action":"pass","Package":package}).to_string(),
+        );
+        let report = events.join("\n") + "\n";
+        let paired = fortress_core::go_suite::observe_go_test_json_from_selected_sources(
+            report.as_bytes(),
+            &[inventory],
+            0,
+        )
+        .unwrap();
+        assert!(paired.selection_digest().starts_with("sha256:"));
+        assert!(!paired.report().complete() && !paired.report().passed());
+        let doc = serde_json::to_value(result).unwrap();
+        verify_declaration_coordinates(&doc);
+    }
+
+    fn reject_incomplete_package_selection(
+        result: &fortress_core::go_observation::GoNativeTestObservation,
+        native_list: &[u8],
+    ) {
         let mut omitted: Value = serde_json::from_slice(native_list).unwrap();
         omitted["XTestGoFiles"] = json!([]);
         assert!(
@@ -235,34 +266,11 @@ mod test_declarations {
                 .reconcile_native_selected_files(native_list, 1)
                 .is_err()
         );
-        let mut events = Vec::new();
-        let package = inventory.package_path();
-        events.push(
-            json!({"Time":"2026-12-15T00:00:00Z","Action":"start","Package":package}).to_string(),
-        );
-        for declaration in inventory.tests().iter().take(6) {
-            for action in ["run", "pass"] {
-                events.push(json!({"Time":"2026-12-15T00:00:01Z","Action":action,"Package":package,"Test":declaration.name()}).to_string());
-            }
-        }
-        events.push(
-            json!({"Time":"2026-12-15T00:00:02Z","Action":"pass","Package":package}).to_string(),
-        );
-        let report = events.join("\n") + "\n";
-        let paired = fortress_core::go_suite::observe_go_test_json_from_selected_sources(
-            report.as_bytes(),
-            &[inventory],
-            0,
-        )
-        .unwrap();
-        assert!(paired.selection_digest().starts_with("sha256:"));
-        assert!(!paired.report().complete() && !paired.report().passed());
-        let doc = serde_json::to_value(result).unwrap();
-        jsonschema::draft202012::validate(
-            &super::registered_schema("go_test_schema_v1.json"),
-            &doc,
-        )
-        .expect("canonical test declaration schema");
+    }
+
+    fn verify_declaration_coordinates(doc: &Value) {
+        jsonschema::draft202012::validate(&super::registered_schema("go_test_schema_v1.json"), doc)
+            .expect("canonical test declaration schema");
         assert_eq!(
             doc["response_sha256"],
             fortress_core::portable::digest(NATIVE)
@@ -314,38 +322,7 @@ mod test_declarations {
         let (fixture, selection, context) = test_fixture("native-tests-wire");
         let schema: Value = super::registered_schema("go_test_schema_v1.json");
         let raw: Value = serde_json::from_slice(NATIVE).unwrap();
-        for (path, replacement) in [
-            ("/context_sha256", json!("wrong-build-context")),
-            ("/selection/1/sha256", json!("altered-file")),
-            ("/selection/1/package_role", json!("INTERNAL_TEST")),
-            ("/test_declarations/0/parameter/qualifier", json!("spoofed")),
-            (
-                "/test_declarations/0/parameter/import_path_span/path",
-                json!("prod.go"),
-            ),
-            ("/test_declarations/0/span/start_byte_column", json!(1)),
-            ("/test_declarations/0/parameter", Value::Null),
-            ("/test_declarations/0/kind", json!("TEST_MAIN_HOOK")),
-            ("/status", json!("PASS")),
-        ] {
-            let result = observe_go_native_tests(
-                &fixture.root,
-                selection,
-                context.clone(),
-                &TEST_PIN,
-                |_| {
-                    let mut altered = raw.clone();
-                    *altered.pointer_mut(path).unwrap() = replacement;
-                    let mut wire = serde_json::to_vec(&altered).unwrap();
-                    wire.push(b'\n');
-                    Ok(wire)
-                },
-            );
-            assert!(
-                matches!(result, Err(GoObservationError::InvalidResponse)),
-                "{path}"
-            );
-        }
+        reject_altered_declarations(&fixture, selection, &context, &raw);
         let mut profiled = raw.clone();
         profiled["selection"][1]["source_declarations"] = json!([{
             "name": "TestRenamed", "kind": "FUNCTION_DECLARATION", "exported": true,
@@ -414,6 +391,46 @@ mod test_declarations {
         let mut doc = serde_json::to_value(original).unwrap();
         doc["observation"]["test_declarations"][0]["parameter"] = Value::Null;
         assert!(jsonschema::draft202012::validate(&schema, &doc).is_err());
+    }
+
+    fn reject_altered_declarations(
+        fixture: &Fixture,
+        selection: GoPackageSelection<'_>,
+        context: &GoBuildContext,
+        raw: &Value,
+    ) {
+        for (path, replacement) in [
+            ("/context_sha256", json!("wrong-build-context")),
+            ("/selection/1/sha256", json!("altered-file")),
+            ("/selection/1/package_role", json!("INTERNAL_TEST")),
+            ("/test_declarations/0/parameter/qualifier", json!("spoofed")),
+            (
+                "/test_declarations/0/parameter/import_path_span/path",
+                json!("prod.go"),
+            ),
+            ("/test_declarations/0/span/start_byte_column", json!(1)),
+            ("/test_declarations/0/parameter", Value::Null),
+            ("/test_declarations/0/kind", json!("TEST_MAIN_HOOK")),
+            ("/status", json!("PASS")),
+        ] {
+            let result = observe_go_native_tests(
+                &fixture.root,
+                selection,
+                context.clone(),
+                &TEST_PIN,
+                |_| {
+                    let mut altered = raw.clone();
+                    *altered.pointer_mut(path).unwrap() = replacement;
+                    let mut wire = serde_json::to_vec(&altered).unwrap();
+                    wire.push(b'\n');
+                    Ok(wire)
+                },
+            );
+            assert!(
+                matches!(result, Err(GoObservationError::InvalidResponse)),
+                "{path}"
+            );
+        }
     }
 
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-020`
@@ -4576,33 +4593,7 @@ mod workspace_v4 {
         )
         .expect("compiler receiver identity enters the shared PSM");
         let value = serde_json::to_value(&psm).unwrap();
-        assert_eq!(value["schema_version"], 8);
-        let graph = &value["native_graphs"][0];
-        let symbols = graph["symbols"].as_array().unwrap();
-        let method = symbols
-            .iter()
-            .find(|symbol| symbol["name"] == "Twice")
-            .unwrap();
-        assert_eq!(method["kind"], "METHOD");
-        assert_eq!(method["receiver_type"], "example.test/alpha.Counter");
-        assert_eq!(method["signature"], "func(v int) int");
-        assert_eq!(
-            graph["call_topology"]["cross_package_calls"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        assert!(graph["calls"].as_array().unwrap().iter().any(|call| {
-            call["resolution"] == "DIRECT_METHOD" && call["callee"] == method["id"]
-        }));
-        assert!(graph["calls"].as_array().unwrap().iter().any(|call| {
-            call["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH" && call["callee"].is_null()
-        }));
-        assert!(jsonschema::is_valid(
-            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v8.json"),
-            &value
-        ));
+        verify_receiver_graph(&value);
 
         let audit = audit_repository_with_go_workspace_v6(
             &fixture.root,
@@ -4644,6 +4635,36 @@ mod workspace_v4 {
             },
         );
         assert!(matches!(forged, Err(GoObservationError::InvalidResponse)));
+    }
+
+    fn verify_receiver_graph(value: &Value) {
+        assert_eq!(value["schema_version"], 8);
+        let graph = &value["native_graphs"][0];
+        let symbols = graph["symbols"].as_array().unwrap();
+        let method = symbols
+            .iter()
+            .find(|symbol| symbol["name"] == "Twice")
+            .unwrap();
+        assert_eq!(method["kind"], "METHOD");
+        assert_eq!(method["receiver_type"], "example.test/alpha.Counter");
+        assert_eq!(method["signature"], "func(v int) int");
+        assert_eq!(
+            graph["call_topology"]["cross_package_calls"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(graph["calls"].as_array().unwrap().iter().any(|call| {
+            call["resolution"] == "DIRECT_METHOD" && call["callee"] == method["id"]
+        }));
+        assert!(graph["calls"].as_array().unwrap().iter().any(|call| {
+            call["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH" && call["callee"].is_null()
+        }));
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v8.json"),
+            value
+        ));
     }
     const METHODS_V5: &[u8] = include_bytes!("../_data/go_methods_v5.json");
 
@@ -5071,6 +5092,125 @@ mod workspace_v4 {
     /// Fortress classification: infrastructure
     #[test]
     fn v7_workspace_includes_disconnected_package_and_refuses_omission() {
+        let fixture = disconnected_workspace();
+        let selected = || GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &MEMBERS_V7,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        };
+        let answer = |request: &[u8]| {
+            let mut value: Value = serde_json::from_slice(ALL_PACKAGES_V7).unwrap();
+            value["request_sha256"] = json!(fortress_core::portable::digest(request));
+            let mut bytes = serde_json::to_vec(&value).unwrap();
+            bytes.push(b'\n');
+            Ok(bytes)
+        };
+        let psm = check_disconnected_graph(&fixture, selected, answer);
+        let graph = &psm["native_graphs"][0];
+        let affected = compile_repository_affected_snapshot_with_go_workspace_v7(
+            &fixture.root,
+            selected(),
+            context(),
+            &PIN_V7,
+            answer,
+        )
+        .expect("selected Go graph participates in affected analysis");
+        let rust_only_affected = compile_repository_affected_snapshot(&fixture.root).unwrap();
+        let native_symbols = affected
+            .units()
+            .iter()
+            .filter(|unit| unit.id().starts_with("symbol:native:"))
+            .collect::<Vec<_>>();
+        let native_calls = affected
+            .units()
+            .iter()
+            .filter(|unit| unit.id().starts_with("call:native:"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            native_symbols.len(),
+            graph["symbols"].as_array().unwrap().len()
+        );
+        assert_eq!(native_calls.len(), graph["calls"].as_array().unwrap().len());
+        assert!(
+            rust_only_affected
+                .units()
+                .iter()
+                .all(|unit| !unit.id().starts_with("symbol:native:"))
+        );
+        assert_eq!(
+            native_symbols
+                .iter()
+                .filter(|unit| unit
+                    .dependencies()
+                    .iter()
+                    .any(|dependency| dependency == "source:gamma/gamma.go"))
+                .count(),
+            1
+        );
+        verify_omitted_package_rejected(&fixture, selected, answer);
+        let changed = changed_gamma_snapshot(&fixture, selected);
+        let delta = fortress_core::affected_analysis::analyze_affected(&affected, &changed);
+        let delta = serde_json::to_value(delta).unwrap();
+        assert_eq!(delta["input_changes"].as_array().unwrap().len(), 1);
+        assert_eq!(delta["input_changes"][0]["current_path"], "gamma/gamma.go");
+        let gamma_symbol = native_symbols
+            .iter()
+            .find(|unit| {
+                unit.dependencies()
+                    .iter()
+                    .any(|dependency| dependency == "source:gamma/gamma.go")
+            })
+            .unwrap()
+            .id();
+        assert!(
+            delta["affected"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|unit| { unit["id"] == gamma_symbol && unit["state"] == "RECOMPUTE" })
+        );
+        let reusable = delta["reusable"].as_array().unwrap();
+        for unit in native_symbols
+            .iter()
+            .filter(|unit| unit.id() != gamma_symbol)
+        {
+            assert!(reusable.iter().any(|id| id == unit.id()));
+        }
+        for unit in &native_calls {
+            assert!(reusable.iter().any(|id| id == unit.id()));
+        }
+        assert_eq!(delta["summary"]["removed_units"], 0);
+    }
+
+    fn changed_gamma_snapshot(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+    ) -> fortress_core::affected_analysis::AffectedSnapshot {
+        fs::write(
+            fixture.root.join("gamma/gamma.go"),
+            b"package gamma\nfunc Isolated(v int) int { return v + 8 }\n",
+        )
+        .unwrap();
+        compile_repository_affected_snapshot_with_go_workspace_v7(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V7,
+            |request| {
+                let mut value: Value = serde_json::from_slice(AFFECTED_AFTER_V7).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        )
+        .expect("changed native-tested gamma body enters affected analysis")
+    }
+
+    fn disconnected_workspace() -> Fixture {
         let fixture = project_named("workspace-v9-all-packages");
         declare_owners(&fixture);
         fs::write(
@@ -5123,23 +5263,52 @@ mod workspace_v4 {
                 "bindings": [{"path": "gamma", "kind": "directory"}],
             }));
         fs::write(config, serde_json::to_vec(&declaration).unwrap()).unwrap();
-        let selected = || GoWorkspaceSelection {
-            workspace_path: "go.work",
-            members: &MEMBERS_V7,
-            entry_path: "example.test/alpha",
-            target_os: "windows",
-            target_arch: "amd64",
-            comparison: None,
-        };
-        let answer = |request: &[u8]| {
-            let mut value: Value = serde_json::from_slice(ALL_PACKAGES_V7).unwrap();
-            value["request_sha256"] = json!(fortress_core::portable::digest(request));
-            let mut bytes = serde_json::to_vec(&value).unwrap();
-            bytes.push(b'\n');
-            Ok(bytes)
-        };
+        fixture
+    }
+
+    fn verify_omitted_package_rejected(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        answer: impl Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Copy,
+    ) {
+        let audit = audit_repository_with_go_workspace_v7(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V7,
+            answer,
+        )
+        .expect("complete selected Snapshot");
+        let audit = serde_json::to_value(audit).unwrap();
+        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
+            finding["rule_id"] == "ARCH-REALIZATION-001"
+                && finding["location"]["path"] == "beta/beta.go"
+        }));
+        let omitted = observe_go_native_workspace_v7(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V7,
+            |request| {
+                let mut value: Value = serde_json::from_slice(ALL_PACKAGES_V7).unwrap();
+                value["request_sha256"] = json!(fortress_core::portable::digest(request));
+                value["observed_packages"].as_array_mut().unwrap().pop();
+                value["selection"][2]["disposition"] = json!("UNVISITED_MODULE_PACKAGE");
+                let mut bytes = serde_json::to_vec(&value).unwrap();
+                bytes.push(b'\n');
+                Ok(bytes)
+            },
+        );
+        assert!(matches!(omitted, Err(GoObservationError::InvalidResponse)));
+    }
+
+    fn check_disconnected_graph(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        answer: impl Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Copy,
+    ) -> Value {
         let receipt =
-            observe_go_native_workspace_v7(&fixture.root, selected(), context(), &PIN_V7, answer)
+            observe_go_native_workspace_v7(&fixture.root, selection(), context(), &PIN_V7, answer)
                 .expect("all selected packages admitted");
         let receipt = serde_json::to_value(receipt).unwrap();
         assert!(jsonschema::is_valid(
@@ -5148,7 +5317,7 @@ mod workspace_v4 {
         ));
         let psm = compile_repository_psm_with_go_workspace_v7(
             &fixture.root,
-            selected(),
+            selection(),
             context(),
             &PIN_V7,
             answer,
@@ -5165,125 +5334,7 @@ mod workspace_v4 {
             &registered_schema_path("engine/program_semantics/_data/program_model_schema_v9.json"),
             &psm
         ));
-        let affected = compile_repository_affected_snapshot_with_go_workspace_v7(
-            &fixture.root,
-            selected(),
-            context(),
-            &PIN_V7,
-            answer,
-        )
-        .expect("selected Go graph participates in affected analysis");
-        let rust_only_affected = compile_repository_affected_snapshot(&fixture.root).unwrap();
-        let native_symbols = affected
-            .units()
-            .iter()
-            .filter(|unit| unit.id().starts_with("symbol:native:"))
-            .collect::<Vec<_>>();
-        let native_calls = affected
-            .units()
-            .iter()
-            .filter(|unit| unit.id().starts_with("call:native:"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            native_symbols.len(),
-            graph["symbols"].as_array().unwrap().len()
-        );
-        assert_eq!(native_calls.len(), graph["calls"].as_array().unwrap().len());
-        assert!(
-            rust_only_affected
-                .units()
-                .iter()
-                .all(|unit| !unit.id().starts_with("symbol:native:"))
-        );
-        assert_eq!(
-            native_symbols
-                .iter()
-                .filter(|unit| unit
-                    .dependencies()
-                    .iter()
-                    .any(|dependency| dependency == "source:gamma/gamma.go"))
-                .count(),
-            1
-        );
-        let audit = audit_repository_with_go_workspace_v7(
-            &fixture.root,
-            selected(),
-            context(),
-            &PIN_V7,
-            answer,
-        )
-        .expect("complete selected Snapshot");
-        let audit = serde_json::to_value(audit).unwrap();
-        assert!(audit["findings"].as_array().unwrap().iter().any(|finding| {
-            finding["rule_id"] == "ARCH-REALIZATION-001"
-                && finding["location"]["path"] == "beta/beta.go"
-        }));
-        let omitted = observe_go_native_workspace_v7(
-            &fixture.root,
-            selected(),
-            context(),
-            &PIN_V7,
-            |request| {
-                let mut value: Value = serde_json::from_slice(ALL_PACKAGES_V7).unwrap();
-                value["request_sha256"] = json!(fortress_core::portable::digest(request));
-                value["observed_packages"].as_array_mut().unwrap().pop();
-                value["selection"][2]["disposition"] = json!("UNVISITED_MODULE_PACKAGE");
-                let mut bytes = serde_json::to_vec(&value).unwrap();
-                bytes.push(b'\n');
-                Ok(bytes)
-            },
-        );
-        assert!(matches!(omitted, Err(GoObservationError::InvalidResponse)));
-        fs::write(
-            fixture.root.join("gamma/gamma.go"),
-            b"package gamma\nfunc Isolated(v int) int { return v + 8 }\n",
-        )
-        .unwrap();
-        let changed = compile_repository_affected_snapshot_with_go_workspace_v7(
-            &fixture.root,
-            selected(),
-            context(),
-            &PIN_V7,
-            |request| {
-                let mut value: Value = serde_json::from_slice(AFFECTED_AFTER_V7).unwrap();
-                value["request_sha256"] = json!(fortress_core::portable::digest(request));
-                let mut bytes = serde_json::to_vec(&value).unwrap();
-                bytes.push(b'\n');
-                Ok(bytes)
-            },
-        )
-        .expect("changed native-tested gamma body enters affected analysis");
-        let delta = fortress_core::affected_analysis::analyze_affected(&affected, &changed);
-        let delta = serde_json::to_value(delta).unwrap();
-        assert_eq!(delta["input_changes"].as_array().unwrap().len(), 1);
-        assert_eq!(delta["input_changes"][0]["current_path"], "gamma/gamma.go");
-        let gamma_symbol = native_symbols
-            .iter()
-            .find(|unit| {
-                unit.dependencies()
-                    .iter()
-                    .any(|dependency| dependency == "source:gamma/gamma.go")
-            })
-            .unwrap()
-            .id();
-        assert!(
-            delta["affected"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|unit| { unit["id"] == gamma_symbol && unit["state"] == "RECOMPUTE" })
-        );
-        let reusable = delta["reusable"].as_array().unwrap();
-        for unit in native_symbols
-            .iter()
-            .filter(|unit| unit.id() != gamma_symbol)
-        {
-            assert!(reusable.iter().any(|id| id == unit.id()));
-        }
-        for unit in &native_calls {
-            assert!(reusable.iter().any(|id| id == unit.id()));
-        }
-        assert_eq!(delta["summary"]["removed_units"], 0);
+        psm
     }
 
     fn project() -> Fixture {
@@ -5542,6 +5593,11 @@ ROOT_ECOSYSTEM  "provides": [],
                     fact["kind"] == "IMPORT_DECLARATION" && fact["name"] == "example.test/alpha"
                 })
         );
+        verify_workspace_dependencies(&fixture);
+        reject_forged_workspace(&fixture, &actual);
+    }
+
+    fn verify_workspace_dependencies(fixture: &Fixture) {
         let dependencies = observe_go_workspace_dependencies(
             &fixture.root,
             selection(),
@@ -5627,11 +5683,17 @@ ROOT_ECOSYSTEM  "provides": [],
         assert!(audit["rules"].as_array().unwrap().iter().any(|rule| {
             rule["rule_id"] == "SOURCE-PROFILE-001" && rule["state"] == "UNSUPPORTED"
         }));
+    }
+
+    fn reject_forged_workspace(
+        fixture: &Fixture,
+        actual: &fortress_core::go_observation::GoNativeWorkspaceObservation,
+    ) {
         assert!(matches!(
             project_native_source_regions(
                 &fixture.root,
                 "go.work",
-                NativeRegionInput::GoWorkspace(&actual),
+                NativeRegionInput::GoWorkspace(actual),
                 &[],
             ),
             Err(NativeRegionError::SubjectMismatch)
@@ -5657,7 +5719,7 @@ ROOT_ECOSYSTEM  "provides": [],
             project_native_source_regions(
                 &fixture.root,
                 "beta/beta.go",
-                NativeRegionInput::GoWorkspace(&actual),
+                NativeRegionInput::GoWorkspace(actual),
                 &[],
             ),
             Err(NativeRegionError::StaleReceipt)
@@ -5849,6 +5911,13 @@ ROOT_ECOSYSTEM  "provides": [],
                 }
             )) if owner == "AF-GO-ALPHA-0001" && declaring_module == "AF-GO-BETA-0001"
         ));
+        verify_forwarded_contract(&path, audit);
+    }
+
+    fn verify_forwarded_contract(
+        path: &std::path::Path,
+        audit: impl Fn() -> Result<fortress_core::audit::AuditResult, fortress_core::audit::AuditError>,
+    ) {
         // The same territory may constrain its own wrapper, whose return
         // is bound to the other module's unchanged result.
         let mut forwarded = serde_json_canonicalizer::to_vec(&json!({
@@ -5856,7 +5925,7 @@ ROOT_ECOSYSTEM  "provides": [],
             "functions":[{"subject":"go_callable_slot:v1:sha256:31c884ecd62dd7b9b27176a3f80a5d6e2bf201877b329d997b165fdf897646d8","required_return":true}]
         })).unwrap();
         forwarded.push(b'\n');
-        fs::write(&path, forwarded).unwrap();
+        fs::write(path, forwarded).unwrap();
         let report = serde_json::to_value(audit().unwrap()).unwrap();
         let mut findings = report["findings"]
             .as_array()
@@ -5890,7 +5959,7 @@ ROOT_ECOSYSTEM  "provides": [],
                 fortress_core::semantic_analysis::FunctionContractError::DuplicateSymbol(_)
             ))
         ));
-        fs::remove_file(&path).unwrap();
+        fs::remove_file(path).unwrap();
         let report = serde_json::to_value(audit().unwrap()).unwrap();
         let finding = report["findings"]
             .as_array()
@@ -6013,6 +6082,14 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
             )
             .unwrap();
         let effects = serde_json::to_value(result.model()).unwrap();
+        verify_field_effect_summaries(&effects, graph);
+        // Bind a policy to a caller in another package. Its body has no
+        // direct writes, but the compiler-resolved call to Save mutates state.
+        verify_field_policy_owners(&fixture, selection, &pin, replay);
+        reject_forged_field_effects(&fixture, selection, &pin, &response);
+    }
+
+    fn verify_field_effect_summaries(effects: &Value, graph: &Value) {
         assert_eq!(effects["semantic_version"], "5.2.0");
         assert_eq!(effects["coverage"]["stateful_functions"], 4);
         for (name, direct, transitive) in [
@@ -6085,8 +6162,14 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                 }
             );
         }
-        // Bind a policy to a caller in another package. Its body has no
-        // direct writes, but the compiler-resolved call to Save mutates state.
+    }
+
+    fn verify_field_policy_owners(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        pin: &GoCollectorPin<'_>,
+        replay: impl Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Copy,
+    ) {
         let config = fixture.root.join("__fortress/.fsconfig");
         let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         settings["logical_modules"][1]["bindings"]
@@ -6114,7 +6197,7 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                 &fixture.root,
                 selection(),
                 context(),
-                &pin,
+                pin,
                 replay,
                 9,
             )
@@ -6150,6 +6233,14 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         assert!(evaluate("go_function:v1:example.test/alpha##Save", json!([])).is_err());
         assert!(evaluate("go_function:v1:example.test/beta##Absent", json!([])).is_err());
         fs::remove_file(&path).unwrap();
+    }
+
+    fn reject_forged_field_effects(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        pin: &GoCollectorPin<'_>,
+        response: &Value,
+    ) {
         let sites = &response["observed_packages"][0]["state_accesses"];
         for (package, name, marker) in [
             (0, "Save", true),
@@ -6172,7 +6263,7 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                     &fixture.root,
                     selection(),
                     context(),
-                    &pin,
+                    pin,
                     |_| Ok(bytes)
                 )
                 .is_err(),
@@ -6188,7 +6279,7 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                 &fixture.root,
                 selection(),
                 context(),
-                &pin,
+                pin,
                 |_| Ok(bytes)
             )
             .is_err()
@@ -6211,13 +6302,9 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
             let mut bytes = serde_json::to_vec(&tampered).unwrap();
             bytes.push(b'\n');
             assert!(
-                observe_go_native_workspace_v9(
-                    &fixture.root,
-                    selection(),
-                    context(),
-                    &pin,
-                    |_| Ok(bytes)
-                )
+                observe_go_native_workspace_v9(&fixture.root, selection(), context(), pin, |_| Ok(
+                    bytes
+                ))
                 .is_err(),
                 "{field}"
             );
@@ -6228,6 +6315,48 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
     /// Fortress classification: infrastructure
     #[test]
     fn go_workspace_effects_require_exact_standard_function_objects() {
+        let fixture = operation_fixture();
+        let selection = || GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members: &MEMBERS_V7,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        };
+        let pin = GoCollectorPin {
+            executable_sha256: "sha256:8d5bb5d831022b74b578d938c65fcc9f34524707460c492072abfea46b849119",
+            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
+            go_toolchain: "go1.22.12",
+        };
+        let wire = include_bytes!("../_data/go_operation_response_v9.json");
+        let response: Value = serde_json::from_slice(wire).unwrap();
+        let analyze = |bytes: &[u8]| {
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                |request| {
+                    assert_eq!(
+                        response["request_sha256"],
+                        fortress_core::portable::digest(request)
+                    );
+                    Ok(bytes.to_vec())
+                },
+                9,
+            )
+        };
+        let observed = analyze(wire).unwrap();
+        let model = serde_json::to_value(observed.model()).unwrap();
+        check_native_operations(&fixture, selection, &pin, wire, &model);
+        verify_transitive_effects(&model);
+        check_ssa_operation_binding(&response, analyze);
+        verify_operation_contract(&fixture, selection, &pin, &response, wire);
+        verify_alias_dispatch(&fixture, selection, &pin);
+    }
+
+    fn operation_fixture() -> Fixture {
         let fixture = profile_workspace("workspace-v9-operations");
         fs::write(
             fixture.root.join("alpha/alpha.go"),
@@ -6272,44 +6401,21 @@ func Isolated() (string, bool) { return beta.Shadow() }
 "#,
         )
         .unwrap();
-        let selection = || GoWorkspaceSelection {
-            workspace_path: "go.work",
-            members: &MEMBERS_V7,
-            entry_path: "example.test/alpha",
-            target_os: "windows",
-            target_arch: "amd64",
-            comparison: None,
-        };
-        let pin = GoCollectorPin {
-            executable_sha256: "sha256:8d5bb5d831022b74b578d938c65fcc9f34524707460c492072abfea46b849119",
-            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
-            go_toolchain: "go1.22.12",
-        };
-        let wire = include_bytes!("../_data/go_operation_response_v9.json");
-        let response: Value = serde_json::from_slice(wire).unwrap();
-        let analyze = |bytes: &[u8]| {
-            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
-                &fixture.root,
-                selection(),
-                context(),
-                &pin,
-                |request| {
-                    assert_eq!(
-                        response["request_sha256"],
-                        fortress_core::portable::digest(request)
-                    );
-                    Ok(bytes.to_vec())
-                },
-                9,
-            )
-        };
-        let observed = analyze(wire).unwrap();
-        let model = serde_json::to_value(observed.model()).unwrap();
+        fixture
+    }
+
+    fn check_native_operations(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        pin: &GoCollectorPin<'_>,
+        wire: &[u8],
+        model: &Value,
+    ) {
         jsonschema::draft202012::validate(
             &registered_schema_path(
                 "engine/state_effect_analysis/_data/state_effect_schema_v5.json",
             ),
-            &model,
+            model,
         )
         .unwrap();
         let sites = model["native_operation_effects"].as_array().unwrap();
@@ -6324,7 +6430,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 &fixture.root,
                 selection(),
                 context(),
-                &pin,
+                pin,
                 |_| Ok(wire.to_vec()),
                 9,
             )
@@ -6370,6 +6476,10 @@ func Isolated() (string, bool) { return beta.Shadow() }
                     .ends_with(":windows-amd64")
             );
         }
+    }
+
+    fn verify_transitive_effects(model: &Value) {
+        let sites = model["native_operation_effects"].as_array().unwrap();
         let summaries = model["summaries"].as_array().unwrap();
         let mut lengths = Vec::new();
         for summary in summaries {
@@ -6410,6 +6520,17 @@ func Isolated() (string, bool) { return beta.Shadow() }
         }
         lengths.sort_unstable();
         assert_eq!(lengths, [1, 1, 2, 2, 3, 3]);
+    }
+
+    fn check_ssa_operation_binding(
+        response: &Value,
+        analyze: impl Fn(
+            &[u8],
+        ) -> Result<
+            fortress_core::state_effect_analysis::StateEffectAnalysisEvaluation,
+            fortress_core::audit::AuditError,
+        >,
+    ) {
         for (field, replacement) in [
             ("package", json!("example.test/alpha")),
             ("identifier/start_byte", json!(178)),
@@ -6436,12 +6557,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             "package":"os", "identifier":span(341,350,12,18), "qualifier":span(337,340,12,14),
             "static_binding":{"name":"WriteFile", "variable":span(362,367,13,12)}
         });
-        let encode = |value: &Value| {
-            let mut bytes = serde_json::to_vec(value).unwrap();
-            bytes.push(b'\n');
-            bytes
-        };
-        let resolved = analyze(&encode(&linked)).unwrap();
+        let resolved = analyze(&encode_workspace_reply(&linked)).unwrap();
         let model = serde_json::to_value(resolved.model()).unwrap();
         let sites = model["native_operation_effects"].as_array().unwrap();
         assert_eq!(sites.len(), 3);
@@ -6462,9 +6578,26 @@ func Isolated() (string, bool) { return beta.Shadow() }
             *altered["observed_packages"][1]["calls"][4]["standard_function"]
                 .pointer_mut(&format!("/{field}"))
                 .unwrap() = replacement;
-            assert!(analyze(&encode(&altered)).is_err(), "{field}");
+            assert!(
+                analyze(&encode_workspace_reply(&altered)).is_err(),
+                "{field}"
+            );
         }
+    }
 
+    fn encode_workspace_reply(value: &Value) -> Vec<u8> {
+        let mut bytes = serde_json::to_vec(value).unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+
+    fn verify_operation_contract(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        pin: &GoCollectorPin<'_>,
+        response: &Value,
+        wire: &[u8],
+    ) {
         let path = fixture
             .root
             .join("_data/logical_modules/gamma/contract.json");
@@ -6482,7 +6615,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             &fixture.root,
             selection(),
             context(),
-            &pin,
+            pin,
             |request| {
                 assert_eq!(
                     response["request_sha256"],
@@ -6509,7 +6642,13 @@ func Isolated() (string, bool) { return beta.Shadow() }
             "{}",
             report["findings"]
         );
+    }
 
+    fn verify_alias_dispatch(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        pin: &GoCollectorPin<'_>,
+    ) {
         let gamma = fixture.root.join("gamma/gamma.go");
         let source = fs::read_to_string(&gamma)
             .unwrap()
@@ -6524,7 +6663,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
         fs::write(gamma, source).unwrap();
         let pin = GoCollectorPin {
             executable_sha256: "sha256:412dd2e00e3e72d0aabb9c15601153c5825c5140ae111df8a90b0a23a212019a",
-            ..pin
+            ..*pin
         };
         let wire = include_bytes!("../_data/go_alias_response_v9.json");
         let response: Value = serde_json::from_slice(wire).unwrap();
@@ -6558,7 +6697,10 @@ func Isolated() (string, bool) { return beta.Shadow() }
             *altered["observed_packages"][2]["calls"][2]
                 .pointer_mut(&format!("/{field}"))
                 .unwrap() = replacement;
-            assert!(observe(&encode(&altered)).is_err(), "{field}");
+            assert!(
+                observe(&encode_workspace_reply(&altered)).is_err(),
+                "{field}"
+            );
         }
         // A function variable and its enclosing body cannot be relabeled as a literal.
         let mut mislabeled = response.clone();
@@ -6571,7 +6713,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
         for key in ["local_function", "declaration", "declaration_package"] {
             row.as_object_mut().unwrap().remove(key);
         }
-        assert!(observe(&encode(&mislabeled)).is_err());
+        assert!(observe(&encode_workspace_reply(&mislabeled)).is_err());
         // Exact dispatch alone cannot prove a Boolean return transfer.
         let mut forged = response.clone();
         forged["observed_packages"][2]["calls"][2]["forwards_result"] = json!(true);
@@ -6581,7 +6723,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 selection(),
                 context(),
                 &pin,
-                |_| Ok(encode(&forged)),
+                |_| Ok(encode_workspace_reply(&forged)),
                 9,
             )
             .is_err()
@@ -6614,18 +6756,6 @@ func Isolated() (string, bool) { return beta.Shadow() }
     /// Fortress classification: infrastructure
     #[test]
     fn v8_source_declarations_are_pinned_and_source_bound() {
-        const RESPONSE: &[u8] = include_bytes!("../_data/go_profile_response_v8.json");
-        const AFTER_RESPONSE: &[u8] = include_bytes!("../_data/go_profile_changed_v8.json");
-        const PIN_V8: GoCollectorPin<'static> = GoCollectorPin {
-            executable_sha256: "sha256:c84ad459e1b4ba0f036b1c86444cec791fdc58357a406864d4c5151ec9e004d4",
-            supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000008",
-            go_toolchain: "go1.22.12",
-        };
-        const PIN_V9: GoCollectorPin<'static> = GoCollectorPin {
-            executable_sha256: "sha256:51753461d0506e42a7aa59906146b1b7c8d13e67480162218b1c1536ad653727",
-            supervisor_context_sha256: PIN_V8.supervisor_context_sha256,
-            go_toolchain: "go1.22.12",
-        };
         let fixture = profile_workspace("workspace-v8-source-profile");
         let selection = || GoWorkspaceSelection {
             workspace_path: "go.work",
@@ -6635,16 +6765,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             target_arch: "amd64",
             comparison: None,
         };
-        let answer = |request: &[u8], tamper: bool| {
-            let mut response: Value = serde_json::from_slice(RESPONSE).unwrap();
-            response["request_sha256"] = json!(fortress_core::portable::digest(request));
-            if tamper {
-                response["observed_packages"][0]["source_declarations"][0]["name"] = json!("Bogus");
-            }
-            let mut bytes = serde_json::to_vec(&response).unwrap();
-            bytes.push(b'\n');
-            Ok(bytes)
-        };
+        let answer = |request: &[u8], tamper| Ok(profile_reply(request, tamper));
         let observed = observe_go_native_workspace_v8(
             &fixture.root,
             selection(),
@@ -6668,56 +6789,8 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 .expect("v8 receipt binds exact governed source and authority");
         assert!(execution_source.source_view_digest().starts_with("sha256:"));
         execution_source.revalidate().unwrap();
-        let model = compile_repository_source_artifact_model_with_native(
-            &fixture.root,
-            &[NativeSourceArtifactInput {
-                path: "alpha/alpha.go",
-                receipt: NativeRegionInput::GoWorkspace(&observed),
-            }],
-        )
-        .expect("v8 source facts reach the shared Source Artifact model");
-        let alpha = model
-            .artifacts()
-            .iter()
-            .find(|artifact| artifact.path() == "alpha/alpha.go")
-            .unwrap();
-        let alpha = serde_json::to_value(alpha).unwrap();
-        let facts = alpha["profile"]["structural_facts"].as_array().unwrap();
-        assert!(facts.iter().any(|fact| fact["kind"] == "TYPE_ALIAS"
-            && fact["name"] == "Alias"
-            && fact["visibility"] == "EXPORTED"));
-        assert!(
-            facts
-                .iter()
-                .any(|fact| fact["kind"] == "VARIABLE_DECLARATION"
-                    && fact["name"] == "hiddenVariable"
-                    && fact["visibility"] == "PACKAGE_PRIVATE")
-        );
-        let psm = fortress_core::audit::compile_repository_psm_with_go_workspace_v8(
-            &fixture.root,
-            selection(),
-            context(),
-            &PIN_V8,
-            |request| answer(request, false),
-        )
-        .expect("v8 declaration facts reach the shared PSM");
-        let psm = serde_json::to_value(psm).unwrap();
-        assert_eq!(psm["schema_version"], 10);
-        let declarations = psm["native_graphs"][0]["source_declarations"]
-            .as_array()
-            .unwrap();
-        assert_eq!(declarations.len(), 7);
-        assert!(declarations.iter().any(|fact| fact["kind"] == "TYPE"
-            && fact["name"] == "Alias"
-            && fact["type_form"] == "ALIAS"
-            && fact["exported"] == true));
-        assert!(declarations.iter().any(|fact| fact["kind"] == "VARIABLE"
-            && fact["name"] == "hiddenVariable"
-            && fact["exported"] == false));
-        assert!(jsonschema::is_valid(
-            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v10.json"),
-            &psm
-        ));
+        verify_source_artifact_declarations(&fixture, &observed);
+        verify_profile_psm(&fixture, selection);
         let affected =
             fortress_core::audit::compile_repository_affected_snapshot_with_go_workspace_v8(
                 &fixture.root,
@@ -6738,12 +6811,108 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 .iter()
                 .any(|dependency| dependency == "source:gamma/gamma.go")
         }));
+        verify_profile_lifecycle(&fixture, selection);
+        verify_profile_authorization(&fixture, selection, &execution_source);
+        reject_forged_source_declarations(&fixture, selection, &observed);
+        verify_profile_invalidation(&fixture, selection, &affected);
+        check_standard_imports(&fixture, selection);
+    }
+    const PROFILE_WIRE: &[u8] = include_bytes!("../_data/go_profile_response_v8.json");
+    const AFTER_PROFILE_WIRE: &[u8] = include_bytes!("../_data/go_profile_changed_v8.json");
+    const PIN_V8: GoCollectorPin<'static> = GoCollectorPin {
+        executable_sha256: "sha256:c84ad459e1b4ba0f036b1c86444cec791fdc58357a406864d4c5151ec9e004d4",
+        supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000008",
+        go_toolchain: "go1.22.12",
+    };
+    const PIN_V9: GoCollectorPin<'static> = GoCollectorPin {
+        executable_sha256: "sha256:51753461d0506e42a7aa59906146b1b7c8d13e67480162218b1c1536ad653727",
+        supervisor_context_sha256: PIN_V8.supervisor_context_sha256,
+        go_toolchain: "go1.22.12",
+    };
+
+    fn profile_reply(request: &[u8], tamper: bool) -> Vec<u8> {
+        let mut response: Value = serde_json::from_slice(PROFILE_WIRE).unwrap();
+        response["request_sha256"] = json!(fortress_core::portable::digest(request));
+        if tamper {
+            response["observed_packages"][0]["source_declarations"][0]["name"] = json!("Bogus");
+        }
+        let mut bytes = serde_json::to_vec(&response).unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+
+    fn verify_source_artifact_declarations(
+        fixture: &Fixture,
+        observed: &fortress_core::go_observation::GoNativeWorkspaceObservation,
+    ) {
+        let model = compile_repository_source_artifact_model_with_native(
+            &fixture.root,
+            &[NativeSourceArtifactInput {
+                path: "alpha/alpha.go",
+                receipt: NativeRegionInput::GoWorkspace(observed),
+            }],
+        )
+        .expect("v8 source facts reach the shared Source Artifact model");
+        let alpha = model
+            .artifacts()
+            .iter()
+            .find(|artifact| artifact.path() == "alpha/alpha.go")
+            .unwrap();
+        let alpha = serde_json::to_value(alpha).unwrap();
+        let facts = alpha["profile"]["structural_facts"].as_array().unwrap();
+        assert!(facts.iter().any(|fact| fact["kind"] == "TYPE_ALIAS"
+            && fact["name"] == "Alias"
+            && fact["visibility"] == "EXPORTED"));
+        assert!(
+            facts
+                .iter()
+                .any(|fact| fact["kind"] == "VARIABLE_DECLARATION"
+                    && fact["name"] == "hiddenVariable"
+                    && fact["visibility"] == "PACKAGE_PRIVATE")
+        );
+    }
+
+    fn verify_profile_psm(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+    ) {
+        let psm = fortress_core::audit::compile_repository_psm_with_go_workspace_v8(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V8,
+            |request| Ok(profile_reply(request, false)),
+        )
+        .expect("v8 declaration facts reach the shared PSM");
+        let psm = serde_json::to_value(psm).unwrap();
+        assert_eq!(psm["schema_version"], 10);
+        let declarations = psm["native_graphs"][0]["source_declarations"]
+            .as_array()
+            .unwrap();
+        assert_eq!(declarations.len(), 7);
+        assert!(declarations.iter().any(|fact| fact["kind"] == "TYPE"
+            && fact["name"] == "Alias"
+            && fact["type_form"] == "ALIAS"
+            && fact["exported"] == true));
+        assert!(declarations.iter().any(|fact| fact["kind"] == "VARIABLE"
+            && fact["name"] == "hiddenVariable"
+            && fact["exported"] == false));
+        assert!(jsonschema::is_valid(
+            &registered_schema_path("engine/program_semantics/_data/program_model_schema_v10.json"),
+            &psm
+        ));
+    }
+
+    fn verify_profile_lifecycle(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+    ) {
         let audit = fortress_core::audit::audit_repository_with_go_workspace_v8(
             &fixture.root,
             selection(),
             context(),
             &PIN_V8,
-            |request| answer(request, false),
+            |request| Ok(profile_reply(request, false)),
         )
         .expect("v8 facts enter ordinary Snapshot audit");
         let audit = serde_json::to_value(audit).unwrap();
@@ -6764,7 +6933,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             selection(),
             context(),
             &PIN_V8,
-            |request| answer(request, false),
+            |request| Ok(profile_reply(request, false)),
         )
         .expect("selected Go findings enter lifecycle capture");
         assert!(captured.findings.iter().any(|finding| {
@@ -6791,6 +6960,13 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 .iter()
                 .any(|entry| { entry["finding_id"] == audit["findings"][0]["finding_id"] })
         );
+    }
+
+    fn verify_profile_authorization(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        execution_source: &fortress_core::audit::GoWorkspaceExecutionSource<'_>,
+    ) {
         let alpha_contract = fixture
             .root
             .join("_data/logical_modules/alpha/contract.json");
@@ -6835,7 +7011,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             selection(),
             context(),
             &PIN_V8,
-            |request| answer(request, false),
+            |request| Ok(profile_reply(request, false)),
         )
         .expect("declared Go dependency enters ordinary Snapshot");
         let authorized = serde_json::to_value(authorized).unwrap();
@@ -6855,7 +7031,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 selection(),
                 context(),
                 &PIN_V8,
-                |request| answer(request, false),
+                |request| Ok(profile_reply(request, false)),
             )
             .expect("authorized Go state enters lifecycle capture");
         assert!(
@@ -6866,6 +7042,13 @@ func Isolated() (string, bool) { return beta.Shadow() }
         );
         fs::write(alpha_contract, alpha_bytes).unwrap();
         fs::write(beta_contract, beta_bytes).unwrap();
+    }
+
+    fn reject_forged_source_declarations(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        observed: &fortress_core::go_observation::GoNativeWorkspaceObservation,
+    ) {
         let value = serde_json::to_value(observed).unwrap();
         assert!(jsonschema::is_valid(
             &registered_schema_path("engine/program_semantics/_data/go_observation_schema_v8.json"),
@@ -6897,7 +7080,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             selection(),
             context(),
             &PIN_V8,
-            |request| answer(request, true),
+            |request| Ok(profile_reply(request, true)),
         );
         assert!(matches!(rejected, Err(GoObservationError::InvalidResponse)));
         let wrong_export = observe_go_native_workspace_v8(
@@ -6906,7 +7089,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
             context(),
             &PIN_V8,
             |request| {
-                let mut response: Value = serde_json::from_slice(RESPONSE).unwrap();
+                let mut response: Value = serde_json::from_slice(PROFILE_WIRE).unwrap();
                 response["request_sha256"] = json!(fortress_core::portable::digest(request));
                 response["observed_packages"][0]["source_declarations"][0]["exported"] =
                     json!(false);
@@ -6919,6 +7102,18 @@ func Isolated() (string, bool) { return beta.Shadow() }
             wrong_export,
             Err(GoObservationError::InvalidResponse)
         ));
+    }
+
+    fn verify_profile_invalidation(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        affected: &fortress_core::affected_analysis::AffectedSnapshot,
+    ) {
+        let native_declarations = affected
+            .units()
+            .iter()
+            .filter(|unit| unit.id().starts_with("declaration:native:"))
+            .collect::<Vec<_>>();
         let path = fixture.root.join("alpha/alpha.go");
         let source = fs::read(&path).unwrap();
         let original = b"var hiddenVariable = ExportedConstant";
@@ -6935,7 +7130,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
         );
         fs::write(&path, changed_source).unwrap();
         let after_answer = |request: &[u8]| {
-            let mut response: Value = serde_json::from_slice(AFTER_RESPONSE).unwrap();
+            let mut response: Value = serde_json::from_slice(AFTER_PROFILE_WIRE).unwrap();
             response["request_sha256"] = json!(fortress_core::portable::digest(request));
             let mut bytes = serde_json::to_vec(&response).unwrap();
             bytes.push(b'\n');
@@ -6966,7 +7161,7 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 after_answer,
             )
             .expect("native-tested changed declaration enters affected analysis");
-        let delta = fortress_core::affected_analysis::analyze_affected(&affected, &changed);
+        let delta = fortress_core::affected_analysis::analyze_affected(affected, &changed);
         let delta = serde_json::to_value(delta).unwrap();
         assert_eq!(delta["input_changes"].as_array().unwrap().len(), 1);
         assert_eq!(delta["input_changes"][0]["current_path"], "alpha/alpha.go");
@@ -6992,6 +7187,12 @@ func Isolated() (string, bool) { return beta.Shadow() }
                 .iter()
                 .any(|id| id == gamma.id())
         );
+    }
+
+    fn check_standard_imports(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+    ) {
         fs::write(
             fixture.root.join("alpha/alpha.go"),
             "package alpha\nfunc Keep() bool { return true }\n",
@@ -7082,6 +7283,21 @@ func Isolated() (string, bool) { return beta.Shadow() }
         );
         assert_eq!(model["analyzer_coherency"]["checked_cross_module_calls"], 1);
 
+        check_vendor_binding(fixture, selection, &value, observe);
+        check_catalog_scope(fixture, selection, replay);
+    }
+
+    fn check_vendor_binding(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        value: &Value,
+        observe: impl Fn(
+            &str,
+        ) -> Result<
+            fortress_core::go_observation::GoNativeWorkspaceObservation,
+            GoObservationError,
+        >,
+    ) {
         let vendor = fixture.root.join("vendor");
         fs::create_dir_all(&vendor).unwrap();
         let index = vendor.join("modules.txt");
@@ -7109,7 +7325,13 @@ func Isolated() (string, bool) { return beta.Shadow() }
         }
         fs::remove_file(index).unwrap();
         fs::remove_dir(vendor).unwrap();
+    }
 
+    fn check_catalog_scope(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
+        replay: impl Fn(&[u8], &str) -> Result<Vec<u8>, GoObservationError>,
+    ) {
         // Catalog edits do not change the Go request. Reuse the exact native
         // response while checking the independently authored ownership evidence.
         let artifact_state = |foreign_link: bool| {

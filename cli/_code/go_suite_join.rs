@@ -35,6 +35,21 @@ impl Fixture {
         ));
         fs::create_dir_all(root.join("project")).unwrap();
         fs::create_dir_all(root.join("host")).unwrap();
+        Self::write_project(&root);
+        let profile = "engine/standard_registry/_data/cert_full_snapshot_v1.json";
+        let destination = root.join("project").join(profile);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(profile),
+            destination,
+        )
+        .unwrap();
+        Self(root)
+    }
+
+    fn write_project(root: &Path) {
         for (path, bytes) in [
             (
                 "contract.json",
@@ -122,6 +137,18 @@ func TestUse(t *testing.T) { if beta.Use(3) != alpha.Twice(3) { t.Fatal("wrong")
 go 1.22
 "[..],
             ),
+        ]
+        .into_iter()
+        .chain(Self::contracts())
+        {
+            let destination = root.join("project").join(path);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::write(destination, bytes).unwrap();
+        }
+    }
+
+    fn contracts() -> [(&'static str, &'static [u8]); 3] {
+        [
             (
                 "_data/logical_modules/alpha/contract.json",
                 &br#"{
@@ -160,22 +187,7 @@ go 1.22
                 "__fortress/.fsconfig",
                 &br#"{"$schema":"urn:fortress:schema:v3:project-configuration","logical_modules":[{"bindings":[{"kind":"directory","path":"alpha"}],"contract":"_data/logical_modules/alpha/contract.json","module":"AF-GO-ALPHA-0001","parent":"PF-GO-WORKSPACE"},{"bindings":[{"kind":"directory","path":"beta"}],"contract":"_data/logical_modules/beta/contract.json","module":"AF-GO-BETA-0001","parent":"PF-GO-WORKSPACE"}],"observation_exclusions":[],"schema_version":3}"#[..],
             ),
-        ] {
-            let destination = root.join("project").join(path);
-            fs::create_dir_all(destination.parent().unwrap()).unwrap();
-            fs::write(destination, bytes).unwrap();
-        }
-        let profile = "engine/standard_registry/_data/cert_full_snapshot_v1.json";
-        let destination = root.join("project").join(profile);
-        fs::create_dir_all(destination.parent().unwrap()).unwrap();
-        fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(profile),
-            destination,
-        )
-        .unwrap();
-        Self(root)
+ ]
     }
 
     fn project(&self) -> PathBuf {
@@ -317,12 +329,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     let Some(go) = super::test_go_executable() else {
         return;
     };
-    let version = Command::new(&go).arg("version").output().unwrap();
-    assert!(version.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&version.stdout).trim(),
-        "go version go1.22.12 windows/amd64"
-    );
+    check_toolchain(&go);
     let fixture = Fixture::new();
     let worker = build_worker(&go, &fixture.host());
     let worker_sha = file_digest(&worker);
@@ -333,55 +340,108 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         supervisor_context_sha256: &supervisor_sha,
         go_toolchain: "go1.22.12",
     };
-    let context = GoBuildContext {
-        compiler: "gc".into(),
-        release_minor: 22,
-        cgo_enabled: false,
-        test_mode: GoBuildTestMode::ProductionOnly,
-        custom_tags: Vec::new(),
-        tool_tags: vec!["amd64.v1".into()],
+    let (context, members) = workspace_inputs();
+    let project = fixture.project();
+    let scratch = fixture.host();
+    let host = GoSuiteHost {
+        project_root: &project,
+        go_executable: &go,
+        go_sha256: &go_sha,
+        scratch_parent: &scratch,
     };
-    let members = [
-        GoWorkspaceMember {
-            directory: "alpha",
-            module_path: "example.test/alpha",
-        },
-        GoWorkspaceMember {
-            directory: "beta",
-            module_path: "example.test/beta",
-        },
-    ];
-    let workspace = observe_go_native_workspace_v8(
-        &fixture.project(),
-        GoWorkspaceSelection {
-            workspace_path: "go.work",
-            members: &members,
-            entry_path: "example.test/alpha",
-            target_os: "windows",
-            target_arch: "amd64",
-            comparison: None,
-        },
-        context.clone(),
-        &pin,
-        |bytes| {
-            let (answer, status) = crate::verifier_process::run_pinned_input(
-                worker_command(&worker, &fixture.host()),
-                bytes.to_vec(),
-                Duration::from_secs(10),
-                &worker_sha,
-            )
-            .map_err(|error| GoObservationError::Execution(error.code))?;
-            if status != 0 {
-                return Err(GoObservationError::Execution("worker failed".into()));
-            }
-            Ok(answer)
-        },
-    )
-    .unwrap();
+    let selection = || workspace_selection(&members, &context, &pin);
+    let launch = |bytes: &[u8]| run_workspace_worker(&worker, &scratch, &worker_sha, bytes);
+    let observe = || {
+        observe_go_native_workspace_v8(
+            &project,
+            selection().selected,
+            context.clone(),
+            &pin,
+            launch,
+        )
+        .unwrap()
+    };
+    let workspace = observe();
     assert_eq!(
         workspace.selected_library_package_paths().unwrap(),
         ["example.test/alpha", "example.test/beta"]
     );
+    let (registration, analysis_registration) =
+        register_workers(&fixture, &worker, &worker_sha, &context);
+    let run = || execute_observed_governed_workspace_suite(host, &workspace, &registration);
+    check_initial_suite(&fixture, &workspace, run().unwrap());
+    install_mixed_sources(&fixture);
+    let with_test_only = observe();
+    assert_eq!(
+        with_test_only.selected_library_package_paths().unwrap(),
+        ["example.test/alpha", "example.test/beta"]
+    );
+    let authored_tests =
+        observe_authored_go_workspace_test_declarations(host, &registration).unwrap();
+    let (prepared, inventories) = check_inventory(&authored_tests, &project);
+    let go_ccg = check_projection(&prepared, &project);
+
+    let selected_static =
+        fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
+            &project,
+            &go_ccg,
+            authored_tests.closure().native().toolchain(),
+            &inventories,
+            selection(),
+            launch,
+            8,
+        )
+        .unwrap();
+    assert_eq!(selected_static.source_ref, prepared.identity().digest);
+    let full = execute_authored_governed_workspace_suite(host, &registration).unwrap();
+    let (execution, certified) = check_certification(&full, &prepared, &project, &go_ccg);
+    reject_mismatched_build(&project, &go_ccg, &full, &execution, selection());
+    let observed_certified =
+        fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_v8(
+            &project,
+            &go_ccg,
+            execution,
+            full.certification_test_import_inventories().unwrap(),
+            selection(),
+            launch,
+        )
+        .unwrap();
+    compare_projections(&selected_static, &certified, &observed_certified);
+    check_full_suite(&full, &authored_tests);
+    reject_incomplete_closure(host, &with_test_only);
+    authorize_beta_contract(&project, &go_ccg);
+    let cli_args = check_go_only_cli(
+        &fixture,
+        &project,
+        &registration,
+        &analysis_registration,
+        &go,
+        &go_sha,
+    );
+    check_static_cli(&cli_args);
+    verify_paired_execution(&project, cli_args, &fixture.host());
+    reject_stale_inputs(&project, &authored_tests, &prepared, &go_ccg, &full);
+    assert!(
+        run().is_err(),
+        "stale v8 workspace receipt must fail before execution"
+    );
+}
+
+fn check_toolchain(go: &Path) {
+    let version = Command::new(go).arg("version").output().unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        "go version go1.22.12 windows/amd64"
+    );
+}
+
+fn register_workers(
+    fixture: &Fixture,
+    worker: &Path,
+    worker_sha: &str,
+    context: &GoBuildContext,
+) -> (PathBuf, PathBuf) {
     let mut test_context = context.clone();
     test_context.test_mode = GoBuildTestMode::RequireSeparateTestContext;
     let registration = fixture.host().join("test_registration.json");
@@ -412,22 +472,17 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         .unwrap(),
     )
     .unwrap();
-    let run = || {
-        execute_observed_governed_workspace_suite(
-            GoSuiteHost {
-                project_root: &fixture.project(),
-                go_executable: &go,
-                go_sha256: &go_sha,
-                scratch_parent: &fixture.host(),
-            },
-            &workspace,
-            &registration,
-        )
-    };
-    let mut result = run().unwrap();
+    (registration, analysis_registration)
+}
+
+fn check_initial_suite(
+    fixture: &Fixture,
+    workspace: &fortress_core::go_observation::GoNativeWorkspaceObservation,
+    mut result: super::GoGovernedSuiteRun,
+) {
     let project = fixture.project();
     let selected =
-        fortress_core::audit::GoWorkspaceExecutionSource::capture(&project, &workspace).unwrap();
+        fortress_core::audit::GoWorkspaceExecutionSource::capture(&project, workspace).unwrap();
     let expected_subject =
         fortress_core::certification::certification_source_digest(selected.source_files());
     assert_eq!(
@@ -471,7 +526,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     assert!(
         super::reconcile_observed_go_workspace_suite(
             &project,
-            &workspace,
+            workspace,
             result.controlled(),
             &[],
         )
@@ -479,6 +534,9 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         .is_some_and(|error| error.contains("native Go run differs from selected Snapshot source")),
         "a substituted Certification subject must fail before Test reconciliation"
     );
+}
+
+fn install_mixed_sources(fixture: &Fixture) {
     for (path, source) in [
         (
             "beta/Cargo.toml",
@@ -501,58 +559,16 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, source).unwrap();
     }
-    let production_context = GoBuildContext {
-        compiler: "gc".into(),
-        release_minor: 22,
-        cgo_enabled: false,
-        test_mode: GoBuildTestMode::ProductionOnly,
-        custom_tags: Vec::new(),
-        tool_tags: vec!["amd64.v1".into()],
-    };
-    let with_test_only = observe_go_native_workspace_v8(
-        &project,
-        GoWorkspaceSelection {
-            workspace_path: "go.work",
-            members: &members,
-            entry_path: "example.test/alpha",
-            target_os: "windows",
-            target_arch: "amd64",
-            comparison: None,
-        },
-        production_context,
-        &pin,
-        |bytes| {
-            let (answer, status) = crate::verifier_process::run_pinned_input(
-                worker_command(&fixture.host().join("collector.exe"), &fixture.host()),
-                bytes.to_vec(),
-                Duration::from_secs(10),
-                &worker_sha,
-            )
-            .map_err(|error| GoObservationError::Execution(error.code))?;
-            if status != 0 {
-                return Err(GoObservationError::Execution("worker failed".into()));
-            }
-            Ok(answer)
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        with_test_only.selected_library_package_paths().unwrap(),
-        ["example.test/alpha", "example.test/beta"]
-    );
-    let authored_tests = observe_authored_go_workspace_test_declarations(
-        GoSuiteHost {
-            project_root: &project,
-            go_executable: &go,
-            go_sha256: &go_sha,
-            scratch_parent: &fixture.host(),
-        },
-        &registration,
-    )
-    .unwrap();
+}
+
+fn check_inventory(
+    authored_tests: &super::GoAuthoredWorkspaceTestObservations,
+    project: &Path,
+) -> (
+    super::GoCertificationTestPreparation,
+    Vec<fortress_core::go_observation::GoSelectedTestInventory>,
+) {
     assert_eq!(authored_tests.observations().len(), 4);
-    let only = &authored_tests.observations()[1];
-    let external = &authored_tests.observations()[3];
     let complete_packages = [
         "example.test/alpha".into(),
         "example.test/alpha/only".into(),
@@ -572,8 +588,8 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .map(String::as_str)
             .collect::<Vec<_>>()
     );
-    let (prepared, inventories) = authored_tests.selected_test_preparation(&project).unwrap();
-    check_test_compiler_evidence(&project, &inventories);
+    let (prepared, inventories) = authored_tests.selected_test_preparation(project).unwrap();
+    check_test_compiler_evidence(project, &inventories);
     assert_eq!(prepared.facts().len(), 4);
     assert_eq!(
         prepared.identity().eligible_test_ids,
@@ -592,8 +608,15 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         prepared.authority_digest(),
         authored_tests.closure().authority_digest()
     );
+    (prepared, inventories)
+}
+
+fn check_projection(
+    prepared: &super::GoCertificationTestPreparation,
+    project: &Path,
+) -> fortress_core::audit::RepositoryGoCcgPreparation {
     let go_ccg = fortress_core::audit::compile_repository_go_ccg(
-        &project,
+        project,
         prepared.facts(),
         prepared.identity(),
         prepared.source_view_digest(),
@@ -618,7 +641,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     assert_eq!(go_ccg.source_view_digest(), prepared.source_view_digest());
     assert_eq!(go_ccg.authority_digest(), prepared.authority_digest());
     let projection =
-        fortress_core::audit::compile_repository_go_projection_bundle(&project, &go_ccg).unwrap();
+        fortress_core::audit::compile_repository_go_projection_bundle(project, &go_ccg).unwrap();
     assert_eq!(projection.source_ref, prepared.identity().digest);
     let projected_ccg: serde_json::Value = serde_json::from_str(
         projection
@@ -636,53 +659,18 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         && row["symbol"] == rust.symbol()));
     let audit: serde_json::Value = serde_json::from_str(&projection.audit_json).unwrap();
     assert!(audit["summary"]["unsupported"].as_u64().unwrap() > 0);
-    let workspace = || fortress_core::audit::GoCertificationWorkspace {
-        selected: GoWorkspaceSelection {
-            workspace_path: "go.work",
-            members: &members,
-            entry_path: "example.test/alpha",
-            target_os: "windows",
-            target_arch: "amd64",
-            comparison: None,
-        },
-        build_context: context.clone(),
-        collector: &pin,
-    };
-    let launch = |bytes: &[u8]| {
-        let (answer, status) = crate::verifier_process::run_pinned_input(
-            worker_command(&worker, &fixture.host()),
-            bytes.to_vec(),
-            Duration::from_secs(10),
-            &worker_sha,
-        )
-        .map_err(|error| GoObservationError::Execution(error.code))?;
-        if status != 0 {
-            return Err(GoObservationError::Execution("worker failed".into()));
-        }
-        Ok(answer)
-    };
-    let selected_static =
-        fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
-            &project,
-            &go_ccg,
-            authored_tests.closure().native().toolchain(),
-            &inventories,
-            workspace(),
-            launch,
-            8,
-        )
-        .unwrap();
-    assert_eq!(selected_static.source_ref, prepared.identity().digest);
-    let full = execute_authored_governed_workspace_suite(
-        GoSuiteHost {
-            project_root: &project,
-            go_executable: &go,
-            go_sha256: &go_sha,
-            scratch_parent: &fixture.host(),
-        },
-        &registration,
-    )
-    .unwrap();
+    go_ccg
+}
+
+fn check_certification(
+    full: &super::GoGovernedSuiteRun,
+    prepared: &super::GoCertificationTestPreparation,
+    project: &Path,
+    go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
+) -> (
+    fortress_core::certification::GoSuiteExecution,
+    fortress_core::audit::RepositoryCertificationBundle,
+) {
     let execution = full.certification_suite_execution().unwrap();
     assert_eq!(execution.tests.len(), 4);
     assert_eq!(
@@ -707,8 +695,8 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     );
     assert!(execution.canonical_unfiltered && execution.outcome.passed);
     let certified = fortress_core::audit::compile_repository_go_certification_bundle(
-        &project,
-        &go_ccg,
+        project,
+        go_ccg,
         execution.clone(),
     )
     .unwrap();
@@ -725,40 +713,35 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .unwrap()
             .contains("go_workspace_suite_execution")
     );
-    let mut mismatched_build = context.clone();
-    mismatched_build.custom_tags = vec!["enterprise".into()];
+    (execution, certified)
+}
+
+fn reject_mismatched_build(
+    project: &Path,
+    go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
+    full: &super::GoGovernedSuiteRun,
+    execution: &fortress_core::certification::GoSuiteExecution,
+    mut workspace: fortress_core::audit::GoCertificationWorkspace<'_>,
+) {
+    workspace.build_context.custom_tags = vec!["enterprise".into()];
     assert!(
         fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_v8(
-            &project,
-            &go_ccg,
+            project,
+            go_ccg,
             execution.clone(),
             full.certification_test_import_inventories().unwrap(),
-            fortress_core::audit::GoCertificationWorkspace {
-                selected: GoWorkspaceSelection {
-                    workspace_path: "go.work",
-                    members: &members,
-                    entry_path: "example.test/alpha",
-                    target_os: "windows",
-                    target_arch: "amd64",
-                    comparison: None,
-                },
-                build_context: mismatched_build,
-                collector: &pin,
-            },
+            workspace,
             |_| panic!("mismatched build context must fail before native observation"),
         )
         .is_err()
     );
-    let observed_certified =
-        fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_v8(
-            &project,
-            &go_ccg,
-            execution.clone(),
-            full.certification_test_import_inventories().unwrap(),
-            workspace(),
-            launch,
-        )
-        .unwrap();
+}
+
+fn compare_projections(
+    selected_static: &fortress_core::audit::RepositoryProjectionBundle,
+    certified: &fortress_core::audit::RepositoryCertificationBundle,
+    observed_certified: &fortress_core::audit::RepositoryCertificationBundle,
+) {
     for (name, bytes) in &selected_static.projections {
         assert_eq!(
             observed_certified.projections().get(name),
@@ -801,6 +784,14 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         .unwrap();
     assert_ne!(observed_psm, static_psm);
     assert!(observed_psm.contains("example.test/alpha"));
+}
+
+fn check_full_suite(
+    full: &super::GoGovernedSuiteRun,
+    authored_tests: &super::GoAuthoredWorkspaceTestObservations,
+) {
+    let only = &authored_tests.observations()[1];
+    let external = &authored_tests.observations()[3];
     assert_eq!(full.controlled().exit_code(), 0);
     assert_eq!(full.controlled().compiled_tests().len(), 4);
     let only_inventory = only
@@ -847,20 +838,12 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .iter()
             .all(|test| test.outcome() == GoTestOutcome::Pass)
     );
-    assert!(
-        super::execute_observed_go_workspace_suite(
-            GoSuiteHost {
-                project_root: &project,
-                go_executable: &go,
-                go_sha256: &go_sha,
-                scratch_parent: &fixture.host(),
-            },
-            &with_test_only
-        )
-        .err()
-        .is_some_and(|error| error
-            .contains("v8 workspace selection does not cover native Go package closure"))
-    );
+}
+
+fn authorize_beta_contract(
+    project: &Path,
+    go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
+) {
     let alpha_contract = project.join("_data/logical_modules/alpha/contract.json");
     let alpha_bytes = fs::read_to_string(&alpha_contract).unwrap();
     let provides = concat!(
@@ -899,7 +882,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     beta["provides"] = serde_json::json!([{
         "id":"CAP-GO-BETA", "version":"0.1.0", "visibility":"project"
     }]);
-    bind_beta_testing_module(&project);
+    bind_beta_testing_module(project);
     // Both declarations are required. Only the Go Test will actually execute.
     beta["features"] = serde_json::json!([{
         "id": "AF-CERTIFICATION-0001", "version": "0.1.0",
@@ -930,8 +913,18 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         serde_json::from_value(beta).unwrap();
     fs::write(&beta_contract, beta.to_canonical_json().unwrap()).unwrap();
     assert!(
-        fortress_core::audit::compile_repository_go_projection_bundle(&project, &go_ccg).is_err()
+        fortress_core::audit::compile_repository_go_projection_bundle(project, go_ccg).is_err()
     );
+}
+
+fn check_go_only_cli(
+    fixture: &Fixture,
+    project: &Path,
+    registration: &Path,
+    analysis_registration: &Path,
+    go: &Path,
+    go_sha: &str,
+) -> Vec<String> {
     let incomplete_host = vec![
         project.to_string_lossy().into_owned(),
         "--go-host".into(),
@@ -955,7 +948,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         "--go-tool".into(),
         go.to_string_lossy().into_owned(),
         "--go-tool-sha".into(),
-        go_sha.clone(),
+        go_sha.to_owned(),
         "--go-scratch".into(),
         fixture.host().to_string_lossy().into_owned(),
         "--go-analysis-host".into(),
@@ -1023,7 +1016,11 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     let phases = String::from_utf8_lossy(&cli_error);
     assert!(phases.contains("canonical_unfiltered_go_suite"));
     assert!(!phases.contains("canonical_unfiltered_rust_suite"));
-    let mut state_args = cli_args.clone();
+    cli_args
+}
+
+fn check_static_cli(cli_args: &[String]) {
+    let mut state_args = cli_args.to_vec();
     state_args[0] = "state-view".into();
     for flag in &mut state_args {
         match flag.as_str() {
@@ -1075,17 +1072,25 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             input(path)["content_ref"]
         );
     }
-    verify_paired_execution(&project, cli_args, &fixture.host());
-    fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
+}
+
+fn reject_stale_inputs(
+    project: &Path,
+    authored_tests: &super::GoAuthoredWorkspaceTestObservations,
+    prepared: &super::GoCertificationTestPreparation,
+    go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
+    full: &super::GoGovernedSuiteRun,
+) {
+    fs::write(project.join("alpha/alpha.go"), b"package alpha\n").unwrap();
     assert!(
         authored_tests
-            .certification_test_preparation(&project)
+            .certification_test_preparation(project)
             .is_err(),
         "changed source must invalidate prepared Go Test inventory"
     );
     assert!(
         fortress_core::audit::compile_repository_go_ccg(
-            &project,
+            project,
             prepared.facts(),
             prepared.identity(),
             prepared.source_view_digest(),
@@ -1095,17 +1100,85 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         "changed source must invalidate Go CCG preparation"
     );
     assert!(
-        fortress_core::audit::compile_repository_go_projection_bundle(&project, &go_ccg).is_err(),
+        fortress_core::audit::compile_repository_go_projection_bundle(project, go_ccg).is_err(),
         "changed source must invalidate Go Snapshot projections"
     );
     assert!(
-        super::reconcile_authored_go_workspace_suite(&project, &authored_tests, full.controlled(),)
+        super::reconcile_authored_go_workspace_suite(project, authored_tests, full.controlled(),)
             .is_err(),
         "changed source must invalidate complete governed Go outcomes"
     );
+}
+
+fn workspace_inputs() -> (GoBuildContext, [GoWorkspaceMember<'static>; 2]) {
+    let context = GoBuildContext {
+        compiler: "gc".into(),
+        release_minor: 22,
+        cgo_enabled: false,
+        test_mode: GoBuildTestMode::ProductionOnly,
+        custom_tags: Vec::new(),
+        tool_tags: vec!["amd64.v1".into()],
+    };
+    let members = [
+        GoWorkspaceMember {
+            directory: "alpha",
+            module_path: "example.test/alpha",
+        },
+        GoWorkspaceMember {
+            directory: "beta",
+            module_path: "example.test/beta",
+        },
+    ];
+    (context, members)
+}
+
+fn workspace_selection<'a>(
+    members: &'a [GoWorkspaceMember<'a>],
+    context: &GoBuildContext,
+    pin: &'a GoCollectorPin<'a>,
+) -> fortress_core::audit::GoCertificationWorkspace<'a> {
+    fortress_core::audit::GoCertificationWorkspace {
+        selected: GoWorkspaceSelection {
+            workspace_path: "go.work",
+            members,
+            entry_path: "example.test/alpha",
+            target_os: "windows",
+            target_arch: "amd64",
+            comparison: None,
+        },
+        build_context: context.clone(),
+        collector: pin,
+    }
+}
+
+fn run_workspace_worker(
+    worker: &Path,
+    scratch: &Path,
+    worker_sha: &str,
+    bytes: &[u8],
+) -> Result<Vec<u8>, GoObservationError> {
+    let (answer, status) = crate::verifier_process::run_pinned_input(
+        worker_command(worker, scratch),
+        bytes.to_vec(),
+        Duration::from_secs(10),
+        worker_sha,
+    )
+    .map_err(|error| GoObservationError::Execution(error.code))?;
+    if status != 0 {
+        return Err(GoObservationError::Execution("worker failed".into()));
+    }
+    Ok(answer)
+}
+
+fn reject_incomplete_closure(
+    host: GoSuiteHost<'_>,
+    with_test_only: &fortress_core::go_observation::GoNativeWorkspaceObservation,
+) {
     assert!(
-        run().is_err(),
-        "stale v8 workspace receipt must fail before execution"
+        super::execute_observed_go_workspace_suite(host, with_test_only)
+            .err()
+            .is_some_and(|error| error
+                .contains("v8 workspace selection does not cover native Go package closure"))
     );
 }
 
@@ -1125,6 +1198,91 @@ fn test_only_internal_and_external_packages_match_native_selection() {
     let fixture = Fixture::new();
     let project = fixture.project();
     let host = fixture.host();
+    let native_project = prepare_test_only_packages(&project, &host);
+    let worker = build_worker(&go, &host);
+    let worker_sha = file_digest(&worker);
+    let go_sha = file_digest(&go);
+    let supervisor_sha = digest(b"fortress-go-test-only-selection-v1");
+    let pin = GoCollectorPin {
+        executable_sha256: &worker_sha,
+        supervisor_context_sha256: &supervisor_sha,
+        go_toolchain: "go1.22.12",
+    };
+    let context = GoBuildContext {
+        compiler: "gc".into(),
+        release_minor: 22,
+        cgo_enabled: false,
+        test_mode: GoBuildTestMode::RequireSeparateTestContext,
+        custom_tags: Vec::new(),
+        tool_tags: vec!["amd64.v1".into()],
+    };
+    for (directory, package, test) in [
+        ("alpha/only", "example.test/alpha/only", "TestOnly"),
+        (
+            "beta/external",
+            "example.test/beta/external",
+            "TestExternal",
+        ),
+    ] {
+        let observation = observe_go_native_tests(
+            &project,
+            GoPackageSelection {
+                directory,
+                package_path: package,
+                go_version: "go1.22",
+                target_os: "windows",
+                target_arch: "amd64",
+            },
+            context.clone(),
+            &pin,
+            |request| run_test_worker(&worker, &host, &worker_sha, request),
+        )
+        .unwrap();
+        verify_test_only_profile(&observation, test);
+        let mut command = super::go_command(&go, &native_project, &host);
+        command.args(["list", "-json", package]);
+        let (native, status) = super::run_go(command, &go_sha, 4 * 1024 * 1024, false).unwrap();
+        let inventory = observation
+            .reconcile_native_selected_files(&native, i32::from(status))
+            .unwrap();
+        assert_eq!(inventory.package_path(), package);
+        assert_eq!(inventory.tests().len(), 1);
+        assert_eq!(inventory.tests()[0].name(), test);
+        let mut substituted: serde_json::Value = serde_json::from_slice(&native).unwrap();
+        substituted["Name"] = serde_json::json!("substituted");
+        assert!(
+            observation
+                .reconcile_native_selected_files(&serde_json::to_vec(&substituted).unwrap(), 0)
+                .is_err()
+        );
+    }
+    fs::write(
+        project.join("alpha/only/conflict_test.go"),
+        b"package conflict\nimport \"testing\"\nfunc TestConflict(t *testing.T) {}\n",
+    )
+    .unwrap();
+    let refused = observe_go_native_tests(
+        &project,
+        GoPackageSelection {
+            directory: "alpha/only",
+            package_path: "example.test/alpha/only",
+            go_version: "go1.22",
+            target_os: "windows",
+            target_arch: "amd64",
+        },
+        context,
+        &pin,
+        |request| run_test_worker(&worker, &host, &worker_sha, request),
+    )
+    .unwrap();
+    let refusal = serde_json::to_value(&refused).unwrap();
+    assert_eq!(
+        refusal["observation"]["diagnostic"],
+        "CONFLICTING_TEST_ONLY_PACKAGES"
+    );
+}
+
+fn prepare_test_only_packages(project: &Path, host: &Path) -> PathBuf {
     let native_project = host.join("native");
     for marker in ["go.work", "alpha/go.mod", "beta/go.mod"] {
         fs::remove_file(project.join(marker)).unwrap();
@@ -1166,165 +1324,76 @@ fn test_only_internal_and_external_packages_match_native_selection() {
     for directory in ["cache", "temp", "modules", "gopath", "telemetry"] {
         fs::create_dir_all(host.join(directory)).unwrap();
     }
-    let worker = build_worker(&go, &host);
-    let worker_sha = file_digest(&worker);
-    let go_sha = file_digest(&go);
-    let supervisor_sha = digest(b"fortress-go-test-only-selection-v1");
-    let pin = GoCollectorPin {
-        executable_sha256: &worker_sha,
-        supervisor_context_sha256: &supervisor_sha,
-        go_toolchain: "go1.22.12",
-    };
-    let context = GoBuildContext {
-        compiler: "gc".into(),
-        release_minor: 22,
-        cgo_enabled: false,
-        test_mode: GoBuildTestMode::RequireSeparateTestContext,
-        custom_tags: Vec::new(),
-        tool_tags: vec!["amd64.v1".into()],
-    };
-    for (directory, package, test) in [
-        ("alpha/only", "example.test/alpha/only", "TestOnly"),
-        (
-            "beta/external",
-            "example.test/beta/external",
-            "TestExternal",
-        ),
-    ] {
-        let observation = observe_go_native_tests(
-            &project,
-            GoPackageSelection {
-                directory,
-                package_path: package,
-                go_version: "go1.22",
-                target_os: "windows",
-                target_arch: "amd64",
-            },
-            context.clone(),
-            &pin,
-            |request| {
-                let mut command = Command::new(&worker);
-                command
-                    .arg("--observe-go-tests")
-                    .env_clear()
-                    .current_dir(&host)
-                    .env("GOMAXPROCS", "2")
-                    .env("GODEBUG", "gotypesalias=0")
-                    .env("GOMEMLIMIT", "128MiB");
-                if let Some(root) = std::env::var_os("SystemRoot") {
-                    command.env("SystemRoot", root);
-                }
-                let (answer, status) = crate::verifier_process::run_pinned_input(
-                    command,
-                    request.to_vec(),
-                    Duration::from_secs(10),
-                    &worker_sha,
-                )
-                .map_err(|error| GoObservationError::Execution(error.code))?;
-                if status != 0 {
-                    return Err(GoObservationError::Execution("worker failed".into()));
-                }
-                Ok(answer)
-            },
-        )
+    native_project
+}
+
+fn verify_test_only_profile(
+    observation: &fortress_core::go_observation::GoNativeTestObservation,
+    test: &str,
+) {
+    let receipt = serde_json::to_value(observation).unwrap();
+    let declarations = receipt["observation"]["selection"][0]["source_declarations"]
+        .as_array()
         .unwrap();
-        let receipt = serde_json::to_value(&observation).unwrap();
-        let declarations = receipt["observation"]["selection"][0]["source_declarations"]
-            .as_array()
-            .unwrap();
-        let kinds = declarations
-            .iter()
-            .map(|row| row["kind"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        if test == "TestOnly" {
-            assert_eq!(
-                kinds,
-                [
-                    "TYPE_STRUCT",
-                    "TYPE_ALIAS",
-                    "TYPE_INTERFACE",
-                    "CONSTANT_DECLARATION",
-                    "CONSTANT_DECLARATION",
-                    "VARIABLE_DECLARATION",
-                    "METHOD_DECLARATION",
-                    "FUNCTION_DECLARATION",
-                    "FUNCTION_DECLARATION"
-                ]
-            );
-            assert_eq!(
-                declarations
-                    .iter()
-                    .filter(|row| row.get("body").is_some())
-                    .count(),
-                3
-            );
-        } else {
-            assert_eq!(kinds, ["FUNCTION_DECLARATION"]);
-        }
-        let mut command = super::go_command(&go, &native_project, &host);
-        command.args(["list", "-json", package]);
-        let (native, status) = super::run_go(command, &go_sha, 4 * 1024 * 1024, false).unwrap();
-        let inventory = observation
-            .reconcile_native_selected_files(&native, i32::from(status))
-            .unwrap();
-        assert_eq!(inventory.package_path(), package);
-        assert_eq!(inventory.tests().len(), 1);
-        assert_eq!(inventory.tests()[0].name(), test);
-        let mut substituted: serde_json::Value = serde_json::from_slice(&native).unwrap();
-        substituted["Name"] = serde_json::json!("substituted");
-        assert!(
-            observation
-                .reconcile_native_selected_files(&serde_json::to_vec(&substituted).unwrap(), 0)
-                .is_err()
+    let kinds = declarations
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    if test == "TestOnly" {
+        assert_eq!(
+            kinds,
+            [
+                "TYPE_STRUCT",
+                "TYPE_ALIAS",
+                "TYPE_INTERFACE",
+                "CONSTANT_DECLARATION",
+                "CONSTANT_DECLARATION",
+                "VARIABLE_DECLARATION",
+                "METHOD_DECLARATION",
+                "FUNCTION_DECLARATION",
+                "FUNCTION_DECLARATION"
+            ]
         );
+        assert_eq!(
+            declarations
+                .iter()
+                .filter(|row| row.get("body").is_some())
+                .count(),
+            3
+        );
+    } else {
+        assert_eq!(kinds, ["FUNCTION_DECLARATION"]);
     }
-    fs::write(
-        project.join("alpha/only/conflict_test.go"),
-        b"package conflict\nimport \"testing\"\nfunc TestConflict(t *testing.T) {}\n",
+}
+
+fn run_test_worker(
+    worker: &Path,
+    host: &Path,
+    worker_sha: &str,
+    request: &[u8],
+) -> Result<Vec<u8>, GoObservationError> {
+    let mut command = Command::new(worker);
+    command
+        .arg("--observe-go-tests")
+        .env_clear()
+        .current_dir(host)
+        .env("GOMAXPROCS", "2")
+        .env("GODEBUG", "gotypesalias=0")
+        .env("GOMEMLIMIT", "128MiB");
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    let (answer, status) = crate::verifier_process::run_pinned_input(
+        command,
+        request.to_vec(),
+        Duration::from_secs(10),
+        worker_sha,
     )
-    .unwrap();
-    let refused = observe_go_native_tests(
-        &project,
-        GoPackageSelection {
-            directory: "alpha/only",
-            package_path: "example.test/alpha/only",
-            go_version: "go1.22",
-            target_os: "windows",
-            target_arch: "amd64",
-        },
-        context,
-        &pin,
-        |request| {
-            let mut command = Command::new(&worker);
-            command
-                .arg("--observe-go-tests")
-                .env_clear()
-                .current_dir(&host)
-                .env("GOMAXPROCS", "2")
-                .env("GODEBUG", "gotypesalias=0")
-                .env("GOMEMLIMIT", "128MiB");
-            if let Some(root) = std::env::var_os("SystemRoot") {
-                command.env("SystemRoot", root);
-            }
-            let (answer, status) = crate::verifier_process::run_pinned_input(
-                command,
-                request.to_vec(),
-                Duration::from_secs(10),
-                &worker_sha,
-            )
-            .map_err(|error| GoObservationError::Execution(error.code))?;
-            if status != 0 {
-                return Err(GoObservationError::Execution("worker failed".into()));
-            }
-            Ok(answer)
-        },
-    )
-    .unwrap();
-    let refusal = serde_json::to_value(&refused).unwrap();
-    assert_eq!(
-        refusal["observation"]["diagnostic"],
-        "CONFLICTING_TEST_ONLY_PACKAGES"
-    );
+    .map_err(|error| GoObservationError::Execution(error.code))?;
+    if status != 0 {
+        return Err(GoObservationError::Execution("worker failed".into()));
+    }
+    Ok(answer)
 }
 
 /// `T-GO-CONTROLLED-SUITE-005`
@@ -1388,20 +1457,7 @@ fn pinned_module_patterns_discover_complete_native_package_set() {
     let fixture = Fixture::new();
     let project = fixture.project();
     let host = fixture.host();
-    for (path, source) in [
-        (
-            "alpha/only/only_test.go",
-            "package only\nimport \"testing\"\nfunc TestOnly(t *testing.T) {}\n",
-        ),
-        (
-            "beta/external/external_test.go",
-            "package external_test\nimport \"testing\"\nfunc TestExternal(t *testing.T) {}\n",
-        ),
-    ] {
-        let file = project.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, source).unwrap();
-    }
+    add_test_only_packages(&project);
     let authored = GoWorkspaceAuthoredSource::capture(&project).unwrap();
     assert_eq!(
         authored
@@ -1484,6 +1540,23 @@ fn pinned_module_patterns_discover_complete_native_package_set() {
     assert!(authored.revalidate().is_err());
     let reduced = GoWorkspaceAuthoredSource::capture(&project).unwrap();
     assert_eq!(reduced.modules().len(), 1);
+}
+
+fn add_test_only_packages(project: &Path) {
+    for (path, source) in [
+        (
+            "alpha/only/only_test.go",
+            "package only\nimport \"testing\"\nfunc TestOnly(t *testing.T) {}\n",
+        ),
+        (
+            "beta/external/external_test.go",
+            "package external_test\nimport \"testing\"\nfunc TestExternal(t *testing.T) {}\n",
+        ),
+    ] {
+        let file = project.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, source).unwrap();
+    }
 }
 
 fn bind_beta_testing_module(project: &std::path::Path) {
