@@ -488,7 +488,16 @@ func TestNested(t *testing.T) {
     defer t.Run("later", func(t *testing.T) { beta.Copied() })
 }
 """
-    selected = {"beta/nested_test.go": callbacks, "alpha/flag_test.go": internal, "beta/other_test.go": external,
+    guards = b"""package beta_test
+import ("testing"; "example.test/beta")
+func TestGuards(t *testing.T) {
+    t.Run("yes",func(t *testing.T){t.Parallel(); if !beta.Copied(){t.Fatal("false")}})
+    t.Run("no",func(t *testing.T){t.Parallel(); if beta.Copied(){t.Fatal("true")}})
+    t.Run("log",func(t *testing.T){t.Log("keep"); if beta.Copied(){t.Fatal("true")}})
+    t.Run("later",func(t *testing.T){defer t.Parallel(); if beta.Copied(){t.Fatal("true")}})
+}
+"""
+    selected = {"beta/guard_test.go": guards, "beta/nested_test.go": callbacks, "alpha/flag_test.go": internal, "beta/other_test.go": external,
                 "alpha/leaf_test.go": b"package alpha\nfunc leaf() bool { return true }\n"}
     for name, raw in selected.items():
         (directory / name).write_bytes(raw)
@@ -511,6 +520,16 @@ func TestNested(t *testing.T) {
     files = {row["file"]: row for path in scratch.glob("*.json")
              for row in [json.loads(path.read_bytes())]}
     assert set(files) == {Path(name).name for name in selected} | {"oracle_test.go"}
+    guarded = files["guard_test.go"]["bodies"]
+    assert len(guarded) == 5
+    for body, expected in zip(guarded[1:], [True, False, None, None]):
+        if expected is None:
+            assert not body.get("conditional_returns")
+            continue
+        pause, predicate, fatal = body["calls"]
+        assert [pause["name"], predicate["name"], fatal["name"]] == ["Parallel", "Copied", "Fatal"]
+        assert body["conditional_returns"] == [
+            {"parallel": pause["offset"], "predicate": predicate["offset"], "result": expected}]
     nested = files["nested_test.go"]["bodies"]
     children = {b["offset"]: b for b in nested if "callback" in b}
     assert len(nested) == 5 and len(children) == 3
@@ -530,7 +549,7 @@ func TestNested(t *testing.T) {
     assert "functions_only" not in files["other_test.go"]
     for name, raw in selected.items():
         row = files[Path(name).name]
-        assert row["schema_version"] == (2 if name == "beta/nested_test.go" else 1)
+        assert row["schema_version"] == {"beta/nested_test.go": 2, "beta/guard_test.go": 3}.get(name, 1)
         assert row["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
         assert (directory / name).read_bytes() == raw
         for body in row["bodies"]:

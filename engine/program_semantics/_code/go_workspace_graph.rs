@@ -57,6 +57,32 @@ fn label(value: &impl Serialize) -> Result<String, GoObservationError> {
         .ok_or(GoObservationError::WireEncoding)
 }
 
+const PARALLEL_LIMIT: &str = "SELECTED_TEST_PARALLEL_SCHEDULING_UNMODELED";
+
+fn callback_limits(
+    tests: &[GoSelectedTestInventory],
+    symbols: &[NativeGraphSymbol],
+    limitations: &mut Vec<String>,
+) {
+    if symbols.iter().any(|s| s.kind == "TEST_CALLBACK") {
+        limitations.push("SELECTED_TEST_CALLBACK_EXECUTION_UNPROVEN".into());
+        if tests
+            .iter()
+            .flat_map(|i| &i.profiles)
+            .flat_map(|f| f.bodies.values())
+            .any(crate::program_semantics::go_observation::test_observation::TestBodyEvidence::parallel_guard)
+        {
+            limitations.push(PARALLEL_LIMIT.into());
+        }
+    }
+}
+
+struct PredicatePath {
+    predicate: usize,
+    callee: String,
+    parallel: Option<usize>,
+}
+
 impl GoNativeWorkspaceObservation {
     // Preserve the historical envelope and analyzer identity for the facts
     // actually emitted. Several independent Go revisions share PSM v10.
@@ -113,7 +139,10 @@ impl GoNativeWorkspaceObservation {
                 }
             };
         let callbacks = graph.symbols.iter().any(|s| s.kind == "TEST_CALLBACK");
-        let analyzer_version = if callbacks && !field_inventory {
+        let parallel = graph.limitations.iter().any(|s| s == PARALLEL_LIMIT);
+        let analyzer_version = if parallel {
+            "5.10.0"
+        } else if callbacks && !field_inventory {
             "5.8.0"
         } else {
             analyzer_version
@@ -128,7 +157,9 @@ impl GoNativeWorkspaceObservation {
             } else {
                 format!("go-types-source-bound-v{}", self.schema_version())
             },
-            call_resolution_authority: if callbacks {
+            call_resolution_authority: if parallel {
+                "go-types-static-direct-v9+go-test-ssa-v3".into()
+            } else if callbacks {
                 "go-types-static-direct-v9+go-test-ssa-v2".into()
             } else if graph.symbols.iter().any(|s| s.test_body_ref.is_some()) {
                 "go-types-static-direct-v9+go-test-ssa-v1".into()
@@ -708,7 +739,14 @@ impl GoNativeWorkspaceObservation {
                             s.effect_free_body && s.constant_bool_return == Some(path.result)
                         })
                     {
-                        closed.insert(key, Some((path.predicate, id.to_owned())));
+                        closed.insert(
+                            key,
+                            Some(PredicatePath {
+                                predicate: path.predicate,
+                                callee: id.to_owned(),
+                                parallel: path.parallel,
+                            }),
+                        );
                     }
                 }
             }
@@ -720,7 +758,7 @@ impl GoNativeWorkspaceObservation {
         tests: &[GoSelectedTestInventory],
         symbols: &mut [NativeGraphSymbol],
         calls: &mut [NativeGraphCall],
-        closed: &BTreeMap<(&str, usize), Option<(usize, String)>>,
+        closed: &BTreeMap<(&str, usize), Option<PredicatePath>>,
     ) {
         let selected = tests
             .iter()
@@ -733,23 +771,24 @@ impl GoNativeWorkspaceObservation {
                 symbol.declaration.path.as_str(),
                 symbol.declaration.start_byte,
             )) {
-                symbol.effect_free_body = true;
-                if let Some((offset, callee)) = predicate {
-                    retained.insert(symbol.id.as_str(), *offset);
+                // A normal return after Parallel still has a scheduling effect.
+                symbol.effect_free_body = predicate.as_ref().is_none_or(|p| p.parallel.is_none());
+                if let Some(path) = predicate {
+                    retained.insert(symbol.id.as_str(), path);
                     if symbol.kind == "TEST_FUNCTION"
                         && selected
                             .contains(&(symbol.declaration.path.as_str(), symbol.name.as_str()))
                     {
-                        symbol.test_predicate = Some(callee.clone());
+                        symbol.test_predicate = Some(path.callee.clone());
                     }
                 }
             }
         }
         for call in calls {
-            if retained
-                .get(call.caller.as_str())
-                .is_some_and(|offset| *offset != call.site.start_byte)
-            {
+            if retained.get(call.caller.as_str()).is_some_and(|path| {
+                path.predicate != call.site.start_byte
+                    && path.parallel != Some(call.site.start_byte)
+            }) {
                 call.constant_unreachable = true;
             }
         }
@@ -858,12 +897,7 @@ impl GoNativeWorkspaceObservation {
                     .iter()
                     .any(|s| s.test_body_ref.is_some())
                 {
-                    if symbols[production_count..]
-                        .iter()
-                        .any(|s| s.kind == "TEST_CALLBACK")
-                    {
-                        limitations.push("SELECTED_TEST_CALLBACK_EXECUTION_UNPROVEN".into());
-                    }
+                    callback_limits(tests, &symbols[production_count..], &mut limitations);
                     self.verify_test_storage(tests)?;
                     let previous = state_accesses.len();
                     Self::append_test_operations(tests, &symbols, &mut calls, &mut state_accesses)?;

@@ -334,11 +334,30 @@ pub(super) struct TestBodyEvidence {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TestReturnPath {
+    pub(super) parallel: Option<usize>,
     pub(super) predicate: usize,
     pub(super) result: bool,
 }
 
+impl TestFileEvidence {
+    fn expected_version(&self, roots: usize) -> u16 {
+        if self.bodies.iter().any(TestBodyEvidence::parallel_guard) {
+            3
+        } else if roots == self.bodies.len() {
+            1
+        } else {
+            2
+        }
+    }
+}
+
 impl TestBodyEvidence {
+    pub(super) fn parallel_guard(&self) -> bool {
+        self.conditional_returns
+            .iter()
+            .any(|p| p.parallel.is_some())
+    }
+
     fn bind_calls(
         &mut self,
         extent: &Span,
@@ -372,6 +391,26 @@ impl TestBodyEvidence {
         Ok(())
     }
 
+    fn valid_parallel_prefix(&self, path: &TestReturnPath) -> bool {
+        let Some(site) = path.parallel else {
+            return self
+                .calls
+                .first()
+                .is_some_and(|first| first.offset == path.predicate);
+        };
+        let [pause, predicate, ..] = self.calls.as_slice() else {
+            return false;
+        };
+        self.callback.is_some()
+            && pause.offset == site
+            && site < path.predicate
+            && predicate.offset == path.predicate
+            && pause.activation == "ORDINARY"
+            && pause.package.as_deref() == Some("testing")
+            && pause.receiver.as_deref() == Some("*testing.T")
+            && pause.name.as_deref() == Some("Parallel")
+    }
+
     fn verify_return_paths(&self) -> Result<(), GoObservationError> {
         if self.scalar_leaf
             && (!self.conditional_returns.is_empty()
@@ -386,6 +425,8 @@ impl TestBodyEvidence {
             if !results.insert(path.result)
                 || self.receiver.is_some()
                 || self.conditional_returns[0].predicate != path.predicate
+                || self.conditional_returns[0].parallel != path.parallel
+                || !self.valid_parallel_prefix(path)
                 || !self.calls.iter().any(|c| {
                     c.offset == path.predicate
                         && c.activation == "ORDINARY"
@@ -430,8 +471,7 @@ impl GoTestSourceProfile {
         source: &[u8],
     ) -> Result<(), GoObservationError> {
         let roots = file.bodies.iter().filter(|b| b.callback.is_none()).count();
-        let version = if roots == file.bodies.len() { 1 } else { 2 };
-        if file.schema_version != version
+        if file.schema_version != file.expected_version(roots)
             || file.sha256 != self.digest
             || sha256(source) != self.digest
             || roots != self.declarations.iter().filter(|d| d.has_body()).count()

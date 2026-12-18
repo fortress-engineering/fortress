@@ -100,8 +100,29 @@ type testSSABody struct {
 // holds. The shared graph must independently close the predicate's value and
 // effects over the selected production declarations before excluding any call.
 type testSSAReturn struct {
+	Parallel  int  `json:"parallel,omitempty"`
 	Predicate int  `json:"predicate"`
 	Result    bool `json:"result"`
+}
+
+// Parallel suspends the callback before the predicate. Keep its site live
+// even when the opposite branch of the predicate is proven unreachable.
+func parallelPrefix(fn *ssa.Function, file *token.File, inst ssa.Instruction) int {
+	call, ok := inst.(*ssa.Call)
+	if !ok || fn.Parent() == nil || len(fn.Params) != 1 || len(call.Common().Args) != 1 ||
+		call.Common().Args[0] != fn.Params[0] || !call.Pos().IsValid() || fn.Prog.Fset.File(call.Pos()) != file {
+		return 0
+	}
+	callee := call.Common().StaticCallee()
+	if callee == nil {
+		return 0
+	}
+	method, ok := callee.Object().(*types.Func)
+	if !ok || method.Pkg() == nil || method.Pkg().Path() != "testing" ||
+		method.Name() != "Parallel" || testSSAReceiver(method) != "*testing.T" {
+		return 0
+	}
+	return file.Offset(call.Pos())
 }
 
 func testReturnPaths(fn *ssa.Function, file *token.File) []testSSAReturn {
@@ -110,10 +131,19 @@ func testReturnPaths(fn *ssa.Function, file *token.File) []testSSAReturn {
 		return nil
 	}
 	entry := fn.Blocks[0]
-	if len(entry.Instrs) != 2 || len(entry.Succs) != 2 {
+	steps := entry.Instrs
+	parallel := 0
+	if len(steps) == 3 {
+		parallel = parallelPrefix(fn, file, steps[0])
+		if parallel == 0 {
+			return nil
+		}
+		steps = steps[1:]
+	}
+	if len(steps) != 2 || len(entry.Succs) != 2 {
 		return nil
 	}
-	call, ok := entry.Instrs[0].(*ssa.Call)
+	call, ok := steps[0].(*ssa.Call)
 	if !ok || !call.Common().Pos().IsValid() || fn.Prog.Fset.File(call.Common().Pos()) != file {
 		return nil
 	}
@@ -127,7 +157,7 @@ func testReturnPaths(fn *ssa.Function, file *token.File) []testSSAReturn {
 	if !ok || obj.Pkg() == nil || obj.Pkg().Scope().Lookup(obj.Name()) != obj || !types.Identical(obj.Type(), callee.Signature) {
 		return nil
 	}
-	branch, ok := entry.Instrs[1].(*ssa.If)
+	branch, ok := steps[1].(*ssa.If)
 	if !ok || branch.Cond != call {
 		return nil
 	}
@@ -135,7 +165,7 @@ func testReturnPaths(fn *ssa.Function, file *token.File) []testSSAReturn {
 	for index, block := range entry.Succs {
 		if len(block.Instrs) == 1 {
 			if ret, ok := block.Instrs[0].(*ssa.Return); ok && len(ret.Results) == 0 {
-				paths = append(paths, testSSAReturn{file.Offset(call.Common().Pos()), index == 0})
+				paths = append(paths, testSSAReturn{parallel, file.Offset(call.Common().Pos()), index == 0})
 			}
 		}
 	}
@@ -351,7 +381,12 @@ func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File
 			obj := fn.Object().(*types.Func)
 			body.Name, body.Receiver = obj.Name(), testSSAReceiver(obj)
 		} else {
-			row.Version = 2
+			if row.Version < 2 {
+				row.Version = 2
+			}
+			if len(body.Returns) > 0 && body.Returns[0].Parallel != 0 {
+				row.Version = 3
+			}
 		}
 		row.Bodies = append(row.Bodies, body)
 		sites := registeredCallbacks(fn)
