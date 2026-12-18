@@ -427,6 +427,34 @@ fn affected_command_requires_explicit_prior_snapshot() {
         fortress_cli::run(["affected", "."], &mut output, &mut error).expect("dispatch writes");
     assert_eq!(status, EXIT_USAGE);
     assert!(String::from_utf8_lossy(&error).contains("--from snapshot-path"));
+    for extra in [
+        &["--go-test-host", "test"][..],
+        &[
+            "--go-test-host",
+            "test",
+            "--go-tool",
+            "go",
+            "--go-tool-sha",
+            "digest",
+            "--go-scratch",
+            "scratch",
+        ],
+        &["--go-host", "host", "--go-host", "other"],
+        &["--evidence-inputs", "evidence.json"],
+        &["--provider-policy", "policy.json"],
+    ] {
+        let args = ["affected", ".", "--from", "prior"]
+            .into_iter()
+            .chain(extra.iter().copied());
+        output.clear();
+        error.clear();
+        assert_eq!(
+            fortress_cli::run(args, &mut output, &mut error).unwrap(),
+            EXIT_USAGE,
+            "{extra:?}"
+        );
+        assert!(output.is_empty());
+    }
 }
 
 /// `T-TF-CLI-0001-R14-002`

@@ -1287,6 +1287,10 @@ pub struct RepositoryGoCcgPreparation {
 }
 
 impl RepositoryGoCcgPreparation {
+    fn analysis(&self, root: &Path) -> Result<PreparedAnalysis, AuditError> {
+        prepare_analysis_with_tests(root, &self.selected_go_tests)
+    }
+
     /// Select Cargo declarations independently from the same mixed Snapshot.
     /// The completed suite must still match the final rebuilt inventory.
     #[must_use]
@@ -1984,6 +1988,41 @@ pub fn compile_repository_affected_snapshot_with_go_workspace_version(
         |prepared, psm| {
             let state_effect = analyze_observation_state_effect(prepared, &psm)?;
             build_affected_snapshot(prepared, &psm, &state_effect, None)
+        },
+    )
+}
+
+/// Build dependency units from the same selected Test declarations and
+/// semantic models as Snapshot Governance. No suite execution is inferred.
+///
+/// # Errors
+/// Rejects inconsistent source, inventory, workspace or collector evidence.
+pub fn compile_affected_snapshot_with_workspace_tests(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<AffectedSnapshot, AuditError> {
+    let analysis = go_ccg.analysis(root)?;
+    with_selected_test_stack(
+        analysis.clone(),
+        root,
+        go_ccg,
+        toolchain,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+        |stack, _| {
+            build_affected_snapshot(
+                &analysis,
+                &stack.models.psm,
+                &stack.models.state_effect,
+                Some(&stack.semantic_conformance),
+            )
         },
     )
 }
@@ -4415,6 +4454,7 @@ pub fn compile_repository_go_projection_bundle_with_workspace_version(
     version: u16,
 ) -> Result<RepositoryProjectionBundle, AuditError> {
     with_selected_test_stack(
+        go_ccg.analysis(root)?,
         root,
         go_ccg,
         toolchain,
@@ -4446,6 +4486,7 @@ pub fn compile_state_view_with_workspace_tests(
     )>,
 ) -> Result<StateView, AuditError> {
     with_selected_test_stack(
+        go_ccg.analysis(root)?,
         root,
         go_ccg,
         toolchain,
@@ -4462,6 +4503,7 @@ pub fn compile_state_view_with_workspace_tests(
 
 #[allow(clippy::too_many_arguments)]
 fn with_selected_test_stack<T>(
+    analysis: PreparedAnalysis,
     root: &Path,
     go_ccg: &RepositoryGoCcgPreparation,
     toolchain: &str,
@@ -4482,6 +4524,7 @@ fn with_selected_test_stack<T>(
         version,
     )?;
     let (stack, physical) = compile_source_bound_go_stack_selected(
+        analysis,
         root,
         go_ccg,
         &mut measurements,
@@ -4739,8 +4782,13 @@ fn compile_repository_go_certification_bundle_selected(
         ));
     }
     let mut measurements = EvaluationPhaseRecorder::new();
-    let (stack, physical) =
-        compile_source_bound_go_stack_selected(root, go_ccg, &mut measurements, observation)?;
+    let (stack, physical) = compile_source_bound_go_stack_selected(
+        go_ccg.analysis(root)?,
+        root,
+        go_ccg,
+        &mut measurements,
+        observation,
+    )?;
     let mut bundle = certification_bundle_from_stack_go(
         &stack,
         suite_execution,
@@ -4759,10 +4807,11 @@ fn compile_source_bound_go_stack<'a>(
     go_ccg: &RepositoryGoCcgPreparation,
     measurements: &mut EvaluationPhaseRecorder,
 ) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
-    compile_source_bound_go_stack_selected(root, go_ccg, measurements, None)
+    compile_source_bound_go_stack_selected(go_ccg.analysis(root)?, root, go_ccg, measurements, None)
 }
 
 fn compile_source_bound_go_stack_selected<'a>(
+    analysis: PreparedAnalysis,
     root: &'a Path,
     go_ccg: &RepositoryGoCcgPreparation,
     measurements: &mut EvaluationPhaseRecorder,
@@ -4777,7 +4826,6 @@ fn compile_source_bound_go_stack_selected<'a>(
             "Go CCG no longer matches the physical Snapshot".into(),
         ));
     }
-    let analysis = prepare_analysis_with_tests(root, &go_ccg.selected_go_tests)?;
     if certification_source_digest(&analysis.observed_files) != go_ccg.source().digest {
         return Err(AuditError::InputMismatch(
             "Go CCG no longer matches ordinary Certification source".into(),
@@ -10268,6 +10316,7 @@ pub fn capture_workspace_comparison(
     };
     if let Some((prepared, toolchain, inventories)) = tests {
         with_selected_test_stack(
+            prepared.analysis(root)?,
             root,
             prepared,
             toolchain,

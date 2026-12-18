@@ -844,6 +844,13 @@ fn authorize_beta_contract(
     project: &Path,
     go_ccg: &fortress_core::audit::RepositoryGoCcgPreparation,
 ) {
+    write_beta_contract(project);
+    assert!(
+        fortress_core::audit::compile_repository_go_projection_bundle(project, go_ccg).is_err()
+    );
+}
+
+fn write_beta_contract(project: &Path) {
     let alpha_contract = project.join("_data/logical_modules/alpha/contract.json");
     let alpha_bytes = fs::read_to_string(&alpha_contract).unwrap();
     let provides = concat!(
@@ -912,9 +919,6 @@ fn authorize_beta_contract(
     let beta: fortress_core::contract_coherency::ModuleContract =
         serde_json::from_value(beta).unwrap();
     fs::write(&beta_contract, beta.to_canonical_json().unwrap()).unwrap();
-    assert!(
-        fortress_core::audit::compile_repository_go_projection_bundle(project, go_ccg).is_err()
-    );
 }
 
 fn check_go_only_cli(
@@ -1019,6 +1023,56 @@ fn check_go_only_cli(
     cli_args
 }
 
+fn check_mixed_impact(mut args: Vec<String>) {
+    let previous = Fixture::new();
+    install_mixed_sources(&previous);
+    write_beta_contract(&previous.project());
+    let path = previous.project().join("beta/beta_test.go");
+    let bytes = fs::read_to_string(&path).unwrap();
+    assert!(bytes.contains("beta.Use(3)"));
+    // The previous assertion is wrong but type-correct. A static review
+    // must report the Test change without running either suite.
+    fs::write(&path, bytes.replace("beta.Use(3)", "beta.Use(4)")).unwrap();
+    args[0] = "affected".into();
+    args.extend([
+        "--from".into(),
+        previous.project().to_string_lossy().into_owned(),
+    ]);
+    let mut output = Vec::new();
+    let mut diagnostics = Vec::new();
+    let status = crate::run(args, &mut output, &mut diagnostics).unwrap();
+    assert_eq!(
+        status,
+        crate::EXIT_SUCCESS,
+        "{}",
+        String::from_utf8_lossy(&diagnostics)
+    );
+    assert!(!String::from_utf8_lossy(&diagnostics).contains("canonical_unfiltered"));
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    let changes = report["input_changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0]["current_path"], "beta/beta_test.go");
+    let affected = report["affected"].as_array().unwrap();
+    for id in [
+        "source:beta/beta_test.go",
+        "module:TEST-GO-BETA-0001",
+        "projection:ccg",
+        "certification:full-snapshot",
+    ] {
+        assert!(affected.iter().any(|row| row["id"] == id), "{id}");
+    }
+    for id in ["source:beta/tests/consumer.rs", "source:alpha/alpha.go"] {
+        assert!(
+            report["reusable"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item == id),
+            "{id}"
+        );
+    }
+}
+
 fn check_static_cli(cli_args: &[String]) {
     let mut state_args = cli_args.to_vec();
     state_args[0] = "state-view".into();
@@ -1046,6 +1100,7 @@ fn check_static_cli(cli_args: &[String]) {
     let view: serde_json::Value = serde_json::from_slice(&state).unwrap();
     assert!(view["application"]["assessment"].is_object());
     assert!(!String::from_utf8_lossy(&diagnostics).contains("canonical_unfiltered"));
+    check_mixed_impact(state_args.clone());
     state_args[0] = "transition".into();
     state_args.insert(1, "capture".into());
     let mut captured = Vec::new();

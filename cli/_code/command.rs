@@ -212,7 +212,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "affected",
         aliases: &[],
         description: "Explain exact-snapshot semantic invalidation and reusable results.",
-        usage: "fortress affected [path] --from snapshot-path [--go-host host-registration] [--format human|json] [--output path]",
+        usage: "fortress affected [path] --from snapshot-path [--go-host host-registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]] [--format human|json] [--output path]",
     },
     CommandDescriptor {
         id: "CMD-CONTRACT-CCG",

@@ -61,6 +61,14 @@ pub(super) fn split(arguments: &[String]) -> Result<ApplicationInputArguments, S
     Ok(result)
 }
 
+pub(super) fn split_static(arguments: &[String]) -> Result<ApplicationInputArguments, String> {
+    let inputs = split(arguments)?;
+    if inputs.selection.is_some() || inputs.host_policy.is_some() {
+        return Err("static comparison does not accept execution evidence".into());
+    }
+    Ok(inputs)
+}
+
 pub(super) fn capture(
     root: &Path,
     inputs: &ApplicationInputArguments,

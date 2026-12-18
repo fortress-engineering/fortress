@@ -368,15 +368,23 @@ fn go_affected(
     previous: &std::path::Path,
     root: &std::path::Path,
     registration: &std::path::Path,
+    tests: Option<&GoCertificationHost>,
 ) -> Result<fortress_core::affected_analysis::AffectedAnalysis, String> {
-    let version = go_observation_command::workspace_host_mode(registration)?;
-    let before = go_observation_command::collect_workspace_affected_snapshot(
-        previous,
-        registration,
-        version,
-    )?;
-    let after =
-        go_observation_command::collect_workspace_affected_snapshot(root, registration, version)?;
+    let capture = |path: &std::path::Path| {
+        if let Some(tests) = tests {
+            projection_command::static_workspace(
+                path,
+                registration,
+                tests,
+                fortress_core::audit::compile_affected_snapshot_with_workspace_tests,
+            )
+        } else {
+            let version = go_observation_command::workspace_host_mode(registration)?;
+            go_observation_command::collect_workspace_affected_snapshot(path, registration, version)
+        }
+    };
+    let before = capture(previous)?;
+    let after = capture(root)?;
     Ok::<_, String>(fortress_core::affected_analysis::analyze_affected(
         &before, &after,
     ))
@@ -386,7 +394,12 @@ fn run_affected<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    const USAGE: &str = "usage: fortress affected [path] --from snapshot-path [--go-host host-registration] [--format human|json] [--output path]";
+    const USAGE: &str = "usage: fortress affected [path] --from snapshot-path [--go-host host-registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]] [--format human|json] [--output path]";
+    let Ok(inputs) = application_inputs::split_static(arguments) else {
+        writeln!(error, "{USAGE}")?;
+        return Ok(EXIT_USAGE);
+    };
+    let arguments = &inputs.arguments;
     let mut root = None;
     let mut previous = None;
     let mut go_host = None;
@@ -395,24 +408,21 @@ fn run_affected<O: Write, E: Write>(
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
-            "--from" => {
+            flag @ ("--from" | "--go-host" | "--output") => {
+                let slot = match flag {
+                    "--from" => &mut previous,
+                    "--go-host" => &mut go_host,
+                    _ => &mut destination,
+                };
                 index += 1;
-                let Some(value) = arguments.get(index) else {
+                let Some(value) = arguments
+                    .get(index)
+                    .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                else {
                     writeln!(error, "{USAGE}")?;
                     return Ok(EXIT_USAGE);
                 };
-                if previous.replace(PathBuf::from(value)).is_some() {
-                    writeln!(error, "{USAGE}")?;
-                    return Ok(EXIT_USAGE);
-                }
-            }
-            "--go-host" => {
-                index += 1;
-                let Some(value) = arguments.get(index) else {
-                    writeln!(error, "{USAGE}")?;
-                    return Ok(EXIT_USAGE);
-                };
-                if go_host.replace(PathBuf::from(value)).is_some() {
+                if slot.replace(PathBuf::from(value)).is_some() {
                     writeln!(error, "{USAGE}")?;
                     return Ok(EXIT_USAGE);
                 }
@@ -438,17 +448,6 @@ fn run_affected<O: Write, E: Write>(
                     }
                 };
             }
-            "--output" => {
-                index += 1;
-                let Some(value) = arguments.get(index) else {
-                    writeln!(error, "{USAGE}")?;
-                    return Ok(EXIT_USAGE);
-                };
-                if destination.replace(PathBuf::from(value)).is_some() {
-                    writeln!(error, "{USAGE}")?;
-                    return Ok(EXIT_USAGE);
-                }
-            }
             value if !value.starts_with('-') && root.is_none() => {
                 root = Some(PathBuf::from(value));
             }
@@ -465,7 +464,10 @@ fn run_affected<O: Write, E: Write>(
     };
     let root = root.unwrap_or_else(|| PathBuf::from("."));
     let analysis = if let Some(registration) = go_host {
-        go_affected(&previous, &root, &registration)
+        go_affected(&previous, &root, &registration, inputs.tests.as_ref())
+    } else if inputs.tests.is_some() {
+        writeln!(error, "{USAGE}")?;
+        return Ok(EXIT_USAGE);
     } else {
         compile_repository_affected_analysis(&root, previous).map_err(|error| error.to_string())
     };
