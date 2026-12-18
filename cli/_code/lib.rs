@@ -23,7 +23,7 @@ use fortress_core::audit::{
     compile_repository_semantic_analysis, compile_repository_semantic_conformance,
     compile_repository_source_artifact_model, compile_repository_state_effect_analysis,
     inspect_repository_modules, prepare_repository_certification_source,
-    prepare_repository_projection_cache, prepare_repository_rust_suite,
+    prepare_repository_projection_cache, prepare_repository_rust_test_inventory,
 };
 use fortress_core::bootstrap::{
     BootstrapDiscoveryOptions, BootstrapProposal, apply_repository_bootstrap,
@@ -1099,7 +1099,7 @@ fn run_certify<O: Write, E: Write>(
             }
         }
     } else {
-        let (before, symbols) = match prepare_repository_rust_suite(&request.root) {
+        let (before, tests) = match prepare_repository_rust_test_inventory(&request.root) {
             Ok(value) => value,
             Err(source_error) => {
                 writeln!(
@@ -1110,8 +1110,7 @@ fn run_certify<O: Write, E: Write>(
             }
         };
         let suite_started = std::time::Instant::now();
-        let Some(suite_passed) = execute_canonical_rust_suite(&request.root, &symbols, error)?
-        else {
+        let Some(suite_passed) = execute_canonical_rust_suite(&request.root, &tests, error)? else {
             return Ok(EXIT_USAGE);
         };
         writeln!(
@@ -1142,7 +1141,7 @@ fn run_certify<O: Write, E: Write>(
         match compile_repository_certification_bundle(
             &request.root,
             RustSuiteExecution {
-                executor: "fortress-local-rust-executor".into(),
+                executor: fortress_core::certification::CARGO_ARTIFACT_EXECUTOR.into(),
                 executor_version: env!("CARGO_PKG_VERSION").into(),
                 toolchain: "1.97.1".into(),
                 certification_source_digest: before.digest,
@@ -1338,10 +1337,9 @@ fn compile_go_certification_request<E: Write>(
 
 fn execute_canonical_rust_suite<E: Write>(
     root: &PathBuf,
-    symbols: &[String],
+    tests: &[fortress_core::rust_test_analyzer::RustTestFact],
     error: &mut E,
 ) -> io::Result<Option<bool>> {
-    use std::io::BufRead;
     let cargo = std::env::var_os("CARGO")
         .map(PathBuf::from)
         .or_else(|| {
@@ -1383,7 +1381,7 @@ fn execute_canonical_rust_suite<E: Write>(
     let mut child = Command::new(cargo)
         .current_dir(root)
         .env("RUSTUP_TOOLCHAIN", "1.97.1")
-        .env("CARGO_TARGET_DIR", suite_target)
+        .env("CARGO_TARGET_DIR", &suite_target)
         .arg("--config")
         .arg("_data/cargo_config.toml")
         .arg("test")
@@ -1392,22 +1390,48 @@ fn execute_canonical_rust_suite<E: Write>(
         .arg("--workspace")
         .arg("--all-targets")
         .arg("--all-features")
+        .arg(fortress_core::certification::CARGO_ARTIFACT_FORMAT)
         .stdout(std::process::Stdio::piped())
         .spawn()?;
+    reconcile_cargo_execution(&mut child, &suite_target, &canonical_root, tests, error)
+}
+
+fn reconcile_cargo_execution<E: Write>(
+    child: &mut std::process::Child,
+    suite_target: &std::path::Path,
+    canonical_root: &std::path::Path,
+    tests: &[fortress_core::rust_test_analyzer::RustTestFact],
+    error: &mut E,
+) -> io::Result<Option<bool>> {
+    use std::io::BufRead;
     let stdout = child
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("missing Cargo stdout"))?;
     let mut needed = std::collections::BTreeMap::<&str, usize>::new();
-    for name in symbols {
-        *needed.entry(name).or_default() += 1;
+    for test in tests {
+        *needed
+            .entry(test.symbol().trim_start_matches("r#"))
+            .or_default() += 1;
     }
-    // A successful Cargo exit alone can represent an empty or filtered run.
-    // This necessary coverage check cannot distinguish same-named substitutions.
+    let mut compiled = std::collections::BTreeSet::new();
+    let mut built = false;
     let read = io::BufReader::new(stdout).lines().try_for_each(|line| {
         let line = line?;
-        observe_rust_test_success(&line, &mut needed);
-        writeln!(error, "{line}")
+        if built {
+            observe_rust_test_success(&line, &mut needed);
+            writeln!(error, "{line}")
+        } else {
+            let message: serde_json::Value =
+                serde_json::from_str(&line).map_err(io::Error::other)?;
+            if message["reason"] == "build-finished" {
+                built = message["success"] == true;
+            } else if message["reason"] == "compiler-artifact" && message["profile"]["test"] == true
+            {
+                collect_rust_test_sources(&message, suite_target, canonical_root, &mut compiled)?;
+            }
+            Ok(())
+        }
     });
     let status = child.wait()?;
     read?;
@@ -1420,7 +1444,73 @@ fn execute_canonical_rust_suite<E: Write>(
         )?;
         return Ok(None);
     }
+    if status.success() {
+        if !built {
+            writeln!(
+                error,
+                "Rust execution evidence incomplete: missing Cargo build completion"
+            )?;
+            return Ok(None);
+        }
+        for test in tests {
+            if !compiled.contains(std::path::Path::new(test.path())) {
+                writeln!(
+                    error,
+                    "Rust execution evidence incomplete: {} ({}) absent from Cargo test artifacts",
+                    test.id(),
+                    test.path()
+                )?;
+                return Ok(None);
+            }
+        }
+    }
     Ok(Some(status.success()))
+}
+
+// Read only artifacts announced by this build, never stale neighboring targets.
+// rustc emits a separate empty rule per input in Makefile dep-info, including
+// out-of-line modules. Resolve relative inputs against the Cargo workspace.
+fn collect_rust_test_sources(
+    message: &serde_json::Value,
+    target: &std::path::Path,
+    root: &std::path::Path,
+    compiled: &mut std::collections::BTreeSet<PathBuf>,
+) -> io::Result<()> {
+    let Some(executable) = message["executable"].as_str() else {
+        return Ok(());
+    };
+    let binary = fs::canonicalize(executable)?;
+    let info = fs::canonicalize(binary.with_extension("d"))?;
+    let target = fs::canonicalize(target)?;
+    if !binary.starts_with(&target) || !info.starts_with(&target) {
+        return Err(io::Error::other(
+            "Cargo test artifact outside external target",
+        ));
+    }
+    let source = message["target"]["src_path"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("missing Cargo target source"))?;
+    let source = fs::canonicalize(source)?;
+    let mut inputs = std::collections::BTreeSet::new();
+    for line in fs::read_to_string(info)?.lines() {
+        if let Some(path) = line.strip_suffix(".rs:") {
+            let input = root.join("_data").join(format!("{path}.rs"));
+            if let Ok(path) = fs::canonicalize(input) {
+                inputs.insert(path);
+            }
+        }
+    }
+    if !inputs.contains(&source) {
+        return Err(io::Error::other(
+            "rustc dependency record differs from Cargo test target",
+        ));
+    }
+    compiled.extend(
+        inputs
+            .iter()
+            .filter_map(|p| p.strip_prefix(root).ok().map(PathBuf::from)),
+    );
+    Ok(())
 }
 
 fn observe_rust_test_success(line: &str, needed: &mut std::collections::BTreeMap<&str, usize>) {

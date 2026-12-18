@@ -4066,17 +4066,38 @@ pub fn prepare_repository_certification_source(
 pub fn prepare_repository_rust_suite(
     root: impl AsRef<Path>,
 ) -> Result<(CertificationSourceIdentity, Vec<String>), AuditError> {
-    let prepared = prepare_audit(root.as_ref())?;
-    let identity =
-        certification_identity_from_tests(&prepared.observed_files, &prepared.rust_tests);
-    let mut symbols = prepared
-        .rust_tests
+    let (identity, tests) = prepare_repository_rust_test_inventory(root)?;
+    let mut symbols = tests
         .iter()
-        .filter(|test| test.eligibility() == RustTestEligibility::Enabled)
         .map(|test| test.symbol().trim_start_matches("r#").to_owned())
         .collect::<Vec<_>>();
     symbols.sort();
     Ok((identity, symbols))
+}
+
+/// Returns the exact enabled declarations, including source paths, for comparison
+/// with the compiled Cargo test artifacts from this snapshot.
+///
+/// # Errors
+/// Rejects unstable source and invalid Test metadata.
+pub fn prepare_repository_rust_test_inventory(
+    root: impl AsRef<Path>,
+) -> Result<
+    (
+        CertificationSourceIdentity,
+        Vec<crate::rust_test_analyzer::RustTestFact>,
+    ),
+    AuditError,
+> {
+    let prepared = prepare_audit(root.as_ref())?;
+    let identity =
+        certification_identity_from_tests(&prepared.observed_files, &prepared.rust_tests);
+    let enabled = prepared
+        .rust_tests
+        .into_iter()
+        .filter(|test| test.eligibility() == RustTestEligibility::Enabled)
+        .collect();
+    Ok((identity, enabled))
 }
 
 fn certification_identity_from_tests(

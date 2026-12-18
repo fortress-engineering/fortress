@@ -618,6 +618,11 @@ impl CertificationProfile {
     }
 }
 
+/// Rust executor that checks source membership using native compiler artifacts.
+pub const CARGO_ARTIFACT_EXECUTOR: &str = "fortress-cargo-artifact-executor";
+/// Cargo output protocol for the artifact-aware executor.
+pub const CARGO_ARTIFACT_FORMAT: &str = "--message-format=json-render-diagnostics";
+
 /// Exact normalized Rust suite execution supplied by the execution boundary.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RustSuiteExecution {
@@ -880,6 +885,7 @@ impl<'a> NativeSuiteFacts<'a> {
                 "--all-features",
             ]
             .into_iter()
+            .chain((suite.executor == CARGO_ARTIFACT_EXECUTOR).then_some(CARGO_ARTIFACT_FORMAT))
             .map(str::to_owned)
             .collect(),
             executor: &suite.executor,
