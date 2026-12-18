@@ -3453,7 +3453,19 @@
         "exported",
         "declaration"
       ],
+      "dependentSchemas": {
+        "boolean_fields": {
+          "required": ["type_form"],
+          "properties": {"kind": {"const": "TYPE"}, "type_form": {"const": "STRUCT"}}
+        }
+      },
       "properties": {
+        "boolean_fields": {
+          "type": "object",
+          "maxProperties": 4096,
+          "propertyNames": {"minLength": 1, "not": {"const": "_"}},
+          "additionalProperties": {"$ref": "#/$defs/native_graph_span"}
+        },
         "id": {
           "$ref": "#/$defs/digest"
         },

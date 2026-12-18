@@ -117,13 +117,19 @@ type goModuleImport struct {
 	Span            sourceSpan `json:"span"`
 }
 
+type goBooleanFields struct {
+	Body   sourceSpan            `json:"body"`
+	Fields map[string]sourceSpan `json:"fields"`
+}
+
 type goSourceDeclaration struct {
-	Name       string     `json:"name"`
-	Kind       string     `json:"kind"`
-	TypeForm   string     `json:"type_form,omitempty"`
-	TypeString string     `json:"type_string"`
-	Exported   bool       `json:"exported"`
-	Span       sourceSpan `json:"span"`
+	BooleanFields *goBooleanFields `json:"boolean_fields_v1,omitempty"`
+	Name          string           `json:"name"`
+	Kind          string           `json:"kind"`
+	TypeForm      string           `json:"type_form,omitempty"`
+	TypeString    string           `json:"type_string"`
+	Exported      bool             `json:"exported"`
+	Span          sourceSpan       `json:"span"`
 }
 
 type goStateAccess struct {
@@ -519,7 +525,23 @@ func goModuleDeclaration(decl *ast.FuncDecl, function *types.Func, positions *to
 		Span:      span(positions, decl.Name.Pos(), decl.Name.End())}
 }
 
-func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *token.FileSet) ([]goSourceDeclaration, *goModuleRefusal) {
+// A field exists even when no observed method ever selects it. Use the
+// checked struct, not the underlying kind of a distinct named scalar.
+func declaredBooleanFields(spec ast.Spec, object types.Object, positions *token.FileSet) *goBooleanFields {
+	syntax := spec.(*ast.TypeSpec).Type.(*ast.StructType)
+	body := span(positions, syntax.Fields.Pos(), syntax.Fields.End())
+	record := &goBooleanFields{body, make(map[string]sourceSpan)}
+	structure := object.Type().Underlying().(*types.Struct)
+	for i := 0; i < structure.NumFields(); i++ {
+		field := structure.Field(i)
+		if field.Name() != "_" && types.Identical(field.Type(), types.Typ[types.Bool]) {
+			record.Fields[field.Name()] = span(positions, field.Pos(), field.Pos()+token.Pos(len(field.Name())))
+		}
+	}
+	return record
+}
+
+func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *token.FileSet, includeFields bool) ([]goSourceDeclaration, *goModuleRefusal) {
 	group, ok := node.(*ast.GenDecl)
 	if !ok || (group.Tok != token.TYPE && group.Tok != token.CONST && group.Tok != token.VAR) {
 		return nil, nil
@@ -545,8 +567,13 @@ func goTopLevelSourceDeclarations(node ast.Decl, info *types.Info, positions *to
 			if len(typeName) > maxTypeBytes {
 				return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)
 			}
+			var fields *goBooleanFields
+			if includeFields && typeForm == "STRUCT" {
+				fields = declaredBooleanFields(spec, object, positions)
+			}
 			result = append(result, goSourceDeclaration{
-				Name: name.Name, Kind: kind, TypeForm: typeForm, TypeString: typeName,
+				BooleanFields: fields,
+				Name:          name.Name, Kind: kind, TypeForm: typeForm, TypeString: typeName,
 				Exported: ast.IsExported(name.Name), Span: span(positions, name.Pos(), name.End()),
 			})
 		}
@@ -655,9 +682,14 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 			}
 			for _, node := range file.Decls {
 				if graph.sourceProfile {
-					declarations, failure := goTopLevelSourceDeclarations(node, entry.info, graph.positions)
+					declarations, failure := goTopLevelSourceDeclarations(node, entry.info, graph.positions, graph.standardImporter != nil)
 					if failure != nil {
 						return nil, failure
+					}
+					for _, decl := range declarations {
+						if decl.BooleanFields != nil {
+							total += len(decl.BooleanFields.Fields)
+						}
 					}
 					total += len(declarations)
 					if total > maxRecords {

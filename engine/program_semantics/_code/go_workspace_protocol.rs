@@ -1060,7 +1060,50 @@ impl GoWorkspaceRequest<'_> {
         Ok(())
     }
 
+    fn verify_boolean_fields(
+        &self,
+        fact: &SourceDeclaration,
+        package: &str,
+        next: usize,
+    ) -> Result<usize, GoObservationError> {
+        let Some(inventory) = &fact.boolean_fields_v1 else {
+            return Ok(0);
+        };
+        let body = &inventory.body;
+        let text = self.core.base.span(body)?;
+        let nominal = format!("{package}.{}", fact.name);
+        if self.version != 9
+            || fact.kind != "TYPE"
+            || fact.type_form != "STRUCT"
+            || !(fact.type_string == nominal
+                || fact
+                    .type_string
+                    .strip_prefix(&nominal)
+                    .is_some_and(|rest| rest.starts_with('[') && rest.ends_with(']')))
+            || body.path != fact.span.path
+            || body.start_byte <= fact.span.end_byte
+            || body.end_byte > next
+            || !text.starts_with('{')
+            || !text.ends_with('}')
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        for (name, field) in &inventory.fields {
+            if name == "_"
+                || !display_name(name)
+                || field.path != body.path
+                || field.start_byte <= body.start_byte
+                || field.end_byte >= body.end_byte
+                || self.core.base.span(field)? != name
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        Ok(inventory.fields.len())
+    }
+
     fn verify_source_declarations(&self, answer: &Response) -> Result<(), GoObservationError> {
+        let mut inventory_mode = None;
         let mut total = 0usize;
         for package in &answer.observed_packages {
             if self.version < 8 {
@@ -1078,7 +1121,35 @@ impl GoWorkspaceRequest<'_> {
                 return Err(GoObservationError::InvalidResponse);
             }
             let mut seen = BTreeSet::new();
+            let starts = declarations
+                .iter()
+                .map(|f| &f.span)
+                .chain(package.declarations.iter().map(|d| &d.span))
+                .map(|s| (s.path.as_str(), s.start_byte))
+                .collect::<BTreeSet<_>>();
             for fact in declarations {
+                if fact.type_form == "STRUCT" {
+                    let present = fact.boolean_fields_v1.is_some();
+                    if inventory_mode
+                        .replace(present)
+                        .is_some_and(|old| old != present)
+                    {
+                        return Err(GoObservationError::InvalidResponse);
+                    }
+                }
+                let path = fact.span.path.as_str();
+                let next = starts
+                    .range((path, fact.span.end_byte)..=(path, usize::MAX))
+                    .next()
+                    .map_or(usize::MAX, |(_, offset)| *offset);
+                total = total.saturating_add(self.verify_boolean_fields(
+                    fact,
+                    &package.import_path,
+                    next,
+                )?);
+                if total > MAX_RECORDS {
+                    return Err(GoObservationError::ResourceLimit);
+                }
                 if self
                     .core
                     .owners

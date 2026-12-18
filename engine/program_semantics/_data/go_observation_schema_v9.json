@@ -953,7 +953,27 @@
         "exported",
         "span"
       ],
+      "dependentSchemas": {
+        "boolean_fields_v1": {
+          "required": ["type_form"],
+          "properties": {"kind": {"const": "TYPE"}, "type_form": {"const": "STRUCT"}}
+        }
+      },
       "properties": {
+        "boolean_fields_v1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["body", "fields"],
+          "properties": {
+            "body": {"$ref": "#/$defs/span"},
+            "fields": {
+              "type": "object",
+              "maxProperties": 4096,
+              "propertyNames": {"minLength": 1, "not": {"const": "_"}},
+              "additionalProperties": {"$ref": "#/$defs/span"}
+            }
+          }
+        },
         "name": {
           "type": "string",
           "minLength": 1,

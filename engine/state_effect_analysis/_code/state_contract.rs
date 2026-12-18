@@ -38,6 +38,7 @@ fn go_fields(
         .flatten()
         .filter(|g| g.language == "go")
     {
+        let mut declared = false;
         for decl in graph
             .source_declarations
             .iter()
@@ -45,12 +46,24 @@ fn go_fields(
             .filter(|d| d.kind == "TYPE" && d.type_form.as_deref() == Some("STRUCT"))
         {
             let id = go_nominal(&decl.type_string);
+            let mut fields = Fields::new();
+            if let Some(inventory) = &decl.boolean_fields {
+                declared = true;
+                for name in inventory.keys() {
+                    fields.insert(name, (NATIVE_BOOL, &SemanticType::Bool));
+                }
+            }
             if types
-                .insert(id.clone(), (decl.fortress_module.as_str(), Fields::new()))
+                .insert(id.clone(), (decl.fortress_module.as_str(), fields))
                 .is_some()
             {
                 return Err(StateContractError::DuplicateType(id));
             }
+        }
+        // Verified receipts supply the inventory for every struct or none.
+        // Retain access-based binding only for historical observations.
+        if declared {
+            continue;
         }
         let symbols = graph
             .symbols

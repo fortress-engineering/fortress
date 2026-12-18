@@ -121,6 +121,8 @@ Defines the closed v8 Go workspace receipt with compiler-bound top-level type, c
 
 Defines the closed Go workspace receipt with compiler-typed imports from an exact pinned standard-library export set. For a field accessed through a local pointer that SSA resolves to the original receiver, `receiver_alias_v1` identifies the local declaration, `base` identifies its use, and `root` retains the receiver declaration. A complete `receiver_stores` bound requires a source witness for each store and no retained calls in the method.
 
+`boolean_fields_v1` binds the struct body and its direct Boolean fields to exact source spans. The compiler supplies this inventory independently of method accesses. A present empty inventory differs from a historical receipt without field declarations.
+
 ### [`program_model_schema_v10.json`](../_data/program_model_schema_v10.json)
 
-Defines the shared PSM v10 native graph with a separate inventory of compiler-bound noncallable source declarations.
+Defines the shared PSM v10 native graph with a separate inventory of compiler-bound noncallable source declarations. The optional `boolean_fields` map on a struct supports state-contract binding without asserting a read, write, or exit state.

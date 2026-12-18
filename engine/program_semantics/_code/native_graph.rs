@@ -73,6 +73,10 @@ pub struct NativeGraphSymbol {
 /// One compiler-bound top-level source declaration in a native package.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphDeclaration {
+    /// Direct Boolean fields keyed by source name. Absence means the
+    /// frontend did not supply this inventory. No operation is implied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boolean_fields: Option<BTreeMap<String, NativeGraphSpan>>,
     /// Exact-snapshot declaration identity.
     pub id: String,
     /// Compiler package identity.

@@ -77,12 +77,18 @@ impl GoNativeWorkspaceObservation {
             PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, PROGRAM_SEMANTIC_MODEL_V10_SCHEMA,
             ProgramSemanticError,
         };
+        let field_inventory = graph
+            .source_declarations
+            .iter()
+            .flatten()
+            .any(|d| d.boolean_fields.is_some());
         let (schema, schema_version, semantic_version, analyzer_version) =
             match self.schema_version() {
                 5 => (PROGRAM_SEMANTIC_MODEL_V7_SCHEMA, 7, "7.0.0", "1.0.0"),
                 6 => (PROGRAM_SEMANTIC_MODEL_V8_SCHEMA, 8, "8.0.0", "2.0.0"),
                 7 => (PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, 9, "9.0.0", "3.0.0"),
                 8 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.0.0", "4.0.0"),
+                9 if field_inventory => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.8.0", "5.9.0"),
                 9 if graph
                     .state_accesses
                     .iter()
@@ -107,7 +113,11 @@ impl GoNativeWorkspaceObservation {
                 }
             };
         let callbacks = graph.symbols.iter().any(|s| s.kind == "TEST_CALLBACK");
-        let analyzer_version = if callbacks { "5.8.0" } else { analyzer_version };
+        let analyzer_version = if callbacks && !field_inventory {
+            "5.8.0"
+        } else {
+            analyzer_version
+        };
         let analyzer = AnalyzerDescriptor {
             id: "fortress-go-program-semantics".into(),
             semantic_version: analyzer_version.into(),
@@ -197,6 +207,13 @@ impl GoNativeWorkspaceObservation {
                         name: fact.name.clone(),
                         kind: fact.kind.clone(),
                         type_form: (!fact.type_form.is_empty()).then(|| fact.type_form.clone()),
+                        boolean_fields: fact.boolean_fields_v1.as_ref().map(|inventory| {
+                            inventory
+                                .fields
+                                .iter()
+                                .map(|(name, site)| (name.clone(), graph_span(site)))
+                                .collect()
+                        }),
                         type_string: fact.type_string.clone(),
                         exported: fact.exported,
                         declaration: graph_span(&fact.span),

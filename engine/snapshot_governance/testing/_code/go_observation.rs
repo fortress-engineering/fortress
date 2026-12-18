@@ -6138,10 +6138,7 @@ ROOT_ECOSYSTEM  "provides": [],
         assert!(audit().is_err());
     }
 
-    /// `T-GO-WORKSPACE-V9-STATE-001`
-    /// Fortress classification: infrastructure
-    #[test]
-    fn workspace_field_effects_require_bound_storage_and_executable_owners() {
+    fn field_effect_workspace() -> Fixture {
         let fixture = profile_workspace("workspace-v9-state");
         fs::write(
             fixture.root.join("alpha/alpha.go"),
@@ -6175,6 +6172,14 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
 "#,
         )
         .unwrap();
+        fixture
+    }
+
+    /// `T-GO-WORKSPACE-V9-STATE-001`
+    /// Fortress classification: infrastructure
+    #[test]
+    fn workspace_field_effects_require_bound_storage_and_executable_owners() {
+        let fixture = field_effect_workspace();
         let selection = || GoWorkspaceSelection {
             workspace_path: "go.work",
             members: &MEMBERS_V7,
@@ -6244,6 +6249,14 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         // direct writes, but the compiler-resolved call to Save mutates state.
         verify_field_policy_owners(&fixture, selection, &pin, replay);
         reject_forged_field_effects(&fixture, selection, &pin, &response);
+        assert!(
+            graph["source_declarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d.get("boolean_fields").is_none())
+        );
+        verify_declared_fields(&fixture, selection, &pin, &response);
     }
 
     fn verify_field_effect_summaries(effects: &Value, graph: &Value) {
@@ -6390,6 +6403,58 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         assert!(evaluate("go_function:v1:example.test/alpha##Save", json!([])).is_err());
         assert!(evaluate("go_function:v1:example.test/beta##Absent", json!([])).is_err());
         fs::remove_file(&path).unwrap();
+    }
+
+    fn verify_declared_fields(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static>,
+        pin: &GoCollectorPin<'_>,
+        response: &Value,
+    ) {
+        let compile = |row: &Value| {
+            let mut bytes = serde_json::to_vec(row).unwrap();
+            bytes.push(b'\n');
+            fortress_core::audit::compile_repository_psm_with_go_workspace_v9(
+                &fixture.root,
+                selection(),
+                context(),
+                pin,
+                |_| Ok(bytes),
+            )
+        };
+        // The retained Record declaration contains only an integer field.
+        // Historical absence and a checked empty inventory remain distinct.
+        let declarations = |model: &Value| {
+            model["native_graphs"][0]["source_declarations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["name"] == "Record")
+                .unwrap()
+                .clone()
+        };
+        let mut updated = response.clone();
+        let key = "boolean_fields_v1";
+        let inventory = json!({"body":{"path":"alpha/alpha.go","start_byte":32,"end_byte":45,"start_line":2,"start_byte_column":19},"fields":{}});
+        updated["observed_packages"][0]["source_declarations"][0][key] = inventory.clone();
+        let model = serde_json::to_value(compile(&updated).unwrap()).unwrap();
+        assert_eq!(declarations(&model)["boolean_fields"], json!({}));
+        for (field, replacement) in [
+            ("/body/end_byte", json!(44)),
+            ("/body/path", json!("beta/beta.go")),
+            (
+                "/fields",
+                json!({"Other":{"path":"alpha/alpha.go","start_byte":34,"end_byte":39,"start_line":2,"start_byte_column":21}}),
+            ),
+        ] {
+            let mut wrong = updated.clone();
+            *wrong["observed_packages"][0]["source_declarations"][0][key]
+                .pointer_mut(field)
+                .unwrap() = replacement;
+            assert!(compile(&wrong).is_err(), "{field}");
+        }
+        updated["observed_packages"][0]["source_declarations"][1][key] = inventory;
+        assert!(compile(&updated).is_err());
     }
 
     fn reject_forged_field_effects(

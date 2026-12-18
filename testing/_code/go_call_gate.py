@@ -175,6 +175,11 @@ func (g *Gate) CopyGate() { local:=*g; local.Open=false }
 func (g *Gate) Indirect() { g.Dirty=false; (*(&g)).Open=false }
 func (g *Gate) Folded() { g.Dirty=false; _=len("x"); g.Open=false }
 func FoldedLength() int { return len("x") }
+type NativeFlag = bool
+type DistinctFlag bool
+type Inner struct { Hidden bool }
+type Inventory struct { Inner; Flag, other NativeFlag; Defined DistinctFlag; _ bool; Raw []bool; Count int }
+type EmptyInventory struct { Defined DistinctFlag }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -658,6 +663,19 @@ def check_ssa(go, worker, digest, environment, directory):
         assert rows[line].get("declaration") is None
     assert rows[6]["forwards_result"] and not rows[7].get("forwards_result")
     raw = SSA_SOURCES["alpha/alpha.go"].encode()
+    structs = {d["name"]: d["boolean_fields_v1"] for d in alpha["source_declarations"]
+               if d.get("type_form") == "STRUCT"}
+    assert set(structs["Gate"]["fields"]) == {"Dirty", "Open"}
+    assert set(structs["Inner"]["fields"]) == {"Hidden"}
+    assert structs["EmptyInventory"]["fields"] == {}
+    inventory = structs["Inventory"]
+    assert set(inventory["fields"]) == {"Flag", "other"}
+    for name, span in inventory["fields"].items():
+        assert inventory["body"]["start_byte"] < span["start_byte"] < span["end_byte"] < inventory["body"]["end_byte"]
+        assert raw[span["start_byte"]:span["end_byte"]] == name.encode()
+        assert span["path"] == "alpha/alpha.go"
+    assert all("boolean_fields_v1" not in d for d in alpha["source_declarations"]
+               if d.get("type_form") != "STRUCT")
     alias_start = raw.index(b"WithAlias")
     indirect = raw.index(b"Indirect() { g.Dirty")
     accesses = [item for item in alpha["state_accesses"] if alias_start <= item["caller"]["start_byte"] < indirect]

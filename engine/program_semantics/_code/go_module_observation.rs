@@ -233,7 +233,16 @@ impl ModuleCall {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct BooleanFields {
+    body: Span,
+    fields: BTreeMap<String, Span>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct SourceDeclaration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boolean_fields_v1: Option<BooleanFields>,
     name: String,
     kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
