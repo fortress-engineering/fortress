@@ -4643,6 +4643,15 @@ pub fn compile_repository_workspace_suites(
         .map_err(AuditError::Certification)?;
     let selection_digest = crate::go_suite::selected_inventory_digest(test_inventories)
         .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    if suite_execution.canonical_unfiltered
+        && !test_inventories
+            .iter()
+            .all(GoSelectedTestInventory::test_main_preserves_selection)
+    {
+        return Err(AuditError::InputMismatch(
+            "Go TestMain selection lacks unfiltered dispatch evidence".into(),
+        ));
+    }
     if test_inventories.len() != suite_execution.packages.len()
         || selection_digest != suite_execution.selection_digest
         || test_inventories

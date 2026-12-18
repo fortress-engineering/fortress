@@ -361,7 +361,7 @@ def native_execution_nodes(nodes, root, binding, obligations):
         payload = suite["payload"]
         require(suite["evidence_class"] == "EXECUTED_TEST" and suite["result"] in ("PASS", "FAIL")
                 and suite["inputs"] == sorted([source["id"], *[r["id"] for r in records]])
-                and (not combined or (len(records) == 1 and payload["canonical_unfiltered"] is True)),
+                and (not combined or (len(records) == 1 and (go or payload["canonical_unfiltered"] is True))),
                 "MISSING_REFERENCE", "native suite provider or source edge differs")
         if records:
             record, = records
@@ -409,11 +409,12 @@ def native_execution_nodes(nodes, root, binding, obligations):
                 and test["producer_semantic_version"] == suite["producer_semantic_version"],
                 "BINDING_MISMATCH", "Test not executed by its selected suite")
     refs = {n["id"] for n in tests}
+    unfiltered = all(n["payload"]["canonical_unfiltered"] is True for n in suites)
     for row in obligations:
         if row["kind"] == "FEATURE_REQUIREMENT":
             support = row["evidence_refs"]
             require(len(support) == len(set(support)) and set(support) <= refs
-                    and (row["status"] != "PASS" or (passed and support)),
+                    and (row["status"] != "PASS" or (passed and unfiltered and support)),
                     "INCONSISTENT_RESULT", "requirement execution support differs")
     return ({parent["id"]} if combined else set()), not passed
 

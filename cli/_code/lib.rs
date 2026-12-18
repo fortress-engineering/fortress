@@ -1301,6 +1301,9 @@ fn write_certification_summary(
 fn go_execution_review(suite: &fortress_core::certification::GoSuiteExecution) -> Vec<String> {
     use fortress_core::go_suite::GoTestOutcome;
     let mut review = Vec::new();
+    if !suite.canonical_unfiltered {
+        review.push("Go TestMain selection is unverified. Check the hook for test filters or directly dispatch m.Run() with compiler evidence.".into());
+    }
     for test in &suite.tests {
         let detail = match test.outcome {
             GoTestOutcome::Pass => continue,
@@ -1362,11 +1365,13 @@ fn compile_go_certification_request<E: Write>(
     .map_err(|error| error.to_string())?;
     let prepared = run.certification_test_preparation()?;
     let go_ccg = prepared.graph();
-    let execution = run.certification_suite_execution()?;
-    let review = if matches!(request.format, CertificationOutputFormat::Human) {
-        go_execution_review(&execution)
-    } else {
-        Vec::new()
+    let mut review = Vec::new();
+    let mut prepare = |inventories: &[fortress_core::go_observation::GoSelectedTestInventory]| {
+        let execution = run.execution_for_selection(inventories)?;
+        if matches!(request.format, CertificationOutputFormat::Human) {
+            review = go_execution_review(&execution);
+        }
+        Ok::<_, String>(execution)
     };
     let cargo = if request.with_rust_suite {
         let (inventory, tests) = go_ccg.rust_test_inventory();
@@ -1388,6 +1393,8 @@ fn compile_go_certification_request<E: Write>(
             host,
             run.certification_test_import_inventories()?,
             |root, observed, workspace, launch, version| {
+                let execution = prepare(observed)
+                    .map_err(|e| fortress_core::audit::AuditError::InputMismatch(e.into()))?;
                 fortress_core::audit::compile_repository_workspace_suites(
                     root,
                     go_ccg,
@@ -1401,6 +1408,7 @@ fn compile_go_certification_request<E: Write>(
             },
         )
     } else {
+        let execution = prepare(run.certification_test_import_inventories()?)?;
         compile_repository_go_certification_bundle(&root, go_ccg, execution)
             .map_err(|error| error.to_string())
     }?;

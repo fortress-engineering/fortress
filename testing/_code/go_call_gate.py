@@ -497,7 +497,16 @@ func TestGuards(t *testing.T) {
     t.Run("later",func(t *testing.T){defer t.Parallel(); if beta.Copied(){t.Fatal("true")}})
 }
 """
-    selected = {"beta/guard_test.go": guards, "beta/nested_test.go": callbacks, "alpha/flag_test.go": internal, "beta/other_test.go": external,
+    direct = b"""package alpha
+import "testing"
+func TestMain(m *testing.M){ m.Run() }
+"""
+    narrowed = b"""package beta_test
+import ("flag"; "testing")
+func TestMain(m *testing.M){ flag.Set("test.run","TestGuards/no"); m.Run() }
+"""
+    selected = {"alpha/direct_test.go": direct, "beta/narrow_test.go": narrowed,
+                "beta/guard_test.go": guards, "beta/nested_test.go": callbacks, "alpha/flag_test.go": internal, "beta/other_test.go": external,
                 "alpha/leaf_test.go": b"package alpha\nfunc leaf() bool { return true }\n"}
     for name, raw in selected.items():
         (directory / name).write_bytes(raw)
@@ -520,6 +529,10 @@ func TestGuards(t *testing.T) {
     files = {row["file"]: row for path in scratch.glob("*.json")
              for row in [json.loads(path.read_bytes())]}
     assert set(files) == {Path(name).name for name in selected} | {"oracle_test.go"}
+    hook, = files["direct_test.go"]["bodies"]
+    assert hook["main_run"] == direct.index(b"(", direct.index(b"m.Run"))
+    changed, = files["narrow_test.go"]["bodies"]
+    assert "main_run" not in changed
     guarded = files["guard_test.go"]["bodies"]
     assert len(guarded) == 5
     for body, expected in zip(guarded[1:], [True, False, None, None]):
@@ -549,7 +562,7 @@ func TestGuards(t *testing.T) {
     assert "functions_only" not in files["other_test.go"]
     for name, raw in selected.items():
         row = files[Path(name).name]
-        assert row["schema_version"] == {"beta/nested_test.go": 2, "beta/guard_test.go": 3}.get(name, 1)
+        assert row["schema_version"] == {"beta/nested_test.go": 2, "beta/guard_test.go": 3, "alpha/direct_test.go": 4}.get(name, 1)
         assert row["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
         assert (directory / name).read_bytes() == raw
         for body in row["bodies"]:

@@ -317,6 +317,7 @@ impl TestCallback {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TestBodyEvidence {
+    main_run: Option<usize>,
     pub(super) callback: Option<TestCallback>,
     name: String,
     offset: usize,
@@ -341,7 +342,9 @@ pub(super) struct TestReturnPath {
 
 impl TestFileEvidence {
     fn expected_version(&self, roots: usize) -> u16 {
-        if self.bodies.iter().any(TestBodyEvidence::parallel_guard) {
+        if self.bodies.iter().any(|body| body.main_run.is_some()) {
+            4
+        } else if self.bodies.iter().any(TestBodyEvidence::parallel_guard) {
             3
         } else if roots == self.bodies.len() {
             1
@@ -411,11 +414,39 @@ impl TestBodyEvidence {
             && pause.name.as_deref() == Some("Parallel")
     }
 
+    fn valid_main_run(&self, site: usize) -> bool {
+        let [run, rest @ ..] = self.calls.as_slice() else {
+            return false;
+        };
+        self.name == "TestMain"
+            && self.receiver.is_none()
+            && self.callback.is_none()
+            && !self.scalar_leaf
+            && self.state_accesses.is_empty()
+            && self.conditional_returns.is_empty()
+            && run.offset == site
+            && run.package.as_deref() == Some("testing")
+            && run.receiver.as_deref() == Some("*testing.M")
+            && run.name.as_deref() == Some("Run")
+            && run.activation == "ORDINARY"
+            && match rest {
+                [] => true,
+                [exit] => {
+                    exit.activation == "ORDINARY"
+                        && exit.package.as_deref() == Some("os")
+                        && exit.name.as_deref() == Some("Exit")
+                        && exit.receiver.is_none()
+                }
+                _ => false,
+            }
+    }
+
     fn verify_return_paths(&self) -> Result<(), GoObservationError> {
-        if self.scalar_leaf
-            && (!self.conditional_returns.is_empty()
-                || self.receiver.is_some()
-                || !self.state_accesses.is_empty())
+        if self.main_run.is_some_and(|site| !self.valid_main_run(site))
+            || self.scalar_leaf
+                && (!self.conditional_returns.is_empty()
+                    || self.receiver.is_some()
+                    || !self.state_accesses.is_empty())
             || self.conditional_returns.len() > 2
         {
             return Err(GoObservationError::InvalidResponse);
@@ -639,6 +670,20 @@ impl GoSelectedTestInventory {
 }
 
 impl GoSelectedTestInventory {
+    /// Whether the package has no `TestMain` hook or the selected compiler
+    /// proved that hook dispatches the original `testing.M` without filtering.
+    #[must_use]
+    pub fn test_main_preserves_selection(&self) -> bool {
+        self.test_main_hook.as_ref().is_none_or(|hook| {
+            self.profiles.iter().any(|file| {
+                file.path == hook.path
+                    && file.digest == hook.source_digest
+                    && file.body_ref.is_some()
+                    && file.bodies.values().any(|body| body.main_run.is_some())
+            })
+        })
+    }
+
     /// Native import path, selected independently of report text.
     #[must_use]
     pub fn package_path(&self) -> &str {

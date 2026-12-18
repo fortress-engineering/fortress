@@ -297,7 +297,12 @@ fn check_test_compiler_evidence(
         )
     };
     let wire = serde_json::to_vec(&report).unwrap();
-    assert!(bind(std::slice::from_ref(&wire)).is_ok());
+    let admitted = bind(std::slice::from_ref(&wire)).unwrap();
+    assert!(admitted[0].test_main_preserves_selection());
+    let mut forged = report.clone();
+    forged["schema_version"] = serde_json::json!(4);
+    forged["bodies"][0]["main_run"] = serde_json::json!(call);
+    assert!(bind(&[serde_json::to_vec(&forged).unwrap()]).is_err());
     assert!(bind(&[]).is_err());
     assert!(bind(&[wire.clone(), wire]).is_err());
     for (pointer, value) in [

@@ -85,6 +85,7 @@ type testCallback struct {
 	Extent       sourceSpan `json:"extent"`
 }
 type testSSABody struct {
+	MainRun    int             `json:"main_run,omitempty"`
 	Callback   *testCallback   `json:"callback,omitempty"`
 	Name       string          `json:"name"`
 	Offset     int             `json:"offset"`
@@ -357,6 +358,46 @@ func registeredCallbacks(fn *ssa.Function) map[*ssa.Function]token.Pos {
 	return sites
 }
 
+// Only a direct dispatch of the original *testing.M can attest that the
+// hook itself did not narrow the suite. Other hooks retain their raw result.
+func directMainRun(fn *ssa.Function, file *token.File) int {
+	if fn.Name() != "TestMain" || fn.Signature.Recv() != nil || len(fn.Params) != 1 ||
+		fn.Signature.Results().Len() != 0 || len(fn.Blocks) != 1 || fn.Recover != nil {
+		return 0
+	}
+	steps := fn.Blocks[0].Instrs
+	if len(steps) != 2 && len(steps) != 3 {
+		return 0
+	}
+	call, ok := steps[0].(*ssa.Call)
+	if !ok || !call.Pos().IsValid() || fn.Prog.Fset.File(call.Pos()) != file ||
+		len(call.Call.Args) != 1 || call.Call.Args[0] != fn.Params[0] {
+		return 0
+	}
+	target := call.Call.StaticCallee()
+	if target == nil {
+		return 0
+	}
+	method, ok := target.Object().(*types.Func)
+	if !ok || method.Pkg() == nil || method.Pkg().Path() != "testing" || method.Name() != "Run" || testSSAReceiver(method) != "*testing.M" {
+		return 0
+	}
+	if len(steps) == 3 {
+		exit, ok := steps[1].(*ssa.Call)
+		if !ok || len(exit.Call.Args) != 1 || exit.Call.Args[0] != call || exit.Call.StaticCallee() == nil {
+			return 0
+		}
+		obj, ok := exit.Call.StaticCallee().Object().(*types.Func)
+		if !ok || obj.Pkg() == nil || obj.Pkg().Path() != "os" || obj.Pkg().Scope().Lookup("Exit") != obj {
+			return 0
+		}
+	}
+	if _, ok := steps[len(steps)-1].(*ssa.Return); !ok {
+		return 0
+	}
+	return file.Offset(call.Pos())
+}
+
 func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File, row *testSSAFile, count *int) error {
 	type work struct {
 		fn       *ssa.Function
@@ -380,11 +421,15 @@ func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File
 		if item.callback == nil {
 			obj := fn.Object().(*types.Func)
 			body.Name, body.Receiver = obj.Name(), testSSAReceiver(obj)
+			body.MainRun = directMainRun(fn, file)
+			if body.MainRun != 0 {
+				row.Version = 4
+			}
 		} else {
 			if row.Version < 2 {
 				row.Version = 2
 			}
-			if len(body.Returns) > 0 && body.Returns[0].Parallel != 0 {
+			if row.Version < 3 && len(body.Returns) > 0 && body.Returns[0].Parallel != 0 {
 				row.Version = 3
 			}
 		}

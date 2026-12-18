@@ -1034,6 +1034,13 @@ impl GoGovernedSuiteRun {
     /// Refuses missing Snapshot binding, incomplete native process custody or
     /// a contradictory governed Test inventory.
     pub fn certification_suite_execution(&self) -> Result<GoSuiteExecution, String> {
+        self.execution_for_selection(self.certification_test_import_inventories()?)
+    }
+
+    pub(super) fn execution_for_selection(
+        &self,
+        inventories: &[GoSelectedTestInventory],
+    ) -> Result<GoSuiteExecution, String> {
         let source = self
             .controlled
             .selected_source_view_digest()
@@ -1094,7 +1101,9 @@ impl GoGovernedSuiteRun {
             test_inventory_digest: test_inventory_digest(&eligible_test_ids, &ignored_test_ids),
             eligible_test_ids,
             ignored_test_ids,
-            canonical_unfiltered: true,
+            canonical_unfiltered: inventories
+                .iter()
+                .all(GoSelectedTestInventory::test_main_preserves_selection),
             outcome: GoSuiteOutcome {
                 complete: self.mapped.complete(),
                 fresh: self.mapped.fresh(),
