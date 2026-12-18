@@ -34,6 +34,10 @@ Checks manifest, archive, installation ownership, replacement, interrupted remov
 
 Checks v8 cross-package calls and compiler rejection of invalid generics. With `GO --worker-v9 WORKER SHA256`, checks the pinned worker against fixed expectations and executes the same source with Go 1.22 for dispatch, Boolean results, state updates and effect controls.
 
+### [`go_snapshot_gate.py`](../_code/go_snapshot_gate.py)
+
+With `installed_distribution.py --go-tool PATH`, checks all 24 snapshot subjects and three policy failures using the package's workspace-v9 and tests-v1 workers and the build-pinned Go executable.
+
 ### [`installed_distribution.py`](../_code/installed_distribution.py)
 
 Verifies a copied package, installs its native executable and resources in a disposable store, and exercises CLI and MCP parity, offline verifier errors, and removal from unrelated directories.

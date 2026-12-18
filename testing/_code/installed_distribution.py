@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "cli/_code"))
 sys.path.insert(0, str(ROOT / "editor/testing/_code"))
 import package_install as distribution
 from host_runner import sample
+from go_snapshot_gate import qualify_go_snapshots
 
 
 def protocol(exe, root, cwd, environment):
@@ -591,7 +592,9 @@ func CopiedWrapper() bool { f := Lifted; return f() }
     proved = {"Arithmetic", "Lifted", "Dead", "PureWrapper", "CopiedWrapper"}
     opaque = {"Agree", "Deferred", "Disagree", "DynamicResult", "Wrapped", "TypedWrapper", "Cycle",
               "Divide", "Load", "Panic", "Shift"}
-    assert report["semantic_version"] == "5.3.0"
+    assert report["semantic_version"] == "5.4.0"
+    lock, = [item for item in graph["symbols"] if item["name"] == "Lock"]
+    assert summaries[lock["id"]]["direct_effects"] == ["receiver_state_write", "may_panic"]
     for name in proved | opaque:
         summary = summaries[results[name]]
         assert (summary["effects"] == "PROVEN") == (name in proved), (name, summary)
@@ -785,7 +788,7 @@ func EnvDead() { if false { os.Clearenv() } }
             "worker": "sha256:" + worker["sha256"], "invalid_call_refused": True}
 
 
-def execute(package, results, history=None):
+def execute(package, results, history=None, go_tool=None):
     results.mkdir()
     transfer = results / "received"
     transfer.mkdir()
@@ -811,9 +814,9 @@ def execute(package, results, history=None):
     env["PATH"] = str(cwd)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
-    def run(executable,*args,success=(0,),environment=env):
+    def run(executable,*args,success=(0,),environment=env,timeout=120):
         r = subprocess.run([str(executable),*map(str,args)],cwd=cwd,env=environment,
-                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120,check=False)
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=False)
         assert r.returncode in success,(r.returncode,r.stderr[-4000:],r.stdout[-3000:])
         return r.stdout
 
@@ -881,6 +884,8 @@ def execute(package, results, history=None):
     python_environment = selected_python_environment_worker(run, exe, slot, m, results, python_worker)
     go_environment = selected_go_environment_worker(run, exe, slot, m, results)
     go_workspace = selected_go_workspace_worker(run, exe, slot, m, results)
+    if go_tool is not None:
+        go_workspace["snapshot"] = qualify_go_snapshots(run, exe, slot, m, results, go_tool, snapshot)
     native = results / "uninitialized project"
     (native/"src").mkdir(parents=True)
     (native/"src/lib.rs").write_bytes(b"pub fn original() -> u8 { 7 }\n")
@@ -923,9 +928,11 @@ if __name__ == "__main__":
     parser.add_argument("results", type=Path)
     parser.add_argument("--remove", action="store_true")
     parser.add_argument("--history", type=Path)
+    parser.add_argument("--go-tool", type=Path, help="verify Go snapshots with the build-pinned external Go executable")
     args = parser.parse_args()
     if args.remove:
         retire(args.results.resolve(strict=True))
     else:
-        slot = execute(args.package.resolve(strict=True), args.results.resolve(), args.history)
+        slot = execute(args.package.resolve(strict=True), args.results.resolve(), args.history,
+                       args.go_tool.resolve(strict=True) if args.go_tool else None)
         print(json.dumps({"status": "PASS", "slot": str(slot)}))
