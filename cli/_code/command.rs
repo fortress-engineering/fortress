@@ -107,7 +107,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "layout",
         aliases: &[],
         description: "Inspect explicitly selected native layout annotations without changing canonical filing or ownership.",
-        usage: "fortress layout inspect path --profile file sha256:digest [--profile file sha256:digest ...]",
+        usage: "fortress layout inspect path (--profile file sha256:digest | --profile-at directory file sha256:digest)...",
     },
     CommandDescriptor {
         id: "CMD-PROVIDER-EVIDENCE",

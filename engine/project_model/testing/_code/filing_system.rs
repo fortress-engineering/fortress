@@ -93,6 +93,7 @@ fn explicit_extension_preserves_module_identity_and_no_profile_can_shadow_it() {
     let missing = inspect_layout_extensions(&files[1..], &digest(b"missing"), &[vendor]).unwrap();
     assert_eq!(missing["entries"][0]["state"], "UNESTABLISHED_MARKER");
     assert!(missing["entries"][1]["role"].is_null());
+    check_scoped_layout(&workspace);
     let shadow = [ObservedLayoutPath {
         path: "src/contract.json",
         limitation: None,
@@ -101,6 +102,86 @@ fn explicit_extension_preserves_module_identity_and_no_profile_can_shadow_it() {
         inspect_layout_extensions(&shadow, &digest(b"subject"), &[profile]).unwrap_err(),
         "LAYOUT_SHADOWS_CANONICAL_MODULE"
     );
+}
+
+fn check_scoped_layout(template: &serde_json::Value) {
+    use fortress_core::filing::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
+    use fortress_core::portable::digest;
+
+    let scoped = |directory: &str, ecosystem: &str, marker: &str, member: &str| {
+        let mut value = template.clone();
+        value["id"] = serde_json::json!(format!("pair.{ecosystem}"));
+        value["ecosystem"] = serde_json::json!(ecosystem);
+        value["marker"] = serde_json::json!(marker);
+        value["entries"] = serde_json::json!([
+            {"path":marker,"kind":"FILE","opaque":false,"role":"CONFIGURATION"},
+            {"path":member,"kind":"DIRECTORY","opaque":true,"role":"SOURCE"}
+        ]);
+        let bytes = serde_json::to_vec(&value).unwrap();
+        LayoutExtension::from_pinned_bytes_at(&bytes, &digest(&bytes), directory)
+    };
+    let go = || scoped("mixed", "go", "go.mod", "service").unwrap();
+    let rust = || scoped("mixed", "rust", "Cargo.toml", "src").unwrap();
+    let files = [
+        "mixed/go.mod",
+        "mixed/Cargo.toml",
+        "mixed/service/api.go",
+        "mixed/src/lib.rs",
+        "other/src/lib.rs",
+    ]
+    .map(|path| ObservedLayoutPath {
+        path,
+        limitation: None,
+    });
+    let report = inspect_layout_extensions(&files, &digest(b"pair"), &[go(), rust()]).unwrap();
+    assert_eq!(
+        report,
+        inspect_layout_extensions(&files, &digest(b"pair"), &[rust(), go()]).unwrap()
+    );
+    assert_eq!(report["profiles"][0]["marker"], "mixed/go.mod");
+    assert_eq!(report["entries"][2]["profile"], "pair.go");
+    assert_eq!(report["entries"][3]["profile"], "pair.rust");
+    assert_eq!(report["entries"][4]["state"], "UNCLASSIFIED");
+    let absent =
+        inspect_layout_extensions(&files[1..], &digest(b"absent"), &[go(), rust()]).unwrap();
+    assert_eq!(absent["entries"][1]["state"], "UNESTABLISHED_MARKER");
+    assert_eq!(absent["entries"][2]["state"], "CLASSIFIED");
+    for scope in [
+        "",
+        "../mixed",
+        "mixed/_code",
+        "mixed/.git",
+        "NUL",
+        "mixed//src",
+    ] {
+        assert!(scoped(scope, "go", "go.mod", "service").is_err());
+    }
+    for scope in ["Mixed", "mixed/service", "mixed/service/sub"] {
+        let overlap = scoped(scope, "rust", "Cargo.toml", "src").unwrap();
+        for pair in [
+            [go(), overlap],
+            [scoped(scope, "rust", "Cargo.toml", "src").unwrap(), go()],
+        ] {
+            assert_eq!(
+                inspect_layout_extensions(&files, &digest(b"overlap"), &pair).unwrap_err(),
+                "CONFLICTING_LAYOUT_ENTRY"
+            );
+        }
+    }
+    let shadow = [ObservedLayoutPath {
+        path: "mixed/contract.json",
+        limitation: None,
+    }];
+    assert_eq!(
+        inspect_layout_extensions(&shadow, &digest(b"shadow"), &[rust()]).unwrap_err(),
+        "LAYOUT_SHADOWS_CANONICAL_MODULE"
+    );
+    let nested = [ObservedLayoutPath {
+        path: "mixed/src/mod/contract.json",
+        limitation: None,
+    }];
+    let unchanged = inspect_layout_extensions(&nested, &digest(b"nested"), &[rust()]).unwrap();
+    assert_eq!(unchanged["canonical_module_paths"], serde_json::json!([""]));
 }
 
 fn kinds(paths: &[String]) -> Vec<FilingViolationKind> {

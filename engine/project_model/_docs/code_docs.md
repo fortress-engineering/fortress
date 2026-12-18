@@ -24,7 +24,7 @@ Compiles the canonical recursive Project Filing System, validates Standard-owned
 
 ### [`layout_extension.rs`](../_code/layout_extension.rs)
 
-Checks digest-pinned native profile definitions and composes disjoint root role observations using supplied physical facts. It preserves the canonical index, reports unavailable observations, and refuses attempted Module shadows.
+Checks digest-pinned native profile definitions and composes disjoint roles using supplied physical facts. The layout CLI accepts a repository-root profile or an explicit package directory with `--profile-at`. The report retains the profile digest and repository-relative marker. Overlapping claims and case aliases are refused. It preserves the canonical index, reports unavailable observations, and refuses attempted Module shadows.
 
 ### [`module_index.rs`](../_code/module_index.rs)
 

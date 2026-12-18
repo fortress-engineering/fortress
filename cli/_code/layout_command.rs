@@ -6,8 +6,7 @@ use std::path::Path;
 use fortress_core::filing::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
 use fortress_core::observation::{ObservationPolicy, observe_source_manifest};
 
-const USAGE: &str =
-    "fortress layout inspect path --profile file sha256:digest [--profile file sha256:digest ...]";
+const USAGE: &str = "fortress layout inspect path (--profile file sha256:digest | --profile-at directory file sha256:digest)...";
 
 pub(super) fn run<O: Write, E: Write>(
     arguments: &[String],
@@ -35,19 +34,30 @@ fn inspect(arguments: &[String]) -> Result<Vec<u8>, String> {
     let [verb, root, flags @ ..] = arguments else {
         return Err("layout requires an explicit repository and selection".into());
     };
-    if verb != "inspect" || flags.is_empty() || flags.len() > 48 || !flags.len().is_multiple_of(3) {
+    if verb != "inspect" || flags.is_empty() || flags.len() > 64 {
         return Err("unsupported layout operation or selection count".into());
     }
-    let profiles = flags
-        .chunks_exact(3)
-        .map(|row| {
-            if row[0] != "--profile" {
-                return Err("invalid layout selection option".into());
+    let mut profiles = Vec::new();
+    let mut remaining = flags;
+    while !remaining.is_empty() {
+        let (directory, file, pin, rest) = match remaining {
+            [flag, file, pin, rest @ ..] if flag == "--profile" => (None, file, pin, rest),
+            [flag, directory, file, pin, rest @ ..] if flag == "--profile-at" => {
+                (Some(directory), file, pin, rest)
             }
-            let bytes = super::provider_command::read_bounded(Path::new(&row[1]), 64 * 1024)?;
-            LayoutExtension::from_pinned_bytes(&bytes, &row[2])
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+            _ => return Err("invalid layout selection option".into()),
+        };
+        if profiles.len() == 16 {
+            return Err("INVALID_LAYOUT_SELECTION_COUNT".into());
+        }
+        let bytes = super::provider_command::read_bounded(Path::new(file), 64 * 1024)?;
+        profiles.push(if let Some(directory) = directory {
+            LayoutExtension::from_pinned_bytes_at(&bytes, pin, directory)?
+        } else {
+            LayoutExtension::from_pinned_bytes(&bytes, pin)?
+        });
+        remaining = rest;
+    }
     let observed = observe_source_manifest(root, &ObservationPolicy::default())
         .map_err(|error| error.to_string())?;
     let paths = observed

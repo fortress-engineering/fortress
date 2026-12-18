@@ -108,6 +108,56 @@ impl LayoutExtension {
         definition.validate()?;
         Ok(Self { definition, digest })
     }
+
+    /// Select a pinned root profile relative to a native package directory.
+    /// The digest still identifies the original bytes. The reported marker
+    /// and entry paths identify the selection within the repository.
+    ///
+    /// # Errors
+    /// Rejects unsafe or reserved components and overlong scoped paths.
+    pub fn from_pinned_bytes_at(
+        bytes: &[u8],
+        expected: &str,
+        directory: &str,
+    ) -> Result<Self, String> {
+        let mut profile = Self::from_pinned_bytes(bytes, expected)?;
+        let protected = protected_names();
+        if directory.len() > 254
+            || !directory
+                .split('/')
+                .all(|part| permitted_name(part, &protected))
+        {
+            return Err("INVALID_LAYOUT_SCOPE".into());
+        }
+        let def = &mut profile.definition;
+        for entry in &mut def.entries {
+            if directory.len() + 1 + entry.path.len() > 254 {
+                return Err("INVALID_LAYOUT_SCOPE".into());
+            }
+            entry.path = format!("{directory}/{}", entry.path);
+        }
+        def.marker = format!("{directory}/{}", def.marker);
+        Ok(profile)
+    }
+}
+
+fn protected_names() -> BTreeSet<String> {
+    FilingSystemProfiles::standard()
+        .profiles()
+        .iter()
+        .flat_map(|p| &p.root_entries)
+        .map(|entry| entry.path.to_ascii_lowercase())
+        .collect()
+}
+
+fn permitted_name(name: &str, protected: &BTreeSet<String>) -> bool {
+    let folded = name.to_ascii_lowercase();
+    name.is_ascii()
+        && is_portable_repository_path(name)
+        && !name.contains('/')
+        && !name.starts_with('_')
+        && !protected.contains(&folded)
+        && !matches!(folded.as_str(), ".git" | "readme.md" | "contract.json")
 }
 
 impl Definition {
@@ -125,22 +175,11 @@ impl Definition {
         if self.entries.is_empty() || self.entries.len() > 128 {
             return Err("INVALID_LAYOUT_ENTRY_COUNT".into());
         }
-        let standard = FilingSystemProfiles::standard();
-        let protected = standard
-            .profiles()
-            .iter()
-            .flat_map(|p| &p.root_entries)
-            .map(|entry| entry.path.to_ascii_lowercase())
-            .collect::<BTreeSet<_>>();
+        let protected = protected_names();
         let mut entries = BTreeSet::new();
         for entry in &self.entries {
             let folded = entry.path.to_ascii_lowercase();
-            if !entry.path.is_ascii()
-                || !is_portable_repository_path(&entry.path)
-                || entry.path.contains('/')
-                || entry.path.starts_with('_')
-                || protected.contains(&folded)
-                || matches!(folded.as_str(), ".git" | "readme.md" | "contract.json")
+            if !permitted_name(&entry.path, &protected)
                 || entry.opaque != (entry.kind == RootEntryKind::Directory)
             {
                 return Err(format!(
@@ -163,6 +202,10 @@ impl Definition {
     }
 }
 
+fn ancestors(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/').map(|(index, _)| &path[..index])
+}
+
 /// Reports explicitly selected native roles against immutable physical observation.
 ///
 /// The projection preserves the Standard-owned Module index and does not modify
@@ -182,6 +225,7 @@ pub fn inspect_layout_extensions(
     let mut selected = BTreeMap::new();
     let mut entries = BTreeMap::new();
     let mut folded = BTreeSet::new();
+    let mut directories = BTreeMap::new();
     for profile in profiles {
         let def = &profile.definition;
         if selected.insert(def.id.as_str(), profile).is_some() {
@@ -191,8 +235,19 @@ pub fn inspect_layout_extensions(
             if !folded.insert(entry.path.to_ascii_lowercase()) {
                 return Err("CONFLICTING_LAYOUT_ENTRY".into());
             }
+            for dir in ancestors(&entry.path) {
+                if directories
+                    .insert(dir.to_ascii_lowercase(), dir)
+                    .is_some_and(|previous| previous != dir)
+                {
+                    return Err("CONFLICTING_LAYOUT_ENTRY".into());
+                }
+            }
             entries.insert(entry.path.as_str(), (def, entry));
         }
+    }
+    if directories.keys().any(|path| folded.contains(path)) {
+        return Err("CONFLICTING_LAYOUT_ENTRY".into());
     }
     let paths = observation
         .iter()
@@ -205,10 +260,10 @@ pub fn inspect_layout_extensions(
         |module, name| standard.registered_directory(module, name),
     );
     if modules.entries().keys().any(|module| {
-        module
-            .split('/')
-            .next()
-            .is_some_and(|part| folded.contains(&part.to_ascii_lowercase()))
+        let name = module.to_ascii_lowercase();
+        directories.contains_key(&name)
+            || folded.contains(&name)
+            || ancestors(&name).any(|parent| folded.contains(parent))
     }) {
         return Err("LAYOUT_SHADOWS_CANONICAL_MODULE".into());
     }
@@ -223,14 +278,15 @@ pub fn inspect_layout_extensions(
     let mut rows = Vec::new();
     for observed in observation {
         let path = observed.path;
-        let (root, nested) = path
-            .split_once('/')
-            .map_or((path, false), |(root, _)| (root, true));
         let mut state = "UNCLASSIFIED";
         let (mut profile_id, mut role) = (None, None);
         if observed.limitation.is_some() {
             state = "NOT_OBSERVED";
-        } else if let Some((profile, entry)) = entries.get(root) {
+        } else if let Some((profile, entry)) = std::iter::once(path)
+            .chain(ancestors(path))
+            .find_map(|p| entries.get(p))
+        {
+            let nested = path != entry.path;
             profile_id = Some(profile.id.as_str());
             if !paths.contains(profile.marker.as_str()) {
                 state = "UNESTABLISHED_MARKER";
