@@ -80,6 +80,9 @@ fn native_comparison_json_human_capture_and_errors_do_not_mutate_states() {
     let human = String::from_utf8(human).unwrap();
     assert!(human.contains(result["result"]["data"]["analysis_ref"].as_str().unwrap()));
     assert!(human.contains("UNKNOWN"));
+    assert!(human.contains("--format json"));
+    assert!(human.contains("on this page"));
+    assert!(human.contains("verdict change alone"));
     let mut capture = vec![];
     assert_eq!(
         fortress_cli::run(["transition", "capture", root], &mut capture, &mut error).unwrap(),
