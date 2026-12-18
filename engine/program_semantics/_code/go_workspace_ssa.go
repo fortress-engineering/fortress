@@ -578,8 +578,62 @@ func (out goSSAObservations) observeReceiverStores(fn *ssa.Function) {
 	}
 }
 
-// Only stores through the original pointer receiver may participate. For
-// each field require a single writing block dominating every normal return.
+// At each normal exit walk backwards to the last store on every incoming
+// path. Block entry is unknown if reached without a store. Visiting a loop
+// once suffices: paths stop at the first definition and never carry a value
+// through it. Keep one deterministic source witness for the field-level fact.
+func receiverExit(stores map[*ssa.BasicBlock]*ssa.Store, exits []*ssa.BasicBlock, reachable []bool) (token.Pos, bool) {
+	if len(exits) == 0 {
+		return token.NoPos, false
+	}
+	if len(stores) == 1 {
+		for block, store := range stores {
+			value, ok := exactBool(store.Val)
+			if !ok {
+				return token.NoPos, false
+			}
+			for _, exit := range exits {
+				if !block.Dominates(exit) {
+					return token.NoPos, false
+				}
+			}
+			return store.Addr.Pos(), value
+		}
+	}
+	var witness token.Pos
+	var result bool
+	pending := append([]*ssa.BasicBlock(nil), exits...)
+	seen := make(map[*ssa.BasicBlock]bool)
+	remaining := maxRecords
+	for len(pending) > 0 {
+		last := len(pending) - 1
+		block := pending[last]
+		pending = pending[:last]
+		if seen[block] || !reachable[block.Index] {
+			continue
+		}
+		seen[block] = true
+		if store := stores[block]; store != nil {
+			value, ok := exactBool(store.Val)
+			pos := store.Addr.Pos()
+			if !ok || !pos.IsValid() || (witness.IsValid() && value != result) {
+				return token.NoPos, false
+			}
+			if !witness.IsValid() || pos < witness {
+				witness, result = pos, value
+			}
+			continue
+		}
+		if len(block.Preds) == 0 || len(block.Preds) > remaining {
+			return token.NoPos, false
+		}
+		remaining -= len(block.Preds)
+		pending = append(pending, block.Preds...)
+	}
+	return witness, result
+}
+
+// Only stores through the original pointer receiver may participate.
 // A call, defer or aliased store can invalidate the entire receiver.
 func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []bool) {
 	recv := fn.Signature.Recv()
@@ -589,8 +643,8 @@ func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []b
 	if _, ok := recv.Type().(*types.Pointer); !ok {
 		return
 	}
-	var common *ssa.BasicBlock
-	last := make(map[int]*ssa.Store)
+	var exits []*ssa.BasicBlock
+	last := make(map[int]map[*ssa.BasicBlock]*ssa.Store)
 	for _, block := range fn.Blocks {
 		if !reachable[block.Index] {
 			continue
@@ -600,41 +654,24 @@ func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []b
 			case ssa.CallInstruction, *ssa.RunDefers:
 				return
 			case *ssa.Return:
-				if common == nil {
-					common = block
-				}
-				for !common.Dominates(block) {
-					common = common.Idom()
-					if common == nil {
-						return
-					}
-				}
+				exits = append(exits, block)
 			case *ssa.Store:
 				field, ok := op.Addr.(*ssa.FieldAddr)
 				if !ok || field.X != fn.Params[0] {
 					return
 				}
-				if prev, seen := last[field.Field]; seen && (prev == nil || prev.Block() != block) {
-					// Multiple writing blocks require a reaching-store proof.
-					last[field.Field] = nil
-					continue
+				if last[field.Field] == nil {
+					last[field.Field] = make(map[*ssa.BasicBlock]*ssa.Store)
 				}
-				last[field.Field] = op
+				last[field.Field][block] = op
 			}
 		}
 	}
-	if common == nil {
-		return
-	}
-	for _, store := range last {
-		if store == nil || !store.Block().Dominates(common) {
+	for _, stores := range last {
+		pos, result := receiverExit(stores, exits, reachable)
+		if !pos.IsValid() {
 			continue
 		}
-		result, ok := exactBool(store.Val)
-		if !ok {
-			continue
-		}
-		pos := store.Addr.Pos()
 		access := out.fields[pos]
 		if access.write && access.root == recv {
 			access.exitBool = &result

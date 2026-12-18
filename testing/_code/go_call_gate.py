@@ -120,6 +120,15 @@ func (s *Switch) SetDisagree(b bool) { x := true; if b { x = false }; s.On = x }
 func (s *Switch) SetInput(b bool) { x := true; if b { x = b }; s.On = x }
 func LoopJoined() bool { x := true; for i := 0; i < 3; i++ { if Choice { x = 4 > 3 } }; return x }
 func LoopDiff() bool { x := true; for i := 0; i < 3; i++ { if Choice { x = false } }; return x }
+func (s *Switch) Both(b bool) { if b { s.On = true; return }; s.On = true }
+func (s *Switch) Different(b bool) { if b { s.On = true; return }; s.On = false }
+func (s *Switch) Last(b bool) { if b { s.On = true }; s.On = false }
+func (s *Switch) Optional(b bool) { if b { s.On = true; return }; if Choice { s.On = true } }
+func (s *Switch) Repeat(n int) { s.On = true; for i := 0; i < n; i++ { s.On = true } }
+func (s *Switch) Change(n int) { s.On = true; for i := 0; i < n; i++ { s.On = false } }
+func (s *Switch) NoEntry(n int) { for i := 0; i < n; i++ { s.On = false; if Choice { s.On = false } } }
+func (s *Switch) Deferred(b bool) { defer func() { s.On = false }(); if b { s.On = true; return }; s.On = true }
+func (s *Switch) Aliased(t *Switch, b bool) { if b { s.On = true } else { s.On = true }; t.On = false }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -211,6 +220,29 @@ func TestWitnesses(t *testing.T) {
     if g.Dirty || g.Open != (initial || !skip) { t.Fatal("partial exit", initial, b, skip) }
    }
    s := &alpha.Switch{On:initial}
+   s.Both(b)
+   if !s.On { t.Fatal("agreeing exits") }
+   s.Different(b)
+   if s.On != b { t.Fatal("disagreeing exits") }
+   s.Last(b)
+   if s.On { t.Fatal("overwrite") }
+   s.On = initial
+   s.Optional(b)
+   if s.On != (initial || b) { t.Fatal("missing store") }
+   for _, iterations := range []int{0, 3} {
+    s.Repeat(iterations)
+    if !s.On { t.Fatal("stable loop") }
+    s.Change(iterations)
+    if s.On != (iterations == 0) { t.Fatal("changing loop") }
+    s.On = initial
+    s.NoEntry(iterations)
+    if s.On != (iterations == 0 && initial) { t.Fatal("empty loop") }
+   }
+   s.Deferred(b)
+   if s.On { t.Fatal("deferred overwrite") }
+   s.Aliased(s, b)
+   if s.On { t.Fatal("aliased overwrite") }
+   s.On = initial
    s.SetJoined(b)
    if !s.On { t.Fatal("joined store", b) }
    s.SetDisagree(b)
@@ -417,6 +449,7 @@ def check_ssa(go, worker, digest, environment, directory):
     assert sorted(exits) == [
         (4, "On", True), (7, "On", False), (19, "Dirty", False),
         (19, "Open", True), (20, "Dirty", False), (24, "On", True),
+        (29, "On", True), (31, "On", False), (33, "On", True),
     ], exits
     check_test_ssa(go, worker, environment, directory)
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest

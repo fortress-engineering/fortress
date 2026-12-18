@@ -523,6 +523,9 @@ func (g *Gate) Split(v bool) int { g.Open = true; g.Dirty = false; if v { return
 func (g *Gate) Early(v bool) { if v { return }; g.Open = true; g.Dirty = false }
 func (g *Gate) Rewrite(v bool) { g.Open = true; g.Dirty = false; if v { g.Open = false } }
 func (g *Gate) Close(v bool) int { g.Open = false; g.Dirty = false; if v { return 1 }; return 0 }
+func (g *Gate) Both(v bool) { g.Dirty = false; if v { g.Open = true; return }; g.Open = true }
+func (g *Gate) Overwrite(v bool) { g.Dirty = false; if v { g.Open = true }; g.Open = false }
+func (g *Gate) Repeat(n int) { g.Dirty = false; g.Open = false; for i := 0; i < n; i++ { g.Open = false } }
 ''')
 
     def state(name, opened):
@@ -532,8 +535,8 @@ func (g *Gate) Close(v bool) int { g.Open = false; g.Dirty = false; if v { retur
     typ = "example.test/sample.Gate"
     document("state_contracts", 2, types=[dict(type="go_nominal:v1:" + typ,
              states=[state("STATE-CLOSED", False), state("STATE-OPEN", True)])])
-    names = ["Choose", "Close", "Early", "Incomplete", "Indirect", "Join", "Later", "Lock",
-             "Replace", "Rewrite", "Split", "Toggle", "Unlock"]
+    names = ["Both", "Choose", "Close", "Early", "Incomplete", "Indirect", "Join", "Later", "Lock",
+             "Overwrite", "Repeat", "Replace", "Rewrite", "Split", "Toggle", "Unlock"]
     (project / "src/results.go").write_bytes(b'''package sample
 var Branch bool
 func Agree() bool { if Branch { return false }; return 2 + 3 == 4 }
@@ -594,12 +597,12 @@ func CopiedWrapper() bool { f := Lifted; return f() }
                        19: [False], 20: [True]}
     report = json.loads(run(exe, "state-effect", project, "--go-host", registration,
                             "--format", "json", success=(1,)))
-    assert sorted(f["line"] for f in report["violations"]) == [4, 16]
+    assert sorted(f["line"] for f in report["violations"]) == [4, 16, 18, 19]
     for failure in report["violations"]:
         assert failure["rule_id"] == "PROGRAM-STATE-001" and failure["counter_states"] == ["STATE-CLOSED"]
         assert failure["path"] == "src/gate.go"
-    assert report["coverage"]["exact_states"] == 5 and report["coverage"]["unknown_states"] == 8
-    assert report["coverage"]["state_postcondition_checks"] == 5
+    assert report["coverage"]["exact_states"] == 8 and report["coverage"]["unknown_states"] == 8
+    assert report["coverage"]["state_postcondition_checks"] == 8
     [graph] = json.loads(run(exe, *args))["native_graphs"]
     results = {row["name"]: row["id"] for row in graph["symbols"]
                if row["declaration"]["path"] == "src/results.go"}
