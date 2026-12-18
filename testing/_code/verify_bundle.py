@@ -1518,6 +1518,79 @@ def _provider_reference_resolve(envelope, raw, expected, requirement, host):
             values.append(row['outcome'] == 'PASSED')
     return 'NOT_SATISFIED' if False in values else 'SATISFIED' if all((v is True for v in values)) else 'NOT_EVALUABLE'
 
+def external_proof_check(authority, replay, envelopes):
+    """Reconstruct the exact mandatory premises, independently of host admission."""
+    required = set(authority["external_requirements"])
+    text = authority.get("verification_bindings_utf8")
+    bindings = {}
+    count = 0
+    if text is not None:
+        document = parse(text.encode())
+        closed(document, "$schema schema_version requirements")
+        require(edition(document, [1]) and document["$schema"] == "urn:fortress:authored:v1:provider-bindings",
+                "UNSUPPORTED_VERSION", "unsupported external verification bindings")
+        ordered(document["requirements"], lambda b: b["requirement_id"])
+        for binding in document["requirements"]:
+            closed(binding, "requirement_id provider invocation_scope selectors authenticated_producer_required")
+            identity = binding["requirement_id"]
+            count += len(binding["selectors"])
+            require(identity in required and type(binding["authenticated_producer_required"]) is bool
+                    and all(type(binding[k]) is str and binding[k] for k in ("provider", "invocation_scope"))
+                    and type(binding["selectors"]) is list and binding["selectors"] and count <= 10000,
+                    "BINDING_MISMATCH", "invalid external verification binding")
+            selectors = [dict({"package": None, "target": None}, **s) for s in binding["selectors"]]
+            keys = _provider_reference_ordered(selectors, _provider_reference_key)
+            bindings[identity] = (binding, keys)
+
+    # Only selected imports participate. Controlled suites cannot fill external slots.
+    by_scope = {}
+    for digest, (envelope, _, _) in envelopes.items():
+        manifest = envelope["run_manifest"]
+        if manifest:
+            scope = (manifest["provider"], manifest["invocation_scope"])
+            by_scope.setdefault(scope, []).append((digest, envelope))
+    indexes = {}
+    for obligation in replay["expected"]["obligations"]:
+        if not obligation["id"].startswith("external-verification:"):
+            continue
+        identity = obligation["scope_ref"]
+        binding, selectors = bindings.get(identity, ({}, []))
+        require(identity in required and obligation["id"] == "external-verification:" + identity
+                and obligation["predicate"] == "SUCCESSFUL_EXECUTION" and obligation["evidence_class"] == "EXECUTED_TEST"
+                and obligation["authenticated_producer_required"] is binding.get("authenticated_producer_required", False),
+                "BINDING_MISMATCH", "external obligation differs from authored scope")
+        matches = by_scope.get((binding.get("provider"), binding.get("invocation_scope")), [])
+        proof = None
+        if binding and len(matches) == 1:
+            digest, envelope = matches[0]
+            manifest = envelope["run_manifest"]
+            if (manifest["binding"] == replay["expected"]["binding"] and manifest["inventory_complete"]
+                    and envelope["format"] != "SARIF210"):
+                if digest not in indexes:
+                    indexes[digest] = provider_member_index(manifest["inventory"])
+                members = {indexes[digest].get(key) for key in selectors}
+                if None not in members and len(members) == len(selectors):
+                    facts = ["inventory", "invocation"] + ["member:" + m for m in members]
+                    refs = sorted("provider-leaf:" + hashed([manifest["binding"], identity,
+                                  "provider-premise:" + hashed([digest, fact])]) for fact in facts)
+                    proof = dict(schema_version=1, root_node_id="root", nodes=[
+                        dict(node_id="root", operator="ALL", required_refs=refs, children=[])])
+        require(obligation["proof"] == proof, "BINDING_MISMATCH", "external execution proof differs from selected members")
+
+
+def provider_member_index(inventory):
+    """Index exact and partially qualified names once. Ambiguity stays unresolved."""
+    index = {}
+    for member in inventory:
+        namespace, package, target, name = _provider_reference_key(member["key"])
+        digest = hashed(member["key"])
+        for pkg in {package, None}:
+            for unit in {target, None}:
+                key = (namespace, pkg, unit, name)
+                index[key] = None if key in index else digest
+    return index
+
+
 def provider_check(artifacts, raw, replay, graph):
     """Verify original provider reports and their normalized public facts."""
     envelopes = {}
@@ -1536,6 +1609,8 @@ def provider_check(artifacts, raw, replay, graph):
                 require(selected["inventory_digest"] == (hashed(envelope["run_manifest"]["inventory"]) if envelope["run_manifest"] else None),
                         "BINDING_MISMATCH", "selected provider inventory differs")
                 envelopes[selected["envelope_digest"]] = (envelope, rows, accounted)
+    if "authority-assets" in artifacts and (inputs is None or len(envelopes) == len(inputs["selected"])):
+        external_proof_check(artifacts["authority-assets"], replay, envelopes)
     if graph:
         for node in graph["nodes"]:
             if node["kind"] in ("controlled_cargo_provider_envelope", "controlled_go_provider_envelope"):

@@ -120,6 +120,52 @@ class PortableControls(unittest.TestCase):
                 checked+=1
         self.assertGreater(checked,0)
 
+    def test_external_proof_binds_selector_scope_and_all_required_premises(self):
+        from copy import deepcopy
+        key = dict(namespace="NATIVE_QUALIFIED", package="sender", target="receiver", qualified_name="accept")
+        requirement = "AF-WIRE-0001-R02"
+        authored = dict(requirement_id=requirement, provider="wire", invocation_scope="abi",
+                        authenticated_producer_required=True, selectors=[key])
+        authority = dict(external_requirements=[requirement])
+        def verify(expected, selected, binding):
+            authority["verification_bindings_utf8"] = json.dumps({
+                "$schema": "urn:fortress:authored:v1:provider-bindings", "schema_version": 1,
+                "requirements": [binding]})
+            consumer.external_proof_check(authority, {"expected": expected}, selected)
+
+        binding = dict(subject_ref=D, context_ref=D, authority_ref=D)
+        manifest = dict(binding=binding, provider="wire", invocation_scope="abi",
+                        inventory_complete=True, inventory=[dict(key=key, enabled=True)])
+        selected = {D: (dict(format="JUNIT_XML", run_manifest=manifest), [], True)}
+        refs = []
+        for fact in ["inventory", "invocation", "member:" + consumer.hashed(key)]:
+            source = "provider-premise:" + consumer.hashed([D, fact])
+            refs.append("provider-leaf:" + consumer.hashed([binding, requirement, source]))
+        node = dict(node_id="root", operator="ALL", children=[], required_refs=sorted(refs))
+        obligation = dict(id="external-verification:" + requirement, scope_ref=requirement,
+                          predicate="SUCCESSFUL_EXECUTION", evidence_class="EXECUTED_TEST",
+                          authenticated_producer_required=True,
+                          proof=dict(schema_version=1, root_node_id="root", nodes=[node]))
+        expected = dict(obligations=[obligation], binding=binding)
+        verify(expected, selected, authored)
+        for change in [dict(provider="other"), dict(invocation_scope="other"),
+                       dict(authenticated_producer_required=False), dict(selectors=[dict(key, target="other")])]:
+            with self.assertRaises(consumer.Invalid):
+                verify(expected, selected, dict(authored, **change))
+        for change in [dict(operator="ANY"), dict(required_refs=sorted(refs)[:-1])]:
+            weakened = deepcopy(expected)
+            weakened["obligations"][0]["proof"]["nodes"][0].update(change)
+            with self.assertRaises(consumer.Invalid):
+                verify(weakened, selected, authored)
+        partial = dict(authored, selectors=[dict(key, target=None)])
+        verify(expected, selected, partial)
+        manifest["inventory"].append(dict(key=dict(key, target="second"), enabled=True))
+        with self.assertRaises(consumer.Invalid):
+            verify(expected, selected, partial)
+        obligation["proof"] = None
+        verify(expected, selected, partial)
+        verify(expected, {}, authored)
+
     def test_independent_verifier_matches_assessment_truth_table(self):
         table = {"NO_SUPPORTED_VIOLATION": "SATISFIED", "SUPPORTED_VIOLATION": "NOT_SATISFIED",
                  "NOT_EVALUABLE": "NOT_EVALUABLE", "NOT_APPLICABLE": "NOT_EVALUABLE", "AUTHORIZATION": "NOT_EVALUABLE"}
