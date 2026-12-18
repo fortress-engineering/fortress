@@ -405,7 +405,23 @@ type runner struct{}
 func (runner) helper() bool { return copied() }
 func init() { panic("must never run") }
 """
-    selected = {"alpha/flag_test.go": internal, "beta/other_test.go": external,
+    callbacks = b"""package beta_test
+import ("testing"; "example.test/beta")
+type local struct{}
+func (local) Run(string, func(*testing.T)) {}
+func TestNested(t *testing.T) {
+    value := beta.Copied()
+    t.Run("outer", func(t *testing.T) {
+        t.Run("inner", func(t *testing.T) { if !value { t.Fatal("missing") } })
+    })
+    t.Run("second", (func(t *testing.T) { beta.Copied() }))
+    local{}.Run("different", func(t *testing.T) { beta.Copied() })
+    other := func(t *testing.T) { beta.Copied() }
+    t.Run("variable", other)
+    defer t.Run("later", func(t *testing.T) { beta.Copied() })
+}
+"""
+    selected = {"beta/nested_test.go": callbacks, "alpha/flag_test.go": internal, "beta/other_test.go": external,
                 "alpha/leaf_test.go": b"package alpha\nfunc leaf() bool { return true }\n"}
     for name, raw in selected.items():
         (directory / name).write_bytes(raw)
@@ -427,13 +443,28 @@ func init() { panic("must never run") }
     assert result.returncode == 0, result.stderr[-1000:]
     files = {row["file"]: row for path in scratch.glob("*.json")
              for row in [json.loads(path.read_bytes())]}
-    assert set(files) == {"flag_test.go", "other_test.go", "oracle_test.go", "leaf_test.go"}
+    assert set(files) == {Path(name).name for name in selected} | {"oracle_test.go"}
+    nested = files["nested_test.go"]["bodies"]
+    children = {b["offset"]: b for b in nested if "callback" in b}
+    assert len(nested) == 5 and len(children) == 3
+    root = callbacks.index(b"TestNested")
+    outer = callbacks.index(b"func(", callbacks.index(b'"outer"'))
+    for label, parent, operation in ((b'"outer"', root, "Run"), (b'"inner"', outer, "Fatal"),
+                                     (b'"second"', root, "Copied")):
+        start = callbacks.index(label)
+        site = callbacks.index(b"func(", start)
+        child = children[site]
+        edge = child["callback"]
+        assert (edge["parent"], edge["registration"]) == (parent, start - 1)
+        assert edge["site"]["start_byte"] == site and edge["site"]["end_byte"] == site + 4
+        assert [c["name"] for c in child["calls"]] == [operation]
     assert files["leaf_test.go"]["functions_only"] is True
     assert files["leaf_test.go"]["bodies"][0]["scalar_leaf"] is True
     assert "functions_only" not in files["other_test.go"]
     for name, raw in selected.items():
         row = files[Path(name).name]
-        assert row["schema_version"] == 1 and row["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+        assert row["schema_version"] == (2 if name == "beta/nested_test.go" else 1)
+        assert row["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
         assert (directory / name).read_bytes() == raw
         for body in row["bodies"]:
             assert raw[body["offset"]:].startswith(body["name"].encode())

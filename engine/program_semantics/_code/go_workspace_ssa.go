@@ -77,7 +77,15 @@ type testSSAFile struct {
 	FunctionsOnly bool          `json:"functions_only,omitempty"`
 }
 
+// A registration is a possible invocation, never a native execution result.
+type testCallback struct {
+	Parent       int        `json:"parent"`
+	Registration int        `json:"registration"`
+	Site         sourceSpan `json:"site"`
+	Extent       sourceSpan `json:"extent"`
+}
 type testSSABody struct {
+	Callback   *testCallback   `json:"callback,omitempty"`
 	Name       string          `json:"name"`
 	Offset     int             `json:"offset"`
 	Signature  string          `json:"signature"`
@@ -208,14 +216,22 @@ func testSSAOperations(pass *analysis.Pass, fn *ssa.Function, file *token.File, 
 		}
 	}
 	out.observeReceiverExit(fn, reachable)
-	decl, ok := fn.Syntax().(*ast.FuncDecl)
-	if !ok || decl.Body == nil {
+	var block *ast.BlockStmt
+	var caller sourceSpan
+	switch decl := fn.Syntax().(type) {
+	case *ast.FuncDecl:
+		block = decl.Body
+		caller = span(pass.Fset, decl.Name.Pos(), decl.Name.End())
+	case *ast.FuncLit:
+		block = decl.Body
+		caller = span(pass.Fset, decl.Pos(), decl.Pos()+4)
+	}
+	if block == nil {
 		return nil, nil, errors.New("missing test declaration")
 	}
-	caller := span(pass.Fset, decl.Name.Pos(), decl.Name.End())
-	body := span(pass.Fset, decl.Body.Pos(), decl.Body.End())
+	body := span(pass.Fset, block.Pos(), block.End())
 	var accesses []goStateAccess
-	ast.Inspect(decl.Body, func(node ast.Node) bool {
+	ast.Inspect(block, func(node ast.Node) bool {
 		if _, nested := node.(*ast.FuncLit); nested {
 			return false
 		}
@@ -256,6 +272,101 @@ func writeTestSSA(directory string, row testSSAFile) error {
 	return f.Close()
 }
 
+// Require both the SDK method object and the exact literal passed at this
+// call. A local Run method, function variable, wrapper or asynchronous
+// registration has no such direct edge.
+func registeredCallbacks(fn *ssa.Function) map[*ssa.Function]token.Pos {
+	sites := make(map[*ssa.Function]token.Pos)
+	if len(fn.AnonFuncs) == 0 {
+		return sites
+	}
+	args := make(map[token.Pos]*ast.FuncLit)
+	ast.Inspect(fn.Syntax(), func(n ast.Node) bool {
+		if _, nested := n.(*ast.FuncLit); nested && n != fn.Syntax() {
+			return false
+		}
+		if c, ok := n.(*ast.CallExpr); ok && len(c.Args) > 0 {
+			if lit, ok := ast.Unparen(c.Args[len(c.Args)-1]).(*ast.FuncLit); ok {
+				args[c.Lparen] = lit
+			}
+		}
+		return true
+	})
+	reachable := reachableBlocks(fn)
+	for _, block := range fn.Blocks {
+		if !reachable[block.Index] {
+			continue
+		}
+		for _, inst := range block.Instrs {
+			call, ok := inst.(*ssa.Call)
+			if !ok || args[call.Pos()] == nil {
+				continue
+			}
+			common := call.Common()
+			callee := common.StaticCallee()
+			if callee == nil || len(common.Args) != 3 {
+				continue
+			}
+			method, ok := callee.Object().(*types.Func)
+			if !ok || method.Pkg() == nil || method.Pkg().Path() != "testing" || method.Name() != "Run" || testSSAReceiver(method) != "*testing.T" {
+				continue
+			}
+			value := common.Args[2]
+			if closure, ok := value.(*ssa.MakeClosure); ok {
+				value = closure.Fn
+			}
+			child, ok := value.(*ssa.Function)
+			if ok && child.Parent() == fn && child.Syntax() == args[call.Pos()] {
+				sites[child] = call.Pos()
+			}
+		}
+	}
+	return sites
+}
+
+func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File, row *testSSAFile, count *int) error {
+	type work struct {
+		fn       *ssa.Function
+		callback *testCallback
+	}
+	queue := []work{{root, nil}}
+	for len(queue) > 0 {
+		item := queue[0]
+		queue = queue[1:]
+		fn := item.fn
+		*count++
+		if *count > maxRecords {
+			return errors.New("test body count exceeds bound")
+		}
+		calls, accesses, err := testSSAOperations(pass, fn, file, count)
+		if err != nil {
+			return err
+		}
+		body := testSSABody{Callback: item.callback, Name: "func", Offset: file.Offset(fn.Pos()), Signature: types.TypeString(fn.Signature, nil),
+			Calls: calls, State: accesses, Returns: testReturnPaths(fn, file), ScalarLeaf: len(fn.AnonFuncs) == 0 && scalarLeaf(fn)}
+		if item.callback == nil {
+			obj := fn.Object().(*types.Func)
+			body.Name, body.Receiver = obj.Name(), testSSAReceiver(obj)
+		} else {
+			row.Version = 2
+		}
+		row.Bodies = append(row.Bodies, body)
+		sites := registeredCallbacks(fn)
+		for _, child := range fn.AnonFuncs {
+			pos, ok := sites[child]
+			if !ok {
+				continue
+			}
+			literal := child.Syntax().(*ast.FuncLit)
+			site := span(pass.Fset, literal.Pos(), literal.Pos()+4)
+			extent := span(pass.Fset, literal.Body.Pos(), literal.Body.End())
+			site.Path, extent.Path = row.File, row.File
+			queue = append(queue, work{child, &testCallback{body.Offset, file.Offset(pos), site, extent}})
+		}
+	}
+	return nil
+}
+
 func observeTestSSA(pass *analysis.Pass) (any, error) {
 	rows := make(map[*token.File]*testSSAFile)
 	count := 0
@@ -277,23 +388,13 @@ func observeTestSSA(pass *analysis.Pass) (any, error) {
 		file := pass.Fset.File(fn.Pos())
 		row := rows[file]
 		obj, ok := fn.Object().(*types.Func)
-		// Nested functions have no top-level selected declaration. Their
-		// operations cannot be attributed to the enclosing body.
+		// Attach inline callbacks through their registration, never as top-level Tests.
 		if row == nil || !ok || obj.Name() == "_" || len(fn.Blocks) == 0 {
 			continue
 		}
-		count++
-		if count > maxRecords {
-			return nil, errors.New("test body count exceeds bound")
-		}
-		calls, accesses, err := testSSAOperations(pass, fn, file, &count)
-		if err != nil {
+		if err := collectTestBodies(pass, fn, file, row, &count); err != nil {
 			return nil, err
 		}
-		row.Bodies = append(row.Bodies, testSSABody{
-			obj.Name(), file.Offset(fn.Pos()), types.TypeString(fn.Signature, nil), testSSAReceiver(obj),
-			calls, accesses, testReturnPaths(fn, file), len(fn.AnonFuncs) == 0 && scalarLeaf(fn),
-		})
 	}
 	for _, row := range rows {
 		if err := writeTestSSA(os.Getenv("FORTRESS_GO_TEST_SSA_DIR"), *row); err != nil {

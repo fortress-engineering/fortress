@@ -268,7 +268,56 @@ struct TestFileEvidence {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub(super) struct TestCallback {
+    pub(super) parent: usize,
+    pub(super) registration: usize,
+    site: Span,
+    extent: Span,
+}
+
+impl TestCallback {
+    pub(super) fn declaration(&self) -> TestSourceDeclaration {
+        TestSourceDeclaration {
+            name: "func".into(),
+            kind: "TEST_CALLBACK".into(),
+            exported: false,
+            span: self.site.clone(),
+            body: Some(self.extent.clone()),
+        }
+    }
+
+    fn bind(
+        &mut self,
+        text: &super::SourceText<'_>,
+        path: &str,
+        registrations: &mut BTreeMap<(usize, usize), usize>,
+    ) -> Result<TestSourceDeclaration, GoObservationError> {
+        let end = registrations
+            .remove(&(self.parent, self.registration))
+            .ok_or(GoObservationError::InvalidResponse)?;
+        let file = path.rsplit('/').next();
+        let block = text.span(&self.extent)?;
+        if file != Some(&self.site.path)
+            || file != Some(&self.extent.path)
+            || self.site.start_byte <= self.registration
+            || self.site.end_byte > self.extent.start_byte
+            || self.extent.end_byte >= end
+            || text.span(&self.site)? != "func"
+            || !block.starts_with('{')
+            || !block.ends_with('}')
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        path.clone_into(&mut self.site.path);
+        path.clone_into(&mut self.extent.path);
+        Ok(self.declaration())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub(super) struct TestBodyEvidence {
+    pub(super) callback: Option<TestCallback>,
     name: String,
     offset: usize,
     pub(super) signature: String,
@@ -290,6 +339,39 @@ pub(super) struct TestReturnPath {
 }
 
 impl TestBodyEvidence {
+    fn bind_calls(
+        &mut self,
+        extent: &Span,
+        source: &[u8],
+        lines: &[usize],
+        positions: &mut BTreeSet<usize>,
+    ) -> Result<(), GoObservationError> {
+        for call in &mut self.calls {
+            if call.offset <= extent.start_byte
+                || call.offset >= extent.end_byte
+                || source.get(call.offset) != Some(&b'(')
+                || !positions.insert(call.offset)
+                || !matches!(call.activation.as_str(), "ORDINARY" | "GO" | "DEFER")
+                || call.package.is_some() != call.name.is_some()
+                || call.receiver.is_some() && call.name.is_none()
+                || call.name.as_ref().is_some_and(|name| !display_name(name))
+                || call
+                    .package
+                    .as_ref()
+                    .is_some_and(|p| p.is_empty() || p.len() > 4096)
+                || call
+                    .receiver
+                    .as_ref()
+                    .is_some_and(|r| r.is_empty() || r.len() > 2048)
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            call.line = lines.partition_point(|start| *start <= call.offset);
+            call.column = 1 + call.offset - lines[call.line - 1];
+        }
+        Ok(())
+    }
+
     fn verify_return_paths(&self) -> Result<(), GoObservationError> {
         if self.scalar_leaf
             && (!self.conditional_returns.is_empty()
@@ -347,10 +429,12 @@ impl GoTestSourceProfile {
         file: TestFileEvidence,
         source: &[u8],
     ) -> Result<(), GoObservationError> {
-        if file.schema_version != 1
+        let roots = file.bodies.iter().filter(|b| b.callback.is_none()).count();
+        let version = if roots == file.bodies.len() { 1 } else { 2 };
+        if file.schema_version != version
             || file.sha256 != self.digest
             || sha256(source) != self.digest
-            || file.bodies.len() != self.declarations.iter().filter(|d| d.has_body()).count()
+            || roots != self.declarations.iter().filter(|d| d.has_body()).count()
         {
             return Err(GoObservationError::InvalidResponse);
         }
@@ -367,11 +451,28 @@ impl GoTestSourceProfile {
         let text = super::SourceText::new(source)?;
         let lines = &text.line_starts;
         let mut previous_end = 0;
-        for (mut body, decl) in file
-            .bodies
-            .into_iter()
-            .zip(self.declarations.iter().filter(|d| d.has_body()))
-        {
+        let mut decls = self.declarations.iter().filter(|d| d.has_body());
+        let mut registrations = BTreeMap::new();
+        let mut siblings = BTreeMap::new();
+        for mut body in file.bodies {
+            let synthetic;
+            let decl = if let Some(cb) = &mut body.callback {
+                synthetic = cb.bind(&text, &self.path, &mut registrations)?;
+                // An enclosing body cannot own operations inside its registered literal.
+                if positions
+                    .range(cb.site.start_byte..cb.extent.end_byte)
+                    .next()
+                    .is_some()
+                    || siblings
+                        .insert(cb.parent, cb.extent.end_byte)
+                        .is_some_and(|end| end >= cb.registration)
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                &synthetic
+            } else {
+                decls.next().ok_or(GoObservationError::InvalidResponse)?
+            };
             let extent = decl
                 .body
                 .as_ref()
@@ -388,29 +489,7 @@ impl GoTestSourceProfile {
             {
                 return Err(GoObservationError::InvalidResponse);
             }
-            for call in &mut body.calls {
-                if call.offset <= extent.start_byte
-                    || call.offset >= extent.end_byte
-                    || source.get(call.offset) != Some(&b'(')
-                    || !positions.insert(call.offset)
-                    || !matches!(call.activation.as_str(), "ORDINARY" | "GO" | "DEFER")
-                    || call.package.is_some() != call.name.is_some()
-                    || call.receiver.is_some() && call.name.is_none()
-                    || call.name.as_ref().is_some_and(|name| !display_name(name))
-                    || call
-                        .package
-                        .as_ref()
-                        .is_some_and(|p| p.is_empty() || p.len() > 4096)
-                    || call
-                        .receiver
-                        .as_ref()
-                        .is_some_and(|r| r.is_empty() || r.len() > 2048)
-                {
-                    return Err(GoObservationError::InvalidResponse);
-                }
-                call.line = lines.partition_point(|start| *start <= call.offset);
-                call.column = 1 + call.offset - lines[call.line - 1];
-            }
+            body.bind_calls(extent, source, lines, &mut positions)?;
             body.verify_return_paths()?;
             let mut exits = BTreeSet::new();
             for access in &mut body.state_accesses {
@@ -432,7 +511,21 @@ impl GoTestSourceProfile {
                     return Err(GoObservationError::InvalidResponse);
                 }
             }
-            previous_end = extent.end_byte;
+            if body.callback.is_none() {
+                previous_end = extent.end_byte;
+            }
+            for c in &body.calls {
+                if c.activation == "ORDINARY"
+                    && c.package.as_deref() == Some("testing")
+                    && c.name.as_deref() == Some("Run")
+                    && c.receiver.as_deref() == Some("*testing.T")
+                {
+                    registrations.insert((body.offset, c.offset), extent.end_byte);
+                }
+            }
+            if !positions.insert(body.offset) {
+                return Err(GoObservationError::InvalidResponse);
+            }
             self.bodies.insert(body.offset, body);
         }
         Ok(())
@@ -491,9 +584,10 @@ impl GoSelectedTestInventory {
                 let source = read(&profile.path)?;
                 profile.bodies.clear();
                 profile.storage.clear();
+                let version = file.schema_version;
                 profile.reconcile_bodies(file, &source)?;
                 profile.body_ref = Some(sha256(
-                    format!("go-test-ssa-v1\0{worker}\0{driver}\0{hash}").as_bytes(),
+                    format!("go-test-ssa-v{version}\0{worker}\0{driver}\0{hash}").as_bytes(),
                 ));
             }
         }

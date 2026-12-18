@@ -106,6 +106,8 @@ impl GoNativeWorkspaceObservation {
                     ));
                 }
             };
+        let callbacks = graph.symbols.iter().any(|s| s.kind == "TEST_CALLBACK");
+        let analyzer_version = if callbacks { "5.8.0" } else { analyzer_version };
         let analyzer = AnalyzerDescriptor {
             id: "fortress-go-program-semantics".into(),
             semantic_version: analyzer_version.into(),
@@ -116,7 +118,9 @@ impl GoNativeWorkspaceObservation {
             } else {
                 format!("go-types-source-bound-v{}", self.schema_version())
             },
-            call_resolution_authority: if graph.symbols.iter().any(|s| s.test_body_ref.is_some()) {
+            call_resolution_authority: if callbacks {
+                "go-types-static-direct-v9+go-test-ssa-v2".into()
+            } else if graph.symbols.iter().any(|s| s.test_body_ref.is_some()) {
                 "go-types-static-direct-v9+go-test-ssa-v1".into()
             } else {
                 format!("go-types-static-direct-v{}", self.schema_version())
@@ -485,6 +489,29 @@ impl GoNativeWorkspaceObservation {
         Ok(())
     }
 
+    fn registered_callback(
+        parent: &NativeGraphSymbol,
+        child: &NativeGraphSymbol,
+        offset: usize,
+    ) -> NativeGraphCall {
+        NativeGraphCall {
+            id: fact_id(&[
+                "go-test-registration-v1",
+                &parent.id,
+                &offset.to_string(),
+                &child.id,
+            ]),
+            caller: parent.id.clone(),
+            callee: Some(child.id.clone()),
+            resolution: "TEST_CALLBACK_REGISTRATION".into(),
+            activation: "TEST_CALLBACK".into(),
+            forwards_result: false,
+            constant_unreachable: false,
+            standard_function: None,
+            site: child.declaration.clone(),
+        }
+    }
+
     fn append_test_operations(
         tests: &[GoSelectedTestInventory],
         symbols: &[NativeGraphSymbol],
@@ -520,6 +547,15 @@ impl GoNativeWorkspaceObservation {
                 let caller = callers
                     .get(&(file.path.as_str(), *offset))
                     .ok_or(GoObservationError::InvalidResponse)?;
+                if let Some(cb) = &body.callback {
+                    if calls.len() >= super::MAX_RECORDS {
+                        return Err(GoObservationError::ResourceLimit);
+                    }
+                    let parent = callers
+                        .get(&(file.path.as_str(), cb.parent))
+                        .ok_or(GoObservationError::InvalidResponse)?;
+                    calls.push(Self::registered_callback(parent, caller, cb.registration));
+                }
                 for access in &body.state_accesses {
                     if state_accesses.len() >= super::MAX_RECORDS {
                         return Err(GoObservationError::ResourceLimit);
@@ -725,10 +761,16 @@ impl GoNativeWorkspaceObservation {
                     .get(file.path.as_str())
                     .ok_or(GoObservationError::UnsupportedContext)?;
                 let package = file.import_path(inventory.package_path());
-                for declaration in &file.declarations {
+                let callbacks = file
+                    .bodies
+                    .values()
+                    .filter_map(|b| b.callback.as_ref()).map(crate::program_semantics::go_observation::test_observation::TestCallback::declaration)
+                    .collect::<Vec<_>>();
+                for declaration in file.declarations.iter().chain(&callbacks) {
                     let kind = match declaration.kind.as_str() {
                         "FUNCTION_DECLARATION" => "TEST_FUNCTION",
                         "METHOD_DECLARATION" => "TEST_METHOD",
+                        "TEST_CALLBACK" => "TEST_CALLBACK",
                         _ => continue,
                     };
                     if symbols.len() >= super::MAX_RECORDS {
@@ -799,6 +841,12 @@ impl GoNativeWorkspaceObservation {
                     .iter()
                     .any(|s| s.test_body_ref.is_some())
                 {
+                    if symbols[production_count..]
+                        .iter()
+                        .any(|s| s.kind == "TEST_CALLBACK")
+                    {
+                        limitations.push("SELECTED_TEST_CALLBACK_EXECUTION_UNPROVEN".into());
+                    }
                     self.verify_test_storage(tests)?;
                     let previous = state_accesses.len();
                     Self::append_test_operations(tests, &symbols, &mut calls, &mut state_accesses)?;
