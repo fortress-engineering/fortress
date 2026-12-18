@@ -6605,7 +6605,7 @@ fn prepare_resident_analysis(
         certification_artifacts(&stack)?.1
     };
     measurements.record("canonical_serialization");
-    let comparison_state = lifecycle_comparison(&stack, &analysis.ownerships)?;
+    let comparison_state = lifecycle_comparison(&stack, &stack.ownerships)?;
     measurements.record("comparison_state");
     work.phase_measurements = measurements.measurements;
     let AnalysisModels {
@@ -10328,7 +10328,7 @@ pub fn capture_workspace_comparison(
             None,
             Some(limits),
         )?;
-        evaluated_comparison(stack, &stack.ownerships, view, true)
+        evaluated_comparison(stack, &stack.ownerships, view)
     };
     if let Some((prepared, toolchain, inventories)) = tests {
         with_selected_test_stack(
@@ -10375,14 +10375,13 @@ fn lifecycle_comparison(
         application: Some(application),
         portable_evidence_graph: None,
     };
-    evaluated_comparison(stack, ownerships, view, false)
+    evaluated_comparison(stack, ownerships, view)
 }
 
 fn evaluated_comparison(
     stack: &CertificationSemanticStack,
     ownerships: &[SourceOwnership],
     view: StateView,
-    workspace: bool,
 ) -> Result<crate::state_governance::ComparisonState, AuditError> {
     let mut assets = crate::transition_load::assets_from_evaluated_source(
         &stack.observed_files,
@@ -10393,7 +10392,12 @@ fn evaluated_comparison(
         Some((&stack.observed_files, stack.reference_resolution.index())),
     )
     .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
-    if workspace {
+    if stack
+        .models
+        .psm
+        .native_graphs()
+        .is_some_and(|graphs| graphs.iter().any(|graph| graph.language == "go"))
+    {
         let authorities = ownerships
             .iter()
             .map(SourceOwnership::source_path)
@@ -10419,7 +10423,14 @@ fn refresh_lifecycle_governance(
     stack: &mut CertificationSemanticStack,
     authority: &FindingGovernanceDocument,
 ) -> Result<(), AuditError> {
-    let state = lifecycle_comparison(stack, &[])?;
+    let state = lifecycle_comparison(
+        stack,
+        if stack.models.psm.native_graphs().is_some() {
+            &stack.ownerships
+        } else {
+            &[]
+        },
+    )?;
     let context = crate::lifecycle_load::current_context(&state, authority, None)
         .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
     let governance = crate::finding_governance::evaluate_finding_governance_in_context(
@@ -10475,11 +10486,10 @@ pub fn capture_finding_adoption(root: &Path) -> Result<FindingCapture, AuditErro
             "lifecycle capture requires valid declared authority".into(),
         ));
     }
-    let ownerships = analysis.ownerships.clone();
     let prepared = prepare_audit_from_analysis(root, analysis)?;
     let mut measurements = EvaluationPhaseRecorder::new();
     let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
-    let state = lifecycle_comparison(&stack, &ownerships)?;
+    let state = lifecycle_comparison(&stack, &stack.ownerships)?;
     let (_, _, after) = capture_resident_source(root, Some((32 * 1024 * 1024, 50_000)))?;
     if after != stack.observed_files {
         return Err(AuditError::InputMismatch(
@@ -10539,7 +10549,6 @@ pub fn capture_finding_adoption_with_go_workspace_version(
         launch,
         version,
     )?;
-    let ownerships = prepared.ownerships.clone();
     let mut measurements = EvaluationPhaseRecorder::new();
     let stack = compile_transient_certification_stack_selected(
         prepared,
@@ -10552,7 +10561,7 @@ pub fn capture_finding_adoption_with_go_workspace_version(
         }),
         &native,
     )?;
-    let state = lifecycle_comparison(&stack, &ownerships)?;
+    let state = lifecycle_comparison(&stack, &stack.ownerships)?;
     evidence
         .source
         .revalidate()
@@ -11118,7 +11127,6 @@ fn evaluate_declared_migration(
             ).into(),
         ));
     }
-    let ownerships = analysis.ownerships.clone();
     let affected_inputs = analysis.clone();
     let prepared = prepare_audit_from_analysis(Path::new("."), analysis)?;
     let mut measurements = EvaluationPhaseRecorder::new();
@@ -11130,7 +11138,7 @@ fn evaluate_declared_migration(
         go,
     )?
     .stack;
-    let state = lifecycle_comparison(&stack, &ownerships)?;
+    let state = lifecycle_comparison(&stack, &stack.ownerships)?;
     let affected_snapshot = build_affected_snapshot(
         &affected_inputs,
         &stack.models.psm,

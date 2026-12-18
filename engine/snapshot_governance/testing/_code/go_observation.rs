@@ -5972,6 +5972,7 @@ ROOT_ECOSYSTEM  "provides": [],
             cold.base_state().to_canonical_bytes().unwrap(),
             resident.base_state().to_canonical_bytes().unwrap()
         );
+        check_workspace_assets(&serde_json::to_value(resident.base_state()).unwrap());
         let original = fs::read_to_string(path).unwrap();
         let proposal = original.replace("\"required_return\":true", "\"required_return\":false");
         assert_ne!(original, proposal);
@@ -6025,6 +6026,7 @@ ROOT_ECOSYSTEM  "provides": [],
                 .to_string()
                 .contains("global_descriptor_missing:")
         );
+        check_workspace_assets(&result["predicted_state"]);
         assert_ne!(result["base_state"], result["predicted_state"]);
         assert_eq!(result["actual_state"], false);
         assert_eq!(fs::read_to_string(path).unwrap(), original);
@@ -6034,6 +6036,23 @@ ROOT_ECOSYSTEM  "provides": [],
             CandidateWorkspace::open_resident_with_go(&fixture.root, &storage, options, host())
                 .is_err()
         );
+    }
+
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    fn check_workspace_assets(state: &Value) {
+        let inputs = state["assets"]["inputs"].as_array().unwrap();
+        let asset = |path: &str| inputs.iter().find(|v| v["path"] == path).unwrap();
+        for (path, module) in [
+            ("alpha/alpha.go", "AF-GO-ALPHA-0001"),
+            ("beta/beta.go", "AF-GO-BETA-0001"),
+            ("gamma/gamma.go", "AF-GO-GAMMA-0001"),
+        ] {
+            assert_eq!(asset(path)["scope_refs"], json!([module]), "{path}");
+        }
+        for path in ["go.work", "alpha/go.mod", "beta/go.mod", "gamma/go.mod"] {
+            let row = asset(path);
+            assert_eq!(row["roles"]["AUTHORITY"], row["content_ref"], "{path}");
+        }
     }
 
     fn verify_forwarded_contract(
