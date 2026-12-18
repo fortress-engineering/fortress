@@ -486,7 +486,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         ),
         (
             "beta/src/lib.rs",
-            "/// `T-AF-CERTIFICATION-0001-R01-105`\n/// Fortress classification: infrastructure\n#[test]\nfn rust_consumer() {}\n",
+            "/// `T-AF-CERTIFICATION-0001-R01-105`\n/// Fortress classification: infrastructure\n#[test]\nfn rust_consumer() { assert!(accepts(6)); }\npub fn accepts(value: u32) -> bool { value == 6 }\n",
         ),
         (
             "alpha/only/only_test.go",
@@ -896,6 +896,31 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         serde_json::from_str(&beta_bytes.replace("  \"requires\": [],", requires)).unwrap();
     beta["$schema"] = serde_json::json!("urn:fortress:schema:v3:module-contract");
     beta["schema_version"] = serde_json::json!(3);
+    beta["provides"] = serde_json::json!([{
+        "id":"CAP-GO-BETA", "version":"0.1.0", "visibility":"project"
+    }]);
+    bind_beta_testing_module(&project);
+    // Both declarations are required. Only the Go Test will actually execute.
+    beta["features"] = serde_json::json!([{
+        "id": "AF-CERTIFICATION-0001", "version": "0.1.0",
+        "requirements": [{
+            "id": "AF-CERTIFICATION-0001-R01",
+            "statement": "Beta forwards Alpha's doubled value and accepts six for input three.",
+            "tests": ["T-AF-CERTIFICATION-0001-R01-102", "T-AF-CERTIFICATION-0001-R01-105"]
+        }]
+    }]);
+    for relative in ["beta/beta_test.go", "beta/tests/consumer.rs"] {
+        let path = project.join(relative);
+        let source = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            source.replace(
+                "Fortress classification: infrastructure",
+                "Fortress requirement: AF-CERTIFICATION-0001-R01",
+            ),
+        )
+        .unwrap();
+    }
     beta["semantic_policy"] = serde_json::json!({
         "default": "UNDECLARED",
         "capabilities": {"allow": [], "deny": []},
@@ -947,7 +972,24 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         String::from_utf8_lossy(&cli_error),
     );
     let cli_certificate: serde_json::Value = serde_json::from_slice(&cli_output).unwrap();
-    assert_eq!(cli_certificate["status"], "MISSING");
+    assert_eq!(cli_certificate["status"], "MISSING", "{cli_certificate}");
+    assert!(
+        cli_certificate["obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["subject"] == "CONTRACT-COHERENCY-001" && row["status"] == "PASS")
+    );
+    let requirement = cli_certificate["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["subject"] == "AF-CERTIFICATION-0001-R01")
+        .unwrap();
+    assert_eq!(requirement["status"], "MISSING");
+    let reason = requirement["reason"].as_str().unwrap();
+    assert!(reason.contains("T-AF-CERTIFICATION-0001-R01-105"));
+    assert!(!reason.contains("T-AF-CERTIFICATION-0001-R01-102"));
     let certificate = serde_json::from_slice(&cli_output).unwrap();
     let mut review = Vec::new();
     crate::write_certification_summary(&mut review, &certificate, true).unwrap();
@@ -1389,4 +1431,37 @@ fn pinned_module_patterns_discover_complete_native_package_set() {
     assert!(authored.revalidate().is_err());
     let reduced = GoWorkspaceAuthoredSource::capture(&project).unwrap();
     assert_eq!(reduced.modules().len(), 1);
+}
+
+fn bind_beta_testing_module(project: &std::path::Path) {
+    let path = project.join("beta/src/lib.rs");
+    let source = fs::read_to_string(&path).unwrap();
+    let (checks, body) = source.split_once("pub fn accepts").unwrap();
+    fs::write(path, format!("pub fn accepts{body}")).unwrap();
+    fs::create_dir_all(project.join("beta/tests")).unwrap();
+    fs::write(
+        project.join("beta/tests/consumer.rs"),
+        format!("use consumer::accepts;\n{checks}"),
+    )
+    .unwrap();
+    let contract = "_data/logical_modules/beta/testing/contract.json";
+    let testing: fortress_core::contract_coherency::ModuleContract = serde_json::from_value(serde_json::json!({
+        "$schema":"urn:fortress:schema:v2:module-contract", "schema_version":2,
+        "id":"TEST-GO-BETA-0001","display_name":"Beta Testing",
+        "provides":[], "requires":[
+            {"provider":"AF-GO-ALPHA-0001","capability":"CAP-GO-ALPHA","version":"^0.1.0"},
+            {"provider":"AF-GO-BETA-0001","capability":"CAP-GO-BETA","version":"^0.1.0"}
+        ],
+        "relationships":[{"type":"verifies","target":"AF-GO-BETA-0001","subjects":["AF-CERTIFICATION-0001"]}],
+        "constraints":[],"guarantees":[],"features":[],"behavior":[]
+    })).unwrap();
+    fs::create_dir_all(project.join(contract).parent().unwrap()).unwrap();
+    fs::write(project.join(contract), testing.to_canonical_json().unwrap()).unwrap();
+    let config = project.join("__fortress/.fsconfig");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    doc["logical_modules"].as_array_mut().unwrap().push(serde_json::json!({
+        "bindings":[{"kind":"file","path":"beta/beta_test.go"},{"kind":"file","path":"beta/tests/consumer.rs"}],
+        "contract":contract,"module":"TEST-GO-BETA-0001","parent":"AF-GO-BETA-0001"
+    }));
+    fs::write(config, serde_json::to_vec(&doc).unwrap()).unwrap();
 }

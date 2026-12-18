@@ -1114,6 +1114,7 @@ pub struct LogicalModuleContractSource {
     contract_path: String,
     parent: String,
     directory_bindings: Vec<String>,
+    owned_test_paths: BTreeSet<String>,
 }
 
 impl LogicalModuleContractSource {
@@ -1129,6 +1130,7 @@ impl LogicalModuleContractSource {
             contract_path: contract_path.into(),
             parent: parent.into(),
             directory_bindings: Vec::new(),
+            owned_test_paths: BTreeSet::new(),
         }
     }
 
@@ -1151,7 +1153,14 @@ impl LogicalModuleContractSource {
             contract_path: contract_path.into(),
             parent: parent.into(),
             directory_bindings,
+            owned_test_paths: BTreeSet::new(),
         }
+    }
+
+    /// Exact observed Test paths selected by the ordinary logical ownership resolver.
+    pub(crate) fn with_owned_test_paths(mut self, paths: BTreeSet<String>) -> Self {
+        self.owned_test_paths = paths;
+        self
     }
 
     /// Returns the expected Module identity.
@@ -1579,6 +1588,7 @@ pub struct ContractCoherencyGraph {
         BTreeMap<String, BTreeMap<String, BTreeSet<ResolvedRelationshipType>>>,
     standard: ContractStandardIndex,
     observed_tests: Option<Vec<CcgObservedTestFact>>,
+    logical_test_owners: BTreeMap<String, String>,
     coherency_findings: Vec<CcgViolation>,
 }
 
@@ -2540,6 +2550,16 @@ impl<'a> Resolver<'a> {
             expected_readme_relationships: expected,
             standard: self.standard.clone(),
             observed_tests: self.observed_tests.map(<[_]>::to_vec),
+            logical_test_owners: self
+                .logical_modules
+                .iter()
+                .flat_map(|module| {
+                    module
+                        .owned_test_paths
+                        .iter()
+                        .map(|path| (path.clone(), module.module.clone()))
+                })
+                .collect(),
             coherency_findings: Vec::new(),
         };
         let semantic_violations = graph.analyze_coherency();

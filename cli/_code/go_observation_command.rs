@@ -510,6 +510,22 @@ fn with_workspace_selection<T>(
 ) -> Result<T, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let members = selected_workspace_members(&root)?;
+    with_selected_members(&root, registration, mode, &members, project)
+}
+
+fn with_selected_members<T>(
+    root: &Path,
+    registration: &Path,
+    mode: Mode,
+    members: &[(String, String)],
+    project: impl FnOnce(
+        &Path,
+        GoWorkspaceSelection<'_>,
+        GoBuildContext,
+        &GoCollectorPin<'_>,
+        Command,
+    ) -> Result<T, String>,
+) -> Result<T, String> {
     let entry = members
         .iter()
         .map(|(_, module_path)| module_path.as_str())
@@ -527,7 +543,7 @@ fn with_workspace_selection<T>(
     } else {
         "unsupported"
     };
-    with_registered_collector(&root, registration, mode, |context, pin, command| {
+    with_registered_collector(root, registration, mode, |context, pin, command| {
         let context = context.ok_or("UNSUPPORTED_COLLECTOR_REGISTRATION_VERSION")?;
         let selection = GoWorkspaceSelection {
             workspace_path: "go.work",
@@ -537,7 +553,7 @@ fn with_workspace_selection<T>(
             target_arch,
             comparison: None,
         };
-        project(&root, selection, context, pin, command)
+        project(root, selection, context, pin, command)
     })
 }
 
@@ -564,14 +580,16 @@ pub(super) fn collect_test_workspace<T>(
         u16,
     ) -> Result<T, fortress_core::audit::AuditError>,
 ) -> Result<T, String> {
-    let source = fortress_core::audit::GoWorkspaceAuthoredSource::capture(root)
+    let source = fortress_core::audit::GoWorkspaceAuthoredSource::capture_for_test_discovery(root)
         .map_err(|error| error.to_string())?;
     let mode = complete_workspace_mode(registration)?;
     let version = mode.workspace_version()?;
-    let bundle = with_workspace_selection(
+    let members = workspace_members(&source);
+    let bundle = with_selected_members(
         root,
         registration,
         mode,
+        &members,
         |root, selected, build_context, pin, command| {
             let observed;
             let tests = if version == 9 && !inventories.is_empty() {
@@ -897,7 +915,13 @@ fn collect_workspace(arguments: &[String], mode: Mode) -> Result<Vec<u8>, String
 fn selected_workspace_members(root: &Path) -> Result<Vec<(String, String)>, String> {
     let source = fortress_core::audit::GoWorkspaceAuthoredSource::capture(root)
         .map_err(|e| e.to_string())?;
-    Ok(source
+    Ok(workspace_members(&source))
+}
+
+fn workspace_members(
+    source: &fortress_core::audit::GoWorkspaceAuthoredSource<'_>,
+) -> Vec<(String, String)> {
+    source
         .modules()
         .iter()
         .map(|member| {
@@ -906,7 +930,7 @@ fn selected_workspace_members(root: &Path) -> Result<Vec<(String, String)>, Stri
                 member.module_path().to_owned(),
             )
         })
-        .collect())
+        .collect()
 }
 
 fn run_mode<O: Write, E: Write>(

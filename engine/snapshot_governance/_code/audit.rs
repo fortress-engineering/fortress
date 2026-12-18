@@ -899,7 +899,22 @@ impl<'a> GoWorkspaceAuthoredSource<'a> {
     /// Refuses unavailable or changing source, invalid project authority, or
     /// unsupported workspace and module definitions.
     pub fn capture(root: &'a Path) -> Result<Self, AuditError> {
-        let source = NativeSource::capture(root, "go").map_err(go_execution_source_error)?;
+        Self::capture_with(root, NativeAuthorityScope::Observation)
+    }
+
+    /// Captures authored package inputs before native Test IDs are available.
+    /// This validates structural authority only. The caller must resolve the
+    /// selected declarations with `compile_repository_go_ccg` before execution.
+    ///
+    /// # Errors
+    /// Rejects invalid authority, exclusions, source drift and unsupported layouts.
+    pub fn capture_for_test_discovery(root: &'a Path) -> Result<Self, AuditError> {
+        Self::capture_with(root, NativeAuthorityScope::TestDiscovery)
+    }
+
+    fn capture_with(root: &'a Path, scope: NativeAuthorityScope<'_>) -> Result<Self, AuditError> {
+        let source =
+            NativeSource::capture_with(root, "go", scope).map_err(go_execution_source_error)?;
         let modules =
             crate::program_semantics::go_observation::authored_workspace_modules(&source.view)
                 .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
@@ -1041,7 +1056,7 @@ fn compile_repository_state_view_selected(
     let root = root.as_ref();
     let (project, observation, files) = capture_resident_source(root, limits)?;
     let source_ref = certification_source_digest(&files);
-    let analysis = match prepare_analysis_from_observed(project, observation, files, &[]) {
+    let analysis = match prepare_analysis_from_observed(project, observation, files, Some(&[])) {
         Ok(analysis) => analysis,
         Err(
             error @ (AuditError::Project(_)
@@ -1305,7 +1320,7 @@ pub fn compile_repository_go_ccg(
     expected_source_view: &str,
     expected_authority: &str,
 ) -> Result<RepositoryGoCcgPreparation, AuditError> {
-    let physical = GoWorkspaceAuthoredSource::capture(root)?;
+    let physical = GoWorkspaceAuthoredSource::capture_for_test_discovery(root)?;
     if physical.source_view_digest() != expected_source_view
         || physical.authority_digest() != expected_authority
         || !expected.ignored_test_ids.is_empty()
@@ -1351,7 +1366,7 @@ pub fn compile_repository_go_ccg(
             "Go CCG ordinary source differs".into(),
         ));
     }
-    let compilation = analysis.ccg_compilation;
+    let compilation = prepare_audit_from_analysis(root, analysis)?.ccg_compilation;
     let ccg = compilation.graph().cloned().ok_or_else(|| {
         AuditError::ContractState(
             compilation
@@ -4333,6 +4348,7 @@ pub fn compile_repository_go_projection_bundle_with_workspace_version(
     let mut measurements = EvaluationPhaseRecorder::new();
     let evidence = observe_test_workspace(
         root,
+        go_ccg,
         toolchain,
         test_inventories,
         workspace,
@@ -4445,6 +4461,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
     }
     let evidence = observe_test_workspace(
         root,
+        go_ccg,
         &suite_execution.toolchain,
         test_inventories,
         workspace,
@@ -4476,6 +4493,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
 
 fn observe_test_workspace<'a>(
     root: &'a Path,
+    go_ccg: &RepositoryGoCcgPreparation,
     toolchain: &str,
     test_inventories: &[GoSelectedTestInventory],
     workspace: GoCertificationWorkspace<'_>,
@@ -4507,13 +4525,14 @@ fn observe_test_workspace<'a>(
             "Go analysis build context differs from the native suite context".into(),
         ));
     }
-    let mut evidence = observe_go_workspace_snapshot_evidence_version(
+    let mut evidence = crate::go_observation::observe_workspace_with_authority(
         root,
         selected,
         build_context,
         collector,
         launch,
         version,
+        NativeAuthorityScope::DependenciesWithTests(&go_ccg.selected_go_tests),
     )
     .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
     if evidence.observed.is_none()
@@ -4591,7 +4610,7 @@ fn compile_source_bound_go_stack_selected<'a>(
     measurements: &mut EvaluationPhaseRecorder,
     observation: Option<(&GoWorkspaceSnapshotEvidence<'_>, &[GoSelectedTestInventory])>,
 ) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
-    let physical = GoWorkspaceAuthoredSource::capture(root)?;
+    let physical = GoWorkspaceAuthoredSource::capture_for_test_discovery(root)?;
     if physical.source_view_digest() != go_ccg.source_view_digest()
         || physical.authority_digest() != go_ccg.authority_digest()
         || certification_source_digest(physical.source_files()) != go_ccg.source().digest
@@ -7864,7 +7883,9 @@ fn prepared_authority_binding(prepared: &PreparedAnalysis) -> Result<AuthorityBi
 #[derive(Clone, Copy)]
 pub(crate) enum NativeAuthorityScope<'a> {
     Observation,
+    TestDiscovery,
     Dependencies,
+    DependenciesWithTests(&'a [CcgObservedTestFact]),
     DependenciesWithIntent,
     ProgramComposition,
     EnvironmentComposition,
@@ -7900,7 +7921,13 @@ pub(crate) fn bind_native_observation_source(
     language: &str,
     scope: NativeAuthorityScope<'_>,
 ) -> Result<NativeObservationBinding, AuditError> {
-    let prepared = prepare_analysis_from_view(source.clone())?;
+    let prepared = match scope {
+        NativeAuthorityScope::TestDiscovery => prepare_view_with_tests(source.clone(), None)?,
+        NativeAuthorityScope::DependenciesWithTests(tests) => {
+            prepare_view_with_tests(source.clone(), Some(tests))?
+        }
+        _ => prepare_analysis_from_view(source.clone())?,
+    };
     bind_prepared_native_source(prepared, language, scope)
 }
 
@@ -7912,8 +7939,9 @@ fn bind_prepared_native_source(
     validate_native_observation_authority(&prepared, language)?;
     let authority_digest = prepared_authority_binding(&prepared)?.digest();
     let dependency_ownership = match scope {
-        NativeAuthorityScope::Observation => None,
+        NativeAuthorityScope::Observation | NativeAuthorityScope::TestDiscovery => None,
         NativeAuthorityScope::Dependencies
+        | NativeAuthorityScope::DependenciesWithTests(_)
         | NativeAuthorityScope::DependenciesWithIntent
         | NativeAuthorityScope::ProgramComposition => Some(
             native_dependency_ownership(&prepared)
@@ -8437,7 +8465,7 @@ fn prepare_analysis_with_tests(
     selected_tests: &[CcgObservedTestFact],
 ) -> Result<PreparedAnalysis, AuditError> {
     let (project, observation, observed_files) = capture_resident_source(root, None)?;
-    prepare_analysis_from_observed(project, observation, observed_files, selected_tests)
+    prepare_analysis_from_observed(project, observation, observed_files, Some(selected_tests))
 }
 
 /// Prepares only existing source, authority and CCG/reference products for inspection.
@@ -8491,6 +8519,13 @@ pub(crate) fn prepare_query_input(
 }
 
 fn prepare_analysis_from_view(view: SourceView) -> Result<PreparedAnalysis, AuditError> {
+    prepare_view_with_tests(view, Some(&[]))
+}
+
+fn prepare_view_with_tests(
+    view: SourceView,
+    selected_tests: Option<&[CcgObservedTestFact]>,
+) -> Result<PreparedAnalysis, AuditError> {
     validate_control_source_paths(&view)?;
     let project = project_authority_from_view(&view)?;
     let observation = RepositoryObservation::from_source_view(&view, &project.observation_policy)
@@ -8507,7 +8542,7 @@ fn prepare_analysis_from_view(view: SourceView) -> Result<PreparedAnalysis, Audi
         .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?
     };
     verify_project_view_binding(&project, &observed_files)?;
-    prepare_analysis_from_observed(project, observation, observed_files, &[])
+    prepare_analysis_from_observed(project, observation, observed_files, selected_tests)
 }
 
 fn project_native_artifact_ownership(
@@ -8580,7 +8615,7 @@ fn prepare_analysis_from_observed(
     project: LoadedProjectAuthority,
     observation: RepositoryObservation,
     observed_files: SourceView,
-    selected_tests: &[CcgObservedTestFact],
+    selected_tests: Option<&[CcgObservedTestFact]>,
 ) -> Result<PreparedAnalysis, AuditError> {
     let source_manifest =
         SourceManifest::from_observation(&observation, &project.observation_policy)
@@ -8595,16 +8630,22 @@ fn prepare_analysis_from_observed(
             .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
     )
     .map_err(AuditError::RustAnalyzer)?;
-    let observed_test_facts = compose_test_declarations(&rust_tests, selected_tests)?;
+    // None is reserved for discovery. The CCG records unsupported test
+    // resolution until real declarations from all selected sources are bound.
+    let observed_test_facts = selected_tests
+        .map(|tests| compose_test_declarations(&rust_tests, tests))
+        .transpose()?;
     let logical_contracts = project
         .configuration
         .as_ref()
-        .map(logical_contract_sources)
+        .map(|config| {
+            logical_contract_sources(config, observed_test_facts.as_deref().unwrap_or_default())
+        })
         .unwrap_or_default();
     let ccg_compilation = compile_contract_coherency_graph_with_logical_modules(
         &observed_files,
         &ContractStandardIndex::from_bundle(&standard.bundle),
-        Some(&observed_test_facts),
+        observed_test_facts.as_deref(),
         &logical_contracts,
     );
     let logical_ids = project
@@ -9112,7 +9153,31 @@ fn validate_control_namespace(
     Ok(())
 }
 
-fn logical_contract_sources(project: &ProjectConfiguration) -> Vec<LogicalModuleContractSource> {
+fn logical_contract_sources(
+    project: &ProjectConfiguration,
+    tests: &[CcgObservedTestFact],
+) -> Vec<LogicalModuleContractSource> {
+    let logical = project.logical_modules();
+    if logical.is_empty() {
+        return Vec::new();
+    }
+    let ids = logical
+        .iter()
+        .map(|module| module.module().to_owned())
+        .collect();
+    let resolution = resolve_inventory_ownership_with_logical_modules(
+        tests.iter().map(CcgObservedTestFact::path),
+        &[],
+        logical,
+        &ids,
+    );
+    let mut paths = BTreeMap::<&str, BTreeSet<String>>::new();
+    for ownership in resolution.ownerships() {
+        paths
+            .entry(ownership.owner())
+            .or_default()
+            .insert(ownership.source_path().into());
+    }
     project
         .logical_modules()
         .iter()
@@ -9127,6 +9192,7 @@ fn logical_contract_sources(project: &ProjectConfiguration) -> Vec<LogicalModule
                     .filter(|binding| binding.kind() == SourcePathBindingKind::Directory)
                     .map(crate::project::SourcePathBinding::path),
             )
+            .with_owned_test_paths(paths.remove(module.module()).unwrap_or_default())
         })
         .collect()
 }
@@ -10077,7 +10143,7 @@ pub struct FindingCapture {
 pub fn capture_finding_adoption(root: &Path) -> Result<FindingCapture, AuditError> {
     let (project, observation, files) =
         capture_resident_source(root, Some((32 * 1024 * 1024, 50_000)))?;
-    let analysis = prepare_analysis_from_observed(project, observation, files, &[])?;
+    let analysis = prepare_analysis_from_observed(project, observation, files, Some(&[]))?;
     if analysis.project_state != ProjectGovernanceState::Declared
         || analysis.ccg().is_none()
         || !analysis.ownership_diagnostics.is_empty()

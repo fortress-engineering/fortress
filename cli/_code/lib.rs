@@ -17,13 +17,13 @@ use fortress_core::affected_analysis::{IncrementalCacheState, ProjectionKind};
 use fortress_core::audit::{
     RepositoryProjectionCache, audit_repository, compile_repository_affected_analysis,
     compile_repository_bfg, compile_repository_ccg, compile_repository_certification_bundle,
-    compile_repository_environmental_analysis, compile_repository_go_ccg,
-    compile_repository_go_certification_bundle, compile_repository_information_flow_analysis,
-    compile_repository_psm, compile_repository_realized_bfg,
-    compile_repository_reference_resolution, compile_repository_semantic_analysis,
-    compile_repository_semantic_conformance, compile_repository_source_artifact_model,
-    compile_repository_state_effect_analysis, inspect_repository_modules,
-    prepare_repository_certification_source, prepare_repository_projection_cache,
+    compile_repository_environmental_analysis, compile_repository_go_certification_bundle,
+    compile_repository_information_flow_analysis, compile_repository_psm,
+    compile_repository_realized_bfg, compile_repository_reference_resolution,
+    compile_repository_semantic_analysis, compile_repository_semantic_conformance,
+    compile_repository_source_artifact_model, compile_repository_state_effect_analysis,
+    inspect_repository_modules, prepare_repository_certification_source,
+    prepare_repository_projection_cache,
 };
 use fortress_core::bootstrap::{
     BootstrapDiscoveryOptions, BootstrapProposal, apply_repository_bootstrap,
@@ -1313,14 +1313,7 @@ fn compile_go_certification_request<E: Write>(
     )
     .map_err(|error| error.to_string())?;
     let prepared = run.certification_test_preparation()?;
-    let go_ccg = compile_repository_go_ccg(
-        &root,
-        prepared.facts(),
-        prepared.identity(),
-        prepared.source_view_digest(),
-        prepared.authority_digest(),
-    )
-    .map_err(|error| error.to_string())?;
+    let go_ccg = prepared.graph();
     let execution = run.certification_suite_execution()?;
     if let Some(registration) = &host.analysis_registration {
         go_observation_command::collect_test_workspace(
@@ -1330,12 +1323,12 @@ fn compile_go_certification_request<E: Write>(
             run.certification_test_import_inventories()?,
             |root, observed, workspace, launch, version| {
                 fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_version(
-                    root,&go_ccg,execution,observed,workspace,launch,version,
+                    root,go_ccg,execution,observed,workspace,launch,version,
                 )
             },
         )
     } else {
-        compile_repository_go_certification_bundle(&root, &go_ccg, execution)
+        compile_repository_go_certification_bundle(&root, go_ccg, execution)
             .map_err(|error| error.to_string())
     }
 }

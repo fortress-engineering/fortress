@@ -241,7 +241,9 @@ pub fn observe_go_authored_workspace_native_tests(
     collector: &GoCollectorPin<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<GoNativeTestObservation, GoObservationError> {
-    let source = NativeSource::capture(project_root, "Go").map_err(source_failure)?;
+    let source =
+        NativeSource::capture_with(project_root, "Go", NativeAuthorityScope::TestDiscovery)
+            .map_err(source_failure)?;
     let modules =
         crate::program_semantics::go_observation::authored_workspace_modules(&source.view)?;
     let member = modules
@@ -786,8 +788,27 @@ pub(crate) fn observe_go_workspace_snapshot_evidence_version<'a>(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
-    let source = NativeSource::capture_with(project_root, "Go", NativeAuthorityScope::Dependencies)
-        .map_err(source_failure)?;
+    observe_workspace_with_authority(
+        project_root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        NativeAuthorityScope::Dependencies,
+    )
+}
+
+pub(crate) fn observe_workspace_with_authority<'a>(
+    project_root: &'a Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    scope: NativeAuthorityScope<'_>,
+) -> Result<GoWorkspaceSnapshotEvidence<'a>, GoObservationError> {
+    let source = NativeSource::capture_with(project_root, "Go", scope).map_err(source_failure)?;
     let facts = observe_workspace_view(
         &source.view,
         &source.binding,

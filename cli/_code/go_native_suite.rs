@@ -242,6 +242,13 @@ pub fn observe_authored_go_workspace_packages(
 ) -> Result<GoAuthoredWorkspacePackageList, String> {
     let authored =
         GoWorkspaceAuthoredSource::capture(host.project_root).map_err(|error| error.to_string())?;
+    observe_authored_packages(host, &authored)
+}
+
+fn observe_authored_packages(
+    host: GoSuiteHost<'_>,
+    authored: &GoWorkspaceAuthoredSource<'_>,
+) -> Result<GoAuthoredWorkspacePackageList, String> {
     let modules = authored
         .modules()
         .iter()
@@ -324,9 +331,7 @@ impl GoAuthoredWorkspaceTestObservations {
 /// The caller must revalidate source and authority when admitting later suite
 /// evidence; this preparation is not execution or a certification conclusion.
 pub struct GoCertificationTestPreparation {
-    identity: CertificationSourceIdentity,
-    source_view_digest: String,
-    authority_digest: String,
+    graph: fortress_core::audit::RepositoryGoCcgPreparation,
     facts: Vec<GoTestGovernanceFact>,
 }
 
@@ -334,17 +339,20 @@ impl GoCertificationTestPreparation {
     /// Recursion-free ordinary Certification source and governed inventory.
     #[must_use]
     pub const fn identity(&self) -> &CertificationSourceIdentity {
-        &self.identity
+        self.graph.source()
     }
     /// Exact captured Snapshot `SourceView` identity.
     #[must_use]
     pub fn source_view_digest(&self) -> &str {
-        &self.source_view_digest
+        self.graph.source_view_digest()
     }
     /// Exact authored authority identity.
     #[must_use]
     pub fn authority_digest(&self) -> &str {
-        &self.authority_digest
+        self.graph.authority_digest()
+    }
+    pub(super) const fn graph(&self) -> &fortress_core::audit::RepositoryGoCcgPreparation {
+        &self.graph
     }
     /// Individually source-bound native Go Test declarations for CCG ownership.
     #[must_use]
@@ -371,20 +379,16 @@ impl GoAuthoredWorkspaceTestObservations {
         &self,
         root: &Path,
     ) -> Result<(GoCertificationTestPreparation, Vec<GoSelectedTestInventory>), String> {
-        let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
+        let source = GoWorkspaceAuthoredSource::capture_for_test_discovery(root)
+            .map_err(|error| error.to_string())?;
         if source.source_view_digest() != self.closure.source_view_digest()
             || source.authority_digest() != self.closure.authority_digest()
             || self.closure.native().packages().len() != self.observations.len()
         {
             return Err("Go Certification Test selection differs from Snapshot".into());
         }
-        let ordinary = fortress_core::audit::prepare_repository_certification_source(root)
-            .map_err(|error| error.to_string())?;
         let digest =
             fortress_core::certification::certification_source_digest(source.source_files());
-        if digest != ordinary.digest {
-            return Err("ordinary Certification selects different Go source bytes".into());
-        }
         let mut inventories = Vec::with_capacity(self.observations.len());
         for (package, observation) in self
             .closure
@@ -436,16 +440,17 @@ impl GoAuthoredWorkspaceTestObservations {
             eligible_test_ids,
             ignored_test_ids,
         };
+        // Resolve every authored reference before compiling or running tests.
+        let graph = fortress_core::audit::compile_repository_go_ccg(
+            root,
+            &facts,
+            &identity,
+            source.source_view_digest(),
+            source.authority_digest(),
+        )
+        .map_err(|error| error.to_string())?;
         source.revalidate().map_err(|error| error.to_string())?;
-        Ok((
-            GoCertificationTestPreparation {
-                identity,
-                source_view_digest: source.source_view_digest().into(),
-                authority_digest: source.authority_digest().into(),
-                facts,
-            },
-            inventories,
-        ))
+        Ok((GoCertificationTestPreparation { graph, facts }, inventories))
     }
 }
 
@@ -458,9 +463,9 @@ pub fn observe_authored_go_workspace_test_declarations(
     host: GoSuiteHost<'_>,
     test_registration: &Path,
 ) -> Result<GoAuthoredWorkspaceTestObservations, String> {
-    let closure = observe_authored_go_workspace_packages(host)?;
-    let source =
-        GoWorkspaceAuthoredSource::capture(host.project_root).map_err(|error| error.to_string())?;
+    let source = GoWorkspaceAuthoredSource::capture_for_test_discovery(host.project_root)
+        .map_err(|error| error.to_string())?;
+    let closure = observe_authored_packages(host, &source)?;
     if source.source_view_digest() != closure.source_view_digest()
         || source.authority_digest() != closure.authority_digest()
     {
@@ -927,7 +932,8 @@ pub fn reconcile_authored_go_workspace_suite(
     selected: &GoAuthoredWorkspaceTestObservations,
     run: &GoControlledSuiteRun,
 ) -> Result<GoMappedSuiteObservation, String> {
-    reconcile_authored_go_workspace_suite_with_inventories(root, selected, run)
+    let preparation = selected.certification_test_preparation(root)?;
+    reconcile_authored_go_workspace_suite_with_inventories(root, selected, run, &preparation)
         .map(|(mapped, _)| mapped)
 }
 
@@ -935,10 +941,11 @@ fn reconcile_authored_go_workspace_suite_with_inventories(
     root: &Path,
     selected: &GoAuthoredWorkspaceTestObservations,
     run: &GoControlledSuiteRun,
+    preparation: &GoCertificationTestPreparation,
 ) -> Result<(GoMappedSuiteObservation, Vec<GoSelectedTestInventory>), String> {
-    let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
-    let certification_subject = fortress_core::audit::prepare_repository_certification_source(root)
+    let source = GoWorkspaceAuthoredSource::capture_for_test_discovery(root)
         .map_err(|error| error.to_string())?;
+    let certification_subject = preparation.identity();
     if certification_subject.digest
         != fortress_core::certification::certification_source_digest(source.source_files())
     {
@@ -1158,21 +1165,16 @@ pub fn execute_authored_governed_workspace_suite(
 ) -> Result<GoGovernedSuiteRun, String> {
     let root = host.project_root;
     let selected = observe_authored_go_workspace_test_declarations(host, test_registration)?;
-    let source = GoWorkspaceAuthoredSource::capture(root).map_err(|error| error.to_string())?;
+    let source = GoWorkspaceAuthoredSource::capture_for_test_discovery(root)
+        .map_err(|error| error.to_string())?;
     if selected.closure().source_view_digest() != source.source_view_digest()
         || selected.closure().authority_digest() != source.authority_digest()
     {
         return Err("Go suite source differs from authored package closure".into());
     }
-    let certification_subject = fortress_core::audit::prepare_repository_certification_source(root)
-        .map_err(|error| error.to_string())?;
-    if certification_subject.digest
-        != fortress_core::certification::certification_source_digest(source.source_files())
-    {
-        return Err("ordinary Certification selects different Go source bytes".into());
-    }
     let preparation = selected.certification_test_preparation(root)?;
-    if preparation.identity().digest != certification_subject.digest
+    if preparation.identity().digest
+        != fortress_core::certification::certification_source_digest(source.source_files())
         || preparation.source_view_digest() != source.source_view_digest()
         || preparation.authority_digest() != source.authority_digest()
     {
@@ -1187,16 +1189,16 @@ pub fn execute_authored_governed_workspace_suite(
         .collect::<Vec<_>>();
     let mut controlled = execute_selected_go_suite(host, &packages)?;
     source.revalidate().map_err(|error| error.to_string())?;
-    let after = fortress_core::audit::prepare_repository_certification_source(root)
-        .map_err(|error| error.to_string())?;
-    if after.digest != certification_subject.digest {
-        return Err("ordinary Certification source changed during Go suite execution".into());
-    }
     controlled.selected_source_view_digest = Some(source.source_view_digest().into());
-    controlled.selected_certification_source_digest = Some(certification_subject.digest);
+    controlled.selected_certification_source_digest = Some(preparation.identity().digest.clone());
     controlled.selected_authority_digest = Some(source.authority_digest().into());
     let (mapped, certification_inventories) =
-        reconcile_authored_go_workspace_suite_with_inventories(root, &selected, &controlled)?;
+        reconcile_authored_go_workspace_suite_with_inventories(
+            root,
+            &selected,
+            &controlled,
+            &preparation,
+        )?;
     source.revalidate().map_err(|error| error.to_string())?;
     Ok(GoGovernedSuiteRun {
         controlled,

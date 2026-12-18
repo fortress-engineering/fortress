@@ -174,14 +174,6 @@ fn static_workspace(
         .closure()
         .native()
         .check_test_bodies(suite_host)?;
-    let ccg = fortress_core::audit::compile_repository_go_ccg(
-        &root,
-        prepared.facts(),
-        prepared.identity(),
-        prepared.source_view_digest(),
-        prepared.authority_digest(),
-    )
-    .map_err(|e| e.to_string())?;
     super::go_observation_command::collect_test_workspace(
         &root,
         host,
@@ -190,7 +182,7 @@ fn static_workspace(
         |root, observed, workspace, launch, version| {
             fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
                 root,
-                &ccg,
+                prepared.graph(),
                 declarations.closure().native().toolchain(),
                 observed,
                 workspace,

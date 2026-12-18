@@ -1664,7 +1664,15 @@ fn verification_violations(graph: &ContractCoherencyGraph) -> Vec<CcgViolation> 
                 .map(|owner| direct_testing_path(owner.path()))
                 .and_then(|path| path_to_id.get(path.as_str()).copied())
                 .map(str::to_owned);
-            if testing_owner != expected_testing {
+            if testing_owner != expected_testing
+                || testing_owner.as_ref().is_some_and(|id| {
+                    graph
+                        .modules
+                        .get(id)
+                        .and_then(super::ResolvedModule::parent_id)
+                        != Some(requirement.owner())
+                })
+            {
                 findings.push(semantic_violation(
                     "CCG-TEST-BOUNDARY",
                     test.path(),
@@ -1692,6 +1700,11 @@ fn is_testing_module(path: &str) -> bool {
     path == "testing" || path.ends_with("/testing")
 }
 fn testing_module_for_source(graph: &ContractCoherencyGraph, path: &str) -> Option<String> {
+    // A logical binding selects the actual source owner. The physical location
+    // of the contract alone cannot imply ownership of native package files.
+    if let Some(owner) = graph.logical_test_owners.get(path) {
+        return is_testing_module(graph.modules.get(owner)?.path()).then(|| owner.clone());
+    }
     graph
         .modules
         .iter()
