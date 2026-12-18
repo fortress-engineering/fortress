@@ -67,6 +67,32 @@ fn explicit_extension_preserves_module_identity_and_no_profile_can_shadow_it() {
     assert_eq!(report["entries"][2]["role"], "SOURCE");
     assert_eq!(report["entries"][3]["state"], "NOT_OBSERVED");
     assert!(report["entries"][3]["role"].is_null());
+    let mut workspace: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    workspace["ecosystem"] = serde_json::json!("go");
+    workspace["id"] = serde_json::json!("example.go-workspace");
+    workspace["marker"] = serde_json::json!("go.work");
+    workspace["entries"] = serde_json::json!([
+        {"path":"go.work", "kind":"FILE", "role":"CONFIGURATION", "opaque":false},
+        {"path":"vendor", "kind":"DIRECTORY", "role":"VENDORED", "opaque":true}
+    ]);
+    let raw = serde_json::to_vec(&workspace).unwrap();
+    let vendor = LayoutExtension::from_pinned_bytes(&raw, &digest(&raw)).unwrap();
+    let files = [
+        "go.work",
+        "vendor/modules.txt",
+        "vendor/example.test/lib/source.go",
+    ]
+    .map(|path| ObservedLayoutPath {
+        path,
+        limitation: None,
+    });
+    let inventory =
+        inspect_layout_extensions(&files, &digest(b"go"), std::slice::from_ref(&vendor)).unwrap();
+    assert_eq!(inventory["authority"], "ANALYSIS_ONLY");
+    assert_eq!(inventory["entries"][2]["role"], "VENDORED");
+    let missing = inspect_layout_extensions(&files[1..], &digest(b"missing"), &[vendor]).unwrap();
+    assert_eq!(missing["entries"][0]["state"], "UNESTABLISHED_MARKER");
+    assert!(missing["entries"][1]["role"].is_null());
     let shadow = [ObservedLayoutPath {
         path: "src/contract.json",
         limitation: None,

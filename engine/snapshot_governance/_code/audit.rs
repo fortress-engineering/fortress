@@ -8103,9 +8103,12 @@ fn go_source_manifest_dependencies(
         .filter(|path| source_path.starts_with(path.strip_suffix("go.work").unwrap()))
     {
         dependencies.push(format!("authority:{workspace}"));
-        let sum = format!("{}go.work.sum", workspace.strip_suffix("go.work").unwrap());
-        if files.contains_key(&sum) {
-            dependencies.push(format!("authority:{sum}"));
+        let directory = workspace.strip_suffix("go.work").unwrap();
+        for name in ["go.work.sum", "vendor/modules.txt"] {
+            let path = format!("{directory}{name}");
+            if files.contains_key(&path) {
+                dependencies.push(format!("authority:{path}"));
+            }
         }
     }
     dependencies
@@ -8253,9 +8256,15 @@ fn projection_dependencies_from_files(
 
 fn go_semantic_input_path(path: &str) -> bool {
     path.strip_suffix(".go").is_some()
-        || ["go.mod", "go.sum", "go.work", "go.work.sum"]
-            .iter()
-            .any(|name| path == *name || path.ends_with(&format!("/{name}")))
+        || [
+            "go.mod",
+            "go.sum",
+            "go.work",
+            "go.work.sum",
+            "vendor/modules.txt",
+        ]
+        .iter()
+        .any(|name| path == *name || path.ends_with(&format!("/{name}")))
 }
 
 fn projection_uses_file(

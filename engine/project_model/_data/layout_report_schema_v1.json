@@ -136,7 +136,8 @@
                   "CONFIGURATION",
                   "DOCUMENTATION",
                   "TEST",
-                  "ASSET"
+                  "ASSET",
+                  "VENDORED"
                 ]
               },
               {

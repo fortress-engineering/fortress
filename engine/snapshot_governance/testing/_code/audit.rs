@@ -556,6 +556,9 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
     repository.write("left/go.work", "go 1.22\nuse .\n");
     repository.write("left/go.work.sum", "left workspace checksum\n");
     repository.write("outside/go.work", "go 1.22\nuse .\n");
+    repository.write("vendor/modules.txt", "## workspace\n");
+    repository.write("left/vendor/modules.txt", "## workspace\n");
+    repository.write("outside/vendor/modules.txt", "## workspace\n");
 
     let key = |kind| {
         prepare_repository_projection_cache(repository.path(), kind)
@@ -584,6 +587,8 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
         "go.work.sum",
         "left/go.work",
         "left/go.work.sum",
+        "vendor/modules.txt",
+        "left/vendor/modules.txt",
     ] {
         assert!(source.contains(&format!("authority:{path}")), "{path}");
     }
@@ -594,6 +599,8 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
     assert!(module.contains(&"authority:left/go.sum".to_owned()));
     assert!(module.contains(&"authority:left/go.work.sum".to_owned()));
     assert!(!module.contains(&"authority:outside/go.work".to_owned()));
+    assert!(module.contains(&"authority:vendor/modules.txt".to_owned()));
+    assert!(!module.contains(&"authority:outside/vendor/modules.txt".to_owned()));
 
     repository.write("left/go.sum", "changed checksum\n");
     assert_ne!(key(ProjectionKind::Psm), psm_key);
@@ -615,6 +622,21 @@ fn go_checksum_and_nested_workspace_changes_invalidate_owned_source_and_module()
         );
     }
 
+    let prior = key(ProjectionKind::Psm);
+    repository.write(
+        "left/vendor/modules.txt",
+        "## workspace\n# example.test/x v1.0.0\n",
+    );
+    assert_ne!(key(ProjectionKind::Psm), prior);
+    let vendor_change =
+        fortress_core::audit::compile_repository_affected_snapshot(repository.path()).unwrap();
+    let impact = fortress_core::affected_analysis::analyze_affected(&changed, &vendor_change);
+    assert!(
+        impact
+            .affected_modules()
+            .contains(&"AF-NATIVE-0001".to_owned())
+    );
+    repository.write("left/vendor/modules.txt", "## workspace\n");
     repository.write("left/go.work.sum", "changed workspace checksum\n");
     let changed_again =
         fortress_core::audit::compile_repository_affected_snapshot(repository.path())
@@ -1011,7 +1033,7 @@ fn repository_root() -> PathBuf {
 #[test]
 fn fortress_self_audit_distinguishes_evaluated_and_nonapplicable_rules() {
     let result = audit_repository(repository_root()).expect("Fortress self-audit completes");
-    assert!(result.is_success());
+    assert!(result.is_success(), "{:?}", result.findings());
     assert_eq!(result.rules().len(), 23);
     assert_eq!(result.summary().rules_evaluated(), 10);
     assert_eq!(result.summary().passed(), 10);

@@ -58,6 +58,73 @@ fn label(value: &impl Serialize) -> Result<String, GoObservationError> {
 }
 
 impl GoNativeWorkspaceObservation {
+    // Preserve the historical envelope and analyzer identity for the facts
+    // actually emitted. Several independent Go revisions share PSM v10.
+    pub(in crate::program_semantics) fn model_identity(
+        &self,
+        graph: &NativeLanguageGraph,
+    ) -> Result<
+        (
+            &'static str,
+            u16,
+            &'static str,
+            crate::program_semantics::AnalyzerDescriptor,
+        ),
+        crate::program_semantics::ProgramSemanticError,
+    > {
+        use crate::program_semantics::{
+            AnalyzerDescriptor, PROGRAM_SEMANTIC_MODEL_V7_SCHEMA, PROGRAM_SEMANTIC_MODEL_V8_SCHEMA,
+            PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, PROGRAM_SEMANTIC_MODEL_V10_SCHEMA,
+            ProgramSemanticError,
+        };
+        let (schema, schema_version, semantic_version, analyzer_version) =
+            match self.schema_version() {
+                5 => (PROGRAM_SEMANTIC_MODEL_V7_SCHEMA, 7, "7.0.0", "1.0.0"),
+                6 => (PROGRAM_SEMANTIC_MODEL_V8_SCHEMA, 8, "8.0.0", "2.0.0"),
+                7 => (PROGRAM_SEMANTIC_MODEL_V9_SCHEMA, 9, "9.0.0", "3.0.0"),
+                8 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.0.0", "4.0.0"),
+                9 if graph
+                    .state_accesses
+                    .iter()
+                    .any(|a| a.receiver_stores.is_some()) =>
+                {
+                    (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.7.0", "5.7.0")
+                }
+                9 if graph.symbols.iter().any(|s| s.test_predicate.is_some()) => {
+                    (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.6.0", "5.6.0")
+                }
+                9 if graph.symbols.iter().any(|s| s.test_body_ref.is_some()) => {
+                    (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.5.0", "5.5.0")
+                }
+                9 if graph.symbols.iter().any(|s| s.test_source_ref.is_some()) => {
+                    (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.2.0", "5.2.0")
+                }
+                9 => (PROGRAM_SEMANTIC_MODEL_V10_SCHEMA, 10, "10.1.0", "5.1.0"),
+                _ => {
+                    return Err(ProgramSemanticError::NativeGraph(
+                        "unsupported Go receipt version".into(),
+                    ));
+                }
+            };
+        let analyzer = AnalyzerDescriptor {
+            id: "fortress-go-program-semantics".into(),
+            semantic_version: analyzer_version.into(),
+            language: "go".into(),
+            package_authority: format!("pinned-go-workspace-v{}", self.schema_version()),
+            declaration_authority: if graph.symbols.iter().any(|s| s.test_source_ref.is_some()) {
+                "go-types-source-bound-v9+go-test-selection-v1".into()
+            } else {
+                format!("go-types-source-bound-v{}", self.schema_version())
+            },
+            call_resolution_authority: if graph.symbols.iter().any(|s| s.test_body_ref.is_some()) {
+                "go-types-static-direct-v9+go-test-ssa-v1".into()
+            } else {
+                format!("go-types-static-direct-v{}", self.schema_version())
+            },
+        };
+        Ok((schema, schema_version, semantic_version, analyzer))
+    }
+
     fn graph_packages(&self) -> Result<Vec<NativeGraphPackage>, GoObservationError> {
         let workspace = self
             .observation

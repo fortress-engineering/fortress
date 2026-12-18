@@ -1226,6 +1226,7 @@ mod workspace_declarations {
             "work/a go.mod folder/go.sum",
             b"module checksum file",
         );
+        write(&fixture, "work/vendor/modules.txt", b"## workspace\n");
         let inspect = || {
             serde_json::to_value(
                 observe_go_workspace(&fixture.root, WORKSPACE, |input| {
@@ -1241,6 +1242,10 @@ mod workspace_declarations {
         assert_eq!(
             report["workspace_sum"],
             json!({"path":"work/go.work.sum","sha256":digest(b"workspace checksum metadata")})
+        );
+        assert_eq!(
+            report["vendor_index"],
+            json!({"path":"work/vendor/modules.txt","sha256":digest(b"## workspace\n")})
         );
         let metadata = &report["metadata"];
         assert_eq!(metadata["reader_version"], "go1.22.12");
@@ -4721,6 +4726,62 @@ mod workspace_v4 {
         }));
     }
 
+    fn check_workspace_replay(
+        fixture: &Fixture,
+        psm: fortress_core::program_semantics::ProgramSemanticModel,
+        reply: fn(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    ) {
+        let receipt =
+            observe_go_native_workspace_v5(&fixture.root, selection(), context(), &PIN_V5, reply)
+                .unwrap();
+        let config = fortress_core::project::ProjectConfiguration::from_json_str(
+            &fs::read_to_string(fixture.root.join("__fortress/.fsconfig")).unwrap(),
+        )
+        .unwrap();
+        let alpha = "AF-GO-ALPHA-0001".to_owned();
+        let beta = "AF-GO-BETA-0001".to_owned();
+        let owners = fortress_core::implementation_observation::resolve_inventory_ownership_with_logical_modules(
+            ["alpha/alpha.go", "beta/beta.go"],
+            &[],
+            config.logical_modules(),
+            &[alpha.clone(), beta.clone()].into(),
+        );
+        let edges = [(beta, alpha)].into();
+        let digest = psm.digest().unwrap();
+        let repeated = psm
+            .clone()
+            .with_go_workspace_graph(&receipt, owners.ownerships(), &edges)
+            .unwrap();
+        assert_eq!(repeated, psm);
+        assert_eq!(repeated.digest().unwrap(), digest);
+        assert!(matches!(
+            repeated.with_go_workspace_graph(
+                &receipt,
+                owners.ownerships(),
+                &std::collections::BTreeSet::new()
+            ),
+            Err(fortress_core::program_semantics::ProgramSemanticError::AnalyzerDisagreement(_))
+        ));
+        // Same symbols and ownership, distinct supervisor evidence.
+        let alternate = GoCollectorPin {
+            supervisor_context_sha256: PIN_V6.supervisor_context_sha256,
+            ..PIN_V5
+        };
+        let changed = observe_go_native_workspace_v5(
+            &fixture.root,
+            selection(),
+            context(),
+            &alternate,
+            reply,
+        )
+        .unwrap();
+        assert!(matches!(
+            psm.with_go_workspace_graph(&changed, owners.ownerships(), &edges),
+            Err(fortress_core::program_semantics::ProgramSemanticError::NativeGraph(reason))
+                if reason.contains("conflicting Go contribution")
+        ));
+    }
+
     /// `T-GO-WORKSPACE-V7-003`
     /// Fortress classification: infrastructure
     #[test]
@@ -4738,18 +4799,19 @@ mod workspace_v4 {
             b"pub fn rust_twice(value: i64) -> i64 { value * 2 }\n",
         )
         .unwrap();
+        let reply = |request: &[u8]| {
+            let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
+            value["request_sha256"] = json!(fortress_core::portable::digest(request));
+            let mut bytes = serde_json::to_vec(&value).unwrap();
+            bytes.push(b'\n');
+            Ok(bytes)
+        };
         let psm = compile_repository_psm_with_go_workspace_v5(
             &fixture.root,
             selection(),
             context(),
             &PIN_V5,
-            |request| {
-                let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
-                value["request_sha256"] = json!(fortress_core::portable::digest(request));
-                let mut bytes = serde_json::to_vec(&value).unwrap();
-                bytes.push(b'\n');
-                Ok(bytes)
-            },
+            reply,
         )
         .expect("Go workspace and Rust package share one declared snapshot");
         let value = serde_json::to_value(&psm).unwrap();
@@ -4787,13 +4849,7 @@ mod workspace_v4 {
             selection(),
             context(),
             &PIN_V5,
-            |request| {
-                let mut value: Value = serde_json::from_slice(CALLER_V5).unwrap();
-                value["request_sha256"] = json!(fortress_core::portable::digest(request));
-                let mut bytes = serde_json::to_vec(&value).unwrap();
-                bytes.push(b'\n');
-                Ok(bytes)
-            },
+            reply,
         )
         .expect("polyglot Snapshot shares Rust and Go implementation facts");
         let audit = serde_json::to_value(audit).unwrap();
@@ -4801,6 +4857,8 @@ mod workspace_v4 {
             finding["rule_id"] == "ARCH-REALIZATION-001"
                 && finding["location"]["path"] == "beta/beta.go"
         }));
+
+        check_workspace_replay(&fixture, psm, reply);
 
         fs::write(
             fixture.root.join("alpha/native.c"),
@@ -7004,6 +7062,34 @@ func Isolated() (string, bool) { return beta.Shadow() }
                     && call["callee"].is_null())
         );
         assert_eq!(model["analyzer_coherency"]["checked_cross_module_calls"], 1);
+
+        let vendor = fixture.root.join("vendor");
+        fs::create_dir_all(&vendor).unwrap();
+        let index = vendor.join("modules.txt");
+        let mut bindings = std::collections::BTreeSet::from([value["binding_sha256"].to_string()]);
+        for bytes in ["", "## workspace\n", "## workspace\r\n"] {
+            fs::write(&index, bytes).unwrap();
+            let indexed = serde_json::to_value(observe("").unwrap()).unwrap();
+            assert!(bindings.insert(indexed["binding_sha256"].to_string()));
+        }
+        for conflict in [
+            "## workspace\n# example.test/x v1.0.0\n## explicit; go 1.22\nexample.test/x\n",
+            "## workspace\n# example.test/nonexistent => ./alpha\n",
+        ] {
+            fs::write(&index, conflict).unwrap();
+            assert!(matches!(
+                observe_go_native_workspace_v9(
+                    &fixture.root,
+                    selection(),
+                    context(),
+                    &PIN_V9,
+                    |_| { panic!("unresolved vendor context reached the worker") }
+                ),
+                Err(GoObservationError::UnsupportedContext)
+            ));
+        }
+        fs::remove_file(index).unwrap();
+        fs::remove_dir(vendor).unwrap();
 
         // Catalog edits do not change the Go request. Reuse the exact native
         // response while checking the independently authored ownership evidence.

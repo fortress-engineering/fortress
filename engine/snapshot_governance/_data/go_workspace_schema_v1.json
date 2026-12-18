@@ -54,6 +54,9 @@
         }
       ]
     },
+    "vendor_index": {
+      "$ref": "#/$defs/file"
+    },
     "workspace_sum": {
       "oneOf": [
         {

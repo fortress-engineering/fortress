@@ -109,6 +109,8 @@ pub struct GoWorkspaceObservation {
     manifest_path: String,
     manifest_sha256: Option<String>,
     workspace_sum: Option<FileBinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vendor_index: Option<FileBinding>,
     metadata: WorkspaceMetadata,
     effective_workspace: &'static str,
 }
@@ -187,6 +189,7 @@ pub fn observe_go_workspace(
         manifest_path: manifest_path.to_owned(),
         manifest_sha256: selected.map(sha256),
         workspace_sum: bind_file(&source.view, format!("{directory}go.work.sum")),
+        vendor_index: bind_file(&source.view, format!("{directory}vendor/modules.txt")),
         metadata,
         effective_workspace: "UNESTABLISHED",
     };

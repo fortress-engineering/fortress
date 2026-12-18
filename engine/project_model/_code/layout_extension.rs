@@ -63,6 +63,7 @@ enum NativeRole {
     Documentation,
     Test,
     Asset,
+    Vendored,
 }
 
 fn label(value: &str) -> bool {

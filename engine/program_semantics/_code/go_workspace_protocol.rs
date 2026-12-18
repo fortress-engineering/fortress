@@ -565,6 +565,24 @@ impl GoWorkspaceAuthoredModule {
     }
 }
 
+// The closed workspace protocol has no external package evidence. Accept
+// only an empty index or the Go workspace header with LF or CRLF. Never silently
+// omit an index which may change import resolution or reject the workspace.
+fn verify_closed_vendor_index(source: &SourceView) -> Result<(), GoObservationError> {
+    for (path, bytes) in source.files() {
+        if path.eq_ignore_ascii_case("vendor/modules.txt")
+            && (path != "vendor/modules.txt"
+                || !matches!(
+                    bytes.as_slice(),
+                    b"" | b"## workspace\n" | b"## workspace\r\n"
+                ))
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+    }
+    Ok(())
+}
+
 /// Derives the complete supported workspace member set from exact source bytes.
 ///
 /// The same strict workspace and module definition parsers used by the native
@@ -576,6 +594,7 @@ impl GoWorkspaceAuthoredModule {
 pub(crate) fn authored_workspace_modules(
     source: &SourceView,
 ) -> Result<Vec<GoWorkspaceAuthoredModule>, GoObservationError> {
+    verify_closed_vendor_index(source)?;
     let definition = source
         .bytes("go.work")
         .ok_or(GoObservationError::UnsupportedContext)?;
@@ -766,6 +785,7 @@ fn admit_go_workspace_version<'a>(
         .source
         .bytes(selected.workspace_path)
         .ok_or(GoObservationError::UnsupportedContext)?;
+    verify_closed_vendor_index(closed.source)?;
     workspace_definition(definition, selected.members)?;
     let mut members = selected.members.to_vec();
     members.sort_by(|left, right| left.directory.cmp(right.directory));
