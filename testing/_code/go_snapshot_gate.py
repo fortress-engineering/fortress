@@ -43,7 +43,7 @@ func (g *Gate) Unlock() { g.Dirty = false; g.Open = true }
     write("beta/beta.go", """package beta
 import "example.test/alpha"
 type Predicate func() bool
-func CanStart() bool { var f Predicate = alpha.Ready; return f() }
+func CanStart() bool { var f Predicate = alpha.Ready; for i := 0; i < 3; i++ { if i == 1 { f = alpha.Ready } }; return f() }
 """)
     facet = "FLOW-CONFIDENTIALITY"
     document("__fortress/governance/information_flow_policy.json", 1, "information-flow-policy",

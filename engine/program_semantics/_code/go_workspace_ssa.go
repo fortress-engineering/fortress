@@ -410,9 +410,26 @@ func basicScalar(t types.Type) bool {
 	return ok && basic.Info()&(types.IsBoolean|types.IsInteger) != 0
 }
 
-// An empty effect bound requires positive coverage of every SSA instruction.
-// Restrict scalar operators to those that cannot panic. No loads, stores,
-// conversions, escaping addresses, calls, defer or channel operations.
+// Operations shared by scalar leaves and wrappers. Require positive evidence
+// for each instruction and exclude operators that can panic.
+func scalarStep(inst ssa.Instruction) bool {
+	switch op := inst.(type) {
+	case *ssa.If, *ssa.Jump:
+		return true
+	case *ssa.Phi:
+		return basicScalar(op.Type())
+	case *ssa.UnOp:
+		return basicScalar(op.X.Type()) && (op.Op == token.NOT || op.Op == token.SUB || op.Op == token.XOR)
+	case *ssa.BinOp:
+		switch op.Op {
+		case token.ADD, token.SUB, token.MUL, token.AND, token.OR, token.XOR, token.AND_NOT,
+			token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+			return basicScalar(op.X.Type()) && basicScalar(op.Y.Type())
+		}
+	}
+	return false
+}
+
 func scalarLeaf(fn *ssa.Function) bool {
 	sig := fn.Signature
 	if fn.Synthetic != "" || sig.Recv() != nil || sig.TypeParams().Len() != 0 || fn.Recover != nil || len(fn.FreeVars) != 0 {
@@ -428,29 +445,9 @@ func scalarLeaf(fn *ssa.Function) bool {
 	returned := false
 	for _, block := range fn.Blocks {
 		for _, inst := range block.Instrs {
-			switch op := inst.(type) {
-			case *ssa.Return:
+			if _, ok := inst.(*ssa.Return); ok {
 				returned = true
-			case *ssa.If, *ssa.Jump:
-			case *ssa.Phi:
-				if !basicScalar(op.Type()) {
-					return false
-				}
-			case *ssa.UnOp:
-				if !basicScalar(op.X.Type()) || (op.Op != token.NOT && op.Op != token.SUB && op.Op != token.XOR) {
-					return false
-				}
-			case *ssa.BinOp:
-				if !basicScalar(op.X.Type()) || !basicScalar(op.Y.Type()) {
-					return false
-				}
-				switch op.Op {
-				case token.ADD, token.SUB, token.MUL, token.AND, token.OR, token.XOR, token.AND_NOT,
-					token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
-				default:
-					return false
-				}
-			default:
+			} else if !scalarStep(inst) {
 				return false
 			}
 		}
@@ -507,38 +504,49 @@ func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []boo
 	}
 }
 
-// Only the callee's function type may change. The wrapper must return
-// the call itself, without additional work, branches or deferred mutation.
-func (out goSSAObservations) observeForward(fn *ssa.Function) {
-	if len(fn.Blocks) != 1 || fn.Synthetic != "" || !nullaryBool(fn.Signature) {
+// The sole call must immediately supply the sole normal return. Before
+// it allow only scalar control flow and function copies or joins. The SSA
+// resolver must agree on a concrete target across every incoming value.
+func (out goSSAObservations) observeForward(fn *ssa.Function, reachable []bool) {
+	if fn.Synthetic != "" || fn.Recover != nil || !nullaryBool(fn.Signature) {
 		return
 	}
-	instructions := fn.Blocks[0].Instrs
-	n := len(instructions)
-	if n < 2 {
-		return
-	}
-	call, ok := instructions[n-2].(*ssa.Call)
-	if !ok || !call.Common().Pos().IsValid() || call.Common().IsInvoke() {
-		return
-	}
-	ret, ok := instructions[n-1].(*ssa.Return)
-	if !ok || len(ret.Results) != 1 || ret.Results[0] != call {
-		return
-	}
-	value := call.Common().Value
-	for i := n - 3; i >= 0; i-- {
-		change, ok := instructions[i].(*ssa.ChangeType)
-		if !ok || value != change {
-			return
+	var terminal *ssa.Call
+	for _, block := range fn.Blocks {
+		for i, inst := range block.Instrs {
+			if scalarStep(inst) {
+				continue
+			}
+			switch op := inst.(type) {
+			case *ssa.ChangeType, *ssa.Phi:
+				if _, ok := inst.(ssa.Value).Type().Underlying().(*types.Signature); !ok {
+					return
+				}
+			case *ssa.Call:
+				if terminal != nil || !reachable[block.Index] || i+2 != len(block.Instrs) {
+					return
+				}
+				ret, ok := block.Instrs[i+1].(*ssa.Return)
+				if !ok || len(ret.Results) != 1 || ret.Results[0] != op {
+					return
+				}
+				terminal = op
+			case *ssa.Return:
+				if terminal == nil || terminal.Block() != block {
+					return
+				}
+			default:
+				return
+			}
 		}
-		value = change.X
 	}
-	callee, ok := value.(*ssa.Function)
-	if !ok || callee.Synthetic != "" || !nullaryBool(callee.Signature) {
+	if terminal == nil || terminal.Common().IsInvoke() || !terminal.Common().Pos().IsValid() {
 		return
 	}
-	out.forwards[call.Common().Pos()] = true
+	target := mergedFunction(terminal.Common().Value)
+	if target != nil && nullaryBool(target.Type().(*types.Signature)) {
+		out.forwards[terminal.Common().Pos()] = true
+	}
 }
 
 // Close the effect bound only when every instruction is accounted for.
@@ -809,11 +817,11 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	out.effectFree = make(map[*types.Func]bool)
 	var visit func(*ssa.Function)
 	visit = func(fn *ssa.Function) {
-		out.observeForward(fn)
 		for _, nested := range fn.AnonFuncs {
 			visit(nested)
 		}
 		reachable := reachableBlocks(fn)
+		out.observeForward(fn, reachable)
 		out.observeBoolReturn(fn, reachable)
 		for _, block := range fn.Blocks {
 			for _, instruction := range block.Instrs {

@@ -186,6 +186,12 @@ func Copied() bool { f := alpha.Flag; return f() }
 func Typed() bool { var f Predicate = alpha.Flag; return f() }
 func Flipped() bool { var f Predicate = alpha.Flag; return !f() }
 func Mutating() bool { alpha.Choice = false; f := alpha.Flag; return f() }
+func ForwardLoop() bool { var f Predicate = alpha.Flag; for i := 0; i < 3; i++ { if i == 1 { f = alpha.Flag } }; return f() }
+func VaryLoop() bool { var f Predicate = alpha.Flag; for i := 0; i < 3; i++ { if i == 1 { f = alpha.Same } }; return f() }
+func Observe() bool { var f Predicate = alpha.Flag; if alpha.Choice { f = alpha.Flag }; return f() }
+func Bypass() bool { for i := 0; i < 3; i++ { if i == 1 { return false } }; return alpha.Flag() }
+func Divisor() bool { x := 1; _ = 1/x; return alpha.Flag() }
+func Extra() bool { alpha.Same(); return alpha.Flag() }
 """,
 }
 
@@ -207,6 +213,7 @@ func TestWitnesses(t *testing.T) {
   if !NamedCall(b) || Different(b) == b || External(alpha.Same, b) != b { t.Fatal("function selection") }
   if b && !Conditional(b) { t.Fatal("conditional function") }
   if !Loop(0) || !Loop(3) { t.Fatal("loop function") }
+  if !ForwardLoop() || VaryLoop() || !Observe() || Bypass() || !Divisor() || !Extra() { t.Fatal("forwarding") }
   if alpha.Same() || alpha.Diff() == b || !Relay() || Invert() { t.Fatal("returns", b) }
   if alpha.Joined() || alpha.Disagree() != b || alpha.Input() != b { t.Fatal("joined return", b) }
   if !alpha.LoopJoined() || alpha.LoopDiff() == b { t.Fatal("loop return", b) }
@@ -418,7 +425,11 @@ def check_ssa(go, worker, digest, environment, directory):
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {"Same": False, "Flag": True, "Joined": False, "LoopJoined": True}
     rows = {row["caller_declaration"]["start_line"]: row for row in beta["calls"]}
-    assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48, 53, 54, 55, 56}, rows.keys()
+    assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62}, rows.keys()
+    assert rows[57]["resolution"] == "STATIC_FUNCTION_VALUE" and rows[57]["forwards_result"]
+    assert rows[58]["resolution"] == "UNRESOLVED_FUNCTION_VALUE"
+    controls = [call for call in beta["calls"] if call["caller_declaration"]["start_line"] >= 58]
+    assert len(controls) == 6 and not any(call.get("forwards_result") for call in controls)
     for line in (53, 54, 55, 56):
         assert rows[line]["resolution"] == "STATIC_FUNCTION_VALUE"
         assert bool(rows[line].get("forwards_result")) == (line in (53, 54))
