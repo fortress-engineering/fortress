@@ -889,6 +889,11 @@ impl GoNativeWorkspaceObservation {
         let (mut calls, mut state_accesses) =
             self.graph_calls(&owners, &declarations, &mut symbols)?;
         let mut limitations = self.observation.limitations.clone();
+        limitations.extend(
+            self.nested_modules
+                .iter()
+                .map(|root| format!("NESTED_MODULE_NOT_SELECTED {root}/go.mod")),
+        );
         if self.schema_version == 9 && !tests.is_empty() {
             let production_count = symbols.len();
             self.append_test_symbols(tests, &owners, &mut symbols)?;

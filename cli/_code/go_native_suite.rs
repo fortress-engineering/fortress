@@ -334,6 +334,7 @@ impl GoAuthoredWorkspaceTestObservations {
 /// The caller must revalidate source and authority when admitting later suite
 /// evidence; this preparation is not execution or a certification conclusion.
 pub struct GoCertificationTestPreparation {
+    pub(super) outside_workspace: Vec<String>,
     graph: fortress_core::audit::RepositoryGoCcgPreparation,
     facts: Vec<GoTestGovernanceFact>,
 }
@@ -453,7 +454,28 @@ impl GoAuthoredWorkspaceTestObservations {
         )
         .map_err(|error| error.to_string())?;
         source.revalidate().map_err(|error| error.to_string())?;
-        Ok((GoCertificationTestPreparation { graph, facts }, inventories))
+        let outside_workspace = source
+            .source_files()
+            .keys()
+            .filter(|path| {
+                path.as_str() == "go.mod"
+                    || path.strip_suffix("/go.mod").is_some_and(|dir| {
+                        !source
+                            .modules()
+                            .iter()
+                            .any(|member| member.directory() == dir)
+                    })
+            })
+            .cloned()
+            .collect();
+        Ok((
+            GoCertificationTestPreparation {
+                outside_workspace,
+                graph,
+                facts,
+            },
+            inventories,
+        ))
     }
 }
 

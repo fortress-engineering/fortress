@@ -7618,8 +7618,68 @@ func Isolated() (string, bool) { return beta.Shadow() }
         );
         assert_eq!(model["analyzer_coherency"]["checked_cross_module_calls"], 1);
 
+        check_nested_boundary(fixture, selection, &value, replay);
         check_vendor_binding(fixture, selection, &value, observe);
         check_catalog_scope(fixture, selection, replay);
+    }
+
+    fn check_nested_boundary(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static>,
+        baseline: &Value,
+        replay: impl Fn(&[u8], &str) -> Result<Vec<u8>, GoObservationError>,
+    ) {
+        let child = fixture.root.join("alpha/nested");
+        fs::create_dir(&child).unwrap();
+        let manifest = child.join("go.mod");
+        let file = child.join("hidden.go");
+        fs::write(&manifest, "module example.test/child\ngo 1.22\n").unwrap();
+        let mut bindings =
+            std::collections::BTreeSet::from([baseline["binding_sha256"].to_string()]);
+        for bytes in ["invalid child", "package hidden\nfunc Hidden() {}\n"] {
+            fs::write(&file, bytes).unwrap();
+            let model = fortress_core::audit::compile_repository_psm_with_go_workspace_v9(
+                &fixture.root,
+                selection(),
+                context(),
+                &PIN_V9,
+                |wire| replay(wire, ""),
+            )
+            .unwrap();
+            let model = serde_json::to_value(model).unwrap();
+            let graph = &model["native_graphs"][0];
+            assert!(bindings.insert(graph["receipt_binding_sha256"].to_string()));
+            assert_eq!(graph["response_sha256"], baseline["response_sha256"]);
+            assert!(
+                graph["limitations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item == "NESTED_MODULE_NOT_SELECTED alpha/nested/go.mod")
+            );
+            assert!(!graph["packages"].to_string().contains("hidden.go"));
+        }
+        fs::remove_file(&manifest).unwrap();
+        let result = observe_go_native_workspace_v9(
+            &fixture.root,
+            selection(),
+            context(),
+            &PIN_V9,
+            |wire| {
+                let request: Value = serde_json::from_slice(wire).unwrap();
+                assert!(
+                    request["files"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["path"] == "alpha/nested/hidden.go")
+                );
+                Err(GoObservationError::Execution("selected child".into()))
+            },
+        );
+        assert!(matches!(result, Err(GoObservationError::Execution(_))));
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(child).unwrap();
     }
 
     fn check_vendor_binding(

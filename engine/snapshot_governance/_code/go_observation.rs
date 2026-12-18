@@ -159,15 +159,13 @@ fn workspace_test_view(
 ) -> Result<SourceView, GoObservationError> {
     // A test-only descendant can have no manifest of its own yet still
     // belong to a nested module. Check before projecting away its ancestors.
-    let mut ancestor = directory;
-    while definition.rsplit_once('/') != Some((ancestor, "go.mod")) {
-        if source.bytes(&format!("{ancestor}/go.mod")).is_some() {
-            return Err(GoObservationError::UnsupportedContext);
-        }
-        ancestor = ancestor
-            .rsplit_once('/')
-            .ok_or(GoObservationError::UnsupportedContext)?
-            .0;
+    let member = definition
+        .strip_suffix("/go.mod")
+        .ok_or(GoObservationError::UnsupportedContext)?;
+    if crate::program_semantics::go_observation::nested_module_root(source, directory, member)?
+        .is_some()
+    {
+        return Err(GoObservationError::UnsupportedContext);
     }
     let mut files = Vec::new();
     for (path, bytes) in source.files() {

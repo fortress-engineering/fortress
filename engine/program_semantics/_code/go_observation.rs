@@ -442,6 +442,25 @@ pub(crate) fn independent_rust_input(filename: &str) -> bool {
         || matches!(filename, "Cargo.toml" | "Cargo.lock")
 }
 
+// A go.mod between a package and its selected member ends the parent's
+// inventory, even for test-only descendants and malformed child manifests.
+pub(crate) fn nested_module_root<'a>(
+    source: &SourceView,
+    mut directory: &'a str,
+    member: &str,
+) -> Result<Option<&'a str>, GoObservationError> {
+    while directory != member {
+        if source.bytes(&format!("{directory}/go.mod")).is_some() {
+            return Ok(Some(directory));
+        }
+        directory = directory
+            .rsplit_once('/')
+            .ok_or(GoObservationError::UnsupportedContext)?
+            .0;
+    }
+    Ok(None)
+}
+
 pub(crate) fn admit_go<'a>(
     selection: ExactClosedPackage<'a>,
     pin: &'a GoCollectorPin<'a>,

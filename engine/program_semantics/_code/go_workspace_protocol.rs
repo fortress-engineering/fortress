@@ -165,6 +165,10 @@ pub struct GoNativeWorkspaceObservation {
     response_sha256: String,
     provenance: serde_json::Value,
     observation: Response,
+    // Host selection is bound by the full source digest. It is not a fact
+    // reported by the worker; expose its scope in the composed graph.
+    #[serde(skip)]
+    nested_modules: BTreeSet<String>,
 }
 
 impl GoNativeWorkspaceObservation {
@@ -492,6 +496,7 @@ impl GoNativeWorkspaceObservation {
 /// Admitted workspace request with an exact-source and pinned-host binding.
 pub(crate) struct GoWorkspaceRequest<'a> {
     core: GoModuleRequest<'a>,
+    nested_modules: BTreeSet<String>,
     workspace: WorkspaceIdentity,
     version: u16,
 }
@@ -835,8 +840,15 @@ fn admit_go_workspace_version<'a>(
         identities: Vec::new(),
         packages: BTreeMap::new(),
     };
-    let module_packages =
-        collect_workspace_files(closed, &members, &modules, version, &mut inventory)?;
+    let mut nested_modules = BTreeSet::new();
+    let module_packages = collect_workspace_files(
+        closed,
+        &members,
+        &modules,
+        version,
+        &mut inventory,
+        &mut nested_modules,
+    )?;
     if inventory
         .files
         .values()
@@ -871,15 +883,21 @@ fn admit_go_workspace_version<'a>(
         },
         modules,
     };
-    seal_workspace(
+    let core = seal_workspace(
         closed,
         selected,
         pin,
         build_context,
         version,
-        workspace,
+        &workspace,
         inventory,
-    )
+    )?;
+    Ok(GoWorkspaceRequest {
+        core,
+        nested_modules,
+        workspace,
+        version,
+    })
 }
 
 fn collect_workspace_files<'a>(
@@ -888,6 +906,7 @@ fn collect_workspace_files<'a>(
     modules: &[ModuleIdentity],
     version: u16,
     inventory: &mut Inventory<'a>,
+    nested_modules: &mut BTreeSet<String>,
 ) -> Result<Vec<BTreeMap<String, String>>, GoObservationError> {
     let mut module_packages = vec![BTreeMap::<String, String>::new(); members.len()];
     let mut total = 0usize;
@@ -930,6 +949,21 @@ fn collect_workspace_files<'a>(
             || !folded.insert(path.to_ascii_lowercase())
         {
             return Err(GoObservationError::UnsupportedContext);
+        }
+        if version == 9
+            && let Some(root) = crate::program_semantics::go_observation::nested_module_root(
+                closed.source,
+                dir,
+                members[index].directory,
+            )?
+        {
+            if !nested_modules.contains(root) {
+                if nested_modules.len() >= MAX_FILES {
+                    return Err(GoObservationError::ResourceLimit);
+                }
+                nested_modules.insert(root.to_owned());
+            }
+            continue;
         }
         // Rust files and Cargo manifests are independent inputs to the shared
         // repository PSM.
@@ -1010,9 +1044,9 @@ fn seal_workspace<'a>(
     pin: &'a GoCollectorPin<'a>,
     build_context: GoBuildContext,
     version: u16,
-    workspace: WorkspaceIdentity,
+    workspace: &WorkspaceIdentity,
     inventory: Inventory<'a>,
-) -> Result<GoWorkspaceRequest<'a>, GoObservationError> {
+) -> Result<GoModuleRequest<'a>, GoObservationError> {
     let definition = closed
         .source
         .bytes(selected.workspace_path)
@@ -1071,7 +1105,7 @@ fn seal_workspace<'a>(
     let context_bytes = serde_json::to_vec(&WireContext {
         source_context: &context,
         build_context: &build_context,
-        workspace: &workspace,
+        workspace,
     })
     .map_err(|_| GoObservationError::WireEncoding)?;
     let base = seal_go_request(
@@ -1090,17 +1124,12 @@ fn seal_workspace<'a>(
             _ => return Err(GoObservationError::UnsupportedContext),
         },
     )?;
-    let core = GoModuleRequest {
+    Ok(GoModuleRequest {
         base,
         build_context,
-        module: workspace_root(&workspace),
+        module: workspace_root(workspace),
         comparison: selected.comparison,
         owners: inventory.owners,
-    };
-    Ok(GoWorkspaceRequest {
-        core,
-        workspace,
-        version,
     })
 }
 
@@ -1354,11 +1383,7 @@ impl GoWorkspaceRequest<'_> {
             || answer.producer != producer
             || answer.go_toolchain != self.core.base.pin.go_toolchain
             || answer.request_sha256 != self.core.base.request_sha256
-            || !answer
-                .limitations
-                .iter()
-                .map(String::as_str)
-                .eq(limitations.iter().copied())
+            || answer.limitations != limitations
             || answer.context.as_ref() != Some(&self.core.base.context)
             || answer.context_sha256.as_deref() != Some(self.core.base.context_sha256.as_str())
             || answer.build_context.as_ref() != Some(&self.core.build_context)
@@ -1437,6 +1462,7 @@ impl GoWorkspaceRequest<'_> {
             provenance: self.core.base.provenance.clone(),
             observation: serde_json::from_value(observation)
                 .map_err(|_| GoObservationError::InvalidResponse)?,
+            nested_modules: self.nested_modules.clone(),
         })
     }
 }

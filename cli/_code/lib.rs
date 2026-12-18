@@ -1378,6 +1378,18 @@ fn compile_go_certification_request<E: Write>(
                 .then(|| run.mapped().unaccounted_subtest(inventories))
                 .flatten();
             review = go_execution_review(&execution, missing.as_ref());
+            if let Some(first) = prepared.outside_workspace.first() {
+                let more = prepared.outside_workspace.len() - 1;
+                let rest = if more == 0 {
+                    String::new()
+                } else {
+                    format!(" (+{more} more)")
+                };
+                review.push(format!(
+                    "Outside Go workspace test scope — {}{rest}. Verify separately.",
+                    first.escape_debug()
+                ));
+            }
         }
         Ok::<_, String>(execution)
     };
