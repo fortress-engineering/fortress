@@ -677,6 +677,39 @@ func boolProjection(fn *ssa.Function) *bool {
 
 // Use the compiler's lifted values. A missing or disagreeing normal exit
 // cannot establish a singleton domain. Do not infer termination or purity.
+// Short-circuit expressions can join both Boolean constants even when a
+// predecessor cannot take the edge to this return. Use only unfiltered SSA
+// constants to exclude an edge, never the conclusion of the join being proved.
+func returnedBool(v ssa.Value, reachable []bool) (bool, bool) {
+	phi, ok := v.(*ssa.Phi)
+	if !ok || len(phi.Edges) > 256 {
+		return exactBool(v)
+	}
+	var result, found bool
+	for i, pred := range phi.Block().Preds {
+		if !reachable[pred.Index] {
+			continue
+		}
+		if branch, ok := pred.Instrs[len(pred.Instrs)-1].(*ssa.If); ok {
+			if cond, known := exactBool(branch.Cond); known {
+				taken := pred.Succs[0]
+				if !cond {
+					taken = pred.Succs[1]
+				}
+				if taken != phi.Block() {
+					continue
+				}
+			}
+		}
+		value, known := exactBool(phi.Edges[i])
+		if !known || (found && result != value) {
+			return false, false
+		}
+		result, found = value, true
+	}
+	return result, found
+}
+
 func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []bool) {
 	object, ok := fn.Object().(*types.Func)
 	if !ok || fn.Synthetic != "" || fn.Recover != nil || !nullaryBool(fn.Signature) {
@@ -696,7 +729,7 @@ func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []boo
 			case ssa.CallInstruction, *ssa.RunDefers, *ssa.Panic:
 				return
 			case *ssa.Return:
-				value, known := exactBool(op.Results[0])
+				value, known := returnedBool(op.Results[0], reachable)
 				if !known || (result != nil && *result != value) {
 					return
 				}

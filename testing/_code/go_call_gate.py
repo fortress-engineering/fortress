@@ -230,6 +230,10 @@ func Changed() bool { v, _ := alpha.Good(); return !v }
 func Delayed() bool { v, _ := alpha.Later(); return v }
 func Cycle() (bool,error) { return Cycle() }
 func Recursive() bool { v, _ := Cycle(); return v }
+const Number = 1
+func InRange() bool { x := true; for i:=0;i<3;i++ { if i==1 { x=4>3 } }; return x && Number>=1 && Number<=2 }
+func Neither() bool { x := false; for i:=0;i<3;i++ { if i==1 { x=4<3 } }; return x || Number<1 || Number>2 }
+func Uncertain() bool { x := true; if alpha.Choice { x=false }; return x && Number>=1 && Number<=2 }
 """,
 }
 
@@ -248,6 +252,7 @@ func TestNilReceiver(t *testing.T) {
 func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
+  if !InRange() || Neither() || Uncertain()==b { t.Fatal("short circuit", b) }
   if !Project() || Boxed() || Missing() || Guard() || ViaPair() || Conflict()!=b || Changed() || Delayed()!=b {
    t.Fatal("correlated results", b)
   }
@@ -507,11 +512,11 @@ def check_ssa(go, worker, digest, environment, directory):
     packages = {row["import_path"]: row for row in answer["observed_packages"]}
     alpha, beta = (packages["example.test/" + name] for name in ("alpha", "beta"))
     declarations = alpha["declarations"] + beta["declarations"]
-    assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag", "Unused"}
+    assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag", "Unused", "InRange", "Neither"}
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {
                 "Same": False, "Flag": True, "Joined": False, "LoopJoined": True, "Unused": False,
-                "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False}
+                "InRange": True, "Neither": False, "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False}
     sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
     literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
     assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [
