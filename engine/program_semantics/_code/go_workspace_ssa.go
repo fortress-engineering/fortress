@@ -839,7 +839,89 @@ func scalarLeaf(fn *ssa.Function) bool {
 	return returned
 }
 
+// Use the pinned target's integer width for SSA arithmetic. Go constants
+// are arbitrary precision, whereas the runtime operands wrap at their type.
+func integerBits(v ssa.Value) (uint64, bool) {
+	c, ok := v.(*ssa.Const)
+	if !ok || c.Value == nil || c.Value.Kind() != constant.Int {
+		return 0, false
+	}
+	if n, ok := constant.Int64Val(c.Value); ok {
+		return uint64(n), true
+	}
+	return constant.Uint64Val(c.Value)
+}
+
+func integerOperand(v ssa.Value) constant.Value {
+	if c, ok := v.(*ssa.Const); ok && c.Value != nil && c.Value.Kind() == constant.Int {
+		return c.Value
+	}
+	op, ok := v.(*ssa.BinOp)
+	if !ok || (op.Op != token.ADD && op.Op != token.SUB) {
+		return nil
+	}
+	x, left := integerBits(op.X)
+	y, right := integerBits(op.Y)
+	t, basic := op.Type().Underlying().(*types.Basic)
+	if !left || !right || !basic || t.Info()&types.IsInteger == 0 || t.Info()&types.IsUntyped != 0 {
+		return nil
+	}
+	bits := x + y
+	if op.Op == token.SUB {
+		bits = x - y
+	}
+	// Workspace admission requires the compiler and target to be amd64.
+	width := types.SizesFor("gc", "amd64").Sizeof(t) * 8
+	if width <= 0 || width > 64 {
+		return nil
+	}
+	shift := uint(64 - width)
+	if t.Info()&types.IsUnsigned != 0 {
+		return constant.MakeUint64(bits << shift >> shift)
+	}
+	return constant.MakeInt64(int64(bits<<shift) >> shift)
+}
+
+// Compare a fixed operand with every incoming SSA value. A mixed result,
+// unknown load or loop-carried computation cannot establish a single exit.
+func integerComparison(cmp *ssa.BinOp) (bool, bool) {
+	switch cmp.Op {
+	case token.LSS, token.LEQ, token.GTR, token.GEQ, token.EQL, token.NEQ:
+	default:
+		return false, false
+	}
+	fixed, other := integerOperand(cmp.Y), cmp.X
+	reversed := fixed == nil
+	if reversed {
+		fixed, other = integerOperand(cmp.X), cmp.Y
+	}
+	if fixed == nil {
+		return false, false
+	}
+	var result, found bool
+	ok := visitMergedValues(other, func(v ssa.Value) bool {
+		value := integerOperand(v)
+		if value == nil {
+			return false
+		}
+		left, right := value, fixed
+		if reversed {
+			left, right = right, left
+		}
+		b := constant.Compare(left, cmp.Op, right)
+		if found && b != result {
+			return false
+		}
+		result, found = b, true
+		return true
+	})
+	return result, ok && found
+}
+
 func exactBool(value ssa.Value) (bool, bool) {
+	if cmp, ok := value.(*ssa.BinOp); ok {
+		return integerComparison(cmp)
+	}
 	// A phi (including a loop backedge) is exact only when every concrete
 	// input has the same compiler constant. No branch feasibility inference.
 	var result, found bool

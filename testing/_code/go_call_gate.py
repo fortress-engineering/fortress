@@ -277,6 +277,12 @@ func PairedComplement() bool { v, err := alpha.JoinedPair(); return !v || err !=
 func PairedNested() bool { v, err := alpha.NestedPair(); return v && err == nil }
 func Separate() bool { v, err := alpha.SeparatePair(); return v && err == nil }
 func Repeated() bool { v, _ := alpha.Load(); _, e := alpha.Load(); return v && e == nil }
+func UpperBound() bool { var n uint8=254; if alpha.Choice {n=255}; return n<254 }
+func WideBound() bool { var n uint64=1<<63; if alpha.Choice {n=1<<64-1}; return n<1<<63 }
+func MixedBound() bool { var n int8=-128; if alpha.Choice {n=127}; return n<0 }
+func SignedWrap() bool { var n int8=127; n++; return n<0 }
+func UnsignedWrap() bool { var n uint8=0; n--; return n<255 }
+func MixedWrap() bool { var n uint8=254; if alpha.Choice {n=255}; n++; return n>0 }
 """,
 }
 
@@ -314,6 +320,9 @@ func TestWitnesses(t *testing.T) {
    if !PairedLoop() || Paired() || !PairedComplement() || PairedNested() || Separate() != (b && !other) {
     t.Fatal("return pair", b, other)
    }
+  }
+  if UpperBound() || WideBound() || MixedBound()==b || !SignedWrap() || UnsignedWrap() || MixedWrap()==b {
+   t.Fatal("integer boundary", b)
   }
   if !InRange() || Neither() || Uncertain()==b { t.Fatal("short circuit", b) }
   if Both() || !Either() || Reversed() || Selected() || Dependent()!=b || Foreign()!=b || Repeated() {
@@ -739,13 +748,14 @@ def check_ssa(go, worker, digest, environment, directory):
     packages = {row["import_path"]: row for row in answer["observed_packages"]}
     alpha, beta = (packages["example.test/" + name] for name in ("alpha", "beta"))
     declarations = alpha["declarations"] + beta["declarations"]
-    assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag", "Unused", "InRange", "Neither"}
+    assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag", "Unused", "InRange", "Neither", "SignedWrap", "UnsignedWrap"}
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {
                 "Same": False, "Flag": True, "Joined": False, "LoopJoined": True, "Unused": False,
                 "InRange": True, "Neither": False, "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False,
                 "Changed": False, "Both": False, "Either": True, "Reversed": False, "Selected": False,
-                "PairedLoop": True, "Paired": False, "PairedComplement": True, "PairedNested": False}
+                "PairedLoop": True, "Paired": False, "PairedComplement": True, "PairedNested": False,
+                "UpperBound": False, "WideBound": False, "SignedWrap": True, "UnsignedWrap": False}
     sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
     literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
     assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [
