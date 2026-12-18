@@ -109,12 +109,60 @@ pub struct GoWorkspaceSelection<'a> {
 struct WorkspaceIdentity {
     definition: SourceIdentity,
     modules: Vec<ModuleIdentity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    local_replacements: Vec<LocalReplacement<ModuleIdentity>>,
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LocalReplacement<T> {
+    version: String,
+    module: T,
+}
+
+impl WorkspaceIdentity {
+    fn verify_closure(&self, packages: &[Facts]) -> Result<(), GoObservationError> {
+        if self.local_replacements.is_empty()
+            && packages.len() != self.modules.iter().map(|m| m.packages.len()).sum::<usize>()
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        if !self.local_replacements.is_empty() {
+            let observed = packages
+                .iter()
+                .map(|p| (p.import_path.as_str(), p))
+                .collect::<BTreeMap<_, _>>();
+            let mut reached = BTreeSet::new();
+            for root in self.modules.iter().flat_map(|m| &m.packages) {
+                if !walk_package_graph(
+                    &root.import_path,
+                    &observed,
+                    &mut BTreeSet::new(),
+                    &mut reached,
+                ) {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+            }
+            if reached.len() != packages.len() {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        Ok(())
+    }
+
+    fn compiler_modules(&self) -> impl Iterator<Item = &ModuleIdentity> {
+        self.modules
+            .iter()
+            .chain(self.local_replacements.iter().map(|r| &r.module))
+    }
 }
 
 #[derive(Serialize)]
 struct WireWorkspace<'a> {
     definition: RequestFile<'a>,
     modules: Vec<WireModule<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    local_replacements: Vec<LocalReplacement<WireModule<'a>>>,
 }
 
 #[derive(Serialize)]
@@ -539,7 +587,7 @@ fn workspace_directories<'a>(lines: &[&'a str]) -> Result<Vec<&'a str>, GoObserv
 // stay with Go's modfile parser and driver, never a host-side resolver.
 fn member_requirements<'a>(
     lines: &[&'a str],
-    required: &mut BTreeSet<&'a str>,
+    required: &mut BTreeMap<&'a str, BTreeSet<&'a str>>,
 ) -> Result<(), GoObservationError> {
     let (rows, block) = match lines {
         ["require (", rows @ .., ")"] => (rows, true),
@@ -552,7 +600,7 @@ fn member_requirements<'a>(
         }
         match (words.next(), words.next(), words.next()) {
             (Some(name), Some(version), None) if version.starts_with('v') => {
-                required.insert(name);
+                required.entry(name).or_default().insert(version);
             }
             _ => return Err(GoObservationError::UnsupportedContext),
         }
@@ -560,24 +608,86 @@ fn member_requirements<'a>(
     Ok(())
 }
 
-fn check_member_replacements(
+struct WorkspaceLayout {
+    members: Vec<GoWorkspaceAuthoredModule>,
+    replacements: Vec<LocalReplacement<GoWorkspaceAuthoredModule>>,
+}
+
+// The host checks portable, disjoint roots before any tool can read them.
+// Only one exact requested version is admissible without version resolution.
+fn local_dependencies(
+    source: &SourceView,
     lines: &[&str],
-    modules: &[GoWorkspaceAuthoredModule],
-) -> Result<(), GoObservationError> {
+    members: &[GoWorkspaceAuthoredModule],
+    mut required: BTreeMap<&str, BTreeSet<&str>>,
+) -> Result<Vec<LocalReplacement<GoWorkspaceAuthoredModule>>, GoObservationError> {
+    let mut roots = members
+        .iter()
+        .map(|m| m.directory.to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    let mut dependencies = Vec::new();
+    for member in members {
+        required.remove(member.module_path());
+    }
     for line in lines {
         let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
-        let ["replace", name, version, "=>", target] = fields.as_slice() else {
-            return Err(GoObservationError::UnsupportedContext);
+        let (name, version, target) = match fields.as_slice() {
+            ["replace", name, "=>", target] => (*name, None, *target),
+            ["replace", name, version, "=>", target] if version.starts_with('v') => {
+                (*name, Some(*version), *target)
+            }
+            _ => return Err(GoObservationError::UnsupportedContext),
         };
-        if !version.starts_with('v')
-            || !modules.iter().any(|m| {
-                m.module_path() == *name && target.strip_prefix("./") == Some(m.directory())
+        let directory = target
+            .strip_prefix("./")
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        if members
+            .iter()
+            .any(|m| m.module_path() == name && m.directory() == directory)
+            && version.is_some()
+        {
+            continue;
+        }
+        let versions = required
+            .remove(name)
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        let requested = versions
+            .first()
+            .copied()
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        let folded = directory.to_ascii_lowercase();
+        if versions.len() != 1
+            || version.is_some_and(|v| v != requested)
+            || !portable_ascii_path(directory)
+            || directory.split('/').any(reserved)
+            || roots.len() >= MAX_PACKAGES
+            || roots.iter().any(|root| {
+                root == &folded
+                    || root.starts_with(&format!("{folded}/"))
+                    || folded.starts_with(&format!("{root}/"))
             })
         {
             return Err(GoObservationError::UnsupportedContext);
         }
+        let manifest = source
+            .bytes(&format!("{directory}/go.mod"))
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        module_definition(manifest, name)?;
+        roots.push(folded);
+        dependencies.push(LocalReplacement {
+            version: requested.to_owned(),
+            module: GoWorkspaceAuthoredModule {
+                has_requirements: false,
+                directory: directory.to_owned(),
+                module_path: name.to_owned(),
+            },
+        });
     }
-    Ok(())
+    if !required.is_empty() {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    dependencies.sort_by(|a, b| a.module.directory.cmp(&b.module.directory));
+    Ok(dependencies)
 }
 
 /// Exact authored member identity derived from verified workspace source.
@@ -637,6 +747,10 @@ fn verify_closed_vendor_index(source: &SourceView) -> Result<(), GoObservationEr
 pub(crate) fn authored_workspace_modules(
     source: &SourceView,
 ) -> Result<Vec<GoWorkspaceAuthoredModule>, GoObservationError> {
+    Ok(workspace_layout(source)?.members)
+}
+
+fn workspace_layout(source: &SourceView) -> Result<WorkspaceLayout, GoObservationError> {
     verify_closed_vendor_index(source)?;
     let definition = source
         .bytes("go.work")
@@ -649,7 +763,7 @@ pub(crate) fn authored_workspace_modules(
             .unwrap_or(lines.len()),
     );
     let directories = workspace_directories(uses)?;
-    let mut required = BTreeSet::new();
+    let mut required = BTreeMap::new();
     let mut modules = Vec::new();
     let mut seen_directories = BTreeSet::new();
     let mut seen_paths = BTreeSet::new();
@@ -686,12 +800,12 @@ pub(crate) fn authored_workspace_modules(
     }) {
         return Err(GoObservationError::UnsupportedContext);
     }
-    if required.iter().any(|name| !seen_paths.contains(*name)) {
-        return Err(GoObservationError::UnsupportedContext);
-    }
-    check_member_replacements(replacements, &modules)?;
+    let replacements = local_dependencies(source, replacements, &modules, required)?;
     modules.sort_by(|left, right| left.module_path.cmp(&right.module_path));
-    Ok(modules)
+    Ok(WorkspaceLayout {
+        members: modules,
+        replacements,
+    })
 }
 
 /// Creates a closed request for the selected workspace and entry package.
@@ -757,8 +871,12 @@ fn workspace_modules(
     closed: ExactClosedPackage<'_>,
     version: u16,
     members: &[GoWorkspaceMember<'_>],
-) -> Result<Vec<ModuleIdentity>, GoObservationError> {
-    let authored = authored_workspace_modules(closed.source)?;
+) -> Result<(Vec<ModuleIdentity>, Vec<String>), GoObservationError> {
+    let layout = workspace_layout(closed.source)?;
+    let authored = layout.members;
+    if version != 9 && !layout.replacements.is_empty() {
+        return Err(GoObservationError::UnsupportedContext);
+    }
     let selected = members
         .iter()
         .map(|m| (m.directory, m.module_path))
@@ -790,7 +908,26 @@ fn workspace_modules(
             packages: Vec::new(),
         });
     }
-    Ok(modules)
+    let mut versions = Vec::new();
+    for dependency in layout.replacements {
+        let root = dependency.module.directory;
+        let path = format!("{root}/go.mod");
+        let bytes = closed
+            .source
+            .bytes(&path)
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        versions.push(dependency.version);
+        modules.push(ModuleIdentity {
+            root_directory: root,
+            path: dependency.module.module_path,
+            definition: SourceIdentity {
+                path,
+                sha256: sha256(bytes),
+            },
+            packages: Vec::new(),
+        });
+    }
+    Ok((modules, versions))
 }
 
 fn admit_go_workspace_version<'a>(
@@ -832,18 +969,12 @@ fn admit_go_workspace_version<'a>(
     }
     let mut members = selected.members.to_vec();
     members.sort_by(|left, right| left.directory.cmp(right.directory));
-    let mut modules = workspace_modules(closed, version, &members)?;
-    let mut inventory = Inventory {
-        files: BTreeMap::new(),
-        owners: BTreeMap::new(),
-        wire: Vec::new(),
-        identities: Vec::new(),
-        packages: BTreeMap::new(),
-    };
+    let (mut modules, versions) = workspace_modules(closed, version, &members)?;
+    let mut inventory = Inventory::default();
     let mut nested_modules = BTreeSet::new();
     let module_packages = collect_workspace_files(
         closed,
-        &members,
+        members.len(),
         &modules,
         version,
         &mut inventory,
@@ -868,6 +999,11 @@ fn admit_go_workspace_version<'a>(
             })
             .collect();
     }
+    let local_replacements = versions
+        .into_iter()
+        .zip(modules.split_off(members.len()))
+        .map(|(version, module)| LocalReplacement { version, module })
+        .collect();
     let flattened = modules
         .iter()
         .flat_map(|module| module.packages.iter())
@@ -882,6 +1018,7 @@ fn admit_go_workspace_version<'a>(
             sha256: sha256(definition),
         },
         modules,
+        local_replacements,
     };
     let core = seal_workspace(
         closed,
@@ -900,30 +1037,33 @@ fn admit_go_workspace_version<'a>(
     })
 }
 
+fn production_directories(source: &SourceView) -> BTreeSet<&str> {
+    // The production semantic worker cannot type-check a directory with only
+    // test files. Keep those bytes in the physical source binding; a separate
+    // native test selection must establish their package and execution facts.
+    source
+        .files()
+        .keys()
+        .filter(|path| path.strip_suffix(".go").is_some() && !path.ends_with("_test.go"))
+        .filter_map(|path| path.rsplit_once('/').map(|(directory, _)| directory))
+        .collect()
+}
+
 fn collect_workspace_files<'a>(
     closed: ExactClosedPackage<'a>,
-    members: &[GoWorkspaceMember<'_>],
+    member_count: usize,
     modules: &[ModuleIdentity],
     version: u16,
     inventory: &mut Inventory<'a>,
     nested_modules: &mut BTreeSet<String>,
 ) -> Result<Vec<BTreeMap<String, String>>, GoObservationError> {
-    let mut module_packages = vec![BTreeMap::<String, String>::new(); members.len()];
+    let mut module_packages = vec![BTreeMap::<String, String>::new(); modules.len()];
     let mut total = 0usize;
     let mut folded = BTreeSet::new();
-    // The production semantic worker cannot type-check a directory with only
-    // test files. Keep those bytes in the physical source binding; a separate
-    // native test selection must establish their package and execution facts.
-    let production_directories = closed
-        .source
-        .files()
-        .keys()
-        .filter(|path| path.strip_suffix(".go").is_some() && !path.ends_with("_test.go"))
-        .filter_map(|path| path.rsplit_once('/').map(|(directory, _)| directory))
-        .collect::<BTreeSet<_>>();
+    let production_directories = production_directories(closed.source);
     for (path, bytes) in closed.source.files() {
-        let located = members.iter().enumerate().find_map(|(index, member)| {
-            path.strip_prefix(&format!("{}/", member.directory))
+        let located = modules.iter().enumerate().find_map(|(index, member)| {
+            path.strip_prefix(&format!("{}/", member.root_directory))
                 .map(|relative| (index, relative))
         });
         let Some((index, relative)) = located else {
@@ -943,7 +1083,7 @@ fn collect_workspace_files<'a>(
             continue;
         }
         let (dir, _) = path.rsplit_once('/').unwrap_or(("", path));
-        if has_case_alias(path, members[index].directory)
+        if has_case_alias(path, &modules[index].root_directory)
             || !relative_directory(relative_dir)
             || !valid_source_path(path, dir, filename)
             || !folded.insert(path.to_ascii_lowercase())
@@ -954,7 +1094,7 @@ fn collect_workspace_files<'a>(
             && let Some(root) = crate::program_semantics::go_observation::nested_module_root(
                 closed.source,
                 dir,
-                members[index].directory,
+                &modules[index].root_directory,
             )?
         {
             if !nested_modules.contains(root) {
@@ -976,7 +1116,10 @@ fn collect_workspace_files<'a>(
         if Path::new(filename).extension() != Some(OsStr::new("go")) {
             return Err(GoObservationError::UnsupportedContext);
         }
-        if version >= 8 && filename.ends_with("_test.go") && !production_directories.contains(dir) {
+        if version >= 8
+            && filename.ends_with("_test.go")
+            && (index >= member_count || !production_directories.contains(dir))
+        {
             continue;
         }
         total = total.saturating_add(bytes.len());
@@ -984,9 +1127,9 @@ fn collect_workspace_files<'a>(
             return Err(GoObservationError::ResourceLimit);
         }
         let package = if relative_dir.is_empty() {
-            members[index].module_path.to_owned()
+            modules[index].path.clone()
         } else {
-            format!("{}/{relative_dir}", members[index].module_path)
+            format!("{}/{relative_dir}", modules[index].path)
         };
         module_packages[index]
             .entry(package.clone())
@@ -1027,8 +1170,7 @@ fn workspace_root(workspace: &WorkspaceIdentity) -> ModuleIdentity {
             sha256: workspace.definition.sha256.clone(),
         },
         packages: workspace
-            .modules
-            .iter()
+            .compiler_modules()
             .flat_map(|module| module.packages.iter())
             .map(|package| Package {
                 import_path: package.import_path.clone(),
@@ -1058,9 +1200,8 @@ fn seal_workspace<'a>(
         target_arch: selected.target_arch.into(),
         source_inventory: inventory.identities,
     };
-    let wire_modules = workspace
-        .modules
-        .iter()
+    let mut wire_modules = workspace
+        .compiler_modules()
         .map(|module| {
             let bytes = closed
                 .source
@@ -1078,6 +1219,15 @@ fn seal_workspace<'a>(
             })
         })
         .collect::<Result<Vec<_>, GoObservationError>>()?;
+    let local_replacements = workspace
+        .local_replacements
+        .iter()
+        .zip(wire_modules.split_off(workspace.modules.len()))
+        .map(|(r, module)| LocalReplacement {
+            version: r.version.clone(),
+            module,
+        })
+        .collect();
     let wire = serde_json::to_vec(&WireRequest {
         request: Request {
             schema_version: version,
@@ -1095,6 +1245,7 @@ fn seal_workspace<'a>(
                 source_base64: STANDARD.encode(definition),
             },
             modules: wire_modules,
+            local_replacements,
         },
         type_comparison: selected.comparison,
     })
@@ -1440,16 +1591,9 @@ impl GoWorkspaceRequest<'_> {
                 self.version < 7,
                 self.version >= 9,
             )?;
-            if self.version >= 7
-                && module_answer.observed_packages.len()
-                    != self
-                        .workspace
-                        .modules
-                        .iter()
-                        .map(|module| module.packages.len())
-                        .sum::<usize>()
-            {
-                return Err(GoObservationError::InvalidResponse);
+            if self.version >= 7 {
+                self.workspace
+                    .verify_closure(&module_answer.observed_packages)?;
             }
         } else {
             self.core.verify_refusal(&module_answer, &selected)?;

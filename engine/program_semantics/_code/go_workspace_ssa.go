@@ -43,7 +43,7 @@ func closedMember(members []goModuleInput, name string) string {
 	return ""
 }
 
-func closedModule(data []byte, members []goModuleInput) (string, bool) {
+func closedModule(data []byte, members []goModuleInput, required map[string]string) (string, bool) {
 	file, err := modfile.Parse("go.mod", data, nil)
 	if err != nil || file.Module == nil || file.Go == nil || file.Go.Version != "1.22" ||
 		file.Toolchain != nil || len(file.Replace)+len(file.Exclude)+len(file.Retract) != 0 {
@@ -54,8 +54,11 @@ func closedModule(data []byte, members []goModuleInput) (string, bool) {
 			return "", false
 		}
 	}
-	// Requirements constrain versions. Only workspace members can supply
-	// source here, and only go/types imports establish observed graph edges.
+	// This scope accepts direct local replacements. A further requirement
+	// from a dependency would need additional version selection evidence.
+	if required == nil && len(file.Require) != 0 {
+		return "", false
+	}
 	seen := make(map[string]bool)
 	for _, req := range file.Require {
 		m := req.Mod
@@ -63,11 +66,17 @@ func closedModule(data []byte, members []goModuleInput) (string, bool) {
 			return "", false
 		}
 		seen[m.Path] = true
+		if previous, ok := required[m.Path]; ok && previous != m.Version {
+			required[m.Path] = "" // Ambiguous version selection requires driver evidence.
+		} else {
+			required[m.Path] = m.Version
+		}
 	}
 	return file.Module.Mod.Path, true
 }
 
-func closedWorkspace(data []byte, members []goModuleInput) ([]string, bool) {
+func closedWorkspace(data []byte, workspace *goWorkspaceInput) ([]string, bool) {
+	members := workspace.Modules
 	file, err := modfile.ParseWork("go.work", data, nil)
 	if err != nil || file.Go == nil || file.Go.Version != "1.22" || file.Toolchain != nil {
 		return nil, false
@@ -77,15 +86,32 @@ func closedWorkspace(data []byte, members []goModuleInput) ([]string, bool) {
 			return nil, false
 		}
 	}
-	// A version-specific replacement can point back to the already
-	// captured member. Never follow a replacement to discover new roots.
+	// Reconcile every redirect against an exact captured root. A main
+	// module can only be replaced at an explicit version.
+	local := make(map[string]localReplacement[goModuleInput])
+	for _, r := range workspace.Replacements {
+		if module.Check(r.Module.Path, r.Version) != nil || closedMember(members, r.Module.Path) != "" {
+			return nil, false
+		}
+		local[r.Module.Path] = r
+	}
 	seen := make(map[module.Version]bool)
 	for _, repl := range file.Replace {
-		if seen[repl.Old] || module.Check(repl.Old.Path, repl.Old.Version) != nil ||
-			repl.New.Version != "" || repl.New.Path == "" || repl.New.Path != closedMember(members, repl.Old.Path) {
+		if seen[repl.Old] || repl.New.Version != "" || repl.New.Path == "" {
 			return nil, false
 		}
 		seen[repl.Old] = true
+		if r, ok := local[repl.Old.Path]; ok {
+			if repl.New.Path != "./"+r.Module.RootDirectory || (repl.Old.Version != "" && repl.Old.Version != r.Version) {
+				return nil, false
+			}
+			delete(local, repl.Old.Path)
+		} else if module.Check(repl.Old.Path, repl.Old.Version) != nil || repl.New.Path != closedMember(members, repl.Old.Path) {
+			return nil, false
+		}
+	}
+	if len(local) != 0 {
+		return nil, false
 	}
 	entries := make([]string, len(file.Use))
 	for i, member := range file.Use {

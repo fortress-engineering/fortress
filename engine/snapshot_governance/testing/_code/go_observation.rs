@@ -120,6 +120,27 @@ mod test_declarations {
         assert!(!selected.modules()[1].has_requirements());
         fs::write(
             workspace,
+            "go 1.22\nuse ./other\nreplace example.test/sample => ./src\n",
+        )
+        .unwrap();
+        let consumer = capture().unwrap();
+        assert_eq!(consumer.modules().len(), 1);
+        assert_eq!(consumer.modules()[0].module_path(), "example.test/other");
+        for redirect in [
+            "example.test/sample v0.1.0 => ./src",
+            "example.test/sample => ./other",
+            "example.test/sample => ../src",
+            "example.test/sample => ./src\nreplace example.test/sample => ./src",
+        ] {
+            fs::write(
+                workspace,
+                format!("go 1.22\nuse ./other\nreplace {redirect}\n"),
+            )
+            .unwrap();
+            assert!(capture().is_err());
+        }
+        fs::write(
+            workspace,
             format!("{base}replace example.test/sample v0.0.0 => ./src\n"),
         )
         .unwrap();

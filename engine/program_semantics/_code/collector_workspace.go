@@ -16,9 +16,17 @@ import (
 
 const maxGoWorkspaceModules = 8
 
+// Replacement modules contribute imported production packages only.
+// They never extend the workspace's entry points or test roots.
+type localReplacement[T any] struct {
+	Version string `json:"version"`
+	Module  T      `json:"module"`
+}
+
 type goWorkspaceInput struct {
-	Definition sourceFile      `json:"definition"`
-	Modules    []goModuleInput `json:"modules"`
+	Definition   sourceFile                        `json:"definition"`
+	Modules      []goModuleInput                   `json:"modules"`
+	Replacements []localReplacement[goModuleInput] `json:"local_replacements,omitempty"`
 }
 
 type goWorkspaceRequest struct {
@@ -28,8 +36,9 @@ type goWorkspaceRequest struct {
 }
 
 type goWorkspaceIdentity struct {
-	Definition identity           `json:"definition"`
-	Modules    []goModuleIdentity `json:"modules"`
+	Definition   identity                             `json:"definition"`
+	Modules      []goModuleIdentity                   `json:"modules"`
+	Replacements []localReplacement[goModuleIdentity] `json:"local_replacements,omitempty"`
 }
 
 type goWorkspaceResponse struct {
@@ -103,9 +112,18 @@ func (result goWorkspaceResponse) refused(failure *goModuleRefusal) goWorkspaceR
 	return result
 }
 
-var parseWorkspaceFile func([]byte, []goModuleInput) ([]string, bool)
+func (w *goWorkspaceInput) allModules() []goModuleInput {
+	all := slices.Clone(w.Modules)
+	for _, r := range w.Replacements {
+		all = append(all, r.Module)
+	}
+	return all
+}
 
-func workspaceDefinition(file *sourceFile, modules []goModuleInput, version int) *goModuleRefusal {
+var parseWorkspaceFile func([]byte, *goWorkspaceInput) ([]string, bool)
+
+func workspaceDefinition(workspace *goWorkspaceInput, version int) *goModuleRefusal {
+	file, modules := &workspace.Definition, workspace.Modules
 	if file.Path != "go.work" || !hostSHA.MatchString(file.SHA256) {
 		return refuseGoModule("INVALID_WORKSPACE_DEFINITION_IDENTITY", "INVALID_REQUEST", nil)
 	}
@@ -121,7 +139,7 @@ func workspaceDefinition(file *sourceFile, modules []goModuleInput, version int)
 	var ok bool
 	if version == 9 {
 		if parseWorkspaceFile != nil {
-			entries, ok = parseWorkspaceFile(decoded, modules)
+			entries, ok = parseWorkspaceFile(decoded, workspace)
 		}
 	} else {
 		entries, ok = legacyWorkspaceEntries(decoded, len(modules))
@@ -183,7 +201,8 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 	}
 	workspace := req.Workspace
 	if req.Version != version || workspace == nil || len(workspace.Modules) == 0 ||
-		len(workspace.Modules) > maxGoWorkspaceModules {
+		len(workspace.Modules)+len(workspace.Replacements) > maxGoWorkspaceModules ||
+		(version != 9 && len(workspace.Replacements) != 0) {
 		return refuseGoModule("INVALID_WORKSPACE_REQUEST_CONTEXT", "INVALID_REQUEST", nil)
 	}
 	if req.GoVersion != "go1.22" || req.TargetArch != "amd64" || runtime.GOARCH != "amd64" ||
@@ -192,14 +211,16 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 		os.Getenv("GODEBUG") != "gotypesalias=0" {
 		return refuseGoModule("WORKSPACE_TOOLCHAIN_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 	}
-	if failure := workspaceDefinition(&workspace.Definition, workspace.Modules, version); failure != nil {
+	if failure := workspaceDefinition(workspace, version); failure != nil {
 		return failure
 	}
-	seenRoots := make(map[string]bool, len(workspace.Modules))
+	all := workspace.allModules()
+	required := make(map[string]string)
+	seenRoots := make(map[string]bool, len(all))
 	seenPaths := make(map[string]bool, len(workspace.Modules))
 	seenPackages := make(map[string]bool)
 	packageCount := 0
-	for _, module := range workspace.Modules {
+	for index, module := range all {
 		if !validSlashPath(module.RootDirectory) || specialGoPackageDirectory(module.RootDirectory) ||
 			!validSlashPath(module.Path) || !goModulePathPattern.MatchString(module.Path) ||
 			seenRoots[strings.ToLower(module.RootDirectory)] || seenPaths[module.Path] || len(module.Packages) == 0 {
@@ -207,7 +228,11 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 		}
 		seenRoots[strings.ToLower(module.RootDirectory)] = true
 		seenPaths[module.Path] = true
-		if failure := validateGoModuleDefinition(&module, version, workspace.Modules); failure != nil {
+		constraints := required
+		if index >= len(workspace.Modules) {
+			constraints = nil
+		}
+		if failure := validateGoModuleDefinition(&module, version, all, constraints); failure != nil {
 			return failure
 		}
 		seenDirs := make(map[string]bool, len(module.Packages))
@@ -216,12 +241,13 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 				!validSlashPath(entry.Directory) || specialGoPackageDirectory(entry.Directory)) {
 				return refuseGoModule("PACKAGE_DIRECTORY_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 			}
+			_, alreadyMapped := seenPackages[entry.ImportPath]
 			if entry.ImportPath != module.importPath(entry.Directory) ||
-				seenDirs[entry.Directory] || seenPackages[entry.ImportPath] {
+				seenDirs[entry.Directory] || alreadyMapped {
 				return refuseGoModule("INVALID_WORKSPACE_PACKAGE_MAPPING", "INVALID_REQUEST", nil)
 			}
 			seenDirs[entry.Directory] = true
-			seenPackages[entry.ImportPath] = true
+			seenPackages[entry.ImportPath] = index < len(workspace.Modules)
 			packageCount++
 		}
 	}
@@ -231,8 +257,13 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 	if !seenPackages[req.PackagePath] {
 		return refuseGoModule("WORKSPACE_ENTRY_PACKAGE_MISSING", "INVALID_REQUEST", nil)
 	}
-	for _, left := range workspace.Modules {
-		for _, right := range workspace.Modules {
+	for _, r := range workspace.Replacements {
+		if r.Version == "" || required[r.Module.Path] != r.Version {
+			return refuseGoModule("MODULE_DEFINITION_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
+		}
+	}
+	for _, left := range all {
+		for _, right := range all {
 			if left.RootDirectory != right.RootDirectory &&
 				strings.HasPrefix(right.RootDirectory, left.RootDirectory+"/") {
 				return refuseGoModule("NESTED_WORKSPACE_MODULE_UNSUPPORTED", "UNSUPPORTED", nil)
@@ -249,7 +280,7 @@ func newGoWorkspaceImporter(req goWorkspaceRequest) (*goModuleImporter, *goModul
 		selection: make(map[string]goFileSelection, len(req.Files)),
 	}
 	directories := make(map[string]*loadedGoModulePackage)
-	for _, module := range req.Workspace.Modules {
+	for _, module := range req.Workspace.allModules() {
 		for _, entry := range module.Packages {
 			member := &loadedGoModulePackage{}
 			graph.members[entry.ImportPath] = member
@@ -325,11 +356,15 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 	}
 	workspace := goWorkspaceIdentity{Definition: identity{req.Workspace.Definition.Path, req.Workspace.Definition.SHA256},
 		Modules: make([]goModuleIdentity, 0, len(req.Workspace.Modules))}
+	identify := func(module goModuleInput) goModuleIdentity {
+		return goModuleIdentity{module.RootDirectory, module.Path,
+			identity{module.Definition.Path, module.Definition.SHA256}, module.Packages}
+	}
 	for _, module := range req.Workspace.Modules {
-		workspace.Modules = append(workspace.Modules, goModuleIdentity{
-			module.RootDirectory, module.Path,
-			identity{module.Definition.Path, module.Definition.SHA256}, module.Packages,
-		})
+		workspace.Modules = append(workspace.Modules, identify(module))
+	}
+	for _, r := range req.Workspace.Replacements {
+		workspace.Replacements = append(workspace.Replacements, localReplacement[goModuleIdentity]{r.Version, identify(r.Module)})
 	}
 	result.Context, result.BuildContext, result.Workspace = &context, req.BuildContext, &workspace
 	contextBytes, _ := json.Marshal(struct {
@@ -338,7 +373,11 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 		Workspace     *goWorkspaceIdentity `json:"workspace"`
 	}{&context, req.BuildContext, &workspace})
 	result.ContextSHA = sha(contextBytes)
-	if version >= 7 {
+	if len(workspace.Replacements) != 0 {
+		// Let go/types load dependencies through real imports. Never
+		// turn an unused requirement into an observed package.
+		failure = loadWorkspaceRoots(graph, workspace.Modules)
+	} else if version >= 7 {
 		for _, selected := range graph.packages {
 			if failure = graph.load(selected.ImportPath); failure != nil {
 				break
@@ -363,6 +402,17 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 	}
 	result.Status, result.Packages, result.TypeComparison = "OBSERVED", facts, comparison
 	return result
+}
+
+func loadWorkspaceRoots(graph *goModuleImporter, roots []goModuleIdentity) *goModuleRefusal {
+	for _, root := range roots {
+		for _, pkg := range root.Packages {
+			if failure := graph.load(pkg.ImportPath); failure != nil {
+				return failure
+			}
+		}
+	}
+	return nil
 }
 
 func executeGoWorkspace() int {

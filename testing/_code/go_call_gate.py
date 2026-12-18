@@ -682,6 +682,51 @@ def check_member_dependencies(worker, environment, request, observed):
             assert result["status"] == "UNSUPPORTED", result["status"]
 
 
+def check_local_replacements(worker, environment, request, observed):
+    """Separate workspace entries from dependency-only compiler inputs."""
+    def bind(entry, text):
+        data = text.encode()
+        entry["source_base64"] = base64.b64encode(data).decode()
+        entry["sha256"] = "sha256:" + hashlib.sha256(data).hexdigest()
+
+    for case in ("direct", "versioned", "version", "target", "entry", "missing", "unused", "unrequired"):
+        candidate = json.loads(json.dumps(request))
+        workspace = candidate["workspace"]
+        alpha, beta, gamma = workspace["modules"]
+        candidate["package_path"] = alpha["path"] if case == "entry" else beta["path"]
+        workspace["modules"] = [beta, gamma]
+        version = "v0.0.1" if case == "version" else "v0.0.0"
+        workspace["local_replacements"] = [{"version": version, "module": alpha}]
+        redirect = "example.test/alpha" + (" v0.0.0" if case == "versioned" else "")
+        target = "./gamma" if case == "target" else "./alpha"
+        directives = "go 1.22\nuse ./beta\nuse ./gamma\n"
+        if case != "missing":
+            directives += f"replace {redirect} => {target}\n"
+        bind(workspace["definition"], directives)
+        if case != "unrequired":
+            bind(beta["definition"], "module example.test/beta\ngo 1.22\nrequire example.test/alpha v0.0.0\n")
+        if case == "unused":
+            for source in candidate["files"]:
+                if source["path"] != "alpha/alpha.go":
+                    bind(source, "package " + source["path"].split("/")[0] + "\n")
+        wire = json.dumps(candidate).encode()
+        result = observe(worker, wire, environment, version=9)
+        assert result["request_sha256"] == "sha256:" + hashlib.sha256(wire).hexdigest()
+        if case == "unused":
+            assert result["status"] == "OBSERVED"
+            assert {p["import_path"] for p in result["observed_packages"]} == {beta["path"], gamma["path"]}
+            supplier, = [f for f in result["selection"] if f["path"] == "alpha/alpha.go"]
+            assert supplier["disposition"] == "UNVISITED_MODULE_PACKAGE"
+        elif case in ("direct", "versioned"):
+            assert result["status"] == "OBSERVED", result.get("diagnostic")
+            assert result["observed_packages"] == observed
+            assert [m["path"] for m in result["workspace"]["modules"]] == [beta["path"], gamma["path"]]
+            supplier, = result["workspace"]["local_replacements"]
+            assert supplier["module"]["path"] == alpha["path"] and supplier["version"] == version
+        else:
+            assert result["status"] in ("UNSUPPORTED", "INVALID_REQUEST"), (case, result["status"])
+
+
 def check_ssa(go, worker, digest, environment, directory):
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
     request = json.loads(request_with_source(SSA_SOURCES["beta/beta.go"], SSA_SOURCES))
@@ -790,6 +835,7 @@ def check_ssa(go, worker, digest, environment, directory):
     ], captured
     assert not any("exit_bool" in a or "receiver_stores" in a for a in captured)
     check_member_dependencies(worker, environment, request, answer["observed_packages"])
+    check_local_replacements(worker, environment, request, answer["observed_packages"])
     check_generated_selection(worker, environment)
     check_test_ssa(go, worker, environment, directory)
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest

@@ -178,8 +178,18 @@ impl GoNativeWorkspaceObservation {
             .ok_or(GoObservationError::InvalidResponse)?;
         let selected = self.selected_source_paths().collect::<BTreeSet<_>>();
         let mut packages = Vec::new();
-        for module in &workspace.modules {
+        for module in workspace.compiler_modules() {
             for package in &module.packages {
+                // Main packages are mandatory. Dependency candidates become
+                // semantic packages only after the verified import walk.
+                if !self
+                    .observation
+                    .observed_packages
+                    .iter()
+                    .any(|p| p.import_path == package.import_path)
+                {
+                    continue;
+                }
                 let directory = if package.directory == "." {
                     module.root_directory.clone()
                 } else {
@@ -866,6 +876,35 @@ impl GoNativeWorkspaceObservation {
         Ok(())
     }
 
+    fn graph_limitations(&self) -> Vec<String> {
+        let mut limitations = self.observation.limitations.clone();
+        if let Some(workspace) = &self.observation.workspace {
+            limitations.extend(workspace.local_replacements.iter().map(|r| {
+                let used = r.module.packages.iter().any(|candidate| {
+                    self.observation
+                        .observed_packages
+                        .iter()
+                        .any(|p| p.import_path == candidate.import_path)
+                });
+                let scope = if used {
+                    "DEPENDENCY_ONLY"
+                } else {
+                    "UNUSED_LOCAL_REPLACEMENT"
+                };
+                format!(
+                    "{scope} {}@{} {}/go.mod",
+                    r.module.path, r.version, r.module.root_directory
+                )
+            }));
+        }
+        limitations.extend(
+            self.nested_modules
+                .iter()
+                .map(|root| format!("NESTED_MODULE_NOT_SELECTED {root}/go.mod")),
+        );
+        limitations
+    }
+
     /// Lowers verified caller and callee facts to one language-neutral graph.
     ///
     /// The exact snapshot's declared source ownership is required for every
@@ -888,12 +927,7 @@ impl GoNativeWorkspaceObservation {
         let (mut symbols, declarations) = self.graph_symbols(&owners)?;
         let (mut calls, mut state_accesses) =
             self.graph_calls(&owners, &declarations, &mut symbols)?;
-        let mut limitations = self.observation.limitations.clone();
-        limitations.extend(
-            self.nested_modules
-                .iter()
-                .map(|root| format!("NESTED_MODULE_NOT_SELECTED {root}/go.mod")),
-        );
+        let mut limitations = self.graph_limitations();
         if self.schema_version == 9 && !tests.is_empty() {
             let production_count = symbols.len();
             self.append_test_symbols(tests, &owners, &mut symbols)?;

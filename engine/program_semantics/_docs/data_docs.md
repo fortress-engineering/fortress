@@ -119,7 +119,7 @@ Defines the closed v8 Go workspace receipt with compiler-bound top-level type, c
 
 ### [`go_observation_schema_v9.json`](../_data/go_observation_schema_v9.json)
 
-Defines the closed Go workspace receipt with compiler-typed imports from an exact pinned standard-library export set. For a field accessed through a local pointer that SSA resolves to the original receiver, `receiver_alias_v1` identifies the local declaration, `base` identifies its use, and `root` retains the receiver declaration. A complete `receiver_stores` bound requires a source witness for each store and no retained calls in the method.
+Defines the closed Go workspace receipt with compiler-typed imports from an exact pinned standard-library export set. Optional `local_replacements` retains each dependency version, module definition digest, root and package map separately from workspace members. The worker loads these packages through imports. Their tests remain outside the workspace suite. For a field accessed through a local pointer that SSA resolves to the original receiver, `receiver_alias_v1` identifies the local declaration, `base` identifies its use, and `root` retains the receiver declaration. A complete `receiver_stores` bound requires a source witness for each store and no retained calls in the method.
 
 `boolean_fields_v1` binds the struct body and its direct Boolean fields to exact source spans. The compiler supplies this inventory independently of method accesses. A present empty inventory differs from a historical receipt without field declarations.
 

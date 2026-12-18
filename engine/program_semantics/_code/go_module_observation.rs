@@ -765,6 +765,7 @@ fn marker(name: &str) -> bool {
     .any(|marker| name.eq_ignore_ascii_case(marker))
 }
 
+#[derive(Default)]
 struct Inventory<'a> {
     files: BTreeMap<&'a str, SourceText<'a>>,
     owners: BTreeMap<&'a str, String>,
@@ -780,13 +781,7 @@ impl<'a> Inventory<'a> {
         prefix: &str,
         definition: &str,
     ) -> Result<Self, GoObservationError> {
-        let mut inventory = Self {
-            files: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            wire: Vec::new(),
-            identities: Vec::new(),
-            packages: BTreeMap::new(),
-        };
+        let mut inventory = Self::default();
         let mut total = 0;
         let mut folded = BTreeSet::new();
         for (path, bytes) in closed.source.files() {
@@ -1742,10 +1737,13 @@ fn walk_package_graph<'a>(
     if !active.insert(package) {
         return false;
     }
-    let valid = observed[package]
-        .imports
-        .iter()
-        .all(|row| walk_package_graph(&row.target_package, observed, active, reached));
+    let valid = observed.get(package).is_some_and(|facts| {
+        facts
+            .imports
+            .iter()
+            .filter(|row| !row.standard_library)
+            .all(|row| walk_package_graph(&row.target_package, observed, active, reached))
+    });
     active.remove(package);
     reached.insert(package);
     valid
