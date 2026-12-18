@@ -140,7 +140,11 @@ impl GoNativeWorkspaceObservation {
             };
         let callbacks = graph.symbols.iter().any(|s| s.kind == "TEST_CALLBACK");
         let parallel = graph.limitations.iter().any(|s| s == PARALLEL_LIMIT);
-        let analyzer_version = if parallel {
+        let negated = graph.calls.iter().any(|call| call.negates_result);
+        let semantic_version = if negated { "10.9.0" } else { semantic_version };
+        let analyzer_version = if negated {
+            "5.11.0"
+        } else if parallel {
             "5.10.0"
         } else if callbacks && !field_inventory {
             "5.8.0"
@@ -473,6 +477,7 @@ impl GoNativeWorkspaceObservation {
         };
         Ok(NativeGraphCall {
             forwards_result: call.forwards_result,
+            negates_result: call.negates_result,
             constant_unreachable: call.constant_unreachable,
             standard_function,
             id,
@@ -554,6 +559,7 @@ impl GoNativeWorkspaceObservation {
             resolution: "TEST_CALLBACK_REGISTRATION".into(),
             activation: "TEST_CALLBACK".into(),
             forwards_result: false,
+            negates_result: false,
             constant_unreachable: false,
             standard_function: None,
             site: child.declaration.clone(),
@@ -642,6 +648,7 @@ impl GoNativeWorkspaceObservation {
                         }
                         .into(),
                         forwards_result: false,
+                        negates_result: false,
                         constant_unreachable: false,
                         standard_function: None,
                         site: NativeGraphSpan {
@@ -680,8 +687,8 @@ impl GoNativeWorkspaceObservation {
         let mut predicates = BTreeMap::new();
         for call in calls.iter().filter(|c| !c.constant_unreachable) {
             let caller = call.caller.as_str();
-            if let (true, Some(id)) = (call.forwards_result, call.callee.as_deref()) {
-                transfers.insert(caller, id);
+            if let (true, Some(id)) = (call.transfers_boolean(), call.callee.as_deref()) {
+                transfers.insert(caller, (id, call.negates_result));
             } else {
                 opaque.insert(caller);
             }
@@ -726,7 +733,7 @@ impl GoNativeWorkspaceObservation {
                     let Some(start) = declarations.get(id) else {
                         continue;
                     };
-                    let chain = start.boolean_return_chain(&declarations, &transfers, 16);
+                    let (chain, result) = start.boolean_return_chain(&declarations, &transfers, 16);
                     if declarations
                         .get(caller)
                         .is_some_and(|s| s.declaration.start_byte == *offset)
@@ -735,9 +742,9 @@ impl GoNativeWorkspaceObservation {
                                 && s.signature.as_deref() == Some("func() bool")
                                 && !opaque.contains(s.id.as_str())
                         })
-                        && chain.last().is_some_and(|s| {
-                            s.effect_free_body && s.constant_bool_return == Some(path.result)
-                        })
+                        && chain
+                            .last()
+                            .is_some_and(|s| s.effect_free_body && result == Some(path.result))
                     {
                         closed.insert(
                             key,
@@ -959,7 +966,7 @@ impl GoNativeWorkspaceObservation {
         {
             return Err(GoObservationError::InvalidResponse);
         }
-        if calls.iter().any(|call| call.forwards_result) {
+        if calls.iter().any(NativeGraphCall::transfers_boolean) {
             let eligible = symbols
                 .iter()
                 .filter(|s| {
@@ -970,7 +977,7 @@ impl GoNativeWorkspaceObservation {
                 .map(|s| (s.id.as_str(), s.constant_bool_return))
                 .collect::<BTreeMap<_, _>>();
             let mut seen = BTreeSet::new();
-            for call in calls.iter().filter(|call| call.forwards_result) {
+            for call in calls.iter().filter(|call| call.transfers_boolean()) {
                 if eligible.get(call.caller.as_str()) != Some(&None)
                     || !call
                         .callee

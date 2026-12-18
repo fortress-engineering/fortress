@@ -3300,6 +3300,7 @@
         "activation",
         "site"
       ],
+      "not": { "required": ["forwards_result", "negates_result"] },
       "properties": {
         "id": {
           "$ref": "#/$defs/digest"
@@ -3318,6 +3319,7 @@
           ]
         },
         "forwards_result": { "const": true },
+        "negates_result": { "const": true },
         "constant_unreachable": { "const": true },
         "standard_function": {
           "type": "object",

@@ -7000,6 +7000,43 @@ func Isolated() (string, bool) { return beta.Shadow() }
         );
     }
 
+    fn reject_invalid_return_claims(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static>,
+        pin: &GoCollectorPin<'_>,
+        response: &Value,
+        receipt: Value,
+        rejected: impl Fn(&[u8]) -> bool,
+    ) {
+        // Exact dispatch alone cannot prove a Boolean return transfer.
+        let mut forged = response.clone();
+        forged["observed_packages"][2]["calls"][2]["forwards_result"] = json!(true);
+        assert!(
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                pin,
+                |_| Ok(encode_workspace_reply(&forged)),
+                9,
+            )
+            .is_err()
+        );
+        forged["observed_packages"][2]["calls"][2]["negates_result"] = json!(true);
+        assert!(rejected(&encode_workspace_reply(&forged)));
+        let mut conflicting = receipt;
+        conflicting["observation"] = forged;
+        assert!(
+            jsonschema::draft202012::validate(
+                &registered_schema_path(
+                    "engine/program_semantics/_data/go_observation_schema_v9.json"
+                ),
+                &conflicting,
+            )
+            .is_err()
+        );
+    }
+
     fn verify_alias_dispatch(
         fixture: &Fixture,
         selection: impl Fn() -> GoWorkspaceSelection<'static> + Copy,
@@ -7070,20 +7107,9 @@ func Isolated() (string, bool) { return beta.Shadow() }
             row.as_object_mut().unwrap().remove(key);
         }
         assert!(observe(&encode_workspace_reply(&mislabeled)).is_err());
-        // Exact dispatch alone cannot prove a Boolean return transfer.
-        let mut forged = response.clone();
-        forged["observed_packages"][2]["calls"][2]["forwards_result"] = json!(true);
-        assert!(
-            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
-                &fixture.root,
-                selection(),
-                context(),
-                &pin,
-                |_| Ok(encode_workspace_reply(&forged)),
-                9,
-            )
-            .is_err()
-        );
+        reject_invalid_return_claims(fixture, selection, &pin, &response, receipt, |reply| {
+            observe(reply).is_err()
+        });
         let resolved =
             fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
                 &fixture.root,

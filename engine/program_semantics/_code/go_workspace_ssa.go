@@ -1143,7 +1143,7 @@ func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []boo
 	}
 }
 
-// The sole call must immediately supply the sole normal return. Before
+// The sole call supplies the sole normal return through zero or more Boolean negations. Before
 // it allow only scalar control flow and function copies or joins. The SSA
 // resolver must agree on a concrete target across every incoming value.
 func (out goSSAObservations) observeForward(fn *ssa.Function, reachable []bool) {
@@ -1151,6 +1151,7 @@ func (out goSSAObservations) observeForward(fn *ssa.Function, reachable []bool) 
 		return
 	}
 	var terminal *ssa.Call
+	var negated bool
 	for _, block := range fn.Blocks {
 		for i, inst := range block.Instrs {
 			if scalarStep(inst) {
@@ -1162,11 +1163,20 @@ func (out goSSAObservations) observeForward(fn *ssa.Function, reachable []bool) 
 					return
 				}
 			case *ssa.Call:
-				if terminal != nil || !reachable[block.Index] || i+2 != len(block.Instrs) {
+				if terminal != nil || !reachable[block.Index] || i+2 > len(block.Instrs) {
 					return
 				}
-				ret, ok := block.Instrs[i+1].(*ssa.Return)
-				if !ok || len(ret.Results) != 1 || ret.Results[0] != op {
+				var result ssa.Value = op
+				for _, step := range block.Instrs[i+1 : len(block.Instrs)-1] {
+					unary, ok := step.(*ssa.UnOp)
+					if !ok || unary.Op != token.NOT || unary.X != result {
+						return
+					}
+					result = unary
+					negated = !negated
+				}
+				ret, ok := block.Instrs[len(block.Instrs)-1].(*ssa.Return)
+				if !ok || len(ret.Results) != 1 || ret.Results[0] != result {
 					return
 				}
 				terminal = op
@@ -1184,7 +1194,7 @@ func (out goSSAObservations) observeForward(fn *ssa.Function, reachable []bool) 
 	}
 	target := mergedFunction(terminal.Common().Value)
 	if target != nil && nullaryBool(target.Type().(*types.Signature)) {
-		out.forwards[terminal.Common().Pos()] = true
+		out.returnNegated[terminal.Common().Pos()] = negated
 	}
 }
 
@@ -1452,7 +1462,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	calls := make(map[token.Pos]*types.Func)
 	out := goSSAObservations{calls: calls, fields: make(map[token.Pos]goFieldAccess), unreachable: make(map[token.Pos]bool)}
 	out.literals = make(map[token.Pos]*ast.FuncLit)
-	out.forwards = make(map[token.Pos]bool)
+	out.returnNegated = make(map[token.Pos]bool)
 	out.returns = make(map[*types.Func]*bool)
 	out.effectFree = make(map[*types.Func]bool)
 	var visit func(*ssa.Function, map[ssa.Value]*types.Var)

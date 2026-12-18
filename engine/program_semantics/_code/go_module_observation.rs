@@ -159,6 +159,8 @@ struct ModuleCall {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     forwards_result: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    negates_result: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     constant_unreachable: bool,
     name: Option<String>,
     resolution: Resolution,
@@ -1419,6 +1421,7 @@ impl GoModuleRequest<'_> {
             || !allow_native
             || call.constant_unreachable
             || call.forwards_result
+            || call.negates_result
             || call.declaration.is_some()
             || call.declaration_package.is_some()
             || call.local_function.is_some()
@@ -1471,7 +1474,11 @@ impl GoModuleRequest<'_> {
             {
                 return Err(GoObservationError::InvalidResponse);
             }
-            if call.forwards_result && (!allow_standard_library || !call.eligible_forwarder()) {
+            if (call.forwards_result || call.negates_result)
+                && (!allow_standard_library
+                    || !call.eligible_forwarder()
+                    || (call.forwards_result && call.negates_result))
+            {
                 return Err(GoObservationError::InvalidResponse);
             }
             if call.constant_unreachable && (!allow_standard_library || call.caller_body.is_none())

@@ -369,6 +369,7 @@
         "declaration_package",
         "caller_kind"
       ],
+      "not": { "required": ["forwards_result", "negates_result"] },
       "properties": {
         "name": {
           "anyOf": [
@@ -443,6 +444,7 @@
           ]
         },
         "forwards_result": { "const": true },
+        "negates_result": { "const": true },
         "constant_unreachable": { "const": true },
         "standard_function": { "$ref": "#/$defs/function_reference" },
         "caller_kind": {
@@ -468,7 +470,7 @@
               "declaration": { "type": "null" },
               "declaration_package": { "type": "null" },
               "local_function": false, "standard_function": false,
-              "constant_unreachable": false, "forwards_result": false
+              "constant_unreachable": false, "forwards_result": false, "negates_result": false
             }
           },
           "else": { "properties": { "literal_target": false } }

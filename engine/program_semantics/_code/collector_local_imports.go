@@ -68,13 +68,13 @@ type goFieldAccess struct {
 }
 
 type goSSAObservations struct {
-	effectFree  map[*types.Func]bool
-	returns     map[*types.Func]*bool
-	literals    map[token.Pos]*ast.FuncLit
-	forwards    map[token.Pos]bool
-	unreachable map[token.Pos]bool
-	calls       map[token.Pos]*types.Func
-	fields      map[token.Pos]goFieldAccess
+	effectFree    map[*types.Func]bool
+	returns       map[*types.Func]*bool
+	literals      map[token.Pos]*ast.FuncLit
+	returnNegated map[token.Pos]bool // Presence proves the complete transfer, value records polarity.
+	unreachable   map[token.Pos]bool
+	calls         map[token.Pos]*types.Func
+	fields        map[token.Pos]goFieldAccess
 }
 
 var workspaceSSA func(*goModuleImporter) goSSAObservations
@@ -99,6 +99,7 @@ type goLiteralTarget struct {
 
 type goModuleCall struct {
 	LiteralTarget       *goLiteralTarget     `json:"literal_target,omitempty"`
+	NegatesResult       bool                 `json:"negates_result,omitempty"`
 	ForwardsResult      bool                 `json:"forwards_result,omitempty"`
 	ConstantUnreachable bool                 `json:"constant_unreachable,omitempty"`
 	StandardFunction    *goFunctionReference `json:"standard_function,omitempty"`
@@ -836,8 +837,11 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 						}
 						if graph.callOwnership {
 							observed.CallerKind = callerKind
-							observed.ForwardsResult = callerKind == "FUNCTION" && observations.forwards[current.Lparen] &&
-								(observed.Resolution == "DIRECT_FUNCTION" || observed.Resolution == "STATIC_FUNCTION_VALUE")
+							if negated, proven := observations.returnNegated[current.Lparen]; proven && callerKind == "FUNCTION" &&
+								(observed.Resolution == "DIRECT_FUNCTION" || observed.Resolution == "STATIC_FUNCTION_VALUE") {
+								observed.ForwardsResult = !negated
+								observed.NegatesResult = negated
+							}
 							observed.CallerDeclaration = callerDeclaration
 							observed.CallerBody = callerBody
 						}

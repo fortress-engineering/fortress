@@ -117,6 +117,9 @@ pub struct NativeGraphCall {
     /// The compiler proved this invocation produces the complete caller result unchanged.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub forwards_result: bool,
+    /// The sole result is the Boolean complement of this invocation.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub negates_result: bool,
     /// All observed SSA instances are excluded by constant branches.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub constant_unreachable: bool,
@@ -137,31 +140,42 @@ pub struct NativeGraphCall {
     pub site: NativeGraphSpan,
 }
 
+impl NativeGraphCall {
+    pub(crate) const fn transfers_boolean(&self) -> bool {
+        self.forwards_result || self.negates_result
+    }
+}
+
 impl NativeGraphSymbol {
-    /// Trace only complete, unchanged native return transfers. Cycles, missing
+    /// Trace complete native Boolean transfers and compose their polarity. Cycles, missing
     /// declarations and the caller's depth bound leave the result unknown.
     pub(crate) fn boolean_return_chain<'a>(
         &'a self,
         symbols: &BTreeMap<&str, &'a Self>,
-        transfers: &BTreeMap<&str, &str>,
+        transfers: &BTreeMap<&str, (&str, bool)>,
         depth: usize,
-    ) -> Vec<&'a Self> {
+    ) -> (Vec<&'a Self>, Option<bool>) {
+        let mut negated = false;
         let mut path = vec![self];
         let mut current = self;
         while current.constant_bool_return.is_none() && path.len() < depth {
-            let Some(&next) = transfers
-                .get(current.id.as_str())
-                .and_then(|id| symbols.get(id))
-            else {
+            let Some(&(id, invert)) = transfers.get(current.id.as_str()) else {
+                break;
+            };
+            let Some(&next) = symbols.get(id) else {
                 break;
             };
             if path.iter().any(|s| s.id == next.id) {
                 break;
             }
+            negated ^= invert;
             path.push(next);
             current = next;
         }
-        path
+        (
+            path,
+            current.constant_bool_return.map(|value| value ^ negated),
+        )
     }
 }
 

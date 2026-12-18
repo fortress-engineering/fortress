@@ -3051,16 +3051,22 @@ impl AnalysisState {
             .into_iter()
             .flatten()
             .flat_map(crate::program_semantics::native_graph::NativeLanguageGraph::effect_calls)
-            .filter(|call| call.forwards_result)
-            .filter_map(|call| Some((call.caller.as_str(), call.callee.as_deref()?)))
+            .filter(|call| call.transfers_boolean())
+            .filter_map(|call| {
+                Some((
+                    call.caller.as_str(),
+                    (call.callee.as_deref()?, call.negates_result),
+                ))
+            })
             .collect::<BTreeMap<_, _>>();
         for symbol in symbols.values() {
             let Some(requirement) = contracts.native_returns.get(&symbol.id) else {
                 continue;
             };
-            let chain = symbol.boolean_return_chain(&symbols, &transfers, native_calls::MAX_DEPTH);
+            let (chain, result) =
+                symbol.boolean_return_chain(&symbols, &transfers, native_calls::MAX_DEPTH);
             let mut flow = chain.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-            let (possible, coverage) = match chain.last().and_then(|s| s.constant_bool_return) {
+            let (possible, coverage) = match result {
                 Some(value) => (
                     SemanticDomain::boolean(NATIVE_BOOL, [value]),
                     AnalysisCoverageState::Partial,
@@ -3855,7 +3861,9 @@ fn native_return_messages(
             if call.activation != "ORDINARY" || !seen.insert(target.id.as_str()) {
                 break;
             }
-            let relation = if call.forwards_result {
+            let relation = if call.negates_result {
+                "Negates the result of"
+            } else if call.forwards_result {
                 "Forwards the result of"
             } else {
                 "Static call to"

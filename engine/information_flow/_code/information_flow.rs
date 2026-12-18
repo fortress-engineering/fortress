@@ -957,7 +957,7 @@ fn flow_edges(psm: &ProgramSemanticModel, legacy_body_projection: bool) -> (Vec<
         nodes.insert(edge.consumer.clone());
     }
     for graph in psm.native_graphs().into_iter().flatten() {
-        for call in graph.effect_calls().filter(|call| call.forwards_result) {
+        for call in graph.effect_calls().filter(|call| call.transfers_boolean()) {
             let Some(target) = call.callee.as_deref() else {
                 continue;
             };
@@ -1654,9 +1654,11 @@ fn native_return_sinks_closed(
         let Some(target) = call.callee.as_deref() else {
             return false;
         };
-        if !call.forwards_result
+        if !call.transfers_boolean()
             || call.activation != "ORDINARY"
-            || transfers.insert(call.caller.as_str(), target).is_some()
+            || transfers
+                .insert(call.caller.as_str(), (target, call.negates_result))
+                .is_some()
         {
             return false;
         }
@@ -1681,7 +1683,7 @@ fn native_return_sinks_closed(
         if flow.requires().is_empty() {
             continue;
         }
-        let chain = sink.boolean_return_chain(&symbols, &transfers, 16);
+        let (chain, _) = sink.boolean_return_chain(&symbols, &transfers, 16);
         let Some(source) = chain.last() else {
             return false;
         };

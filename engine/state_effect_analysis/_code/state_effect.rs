@@ -1707,7 +1707,9 @@ fn analyze_state_effects_with_summaries_core(
             "5.4.0"
         } else if psm.native_graphs().into_iter().flatten().any(|graph| {
             graph.symbols.iter().any(|symbol| symbol.effect_free_body)
-                || graph.effect_calls().any(|call| call.forwards_result)
+                || graph
+                    .effect_calls()
+                    .any(crate::program_semantics::native_graph::NativeGraphCall::transfers_boolean)
         }) {
             NATIVE_SCALAR_EFFECT_VERSION
         } else if psm
@@ -1872,17 +1874,20 @@ fn native_state_exits<'a>(
 }
 
 // The admitted forwarding witness covers the complete body (ordinary call,
-// unchanged result, return). Only the local bound is closed here. The shared
+// unchanged or negated Boolean, return). Only the local bound is closed here. The shared
 // effect closure propagates the callee's effects and uncertainty.
 fn native_bounded_bodies(
     graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
 ) -> BTreeSet<&str> {
     let mut wrappers = graph
         .effect_calls()
-        .filter(|call| call.forwards_result && call.callee.is_some())
+        .filter(|call| call.transfers_boolean() && call.callee.is_some())
         .map(|call| call.caller.as_str())
         .collect::<BTreeSet<_>>();
-    for call in graph.effect_calls().filter(|call| !call.forwards_result) {
+    for call in graph
+        .effect_calls()
+        .filter(|call| !call.transfers_boolean())
+    {
         wrappers.remove(call.caller.as_str());
     }
     for access in &graph.state_accesses {

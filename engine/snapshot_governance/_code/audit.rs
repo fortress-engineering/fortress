@@ -7604,7 +7604,11 @@ fn build_affected_snapshot(
                         target,
                         &call.standard_function,
                         call.constant_unreachable,
-                        call.forwards_result,
+                        if call.negates_result {
+                            serde_json::Value::from("NEGATED")
+                        } else {
+                            serde_json::Value::from(call.forwards_result)
+                        },
                         &call.resolution,
                         &call.activation,
                         &call.site,

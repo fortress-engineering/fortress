@@ -765,6 +765,7 @@ def check_ssa(go, worker, digest, environment, directory):
     assert rows[58]["resolution"] == "UNRESOLVED_FUNCTION_VALUE"
     controls = [call for call in prior if call["caller_declaration"]["start_line"] >= 58]
     assert len(controls) == 6 and not any(call.get("forwards_result") for call in controls)
+    assert {line for line, call in rows.items() if call.get("negates_result")} == {7, 55}
     for line in (53, 54, 55, 56):
         assert rows[line]["resolution"] == "STATIC_FUNCTION_VALUE"
         assert bool(rows[line].get("forwards_result")) == (line in (53, 54))
