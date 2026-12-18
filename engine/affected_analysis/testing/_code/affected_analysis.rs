@@ -75,6 +75,24 @@ fn independent_module_change_preserves_unrelated_reuse() {
             ),
             unit("module:A", AffectedUnitKind::Module, "A", &["source:a"]),
             unit("module:B", AffectedUnitKind::Module, "B", &["source:b"]),
+            unit(
+                "verification:test:R1:T1",
+                AffectedUnitKind::CertificationObligation,
+                "one",
+                &["module:A"],
+            ),
+            unit(
+                "verification:test:R2:T2",
+                AffectedUnitKind::CertificationObligation,
+                "two",
+                &["module:B"],
+            ),
+            unit(
+                "verification:guarantee:G",
+                AffectedUnitKind::CertificationObligation,
+                "old",
+                &["module:B"],
+            ),
         ],
     );
     let current = snapshot(
@@ -97,12 +115,34 @@ fn independent_module_change_preserves_unrelated_reuse() {
             ),
             unit("module:A", AffectedUnitKind::Module, "A", &["source:a"]),
             unit("module:B", AffectedUnitKind::Module, "B", &["source:b"]),
+            unit(
+                "verification:test:R1:T1",
+                AffectedUnitKind::CertificationObligation,
+                "one",
+                &["module:A"],
+            ),
+            unit(
+                "verification:test:R2:T2",
+                AffectedUnitKind::CertificationObligation,
+                "two",
+                &["module:B"],
+            ),
         ],
     );
     let analysis = analyze_affected(&previous, &current);
     assert_eq!(
         analysis.input_changes()[0].kind(),
         InputChangeKind::Modified
+    );
+    let review = analysis.to_human();
+    assert!(review.contains("Recheck test:R1:T1"));
+    assert!(review.contains("Removed guarantee:G"));
+    assert!(!review.contains("test:R2:T2"));
+    assert!(
+        analysis
+            .reusable()
+            .iter()
+            .any(|id| id == "verification:test:R2:T2")
     );
     assert!(has_affected(&analysis, "module:A"));
     assert!(!has_affected(&analysis, "module:B"));

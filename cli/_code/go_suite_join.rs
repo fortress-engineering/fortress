@@ -1056,6 +1056,10 @@ fn check_mixed_impact(mut args: Vec<String>) {
     for id in [
         "source:beta/beta_test.go",
         "module:TEST-GO-BETA-0001",
+        "verification:test:AF-CERTIFICATION-0001-R01:T-AF-CERTIFICATION-0001-R01-102",
+        "verification:test:AF-CERTIFICATION-0001-R01:T-AF-CERTIFICATION-0001-R01-105",
+        "verification:requirement:AF-CERTIFICATION-0001-R01",
+        "evidence:repository",
         "projection:ccg",
         "certification:full-snapshot",
     ] {

@@ -25,7 +25,7 @@ pub const AFFECTED_ANALYSIS_SCHEMA: &str = "urn:fortress:schema:v1:affected-anal
 /// Canonical affected-analysis schema version.
 pub const AFFECTED_ANALYSIS_SCHEMA_VERSION: u16 = 1;
 /// Semantic implementation version for dependency and cache interpretation.
-pub const AFFECTED_ANALYSIS_VERSION: &str = "1.4.0";
+pub const AFFECTED_ANALYSIS_VERSION: &str = "1.5.0";
 /// Stable affected dependency resolver identity.
 pub const AFFECTED_ANALYZER_ID: &str = "fortress-affected-analysis";
 
@@ -1423,6 +1423,26 @@ impl AffectedAnalysis {
         output.push_str("\nAffected Modules:\n");
         for module in &self.affected_modules {
             let _ = writeln!(output, "  {module}");
+        }
+        let mut verification = self
+            .affected
+            .iter()
+            .filter_map(|unit| {
+                let binding = unit.id.strip_prefix("verification:")?;
+                (unit.kind == AffectedUnitKind::CertificationObligation)
+                    .then_some((binding, unit.state))
+            })
+            .peekable();
+        if verification.peek().is_some() {
+            output
+                .push_str("\nVerification to review (static impact only, no execution verdict):\n");
+            for (binding, state) in verification {
+                let action = match state {
+                    AffectedUnitState::Removed => "Removed",
+                    AffectedUnitState::Recompute => "Recheck",
+                };
+                let _ = writeln!(output, "  {action} {binding}");
+            }
         }
         output.push_str("\nAffected projections:\n");
         for projection in &self.affected_projections {

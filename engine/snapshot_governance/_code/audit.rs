@@ -7718,9 +7718,20 @@ fn build_affected_snapshot(
     }
 
     if let Some(ccg) = prepared.ccg() {
+        // A declared capability dependency can cross a process or language
+        // boundary even when neither compiler observes a direct call.
+        let mut providers = BTreeMap::<&str, Vec<String>>::new();
+        for edge in ccg.direct_requirements() {
+            if edge.consumer() != edge.provider() {
+                providers
+                    .entry(edge.consumer())
+                    .or_default()
+                    .push(format!("module:{}", edge.provider()));
+            }
+        }
         for (module_id, module) in ccg.modules() {
             let contract_path = module.contract_path();
-            let mut dependencies = Vec::new();
+            let mut dependencies = providers.remove(module_id.as_str()).unwrap_or_default();
             if prepared.observed_files.contains_key(contract_path) {
                 dependencies.push(format!("authority:{contract_path}"));
             }
@@ -7877,6 +7888,9 @@ fn build_affected_snapshot(
     let mut evidence_dependencies = finding_ids.clone();
     evidence_dependencies.extend(defeater_ids);
     evidence_dependencies.extend(governance_authority);
+    if let Some(ccg) = prepared.ccg() {
+        add_verification_dependencies(ccg, &mut units, &mut evidence_dependencies)?;
+    }
     evidence_dependencies.push(standard_id.clone());
     units.push(affected_unit(
         "evidence:repository",
@@ -8393,6 +8407,74 @@ fn go_source_manifest_dependencies(
         }
     }
     dependencies
+}
+
+/// Track the inputs to a verification obligation separately from reusable
+/// source bytes. This index neither executes Tests nor admits prior results.
+fn add_verification_dependencies(
+    ccg: &ContractCoherencyGraph,
+    units: &mut Vec<AffectedUnit>,
+    evidence: &mut Vec<String>,
+) -> Result<(), AuditError> {
+    let mut observed = BTreeMap::<&str, Vec<&CcgObservedTestFact>>::new();
+    for fact in ccg.observed_tests().unwrap_or_default() {
+        observed.entry(fact.id()).or_default().push(fact);
+    }
+    for (id, requirement) in ccg.requirements() {
+        let owner = format!("module:{}", requirement.owner());
+        let mut support = vec![owner.clone()];
+        for test in requirement.tests() {
+            let facts = observed.get(test.as_str());
+            let mut dependencies = vec![owner.clone()];
+            for fact in facts.into_iter().flatten() {
+                dependencies.push(format!("authority:{}", fact.path()));
+                if let Some(testing) = ccg.testing_module_for_source(fact.path()) {
+                    dependencies.push(format!("module:{testing}"));
+                }
+            }
+            let binding = format!("verification:test:{id}:{test}");
+            units.push(affected_unit(
+                &binding,
+                AffectedUnitKind::CertificationObligation,
+                serialized_digest(&(id, test, facts))?,
+                dependencies,
+            )?);
+            support.push(binding);
+        }
+        let key = format!("verification:requirement:{id}");
+        units.push(affected_unit(
+            &key,
+            AffectedUnitKind::CertificationObligation,
+            serialized_digest(&(
+                requirement.feature(),
+                requirement.statement(),
+                requirement.tests(),
+                requirement.external_verification(),
+            ))?,
+            support,
+        )?);
+        evidence.push(key);
+    }
+    for (owner, module) in ccg.modules() {
+        for guarantee in module.contract().guarantees() {
+            let key = format!("verification:guarantee:{}", guarantee.id());
+            let mut support = vec![format!("module:{owner}")];
+            support.extend(
+                guarantee
+                    .requirements()
+                    .iter()
+                    .map(|id| format!("verification:requirement:{id}")),
+            );
+            units.push(affected_unit(
+                &key,
+                AffectedUnitKind::CertificationObligation,
+                serialized_digest(guarantee)?,
+                support,
+            )?);
+            evidence.push(key);
+        }
+    }
+    Ok(())
 }
 
 fn affected_unit(

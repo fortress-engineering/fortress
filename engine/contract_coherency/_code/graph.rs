@@ -177,6 +177,11 @@ impl CcgSummary {
 }
 
 impl ContractCoherencyGraph {
+    /// Resolve an observed Test with the same ownership rules as CCG validation.
+    pub(crate) fn testing_module_for_source(&self, path: &str) -> Option<String> {
+        testing_module_for_source(self, path)
+    }
+
     /// Serializes CCG v2 as deterministic UTF-8-compatible pretty JSON with LF termination.
     ///
     /// # Errors
