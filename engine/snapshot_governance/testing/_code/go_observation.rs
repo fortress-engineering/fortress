@@ -55,11 +55,7 @@ mod test_declarations {
         (fixture, selection, context)
     }
 
-    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-035`
-    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
-    #[test]
-    fn workspace_tests_share_rust_directories_but_refuse_build_inputs() {
-        use fortress_core::go_observation::observe_go_authored_workspace_native_tests;
+    fn mixed_test_directory() -> Fixture {
         let fixture = Fixture::new("mixed-test-directory");
         let src = fixture.root.join("src");
         fs::write(
@@ -75,6 +71,16 @@ mod test_declarations {
         fs::write(src.join("lib.rs"), b"pub fn rust() {}").unwrap();
         fs::write(src.join("Cargo.toml"), b"[package]\nname = \"sample\"\n").unwrap();
         fs::write(src.join("sample_test.go"), b"package api\n").unwrap();
+        fixture
+    }
+
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-035`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
+    #[test]
+    fn workspace_tests_share_rust_directories_but_refuse_build_inputs() {
+        use fortress_core::go_observation::observe_go_authored_workspace_native_tests;
+        let fixture = mixed_test_directory();
+        let src = fixture.root.join("src");
         let observe = || {
             let request: Value = serde_json::from_slice(SOURCE).unwrap();
             observe_go_authored_workspace_native_tests(
@@ -136,7 +142,19 @@ mod test_declarations {
         assert_eq!(source.modules().len(), 1);
         assert_eq!(source.modules()[0].module_path(), "example.test/sample");
         assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
+        let sum = src.join("go.sum");
+        fs::write(&sum, b"").unwrap();
+        assert!(source.revalidate().is_err());
+        let captured = fortress_core::audit::GoWorkspaceAuthoredSource::capture_for_test_discovery(
+            &fixture.root,
+        )
+        .unwrap();
+        assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
+        fs::write(&sum, b"\n").unwrap();
+        assert!(captured.revalidate().is_err());
+        assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
         for (name, data) in [
+            ("go.sum.extra", ""),
             ("foreign.c", ""),
             ("foreign.s", ""),
             (

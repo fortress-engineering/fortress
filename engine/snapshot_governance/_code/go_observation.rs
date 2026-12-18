@@ -164,6 +164,9 @@ fn workspace_test_view(
         };
         if parent != directory
             || path == definition
+            // Only the selected module's checksum is a manifest input. Its
+            // bytes remain in the enclosing source view for revalidation.
+            || (name == "go.sum" && definition.rsplit_once('/') == Some((parent, "go.mod")))
             || crate::program_semantics::go_observation::independent_rust_input(name)
         {
             continue;
