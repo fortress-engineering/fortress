@@ -23,6 +23,29 @@ from package_install import (
     native_go_filesystem_notices, native_go_filesystem_path, native_go_notice_paths, open_file, ordinary, verify_machine,
 )
 
+def stage_manifest_reader(home, sdk, target):
+    """Reuse the Go driver's modfile sources from the already pinned SDK inventory."""
+    source, _ = sdk_directory(sdk, target, "src", sdk / "src")
+    origin = source / "cmd/vendor/golang.org/x/mod"
+    destination = home / "src/golang.org/x/mod"
+    # Both supported SDKs ship the same notices already included with x/tools.
+    for name, expected in GO_TOOLS_NOTICES.items():
+        if hash_file(origin / name, GO_NOTICE_BYTES_LIMIT)[1] != expected:
+            raise PackageError("Go module parser notices differ from bundled notices")
+    for relative in ("internal/lazyregexp/lazyre.go", "module/module.go", "module/pseudo.go",
+                     "semver/semver.go", "modfile/print.go", "modfile/read.go",
+                     "modfile/rule.go", "modfile/work.go"):
+        path = origin / relative
+        directories(path.parent)
+        original = hash_file(path, _SOURCE_LIMIT)
+        staged = destination / relative
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        with open_file(path) as stream:
+            staged.write_bytes(stream.read(_SOURCE_LIMIT + 1))
+        if hash_file(staged, _SOURCE_LIMIT) != original:
+            raise PackageError("Go module parser source changed during staging")
+
+
 def stage_ssa(home):
     default = Path(os.environ.get("GOMODCACHE") or Path.home() / "go/pkg/mod")
     archive = Path(os.environ.get("FORTRESS_GO_TOOLS_ZIP") or
@@ -277,6 +300,7 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         (stage / key).mkdir()
     if workspace:
         tools = stage_ssa(stage / "home")
+        stage_manifest_reader(stage / "home", sdk, target)
         standard_sources += ("go_workspace_ssa.go",)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
     selected_environment = native_go_environment(target)

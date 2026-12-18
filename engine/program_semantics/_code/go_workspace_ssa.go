@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/buildssa"
 	"golang.org/x/tools/go/analysis/unitchecker"
@@ -23,10 +24,45 @@ import (
 // Named-file builds of the older observers do not link x/tools. Register
 // before any worker init function dispatches the selected protocol.
 var _ = func() bool {
+	parseWorkspaceModule = closedModule
+	parseWorkspaceFile = closedWorkspace
 	workspaceSSA = observeWorkspaceSSA
 	goTestSSAMode = runTestSSA
 	return true
 }()
+
+// Parse captured bytes only. Never consult local replacements, fetch dependencies
+// or change toolchains. A valid manifest can still be outside this closed profile.
+func closedModule(data []byte) (string, bool) {
+	file, err := modfile.Parse("go.mod", data, nil)
+	if err != nil || file.Module == nil || file.Go == nil || file.Go.Version != "1.22" ||
+		file.Toolchain != nil || len(file.Require)+len(file.Replace)+len(file.Exclude)+len(file.Retract) != 0 {
+		return "", false
+	}
+	for _, stmt := range file.Syntax.Stmt {
+		if _, block := stmt.(*modfile.LineBlock); block {
+			return "", false
+		}
+	}
+	return file.Module.Mod.Path, true
+}
+
+func closedWorkspace(data []byte) ([]string, bool) {
+	file, err := modfile.ParseWork("go.work", data, nil)
+	if err != nil || file.Go == nil || file.Go.Version != "1.22" || file.Toolchain != nil || len(file.Replace) != 0 {
+		return nil, false
+	}
+	for _, stmt := range file.Syntax.Stmt {
+		if block, ok := stmt.(*modfile.LineBlock); ok && (len(block.Token) != 1 || block.Token[0] != "use") {
+			return nil, false
+		}
+	}
+	entries := make([]string, len(file.Use))
+	for i, member := range file.Use {
+		entries[i] = member.Path
+	}
+	return entries, true
+}
 
 // The Go driver selects the real augmented and external test packages and
 // supplies their export data to unitchecker. Never infer a target from text,

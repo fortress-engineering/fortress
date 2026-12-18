@@ -99,7 +99,26 @@ mod test_declarations {
         };
         assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
         let workspace = fixture.root.join("go.work");
+        fs::write(
+            &workspace,
+            "// members\r\ngo 1.22 // pinned\r\nuse ./src // app\r\n",
+        )
+        .unwrap();
+        let module = src.join("go.mod");
+        let original = fs::read(&module).unwrap();
+        fs::write(
+            &module,
+            "// source\nmodule example.test/sample // owner\ngo 1.22\n",
+        )
+        .unwrap();
+        let selected =
+            fortress_core::audit::GoWorkspaceAuthoredSource::capture(&fixture.root).unwrap();
+        assert_eq!(selected.modules()[0].module_path(), "example.test/sample");
+        fs::write(&module, &original).unwrap();
+        assert!(selected.revalidate().is_err());
         for invalid in [
+            "go 1.22 // version\nuse ./src\nreplace example.test/x => ./src // unsupported\n",
+            "go 1.22\nuse ./src//ambiguous\n",
             "go 1.22\nuse ../src\n",
             "go 1.22\nuse ./src\nreplace example.org/a => ./src\n",
             "go 1.22\ruse ./src\n",

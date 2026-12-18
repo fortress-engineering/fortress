@@ -695,6 +695,30 @@ func CopiedWrapper() bool { f := Lifted; return f() }
     assert snapshot(project) == before
 
 
+def check_go_manifest_selection(run, exe, project, args, original):
+    """The same packages survive comments, but the observation identities must change."""
+    work = project / "go.work"
+    module = project / "src/go.mod"
+    before = work.read_bytes(), module.read_bytes()
+    try:
+        work.write_bytes(b"// workspace\r\ngo 1.22\r\nuse ./src // local\r\n")
+        module.write_bytes("// α\nmodule example.test/sample // selected\ngo 1.22\n".encode())
+        expected = snapshot(project)
+        observed = json.loads(run(exe, *args))
+        assert snapshot(project) == expected
+        [old], [new] = original["native_graphs"], observed["native_graphs"]
+        assert old != new and set(original["languages"]) == set(observed["languages"])
+        def calls(graph):
+            return sorted((call["site"]["start_line"], call["resolution"]) for call in graph["calls"])
+        assert calls(old) == calls(new)
+        module.write_bytes(module.read_bytes() + b"replace example.test/pkg => ../outside\n")
+        expected = snapshot(project)
+        assert run(exe, *args, success=(2,)) == b"" and snapshot(project) == expected
+    finally:
+        work.write_bytes(before[0])
+        module.write_bytes(before[1])
+
+
 def selected_go_workspace_worker(run, exe, slot, manifest, results):
     """Check compiler-bound Go calls alongside the installed Rust fixture."""
     attachment = manifest["build"].get("native_go_filesystem")
@@ -853,6 +877,7 @@ func EnvDead() { if false { os.Clearenv() } }
     assert "STANDARD_LIBRARY_IMPORTS_TYPED_FROM_PINNED_EXPORTS" in graph["limitations"]
     assert snapshot(project) == before
     if attachment["format"] == distribution.GO_WORKSPACE_FORMAT:
+        check_go_manifest_selection(run, exe, project, args, model)
         check_go_receiver_states(run, exe, project, registration, args)
         check_go_interface_calls(run, exe, project, args)
     source.write_bytes(source.read_bytes().replace(b'New("x")', b'New(1)'))

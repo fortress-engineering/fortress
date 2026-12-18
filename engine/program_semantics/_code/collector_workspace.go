@@ -103,7 +103,9 @@ func (result goWorkspaceResponse) refused(failure *goModuleRefusal) goWorkspaceR
 	return result
 }
 
-func workspaceDefinition(file *sourceFile, modules []goModuleInput) *goModuleRefusal {
+var parseWorkspaceFile func([]byte) ([]string, bool)
+
+func workspaceDefinition(file *sourceFile, modules []goModuleInput, version int) *goModuleRefusal {
 	if file.Path != "go.work" || !hostSHA.MatchString(file.SHA256) {
 		return refuseGoModule("INVALID_WORKSPACE_DEFINITION_IDENTITY", "INVALID_REQUEST", nil)
 	}
@@ -115,24 +117,16 @@ func workspaceDefinition(file *sourceFile, modules []goModuleInput) *goModuleRef
 		len(decoded) > maxGoModuleBytes || sha(decoded) != file.SHA256 {
 		return refuseGoModule("INVALID_WORKSPACE_DEFINITION", "INVALID_REQUEST", nil)
 	}
-	text := strings.ReplaceAll(string(decoded), "\r\n", "\n")
-	if !utf8.Valid(decoded) || strings.Contains(text, "\r") {
-		return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
-	}
-	lines := make([]string, 0, len(modules)+3)
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			lines = append(lines, line)
-		}
-	}
 	var entries []string
-	switch {
-	case len(modules) == 1 && len(lines) == 2 && lines[0] == "go 1.22" && strings.HasPrefix(lines[1], "use ./"):
-		entries = []string{strings.TrimPrefix(lines[1], "use ")}
-	case len(lines) == len(modules)+3 && lines[0] == "go 1.22" && lines[1] == "use (" && lines[len(lines)-1] == ")":
-		entries = lines[2 : len(lines)-1]
-	default:
+	var ok bool
+	if version == 9 {
+		if parseWorkspaceFile != nil {
+			entries, ok = parseWorkspaceFile(decoded)
+		}
+	} else {
+		entries, ok = legacyWorkspaceEntries(decoded, len(modules))
+	}
+	if !ok || len(entries) != len(modules) {
 		return refuseGoModule("WORKSPACE_DEFINITION_UNSUPPORTED", "UNSUPPORTED", nil)
 	}
 	declared := make(map[string]bool, len(modules))
@@ -148,6 +142,30 @@ func workspaceDefinition(file *sourceFile, modules []goModuleInput) *goModuleRef
 		}
 	}
 	return nil
+}
+
+func legacyWorkspaceEntries(decoded []byte, count int) ([]string, bool) {
+	text := strings.ReplaceAll(string(decoded), "\r\n", "\n")
+	if !utf8.Valid(decoded) || strings.Contains(text, "\r") {
+		return nil, false
+	}
+	lines := make([]string, 0, count+3)
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	var entries []string
+	switch {
+	case count == 1 && len(lines) == 2 && lines[0] == "go 1.22" && strings.HasPrefix(lines[1], "use ./"):
+		entries = []string{strings.TrimPrefix(lines[1], "use ")}
+	case len(lines) == count+3 && lines[0] == "go 1.22" && lines[1] == "use (" && lines[len(lines)-1] == ")":
+		entries = lines[2 : len(lines)-1]
+	default:
+		return nil, false
+	}
+	return entries, true
 }
 
 func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal {
@@ -174,7 +192,7 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 		os.Getenv("GODEBUG") != "gotypesalias=0" {
 		return refuseGoModule("WORKSPACE_TOOLCHAIN_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 	}
-	if failure := workspaceDefinition(&workspace.Definition, workspace.Modules); failure != nil {
+	if failure := workspaceDefinition(&workspace.Definition, workspace.Modules, version); failure != nil {
 		return failure
 	}
 	seenRoots := make(map[string]bool, len(workspace.Modules))
@@ -189,7 +207,7 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 		}
 		seenRoots[strings.ToLower(module.RootDirectory)] = true
 		seenPaths[module.Path] = true
-		if failure := validateGoModuleDefinition(&module); failure != nil {
+		if failure := validateGoModuleDefinition(&module, version); failure != nil {
 			return failure
 		}
 		seenDirs := make(map[string]bool, len(module.Packages))

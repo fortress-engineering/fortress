@@ -198,7 +198,9 @@ func specialGoPackageDirectory(value string) bool {
 	return false
 }
 
-func validateGoModuleDefinition(module *goModuleInput) *goModuleRefusal {
+var parseWorkspaceModule func([]byte) (string, bool)
+
+func validateGoModuleDefinition(module *goModuleInput, version int) *goModuleRefusal {
 	file := &module.Definition
 	if file.Path != path.Join(module.RootDirectory, "go.mod") || !hostSHA.MatchString(file.SHA256) {
 		return refuseGoModule("INVALID_MODULE_DEFINITION_IDENTITY", "INVALID_REQUEST", nil)
@@ -215,6 +217,19 @@ func validateGoModuleDefinition(module *goModuleInput) *goModuleRefusal {
 	}
 	if sha(decoded) != file.SHA256 {
 		return refuseGoModule("MODULE_DEFINITION_DIGEST_MISMATCH", "INVALID_REQUEST", nil)
+	}
+	if version == 9 {
+		if parseWorkspaceModule == nil {
+			return refuseGoModule("MODULE_DEFINITION_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
+		}
+		name, ok := parseWorkspaceModule(decoded)
+		if !ok {
+			return refuseGoModule("MODULE_DEFINITION_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
+		}
+		if name != module.Path {
+			return refuseGoModule("MODULE_PATH_MISMATCH", "INVALID_REQUEST", nil)
+		}
+		return nil
 	}
 	// This closed scope admits only a module directive followed by a Go version.
 	// All dependency, workspace, toolchain, and other directives require separate context.
@@ -281,7 +296,7 @@ func validateGoModule(req *goModuleRequest) *goModuleRefusal {
 		(module.RootDirectory != "." && !validSlashPath(module.RootDirectory)) {
 		return refuseGoModule("MODULE_PATH_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 	}
-	if failure := validateGoModuleDefinition(module); failure != nil {
+	if failure := validateGoModuleDefinition(module, 3); failure != nil {
 		return failure
 	}
 	dirs := make(map[string]bool, len(module.Packages))

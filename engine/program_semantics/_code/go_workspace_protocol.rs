@@ -497,18 +497,7 @@ pub(crate) struct GoWorkspaceRequest<'a> {
 }
 
 fn workspace_directories(bytes: &[u8]) -> Result<Vec<&str>, GoObservationError> {
-    if bytes.len() > MAX_MOD {
-        return Err(GoObservationError::ResourceLimit);
-    }
-    let text = std::str::from_utf8(bytes).map_err(|_| GoObservationError::UnsupportedContext)?;
-    if !text.is_ascii() || text.replace("\r\n", "\n").contains('\r') {
-        return Err(GoObservationError::UnsupportedContext);
-    }
-    let lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>();
+    let lines = manifest_lines(bytes)?;
     let entries = match lines.as_slice() {
         ["go 1.22", single] => std::slice::from_ref(single),
         ["go 1.22", "use (", entries @ .., ")"] if (1..=MAX_PACKAGES).contains(&entries.len()) => {
@@ -613,24 +602,10 @@ pub(crate) fn authored_workspace_modules(
         let bytes = source
             .bytes(&module_file)
             .ok_or(GoObservationError::UnsupportedContext)?;
-        let text =
-            std::str::from_utf8(bytes).map_err(|_| GoObservationError::UnsupportedContext)?;
-        let first = text
-            .lines()
-            .next()
-            .ok_or(GoObservationError::UnsupportedContext)?;
-        let mut words = first.split_ascii_whitespace();
-        if words.next() != Some("module") {
+        let module_path = selected_module_path(bytes)?;
+        if !seen_paths.insert(module_path.to_owned()) {
             return Err(GoObservationError::UnsupportedContext);
         }
-        let module_path = words.next().ok_or(GoObservationError::UnsupportedContext)?;
-        if words.next().is_some()
-            || !exact_module_path(module_path)
-            || !seen_paths.insert(module_path.to_owned())
-        {
-            return Err(GoObservationError::UnsupportedContext);
-        }
-        module_definition(bytes, module_path)?;
         modules.push(GoWorkspaceAuthoredModule {
             directory: directory.into(),
             module_path: module_path.into(),

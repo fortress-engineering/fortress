@@ -169,6 +169,11 @@ Adds the separately selected v4 workspace worker mode to the pinned Go collector
 
 ### [`go_workspace_ssa.go`](../_code/go_workspace_ssa.go)
 
+The v9 worker parses the captured module and workspace files with the pinned
+Go SDK’s `x/mod/modfile` package. The closed workspace profile permits line
+comments while retaining the exact byte identities. Replacements, extra
+dependencies and toolchain selection remain outside that profile.
+
 The v9 worker uses Go SSA to bind static function values and observe field loads and stores on package variables and receivers. It follows compiler-constant branches and distinguishes value copies from pointer receivers. Dynamic targets and unknown aliases remain open.
 
 ### [`go_build_selection.rs`](../_code/go_build_selection.rs)

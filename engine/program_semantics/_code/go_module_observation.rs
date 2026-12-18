@@ -621,32 +621,54 @@ fn exact_module_path(value: &str) -> bool {
         })
 }
 
-fn module_definition(bytes: &[u8], expected: &str) -> Result<(), GoObservationError> {
+// Limit the host's candidate selection to unquoted closed-workspace paths.
+// The v9 worker parses the original bytes with the SDK's modfile package.
+fn manifest_lines(bytes: &[u8]) -> Result<Vec<&str>, GoObservationError> {
     if bytes.len() > MAX_MOD {
         return Err(GoObservationError::ResourceLimit);
     }
-    let unsupported = GoObservationError::UnsupportedContext;
-    if !bytes
-        .iter()
-        .all(|b| matches!(*b, b'\t' | b'\n' | b'\r' | b' '..=b'~'))
-    {
-        return Err(unsupported);
-    }
     let text = std::str::from_utf8(bytes).map_err(|_| GoObservationError::UnsupportedContext)?;
-    let lines: Vec<_> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    let [module, version] = lines.as_slice() else {
-        return Err(unsupported);
-    };
-    if text.replace("\r\n", "\n").contains('\r')
-        || !module.split_ascii_whitespace().eq(["module", expected])
-        || !version.split_ascii_whitespace().eq(["go", "1.22"])
-    {
-        return Err(unsupported);
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.chars().any(|ch| ch.is_control() && ch != '\t') {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        let code = match line.split_once("//") {
+            Some((prefix, _)) if prefix.is_empty() || prefix.ends_with([' ', '\t']) => prefix,
+            Some(_) => return Err(GoObservationError::UnsupportedContext),
+            None => line,
+        };
+        if !code.is_ascii() {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        if !code.trim().is_empty() {
+            lines.push(code.trim());
+        }
     }
-    Ok(())
+    Ok(lines)
+}
+
+fn selected_module_path(bytes: &[u8]) -> Result<&str, GoObservationError> {
+    let lines = manifest_lines(bytes)?;
+    let [module, version] = lines.as_slice() else {
+        return Err(GoObservationError::UnsupportedContext);
+    };
+    let mut words = module.split_ascii_whitespace();
+    if let (Some("module"), Some(path), None) = (words.next(), words.next(), words.next())
+        && exact_module_path(path)
+        && version.split_ascii_whitespace().eq(["go", "1.22"])
+    {
+        return Ok(path);
+    }
+    Err(GoObservationError::UnsupportedContext)
+}
+
+fn module_definition(bytes: &[u8], expected: &str) -> Result<(), GoObservationError> {
+    if selected_module_path(bytes)? == expected {
+        Ok(())
+    } else {
+        Err(GoObservationError::UnsupportedContext)
+    }
 }
 
 fn validate_setup(
