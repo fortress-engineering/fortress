@@ -98,6 +98,7 @@ def main() -> None:
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--editor-cli", type=Path, help="install and remove the VSIX using the native editor CLI")
+    parser.add_argument("--go-host", type=Path, help="pinned external Go workspace registration for native diagnostics and preview")
     parser.add_argument("--xvfb", action="store_true")
     parser.add_argument("--mode", choices=("both", "trusted", "restricted"), default="both")
     args = parser.parse_args()
@@ -129,7 +130,16 @@ def main() -> None:
             sample(second)
             (second / "src/lib.rs").write_bytes(b"pub fn independent() {}\n")
             project = results / "inspection.code-workspace"
-            write_json(project, {"folders": [{"path": workspace.name}, {"path": second.name}]})
+            folders = [{"path": workspace.name}, {"path": second.name}]
+            environment.pop("FORTRESS_EDITOR_TEST_GO_HOST", None)
+            if args.go_host:
+                root = Path(__file__).resolve().parents[3]
+                sys.path[:0] = [str(root / "testing/_code"), str(root / "cli/_code")]
+                from go_snapshot_gate import go_snapshot_project
+                go_snapshot_project(results / "go-negative", True)
+                folders.append({"path": "go-negative"})
+                environment["FORTRESS_EDITOR_TEST_GO_HOST"] = str(args.go_host.resolve(strict=True))
+            write_json(project, {"folders": folders})
             workspace = project
         user_data = results / (mode + "-profile")
         write_json(user_data / "User/settings.json", {

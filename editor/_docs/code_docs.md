@@ -6,6 +6,8 @@ The editor adapter translates editor lifecycle events into bounded requests agai
 
 ## Execution
 
+For repositories with a root `go.work`, set `fortress.goHost` in local User Settings to the absolute path of a pinned Go workspace registration. Keep both registration and worker outside every open folder. Explicit rechecks and buffer previews use this selection. Refresh and inspection only read saved evidence.
+
 Run `python -B editor/_code/build.py <new-external-directory> --install-tools --vsix` with Python 3.11+, Node 22+, and npm. The staged output stays outside the repository. Install the VSIX with `code --install-extension <path-to-fortress-development.vsix>`. Set `fortress.executable` in local User Settings to the absolute path of an installed Fortress binary outside all opened repository folders.
 
 The initial qualified editor is VS Code Desktop 1.147.0 on Windows x64 and Linux x64. The desktop harness exercised Windows 11 and Ubuntu. The manifest declares VS Code API 1.100 as the minimum API version needed to load the adapter.

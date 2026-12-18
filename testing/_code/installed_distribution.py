@@ -18,8 +18,11 @@ from host_runner import sample
 from go_snapshot_gate import qualify_go_snapshots
 
 
-def protocol(exe, root, cwd, environment):
-    child = subprocess.Popen([str(exe),"serve","--mcp",str(root)], cwd=cwd, env=environment,
+def protocol(exe, root, cwd, environment, state=None, findings=None):
+    args = [str(exe), "serve", "--mcp", str(root)]
+    if state is not None:
+        args.extend(["--state", str(state)])
+    child = subprocess.Popen(args, cwd=cwd, env=environment,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     replies = Queue(2)
 
@@ -56,6 +59,18 @@ def protocol(exe, root, cwd, environment):
             "name":"migrate_apply","arguments":{"approval":"not-an-authorization"}}})
         assert refused["error"]["data"]["code"] == "TOOL_UNAVAILABLE"
         assert json.loads(raw["content"][0]["text"]) == raw["structuredContent"]
+        if findings is not None:
+            rows = send({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
+                "name":"fortress_inspect","arguments":{"request":{"protocol_version":5,
+                "request_id":"installed-findings","method":"query",
+                "parameters":{"kind":"findings","page":{"limit":20}}}}}})["result"]
+            reply = rows["structuredContent"]
+            assert json.loads(rows["content"][0]["text"]) == reply
+            assert reply["state_ref"] == raw["structuredContent"]["state_ref"]
+            assert reply["source_freshness"] == "FRESH"
+            page = reply["result"]["data"]
+            assert page["total"] == len(findings) and page["next_cursor"] is None
+            assert sorted(row["id"] for row in page["records"]) == sorted(findings)
         child.stdin.close()
         assert child.wait(timeout=10) == 0
         return raw["structuredContent"]
@@ -885,7 +900,10 @@ def execute(package, results, history=None, go_tool=None):
     go_environment = selected_go_environment_worker(run, exe, slot, m, results)
     go_workspace = selected_go_workspace_worker(run, exe, slot, m, results)
     if go_tool is not None:
-        go_workspace["snapshot"] = qualify_go_snapshots(run, exe, slot, m, results, go_tool, snapshot)
+        def inspect(project, state, findings):
+            return protocol(exe, project, cwd, env, state, findings)
+
+        go_workspace["snapshot"] = qualify_go_snapshots(run, exe, slot, m, results, go_tool, snapshot, inspect)
     native = results / "uninitialized project"
     (native/"src").mkdir(parents=True)
     (native/"src/lib.rs").write_bytes(b"pub fn original() -> u8 { 7 }\n")

@@ -86,11 +86,14 @@ class Editor {
                 })));
         }
         context.subscriptions.push(
-            vscode.workspace.onDidChangeWorkspaceFolders(event => {
-                for (const folder of event.removed) this.closeRoot(folder.uri.toString());
+            vscode.workspace.onDidChangeWorkspaceFolders(() => {
+                // A newly opened root may now contain a previously external worker.
+                for (const key of this.roots.keys()) this.closeRoot(key);
             }),
             vscode.workspace.onDidChangeConfiguration(event => {
-                if (event.affectsConfiguration("fortress.executable")) for (const key of this.roots.keys()) this.closeRoot(key);
+                if (event.affectsConfiguration("fortress.executable") || event.affectsConfiguration("fortress.goHost")) {
+                    for (const key of this.roots.keys()) this.closeRoot(key);
+                }
             }),
             vscode.workspace.onDidCloseTextDocument(document => {
                 if (document.uri.scheme === "fortress-view") this.views.release(document);
@@ -178,8 +181,12 @@ class Editor {
         if (this.roots.size + this.closing.size >= 4) throw new Error("Close one Fortress repository before opening another.");
         const physical = await ordinaryRoot(folder.uri.fsPath);
         const executable = vscode.workspace.getConfiguration("fortress").inspect("executable")?.globalValue;
-        const launch = await trustedLaunch(executable, folders.map(item => item.uri.fsPath), __dirname);
-        if (!vscode.workspace.isTrusted || !vscode.workspace.workspaceFolders?.some(item => item.uri.toString() === key)) return;
+        const roots = folders.map(item => item.uri.fsPath);
+        const goHost = vscode.workspace.getConfiguration("fortress").inspect("goHost")?.globalValue;
+        const launch = await trustedLaunch(executable, roots, __dirname);
+        const current = vscode.workspace.workspaceFolders?.filter(item => item.uri.scheme === "file" && !item.uri.authority);
+        if (!vscode.workspace.isTrusted || current?.length !== roots.length ||
+            current.some((item, i) => item.uri.fsPath !== roots[i])) return;
         const other = this.roots.get(key);
         if (other) return other;
         if (this.roots.size + this.closing.size >= 4) throw new Error("Close one Fortress repository before opening another.");
@@ -190,7 +197,7 @@ class Editor {
             watcher.onDidDelete(() => this.changed(key));
             return watcher;
         });
-        const result: Root = { folder, service: new WorkspaceService(physical, launch), watchers,
+        const result: Root = { folder, service: new WorkspaceService(physical, launch, goHost, roots), watchers,
             diagnostics: vscode.languages.createDiagnosticCollection("fortress"), suppressed: "", changes: 0 };
         this.roots.set(key, result);
         return result;

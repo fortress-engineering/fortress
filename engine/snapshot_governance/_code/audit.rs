@@ -1051,15 +1051,10 @@ fn compile_repository_state_view_selected(
         }
         Err(error) => return Err(error),
     };
-    let mut view = StateView {
-        portable_evidence_graph: None,
-        schema: "urn:fortress:derived:v3:state-view".into(),
-        schema_version: 3,
-        source_ref: certification_source_digest(&analysis.observed_files),
-        status: StateViewStatus::Ungoverned,
-        detail: analysis.project_detail.clone(),
-        application: None,
-    };
+    let mut view = empty_state_view(
+        certification_source_digest(&analysis.observed_files),
+        analysis.project_detail.clone(),
+    );
     if analysis.project_state != ProjectGovernanceState::Declared
         || analysis.ccg().is_none()
         || !analysis.ownership_diagnostics.is_empty()
@@ -1087,12 +1082,37 @@ fn compile_repository_state_view_selected(
     let prepared = prepare_audit_from_analysis(root, analysis)?;
     let mut measurements = EvaluationPhaseRecorder::new();
     let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
-    let (_, projections) = certification_artifacts(&stack)?;
+    finish_state_view(root, view, &stack, selection, limits)
+}
+
+fn empty_state_view(source_ref: String, detail: Option<String>) -> StateView {
+    StateView {
+        portable_evidence_graph: None,
+        schema: "urn:fortress:derived:v3:state-view".into(),
+        schema_version: 3,
+        source_ref,
+        status: StateViewStatus::Ungoverned,
+        detail,
+        application: None,
+    }
+}
+
+fn finish_state_view(
+    root: &Path,
+    mut view: StateView,
+    stack: &CertificationSemanticStack,
+    selection: Option<(
+        &crate::provider_inputs::EvidenceInputSet,
+        &mut crate::provider::ProviderAcceptancePolicy,
+    )>,
+    limits: Option<(usize, usize)>,
+) -> Result<StateView, AuditError> {
+    let (_, projections) = certification_artifacts(stack)?;
     let application = if let Some((selection, policy)) = selection {
         let imported = crate::evidence_ingest::load_selected_provider_inputs(root, selection)
             .map_err(|e| AuditError::ContractState(e.to_string().into()))?;
         let application = application_from_stack_with_inputs(
-            &stack,
+            stack,
             &projections,
             Some((selection, &imported, policy)),
         )?;
@@ -1111,7 +1131,7 @@ fn compile_repository_state_view_selected(
         }
         application
     } else {
-        application_from_stack(&stack, &projections)?
+        application_from_stack(stack, &projections)?
     };
     view.status = match application.assessment.decision {
         crate::assessment::AssessmentDecision::Satisfied => StateViewStatus::Complete,
@@ -1119,7 +1139,7 @@ fn compile_repository_state_view_selected(
         crate::assessment::AssessmentDecision::NotEvaluable => StateViewStatus::Partial,
         crate::assessment::AssessmentDecision::Invalid => StateViewStatus::Invalid,
     };
-    view.portable_evidence_graph = Some(application_portable_graph(&stack, &application)?);
+    view.portable_evidence_graph = Some(application_portable_graph(stack, &application)?);
     view.application = Some(application);
     Ok(view)
 }
@@ -4120,6 +4140,57 @@ pub fn compile_projection_bundle_with_go_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<RepositoryProjectionBundle, AuditError> {
+    with_go_projection_stack(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        projection_bundle,
+    )
+}
+
+/// Produce the same portable inspection endpoint for a pinned Go workspace.
+/// No project tests or initialization code are executed.
+///
+/// # Errors
+/// Rejects unsupported selection, provider inputs or source drift.
+pub fn compile_state_view_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    selection: Option<(
+        &crate::provider_inputs::EvidenceInputSet,
+        &mut crate::provider::ProviderAcceptancePolicy,
+    )>,
+) -> Result<StateView, AuditError> {
+    with_go_projection_stack(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        |stack, _| {
+            let view = empty_state_view(certification_source_digest(&stack.observed_files), None);
+            finish_state_view(root, view, stack, selection, None)
+        },
+    )
+}
+
+fn with_go_projection_stack<T>(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    produce: impl FnOnce(&CertificationSemanticStack, EvaluationPhaseRecorder) -> Result<T, AuditError>,
+) -> Result<T, AuditError> {
     require_complete_workspace(version)?;
     let mut measurements = EvaluationPhaseRecorder::new();
     let (evidence, prepared, native) = prepare_selected_go_workspace_audit(
@@ -4142,7 +4213,7 @@ pub fn compile_projection_bundle_with_go_workspace_version(
         }),
         &native,
     )?;
-    let bundle = projection_bundle(&stack, measurements)?;
+    let bundle = produce(&stack, measurements)?;
     evidence
         .source
         .revalidate()

@@ -235,14 +235,20 @@ fn run_application<O: Write, E: Write>(
             return Ok(EXIT_USAGE);
         }
     };
-    let Ok((root, destination)) = parse_environmental_arguments(&inputs.arguments) else {
+    let Ok(AnalysisArguments {
+        root,
+        destination,
+        go_host,
+        ..
+    }) = parse_projection_arguments(&inputs.arguments, "invalid application arguments", false)
+    else {
         writeln!(
             error,
-            "usage: fortress {name} [path] [--format json] [--output path] [--evidence-inputs path] [--provider-policy host-path]"
+            "usage: fortress {name} [path] [--go-host registration] [--format json] [--output path] [--evidence-inputs path] [--provider-policy host-path]"
         )?;
         return Ok(EXIT_USAGE);
     };
-    let view = match application_inputs::capture(&root, &inputs) {
+    let view = match application_inputs::capture(&root, &inputs, go_host.as_deref()) {
         Ok(view) => view,
         Err(failure) => {
             writeln!(error, "application reporting failed: {failure}")?;

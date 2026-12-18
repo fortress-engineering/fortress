@@ -37,6 +37,31 @@ async function inspectText(name: string, pending: Promise<Frame>) {
     throw new Error("The " + name + " keyboard dismissal did not close the native picker");
 }
 
+async function inspectGo(folder: vscode.WorkspaceFolder) {
+    const selected = { root: folder.uri.toString() };
+    const observed = await execute("recheck", selected);
+    assert.equal(observed.source_freshness, "FRESH");
+    const diagnostics = (path: string) => vscode.languages.getDiagnostics(vscode.Uri.joinPath(folder.uri, path))
+        .filter(item => item.source === "Fortress").map(item => [item.code, item.range.start.line]).sort();
+    assert.deepEqual(diagnostics("alpha/alpha.go"), [["PROGRAM-DOMAIN-001", 3], ["PROGRAM-EFFECT-001", 3]]);
+    assert.deepEqual(diagnostics("beta/beta.go"), [["PROGRAM-INFOFLOW-001", 3]]);
+    const file = vscode.Uri.joinPath(folder.uri, "beta/beta.go");
+    const before = await readFile(file.fsPath);
+    const editor = await vscode.window.showTextDocument(file);
+    const source = editor.document.getText();
+    assert.ok(source.includes("return f()"));
+    await editor.edit(edit => edit.replace(new vscode.Range(editor.document.positionAt(0),
+        editor.document.positionAt(source.length)), source.replace("return f()", "return !f()")));
+    const preview = await inspectText("Fortress hypothetical proposal", execute("previewBuffer", selected));
+    assert.match(preview.view, /PROPOSED.*Unapplied/);
+    assert.ok(page(object(preview.response.result?.data).evidence).total > 0);
+    assert.deepEqual(await readFile(file.fsPath), before);
+    assert.equal(editor.document.isDirty, true);
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+    await vscode.commands.executeCommand("fortress.close", selected);
+    return observed.actual_source_ref;
+}
+
 export async function run() {
     const installed = vscode.extensions.getExtension(extensionId);
     assert.ok(installed);
@@ -50,8 +75,10 @@ export async function run() {
 
     assert.equal(vscode.workspace.isTrusted, true);
     await vscode.workspace.getConfiguration("fortress").update("executable", executable, vscode.ConfigurationTarget.Global);
+    const host = process.env.FORTRESS_EDITOR_TEST_GO_HOST;
+    if (host) await vscode.workspace.getConfiguration("fortress").update("goHost", host, vscode.ConfigurationTarget.Global);
     await installed.activate();
-    const [folder, second] = vscode.workspace.workspaceFolders ?? [];
+    const [folder, second, go] = vscode.workspace.workspaceFolders ?? [];
     assert.ok(folder && folder.uri.scheme === "file");
     assert.ok(second && second.uri.scheme === "file");
     const selected = { root: folder.uri.toString() };
@@ -126,8 +153,9 @@ export async function run() {
     await vscode.commands.executeCommand("fortress.close", selected);
     assert.equal((await execute("status", { root: second.uri.toString() })).actual_source_ref, independent.actual_source_ref);
     await vscode.commands.executeCommand("fortress.close", { root: second.uri.toString() });
+    const goSource = host ? await inspectGo(go!) : undefined;
     await writeFile(report, JSON.stringify({
-        status: "PASS", os: process.platform, arch: process.arch, vscode: vscode.version,
+        go_source: goSource, status: "PASS", os: process.platform, arch: process.arch, vscode: vscode.version,
         protocol: observed.protocol_version, original_source: observed.actual_source_ref,
         updated_source: rechecked.actual_source_ref, diagnostics: findings.length,
         projection_rows: previewRows.total, diagnostic_startup_ms: startup

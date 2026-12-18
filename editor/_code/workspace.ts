@@ -1,7 +1,7 @@
 import { lstat, mkdtemp, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
-import { contains, digest, hash, MAX_FILE, Revision } from "./source";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { contains, digest, hash, MAX_FILE, readSource, Revision } from "./source";
 import { FortressError, type Frame, type Launch, object, projection, type RecordValue, Stdio } from "./transport";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -26,7 +26,7 @@ class TransientFiles {
     private readonly files = new Set<string>();
 
     async save(bytes: Uint8Array) {
-        if (this.files.size >= 5) throw new FortressError("RESOURCE_LIMIT", "Too many retained editor inputs.");
+        if (this.files.size >= 6) throw new FortressError("RESOURCE_LIMIT", "Too many retained editor inputs.");
         this.dir ??= await mkdtemp(join(tmpdir(), "fortress-editor-"));
         const path = join(this.dir, `input-${++this.serial}.json`);
         await writeFile(path, bytes, { flag: "wx", mode: 0o600 });
@@ -76,7 +76,33 @@ export class WorkspaceService {
     readonly remembered = new Set<string>();
     status?: Frame;
 
-    constructor(readonly root: string, readonly launch: Launch) {}
+    constructor(readonly root: string, readonly launch: Launch, private readonly goHost?: unknown,
+                private readonly roots: string[] = [root]) {}
+
+    private async analyze<T>(work: (args: string[]) => Promise<T>): Promise<T> {
+        const host = this.goHost;
+        if (host === undefined || host === "") return work([]);
+        try {
+            if (!(await lstat(join(this.root, "go.work"))).isFile()) throw new Error("Expected a regular go.work file.");
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return work([]);
+            throw error;
+        }
+        if (typeof host !== "string" || !isAbsolute(host) || /^[\\/]{2}/.test(host)) {
+            throw new Error("Select a local absolute Go registration in User Settings.");
+        }
+        const resolved = await realpath(host);
+        const roots = await Promise.all(this.roots.map(root => realpath(root)));
+        if (relative(host, resolved) || roots.some(root => contains(root, resolved))) {
+            throw new Error("Select a physical Go registration outside all workspace folders.");
+        }
+        const { bytes } = await readSource(dirname(resolved), basename(resolved));
+        await trustedLaunch(object(JSON.parse(decoder.decode(bytes))).executable, roots, this.launch.cwd);
+        // Keep both overlay calls bound to the checked bytes. Fortress verifies the worker digest.
+        const registration = await this.files.save(bytes);
+        try { return await work(["--go-host", registration]); }
+        finally { await this.files.release(registration); }
+    }
 
     invalidate() {
         this.revision.change();
@@ -139,7 +165,8 @@ export class WorkspaceService {
     recheck(): Promise<Frame> {
         return this.operation(async signal => {
             await this.closing;
-            const result = await projection(this.launch, ["state-view", this.root, "--format", "json"], signal);
+            const result = await this.analyze(args =>
+                projection(this.launch, ["state-view", this.root, "--format", "json", ...args], signal));
             const value = object(JSON.parse(decoder.decode(result)));
             if (!digest(value.source_ref)) throw new Error("Fortress returned an invalid state view binding.");
             if (signal.aborted) throw new FortressError("CANCELLED", "Discarded the changed repository state.");
@@ -166,10 +193,10 @@ export class WorkspaceService {
     preview(path: string, before: Buffer, after: Buffer, document: AbortSignal): Promise<Frame> {
         if (before.length > MAX_FILE || after.length > MAX_FILE) throw new Error("The buffer exceeds the supported byte limit.");
         if (before.equals(after)) throw new Error("The buffer has no byte changes.");
-        return this.operation(async revision => {
+        return this.operation(revision => this.analyze(async host => {
             const signal = AbortSignal.any([revision, document]);
             await this.closing;
-            const args = ["--root", this.root, "--format", "json"];
+            const args = ["--root", this.root, "--format", "json", ...host];
             const observed = object(JSON.parse(decoder.decode(await projection(this.launch, ["overlay", "base", ...args], signal))));
             if (observed.status !== "OBSERVED_BASE" || !digest(observed.base_source_ref) ||
                 !digest(observed.context_ref) || observed.request_schema_version !== 1) {
@@ -194,7 +221,7 @@ export class WorkspaceService {
                 if (old) await this.files.release(old);
                 return this.connect(signal);
             } finally { await this.files.release(request); }
-        });
+        }));
     }
 
     async dispose() {

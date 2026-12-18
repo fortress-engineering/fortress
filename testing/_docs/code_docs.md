@@ -36,7 +36,7 @@ Checks v8 cross-package calls and compiler rejection of invalid generics. With `
 
 ### [`go_snapshot_gate.py`](../_code/go_snapshot_gate.py)
 
-With `installed_distribution.py --go-tool PATH`, checks all 24 snapshot subjects and three policy failures using the package's workspace-v9 and tests-v1 workers and the build-pinned Go executable.
+With `installed_distribution.py --go-tool PATH`, checks all 24 snapshot subjects and three policy failures using the package's workspace-v9 and tests-v1 workers and the build-pinned Go executable. Compares the saved state through CLI and MCP and checks MCP finding identities against each audit.
 
 ### [`installed_distribution.py`](../_code/installed_distribution.py)
 

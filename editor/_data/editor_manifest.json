@@ -24,6 +24,12 @@
     "configuration": {
       "title": "Fortress",
       "properties": {
+        "fortress.goHost": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Optional absolute path to a pinned Go workspace registration outside all opened folders. Used for explicit rechecks and previews in repositories with go.work."
+        },
         "fortress.executable": {
           "type": "string",
           "default": "",

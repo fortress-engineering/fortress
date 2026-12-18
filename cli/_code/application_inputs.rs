@@ -47,14 +47,17 @@ pub(super) fn split(arguments: &[String]) -> Result<ApplicationInputArguments, S
 pub(super) fn capture(
     root: &Path,
     inputs: &ApplicationInputArguments,
+    go_host: Option<&Path>,
 ) -> Result<fortress_core::audit::StateView, String> {
-    let Some(selection) = &inputs.selection else {
-        return fortress_core::audit::compile_repository_state_view(root)
-            .map_err(|e| e.to_string());
-    };
-    let selection = read_bounded(selection, 32 * 1024 * 1024)?;
-    let selection = fortress_core::provider_inputs::EvidenceInputSet::from_json_str(&selection)
-        .map_err(|e| e.to_string())?;
+    let selection = inputs
+        .selection
+        .as_ref()
+        .map(|path| {
+            let json = read_bounded(path, 32 * 1024 * 1024)?;
+            fortress_core::provider_inputs::EvidenceInputSet::from_json_str(&json)
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
     let mut policy = if let Some(path) = &inputs.host_policy {
         let subject = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
         let authority = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
@@ -69,8 +72,32 @@ pub(super) fn capture(
     } else {
         fortress_core::provider::ProviderAcceptancePolicy::default()
     };
-    fortress_core::audit::compile_repository_state_view_with_evidence(root, &selection, &mut policy)
-        .map_err(|e| e.to_string())
+    if let Some(host) = go_host {
+        return super::go_observation_command::collect_workspace_projection(
+            root,
+            host,
+            |root, selected, context, pin, launch, version| {
+                fortress_core::audit::compile_state_view_with_go_workspace_version(
+                    root,
+                    selected,
+                    context,
+                    pin,
+                    launch,
+                    version,
+                    selection.as_ref().map(|inputs| (inputs, &mut policy)),
+                )
+            },
+        );
+    }
+    match selection {
+        Some(inputs) => fortress_core::audit::compile_repository_state_view_with_evidence(
+            root,
+            &inputs,
+            &mut policy,
+        ),
+        None => fortress_core::audit::compile_repository_state_view(root),
+    }
+    .map_err(|e| e.to_string())
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<String, String> {

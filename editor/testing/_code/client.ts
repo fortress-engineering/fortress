@@ -8,6 +8,31 @@ import { Frames, FortressError, Stdio } from "../../_code/transport";
 import { bufferBytes, page, trustedLaunch, WorkspaceService } from "../../_code/workspace";
 
 const sandbox = { executable: process.execPath, cwd: tmpdir() };
+
+test("Go recheck rejects registrations and workers in any open folder before launch", async () => {
+    const root = await mkdtemp(join(tmpdir(), "fortress-go-root-"));
+    const other = await mkdtemp(join(tmpdir(), "fortress-go-other-"));
+    const host = await mkdtemp(join(tmpdir(), "fortress-go-host-"));
+    const worker = join(other, "worker.exe");
+    const registration = join(host, "selection.json");
+    const untrusted = join(other, "selection.json");
+    const marker = join(root, "go.work");
+    try {
+        await writeFile(marker, "go 1.22\n");
+        await writeFile(worker, "fixture");
+        await writeFile(registration, JSON.stringify({ executable: worker }));
+        await writeFile(untrusted, JSON.stringify({ executable: process.execPath }));
+        for (const path of [registration, untrusted]) {
+            const service = new WorkspaceService(root, sandbox, path, [root, other]);
+            try { await assert.rejects(service.recheck(), /outside/); }
+            finally { await service.dispose(); }
+        }
+    } finally {
+        for (const path of [worker, registration, untrusted, marker]) await rm(path, { force: true });
+        for (const dir of [root, other, host]) await rmdir(dir);
+    }
+});
+
 function fixtureScript(advertised: number[]) {
     return `
 const readline = require("node:readline");

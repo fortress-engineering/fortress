@@ -102,7 +102,22 @@ func Test{decision}(t *testing.T) {{ if !{target}() {{ t.Fatal("expected true") 
         "logical_modules": modules, "observation_exclusions": []}))
 
 
-def qualify_go_snapshots(run, exe, slot, manifest, results, go, snapshot):
+def inspect_go_snapshot(run, exe, output, project, registration, inspect, failed):
+    audit = json.loads((output / "audit.json").read_bytes())
+    assert {row["rule_id"] for row in audit["findings"]} == failed
+    ids = [row["finding_id"] for row in audit["findings"]]
+    state = output / "state.json"
+    run(exe, "state-view", project, "--go-host", registration, "--format", "json", "--output", state)
+    # A passing certificate must not hide missing evidence in the separate static assessment.
+    assert json.loads(state.read_bytes())["status"] == ("NEGATIVE" if failed else "PARTIAL")
+    cli = json.loads(run(exe, "status", project, "--state", state, "--format", "json"))
+    observed = inspect(project, state, ids)
+    assert cli["source_freshness"] == observed["source_freshness"] == "FRESH"
+    assert cli["state_ref"] == observed["state_ref"] and cli["result"] == observed["result"]
+    (output / "inspection.json").write_bytes(json.dumps(observed).encode())
+
+
+def qualify_go_snapshots(run, exe, slot, manifest, results, go, snapshot, inspect):
     """Require both compiler selection and fresh native tests for each variant."""
     if not __debug__:
         raise RuntimeError("Go qualification requires active assertions")
@@ -147,5 +162,7 @@ def qualify_go_snapshots(run, exe, slot, manifest, results, go, snapshot):
         assert {item["subject"]: item["status"] for item in cert["obligations"]} == {
             name: "FAIL" if name in failed else "PASS" for name in SUBJECTS}
         assert cert["summary"]["trusted_assertions"] == 0 and not cert["trusted_assertion_dependencies"]
+        inspect_go_snapshot(run, exe, output, project, registration, inspect, failed)
+        assert snapshot(project) == before
         evidence[kind] = cert["certification_digest"]
     return {"status": "PASS", "go_tool_sha256": tool_digest, "certificates": evidence}
