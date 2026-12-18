@@ -1023,6 +1023,32 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     let phases = String::from_utf8_lossy(&cli_error);
     assert!(phases.contains("canonical_unfiltered_go_suite"));
     assert!(!phases.contains("canonical_unfiltered_rust_suite"));
+    let mut state_args = cli_args.clone();
+    state_args[0] = "state-view".into();
+    for flag in &mut state_args {
+        match flag.as_str() {
+            "--go-host" => *flag = "--go-test-host".into(),
+            "--go-analysis-host" => *flag = "--go-host".into(),
+            _ => {}
+        }
+    }
+    let audit = state_args
+        .iter()
+        .position(|arg| arg == "--audit-output")
+        .unwrap();
+    state_args.drain(audit..audit + 2);
+    let mut state = Vec::new();
+    let mut diagnostics = Vec::new();
+    let status = crate::run(state_args, &mut state, &mut diagnostics).unwrap();
+    assert_eq!(
+        status,
+        crate::EXIT_SUCCESS,
+        "{}",
+        String::from_utf8_lossy(&diagnostics)
+    );
+    let view: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    assert!(view["application"]["assessment"].is_object());
+    assert!(!String::from_utf8_lossy(&diagnostics).contains("canonical_unfiltered"));
     verify_paired_execution(&project, cli_args, &fixture.host());
     fs::write(fixture.project().join("alpha/alpha.go"), b"package alpha\n").unwrap();
     assert!(
@@ -1510,7 +1536,12 @@ fn verify_paired_execution(project: &Path, mut args: Vec<String>, host: &Path) {
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(bundle.join("manifest.json")).unwrap()).unwrap();
     let members = manifest["artifacts"].as_array().unwrap();
-    for role in ["ccg", "assessment-replay", "evidence-graph", "certification"] {
+    for role in [
+        "ccg",
+        "assessment-replay",
+        "evidence-graph",
+        "certification",
+    ] {
         let artifact = members.iter().find(|m| m["id"] == role).unwrap();
         let bytes = fs::read(bundle.join(artifact["member"].as_str().unwrap())).unwrap();
         if role == "certification" {

@@ -462,7 +462,7 @@ pub(super) fn collect_workspace_finding_adoption(
     )
 }
 
-type WorkspaceLaunch = Box<dyn FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>>;
+pub(super) type WorkspaceLaunch = Box<dyn FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>>;
 
 pub(super) fn collect_workspace_projection<T>(
     root: &Path,

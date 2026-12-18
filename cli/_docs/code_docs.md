@@ -113,6 +113,12 @@ Each suite contributes its own Test evidence to the same snapshot. Follow a
 requirement’s evidence references to inspect the native executions. A passing
 pair of local tests leaves any untested interaction between the programs open.
 
+For static review, `state-view`, `declare` and `assess` use the same options
+as `projections`. Supply the analysis registration with `--go-host` and the
+Test registration with `--go-test-host`, plus `--go-tool`, `--go-tool-sha`
+and `--go-scratch`. Discovery checks the selected Test sources without
+running either suite. Retained execution inputs still require separate admission.
+
 To retain the exact products from that run, add `--bundle-output DIRECTORY`
 and `--predicate-type URI` with the owner’s versioned HTTPS predicate.
 Run `fortress bundle verify DIRECTORY --predicate-type URI` offline to

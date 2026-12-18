@@ -153,11 +153,20 @@ fn admit_measurements(
     Ok(())
 }
 
-fn static_workspace(
+pub(super) fn static_workspace<T>(
     root: &Path,
     host: &Path,
     tests: &super::GoCertificationHost,
-) -> Result<fortress_core::audit::RepositoryProjectionBundle, String> {
+    produce: impl FnOnce(
+        &Path,
+        &fortress_core::audit::RepositoryGoCcgPreparation,
+        &str,
+        &[fortress_core::go_observation::GoSelectedTestInventory],
+        fortress_core::audit::GoCertificationWorkspace<'_>,
+        super::go_observation_command::WorkspaceLaunch,
+        u16,
+    ) -> Result<T, fortress_core::audit::AuditError>,
+) -> Result<T, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let suite_host = super::go_native_suite::GoSuiteHost {
         project_root: &root,
@@ -180,7 +189,7 @@ fn static_workspace(
         tests,
         &inventories,
         |root, observed, workspace, launch, version| {
-            fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
+            produce(
                 root,
                 prepared.graph(),
                 declarations.closure().native().toolchain(),
@@ -193,6 +202,29 @@ fn static_workspace(
     )
 }
 
+fn capture_projections(
+    root: &Path,
+    host: Option<&Path>,
+    tests: Option<&super::GoCertificationHost>,
+) -> Result<fortress_core::audit::RepositoryProjectionBundle, String> {
+    if let (Some(host), Some(tests)) = (host, tests) {
+        static_workspace(
+            root,
+            host,
+            tests,
+            fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version,
+        )
+    } else if let Some(host) = host {
+        super::go_observation_command::collect_workspace_projection(
+            root,
+            host,
+            fortress_core::audit::compile_projection_bundle_with_go_workspace_version,
+        )
+    } else {
+        compile_repository_projection_bundle(root).map_err(|e| e.to_string())
+    }
+}
+
 fn materialize(
     root: &Path,
     destination: &Path,
@@ -201,18 +233,7 @@ fn materialize(
 ) -> io::Result<Value> {
     let (destination, parent) = admit_destination(root, destination)?;
     let before = prepare_repository_certification_source(root).map_err(io::Error::other)?;
-    let bundle = if let (Some(host), Some(tests)) = (host, tests) {
-        static_workspace(root, host, tests).map_err(io::Error::other)?
-    } else if let Some(host) = host {
-        super::go_observation_command::collect_workspace_projection(
-            root,
-            host,
-            fortress_core::audit::compile_projection_bundle_with_go_workspace_version,
-        )
-        .map_err(io::Error::other)?
-    } else {
-        compile_repository_projection_bundle(root).map_err(io::Error::other)?
-    };
+    let bundle = capture_projections(root, host, tests).map_err(io::Error::other)?;
     if bundle.source_ref != before.digest
         || prepare_repository_certification_source(root).map_err(io::Error::other)? != before
     {

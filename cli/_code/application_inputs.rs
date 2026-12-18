@@ -8,6 +8,7 @@ pub(super) struct ApplicationInputArguments {
     pub(super) arguments: Vec<String>,
     selection: Option<PathBuf>,
     host_policy: Option<PathBuf>,
+    tests: Option<super::GoCertificationHost>,
 }
 
 pub(super) fn split(arguments: &[String]) -> Result<ApplicationInputArguments, String> {
@@ -15,12 +16,18 @@ pub(super) fn split(arguments: &[String]) -> Result<ApplicationInputArguments, S
         arguments: vec![],
         selection: None,
         host_policy: None,
+        tests: None,
     };
+    let (mut test_host, mut tool, mut digest, mut scratch) = (None, None, None, None);
     let mut index = 0;
     while index < arguments.len() {
         let slot = match arguments[index].as_str() {
             "--evidence-inputs" => Some(&mut result.selection),
             "--provider-policy" => Some(&mut result.host_policy),
+            "--go-test-host" => Some(&mut test_host),
+            "--go-tool" => Some(&mut tool),
+            "--go-tool-sha" => Some(&mut digest),
+            "--go-scratch" => Some(&mut scratch),
             _ => None,
         };
         if let Some(slot) = slot {
@@ -30,7 +37,7 @@ pub(super) fn split(arguments: &[String]) -> Result<ApplicationInputArguments, S
             index += 1;
             let value = arguments
                 .get(index)
-                .filter(|v| !v.starts_with('-'))
+                .filter(|v| !v.is_empty() && !v.starts_with('-'))
                 .ok_or("provider argument needs a path")?;
             *slot = Some(PathBuf::from(value));
         } else {
@@ -41,6 +48,16 @@ pub(super) fn split(arguments: &[String]) -> Result<ApplicationInputArguments, S
     if result.host_policy.is_some() && result.selection.is_none() {
         return Err("host policy requires explicit evidence selection".into());
     }
+    result.tests = super::certification_host(
+        test_host,
+        None,
+        tool,
+        digest.map(|value| value.to_string_lossy().into_owned()),
+        scratch,
+    )
+    .map_err(
+        |()| "Go Test discovery requires a registration, tool, digest and scratch directory",
+    )?;
     Ok(result)
 }
 
@@ -72,6 +89,27 @@ pub(super) fn capture(
     } else {
         fortress_core::provider::ProviderAcceptancePolicy::default()
     };
+    if let Some(host) = &inputs.tests {
+        let analysis =
+            go_host.ok_or("Go Test discovery requires --go-host for workspace analysis")?;
+        return super::projection_command::static_workspace(
+            root,
+            analysis,
+            host,
+            |root, ccg, toolchain, observed, workspace, launch, version| {
+                fortress_core::audit::compile_state_view_with_workspace_tests(
+                    root,
+                    ccg,
+                    toolchain,
+                    observed,
+                    workspace,
+                    launch,
+                    version,
+                    selection.as_ref().map(|inputs| (inputs, &mut policy)),
+                )
+            },
+        );
+    }
     if let Some(host) = go_host {
         return super::go_observation_command::collect_workspace_projection(
             root,

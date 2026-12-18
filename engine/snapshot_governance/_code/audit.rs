@@ -4414,6 +4414,63 @@ pub fn compile_repository_go_projection_bundle_with_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<RepositoryProjectionBundle, AuditError> {
+    with_selected_test_stack(
+        root,
+        go_ccg,
+        toolchain,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+        projection_bundle,
+    )
+}
+
+/// Capture State View with selected Test declarations and explicit retained inputs.
+/// Discovery alone supplies no execution evidence.
+///
+/// # Errors
+/// Rejects mismatched observations, authority, source or provider inputs.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_state_view_with_workspace_tests(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    selection: Option<(
+        &crate::provider_inputs::EvidenceInputSet,
+        &mut crate::provider::ProviderAcceptancePolicy,
+    )>,
+) -> Result<StateView, AuditError> {
+    with_selected_test_stack(
+        root,
+        go_ccg,
+        toolchain,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+        |stack, _| {
+            let view = empty_state_view(certification_source_digest(&stack.observed_files), None);
+            finish_state_view(root, view, stack, selection, None)
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn with_selected_test_stack<T>(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    produce: impl FnOnce(&CertificationSemanticStack, EvaluationPhaseRecorder) -> Result<T, AuditError>,
+) -> Result<T, AuditError> {
     let mut measurements = EvaluationPhaseRecorder::new();
     let evidence = observe_test_workspace(
         root,
@@ -4430,7 +4487,7 @@ pub fn compile_repository_go_projection_bundle_with_workspace_version(
         &mut measurements,
         Some((&evidence, test_inventories)),
     )?;
-    let bundle = projection_bundle(&stack, measurements)?;
+    let bundle = produce(&stack, measurements)?;
     physical.revalidate()?;
     evidence
         .source
