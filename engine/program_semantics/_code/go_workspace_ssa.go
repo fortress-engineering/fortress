@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/buildssa"
 	"golang.org/x/tools/go/analysis/unitchecker"
@@ -33,29 +34,58 @@ var _ = func() bool {
 
 // Parse captured bytes only. Never consult local replacements, fetch dependencies
 // or change toolchains. A valid manifest can still be outside this closed profile.
-func closedModule(data []byte) (string, bool) {
+func closedMember(members []goModuleInput, name string) string {
+	for _, member := range members {
+		if member.Path == name {
+			return "./" + member.RootDirectory
+		}
+	}
+	return ""
+}
+
+func closedModule(data []byte, members []goModuleInput) (string, bool) {
 	file, err := modfile.Parse("go.mod", data, nil)
 	if err != nil || file.Module == nil || file.Go == nil || file.Go.Version != "1.22" ||
-		file.Toolchain != nil || len(file.Require)+len(file.Replace)+len(file.Exclude)+len(file.Retract) != 0 {
+		file.Toolchain != nil || len(file.Replace)+len(file.Exclude)+len(file.Retract) != 0 {
 		return "", false
 	}
 	for _, stmt := range file.Syntax.Stmt {
-		if _, block := stmt.(*modfile.LineBlock); block {
+		if block, ok := stmt.(*modfile.LineBlock); ok && (len(block.Token) != 1 || block.Token[0] != "require") {
 			return "", false
 		}
+	}
+	// Requirements constrain versions. Only workspace members can supply
+	// source here, and only go/types imports establish observed graph edges.
+	seen := make(map[string]bool)
+	for _, req := range file.Require {
+		m := req.Mod
+		if seen[m.Path] || closedMember(members, m.Path) == "" || module.Check(m.Path, m.Version) != nil {
+			return "", false
+		}
+		seen[m.Path] = true
 	}
 	return file.Module.Mod.Path, true
 }
 
-func closedWorkspace(data []byte) ([]string, bool) {
+func closedWorkspace(data []byte, members []goModuleInput) ([]string, bool) {
 	file, err := modfile.ParseWork("go.work", data, nil)
-	if err != nil || file.Go == nil || file.Go.Version != "1.22" || file.Toolchain != nil || len(file.Replace) != 0 {
+	if err != nil || file.Go == nil || file.Go.Version != "1.22" || file.Toolchain != nil {
 		return nil, false
 	}
 	for _, stmt := range file.Syntax.Stmt {
 		if block, ok := stmt.(*modfile.LineBlock); ok && (len(block.Token) != 1 || block.Token[0] != "use") {
 			return nil, false
 		}
+	}
+	// A version-specific replacement can point back to the already
+	// captured member. Never follow a replacement to discover new roots.
+	seen := make(map[module.Version]bool)
+	for _, repl := range file.Replace {
+		if seen[repl.Old] || module.Check(repl.Old.Path, repl.Old.Version) != nil ||
+			repl.New.Version != "" || repl.New.Path == "" || repl.New.Path != closedMember(members, repl.Old.Path) {
+			return nil, false
+		}
+		seen[repl.Old] = true
 	}
 	entries := make([]string, len(file.Use))
 	for i, member := range file.Use {

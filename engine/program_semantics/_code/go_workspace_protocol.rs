@@ -496,11 +496,10 @@ pub(crate) struct GoWorkspaceRequest<'a> {
     version: u16,
 }
 
-fn workspace_directories(bytes: &[u8]) -> Result<Vec<&str>, GoObservationError> {
-    let lines = manifest_lines(bytes)?;
+fn workspace_directories<'a>(lines: &[&'a str]) -> Result<Vec<&'a str>, GoObservationError> {
     // Select portable candidates only. The v9 worker checks the exact bytes
     // with modfile.ParseWork and compares the complete set before analysis.
-    let (entries, block) = match lines.as_slice() {
+    let (entries, block) = match lines {
         ["go 1.22", "use (", entries @ .., ")"] => (entries, true),
         ["go 1.22", entries @ ..] => (entries, false),
         _ => return Err(GoObservationError::UnsupportedContext),
@@ -531,19 +530,47 @@ fn workspace_directories(bytes: &[u8]) -> Result<Vec<&str>, GoObservationError> 
         .collect()
 }
 
-fn workspace_definition(
-    bytes: &[u8],
-    members: &[GoWorkspaceMember<'_>],
+// Bound possible source roots before invoking native tools. Version semantics
+// stay with Go's modfile parser and driver, never a host-side resolver.
+fn member_requirements<'a>(
+    lines: &[&'a str],
+    required: &mut BTreeSet<&'a str>,
 ) -> Result<(), GoObservationError> {
-    let declared = workspace_directories(bytes)?;
-    let expected = members
-        .iter()
-        .map(|member| member.directory)
-        .collect::<BTreeSet<_>>();
-    if declared.iter().copied().collect::<BTreeSet<_>>() != expected
-        || declared.len() != expected.len()
-    {
-        return Err(GoObservationError::UnsupportedContext);
+    let (rows, block) = match lines {
+        ["require (", rows @ .., ")"] => (rows, true),
+        _ => (lines, false),
+    };
+    for row in rows {
+        let mut words = row.split_ascii_whitespace();
+        if !block && words.next() != Some("require") {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        match (words.next(), words.next(), words.next()) {
+            (Some(name), Some(version), None) if version.starts_with('v') => {
+                required.insert(name);
+            }
+            _ => return Err(GoObservationError::UnsupportedContext),
+        }
+    }
+    Ok(())
+}
+
+fn check_member_replacements(
+    lines: &[&str],
+    modules: &[GoWorkspaceAuthoredModule],
+) -> Result<(), GoObservationError> {
+    for line in lines {
+        let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
+        let ["replace", name, version, "=>", target] = fields.as_slice() else {
+            return Err(GoObservationError::UnsupportedContext);
+        };
+        if !version.starts_with('v')
+            || !modules.iter().any(|m| {
+                m.module_path() == *name && target.strip_prefix("./") == Some(m.directory())
+            })
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
     }
     Ok(())
 }
@@ -551,11 +578,18 @@ fn workspace_definition(
 /// Exact authored member identity derived from verified workspace source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GoWorkspaceAuthoredModule {
+    has_requirements: bool,
     directory: String,
     module_path: String,
 }
 
 impl GoWorkspaceAuthoredModule {
+    /// Whether native discovery must account for member version constraints.
+    #[must_use]
+    pub fn has_requirements(&self) -> bool {
+        self.has_requirements
+    }
+
     /// Repository-relative root selected by the authored workspace.
     #[must_use]
     pub fn directory(&self) -> &str {
@@ -602,7 +636,15 @@ pub(crate) fn authored_workspace_modules(
     let definition = source
         .bytes("go.work")
         .ok_or(GoObservationError::UnsupportedContext)?;
-    let directories = workspace_directories(definition)?;
+    let lines = manifest_lines(definition)?;
+    let (uses, replacements) = lines.split_at(
+        lines
+            .iter()
+            .position(|line| line.split_ascii_whitespace().next() == Some("replace"))
+            .unwrap_or(lines.len()),
+    );
+    let directories = workspace_directories(uses)?;
+    let mut required = BTreeSet::new();
     let mut modules = Vec::new();
     let mut seen_directories = BTreeSet::new();
     let mut seen_paths = BTreeSet::new();
@@ -616,11 +658,17 @@ pub(crate) fn authored_workspace_modules(
         let bytes = source
             .bytes(&module_file)
             .ok_or(GoObservationError::UnsupportedContext)?;
-        let module_path = selected_module_path(bytes)?;
+        let manifest = manifest_lines(bytes)?;
+        let (header, constraints) = manifest
+            .split_at_checked(2)
+            .ok_or(GoObservationError::UnsupportedContext)?;
+        let module_path = module_header(header)?;
+        member_requirements(constraints, &mut required)?;
         if !seen_paths.insert(module_path.to_owned()) {
             return Err(GoObservationError::UnsupportedContext);
         }
         modules.push(GoWorkspaceAuthoredModule {
+            has_requirements: !constraints.is_empty(),
             directory: directory.into(),
             module_path: module_path.into(),
         });
@@ -633,6 +681,10 @@ pub(crate) fn authored_workspace_modules(
     }) {
         return Err(GoObservationError::UnsupportedContext);
     }
+    if required.iter().any(|name| !seen_paths.contains(*name)) {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+    check_member_replacements(replacements, &modules)?;
     modules.sort_by(|left, right| left.module_path.cmp(&right.module_path));
     Ok(modules)
 }
@@ -698,27 +750,31 @@ pub(crate) fn admit_go_workspace_v9<'a>(
 
 fn workspace_modules(
     closed: ExactClosedPackage<'_>,
+    version: u16,
     members: &[GoWorkspaceMember<'_>],
 ) -> Result<Vec<ModuleIdentity>, GoObservationError> {
-    let mut seen_directories = BTreeSet::new();
-    let mut seen_paths = BTreeSet::new();
+    let authored = authored_workspace_modules(closed.source)?;
+    let selected = members
+        .iter()
+        .map(|m| (m.directory, m.module_path))
+        .collect::<BTreeSet<_>>();
+    if authored.len() != members.len()
+        || authored
+            .iter()
+            .any(|m| !selected.contains(&(m.directory(), m.module_path())))
+    {
+        return Err(GoObservationError::UnsupportedContext);
+    }
     let mut modules = Vec::new();
-
     for member in members {
-        if !portable_ascii_path(member.directory)
-            || member.directory.split('/').any(reserved)
-            || !exact_module_path(member.module_path)
-            || !seen_directories.insert(member.directory.to_ascii_lowercase())
-            || !seen_paths.insert(member.module_path)
-        {
-            return Err(GoObservationError::UnsupportedContext);
-        }
         let path = format!("{}/go.mod", member.directory);
         let bytes = closed
             .source
             .bytes(&path)
             .ok_or(GoObservationError::UnsupportedContext)?;
-        module_definition(bytes, member.module_path)?;
+        if version != 9 {
+            module_definition(bytes, member.module_path)?;
+        }
         modules.push(ModuleIdentity {
             root_directory: member.directory.to_owned(),
             path: member.module_path.to_owned(),
@@ -728,14 +784,6 @@ fn workspace_modules(
             },
             packages: Vec::new(),
         });
-    }
-    for left in members {
-        if members
-            .iter()
-            .any(|right| right.directory.starts_with(&format!("{}/", left.directory)))
-        {
-            return Err(GoObservationError::UnsupportedContext);
-        }
     }
     Ok(modules)
 }
@@ -774,11 +822,12 @@ fn admit_go_workspace_version<'a>(
         .source
         .bytes(selected.workspace_path)
         .ok_or(GoObservationError::UnsupportedContext)?;
-    verify_closed_vendor_index(closed.source)?;
-    workspace_definition(definition, selected.members)?;
+    if version != 9 {
+        workspace_directories(&manifest_lines(definition)?)?;
+    }
     let mut members = selected.members.to_vec();
     members.sort_by(|left, right| left.directory.cmp(right.directory));
-    let mut modules = workspace_modules(closed, &members)?;
+    let mut modules = workspace_modules(closed, version, &members)?;
     let mut inventory = Inventory {
         files: BTreeMap::new(),
         owners: BTreeMap::new(),

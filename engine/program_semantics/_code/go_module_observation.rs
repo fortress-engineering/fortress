@@ -681,7 +681,11 @@ fn manifest_lines(bytes: &[u8]) -> Result<Vec<&str>, GoObservationError> {
 
 fn selected_module_path(bytes: &[u8]) -> Result<&str, GoObservationError> {
     let lines = manifest_lines(bytes)?;
-    let [module, version] = lines.as_slice() else {
+    module_header(&lines)
+}
+
+fn module_header<'a>(lines: &[&'a str]) -> Result<&'a str, GoObservationError> {
+    let [module, version] = lines else {
         return Err(GoObservationError::UnsupportedContext);
     };
     let mut words = module.split_ascii_whitespace();

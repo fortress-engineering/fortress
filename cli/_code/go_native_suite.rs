@@ -249,12 +249,15 @@ fn observe_authored_packages(
     host: GoSuiteHost<'_>,
     authored: &GoWorkspaceAuthoredSource<'_>,
 ) -> Result<GoAuthoredWorkspacePackageList, String> {
-    let modules = authored
-        .modules()
-        .iter()
-        .map(|module| module.module_path().to_owned())
-        .collect::<Vec<_>>();
-    let native = observe_native_go_workspace_packages(host, &modules)?;
+    let mut modules = Vec::with_capacity(authored.modules().len());
+    let mut local = None;
+    for member in authored.modules() {
+        modules.push(member.module_path().to_owned());
+        if member.has_requirements() {
+            local = Some(authored);
+        }
+    }
+    let native = list_workspace_packages(host, &modules, local)?;
     for package in native.packages() {
         let member = authored
             .modules()
@@ -661,6 +664,14 @@ pub fn observe_native_go_workspace_packages(
     host: GoSuiteHost<'_>,
     module_paths: &[String],
 ) -> Result<GoNativeWorkspacePackageList, String> {
+    list_workspace_packages(host, module_paths, None)
+}
+
+fn list_workspace_packages(
+    host: GoSuiteHost<'_>,
+    module_paths: &[String],
+    authored: Option<&GoWorkspaceAuthoredSource<'_>>,
+) -> Result<GoNativeWorkspacePackageList, String> {
     if module_paths.len() > 8 || !package_names_valid(module_paths) {
         return Err("native Go module paths must be sorted and canonical".into());
     }
@@ -668,9 +679,22 @@ pub fn observe_native_go_workspace_packages(
     let mut modules = Vec::new();
     let mut packages = Vec::new();
     for module_path in module_paths {
-        let pattern = format!("{module_path}/...");
+        // Import-path wildcards can require a remote version lookup even
+        // when the selected package lives in a local workspace member.
+        let pattern = if let Some(source) = authored {
+            let member = source
+                .modules()
+                .iter()
+                .find(|m| m.module_path() == module_path)
+                .ok_or("Go module lacks an authored directory")?;
+            // Keep the same canonical Windows prefix as GOWORK. A relative
+            // pattern resolves against a different spelling of the root.
+            root.join(member.directory()).join("...").into_os_string()
+        } else {
+            format!("{module_path}/...").into()
+        };
         let mut command = go_command(host.go_executable, &root, &scratch.path);
-        command.args(["list", "-json", &pattern]);
+        command.args(["list", "-json"]).arg(pattern);
         let (raw_json, status) = run_go(command, host.go_sha256, REPORT_LIMIT, false)?;
         if status != 0 {
             return Err(format!(
@@ -1713,6 +1737,34 @@ mod tests {
         digest_reader(&mut tool).unwrap().1
     }
 
+    fn check_member_listing(fixture: &Fixture, go: &std::path::Path, pin: &str) {
+        fixture.write(
+            "beta/go.mod",
+            "module example.test/beta\n\ngo 1.22\nrequire example.test/alpha v0.0.0\n",
+        );
+        let listed = super::observe_authored_go_workspace_packages(GoSuiteHost {
+            project_root: &fixture.project(),
+            go_executable: go,
+            go_sha256: pin,
+            scratch_parent: &fixture.scratch(),
+        })
+        .unwrap();
+        let packages: Vec<_> = listed
+            .native()
+            .packages()
+            .iter()
+            .map(|p| (p.package(), p.module_directory()))
+            .collect();
+        assert_eq!(
+            packages,
+            [
+                ("example.test/alpha", "alpha"),
+                ("example.test/beta", "beta")
+            ]
+        );
+        fixture.write("beta/go.mod", "module example.test/beta\n\ngo 1.22\n");
+    }
+
     /// `T-GO-CONTROLLED-SUITE-001`
     /// Fortress classification: infrastructure
     #[test]
@@ -1741,6 +1793,7 @@ mod tests {
             "package beta_test\nimport (\"testing\"; beta \"example.test/beta\")\nfunc TestIdentity(t *testing.T) { if beta.Identity(5)!=5 { t.Fatal(\"wrong\") } }\n",
         );
         let pin = tool_digest(&go);
+        check_member_listing(&fixture, &go, &pin);
         let packages = vec!["example.test/alpha".into(), "example.test/beta".into()];
         let run = || {
             execute_selected_go_suite(

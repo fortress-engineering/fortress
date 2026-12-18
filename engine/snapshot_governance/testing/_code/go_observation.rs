@@ -100,8 +100,46 @@ mod test_declarations {
             fs::write(workspace, definition.replace("\"./other\"", "./other")).unwrap();
             assert!(source.revalidate().is_err());
         }
+        check_member_constraints(fixture, workspace);
         fs::remove_file(other.join("go.mod")).unwrap();
         fs::remove_dir(other).unwrap();
+    }
+
+    fn check_member_constraints(fixture: &Fixture, workspace: &Path) {
+        let module = fixture.root.join("other/go.mod");
+        let capture = || fortress_core::audit::GoWorkspaceAuthoredSource::capture(&fixture.root);
+        let base = "go 1.22\nuse ./src\nuse ./other\n";
+        let header = "module example.test/other\ngo 1.22\n";
+        fs::write(
+            &module,
+            format!("{header}require (\n example.test/sample v0.0.0 // indirect\n)\n"),
+        )
+        .unwrap();
+        let selected = capture().unwrap();
+        assert!(selected.modules()[0].has_requirements());
+        assert!(!selected.modules()[1].has_requirements());
+        fs::write(
+            workspace,
+            format!("{base}replace example.test/sample v0.0.0 => ./src\n"),
+        )
+        .unwrap();
+        assert!(selected.revalidate().is_err());
+        assert!(capture().is_ok());
+        for replacement in [
+            "example.test/sample => ./src",
+            "example.test/sample v0.0.0 => ./other",
+            "example.test/sample v0.0.0 => ../src",
+        ] {
+            fs::write(workspace, format!("{base}replace {replacement}\n")).unwrap();
+            assert!(capture().is_err());
+        }
+        fs::write(workspace, base).unwrap();
+        fs::write(
+            &module,
+            format!("{header}require example.test/unknown v0.0.0\n"),
+        )
+        .unwrap();
+        assert!(capture().is_err());
     }
 
     fn check_nested_test_boundary(fixture: &Fixture) {

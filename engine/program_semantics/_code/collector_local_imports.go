@@ -205,9 +205,9 @@ func specialGoPackageDirectory(value string) bool {
 	return false
 }
 
-var parseWorkspaceModule func([]byte) (string, bool)
+var parseWorkspaceModule func([]byte, []goModuleInput) (string, bool)
 
-func validateGoModuleDefinition(module *goModuleInput, version int) *goModuleRefusal {
+func validateGoModuleDefinition(module *goModuleInput, version int, members []goModuleInput) *goModuleRefusal {
 	file := &module.Definition
 	if file.Path != path.Join(module.RootDirectory, "go.mod") || !hostSHA.MatchString(file.SHA256) {
 		return refuseGoModule("INVALID_MODULE_DEFINITION_IDENTITY", "INVALID_REQUEST", nil)
@@ -229,7 +229,7 @@ func validateGoModuleDefinition(module *goModuleInput, version int) *goModuleRef
 		if parseWorkspaceModule == nil {
 			return refuseGoModule("MODULE_DEFINITION_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 		}
-		name, ok := parseWorkspaceModule(decoded)
+		name, ok := parseWorkspaceModule(decoded, members)
 		if !ok {
 			return refuseGoModule("MODULE_DEFINITION_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 		}
@@ -303,7 +303,7 @@ func validateGoModule(req *goModuleRequest) *goModuleRefusal {
 		(module.RootDirectory != "." && !validSlashPath(module.RootDirectory)) {
 		return refuseGoModule("MODULE_PATH_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 	}
-	if failure := validateGoModuleDefinition(module, 3); failure != nil {
+	if failure := validateGoModuleDefinition(module, 3, nil); failure != nil {
 		return failure
 	}
 	dirs := make(map[string]bool, len(module.Packages))

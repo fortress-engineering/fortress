@@ -651,6 +651,37 @@ def check_generated_selection(worker, environment):
     assert answer["status"] == "UNSUPPORTED" and answer["diagnostic"]["code"] == "NO_TARGET_PACKAGE_SOURCE"
 
 
+def check_member_dependencies(worker, environment, request, observed):
+    """A manifest constraint never supplies a new module or an import edge."""
+    for requirement, replacement, accepted in [
+        ("example.test/alpha v0.0.0", "", True),
+        ("(\n example.test/alpha v0.0.0 // indirect\n)", "", True),
+        ("example.test/alpha v0.0.0", "example.test/alpha v0.0.0 => ./alpha", True),
+        ("example.test/unknown v0.0.0", "", False),
+        ("example.test/alpha v2.0.0", "", False),
+        ("example.test/alpha v0.0.0", "example.test/alpha => ./alpha", False),
+        ("example.test/alpha v0.0.0", "example.test/alpha v0.0.0 => ./beta", False),
+        ("example.test/alpha v0.0.0", "example.test/alpha v0.0.0 => ../elsewhere", False),
+    ]:
+        candidate = json.loads(json.dumps(request))
+        workspace = candidate["workspace"]
+        beta = next(m for m in workspace["modules"] if m["path"] == "example.test/beta")
+        for entry, line in [(beta["definition"], "require " + requirement),
+                            (workspace["definition"], "replace " + replacement if replacement else "")]:
+            if line:
+                raw = base64.b64decode(entry["source_base64"]) + f"\n{line}\n".encode()
+                entry["source_base64"] = base64.b64encode(raw).decode()
+                entry["sha256"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+        wire = json.dumps(candidate).encode()
+        result = observe(worker, wire, environment, version=9)
+        assert result["request_sha256"] == "sha256:" + hashlib.sha256(wire).hexdigest()
+        if accepted:
+            assert result["status"] == "OBSERVED", result.get("diagnostic")
+            assert result["observed_packages"] == observed
+        else:
+            assert result["status"] == "UNSUPPORTED", result["status"]
+
+
 def check_ssa(go, worker, digest, environment, directory):
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
     request = json.loads(request_with_source(SSA_SOURCES["beta/beta.go"], SSA_SOURCES))
@@ -758,6 +789,7 @@ def check_ssa(go, worker, digest, environment, directory):
         (48, True, False, True),
     ], captured
     assert not any("exit_bool" in a or "receiver_stores" in a for a in captured)
+    check_member_dependencies(worker, environment, request, answer["observed_packages"])
     check_generated_selection(worker, environment)
     check_test_ssa(go, worker, environment, directory)
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest

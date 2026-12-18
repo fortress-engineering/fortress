@@ -103,7 +103,7 @@ func (result goWorkspaceResponse) refused(failure *goModuleRefusal) goWorkspaceR
 	return result
 }
 
-var parseWorkspaceFile func([]byte) ([]string, bool)
+var parseWorkspaceFile func([]byte, []goModuleInput) ([]string, bool)
 
 func workspaceDefinition(file *sourceFile, modules []goModuleInput, version int) *goModuleRefusal {
 	if file.Path != "go.work" || !hostSHA.MatchString(file.SHA256) {
@@ -121,7 +121,7 @@ func workspaceDefinition(file *sourceFile, modules []goModuleInput, version int)
 	var ok bool
 	if version == 9 {
 		if parseWorkspaceFile != nil {
-			entries, ok = parseWorkspaceFile(decoded)
+			entries, ok = parseWorkspaceFile(decoded, modules)
 		}
 	} else {
 		entries, ok = legacyWorkspaceEntries(decoded, len(modules))
@@ -207,7 +207,7 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 		}
 		seenRoots[strings.ToLower(module.RootDirectory)] = true
 		seenPaths[module.Path] = true
-		if failure := validateGoModuleDefinition(&module, version); failure != nil {
+		if failure := validateGoModuleDefinition(&module, version, workspace.Modules); failure != nil {
 			return failure
 		}
 		seenDirs := make(map[string]bool, len(module.Packages))
