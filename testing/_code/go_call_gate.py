@@ -177,6 +177,13 @@ import (
  "testing"
  "example.test/alpha"
 )
+func TestNilReceiver(t *testing.T) {
+ defer func() {
+  if recover() == nil { t.Fatal("nil receiver did not panic") }
+ }()
+ var g *alpha.Gate
+ g.Unlock()
+}
 func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
@@ -240,10 +247,11 @@ def check_native_results(go, request, environment, directory):
         path.write_bytes(raw)
     (directory / "beta/oracle_test.go").write_bytes(RUNTIME.encode())
     process = subprocess.run(
-        [go, "test", "-count=1", "-v", "-run", "^TestWitnesses$", "./beta"],
+        [go, "test", "-count=1", "-v", "-run", "^Test(Witnesses|NilReceiver)$", "./beta"],
         cwd=directory, capture_output=True, timeout=120,
         env=dict(environment, GO111MODULE="on", GOWORK=str(directory / "go.work")),
     )
+    assert b"--- PASS: TestNilReceiver " in process.stdout, process.stdout
     assert process.returncode == 0 and b"--- PASS: TestWitnesses " in process.stdout, (
         process.stdout, process.stderr)
 
@@ -375,6 +383,9 @@ def check_ssa(go, worker, digest, environment, directory):
         assert rows[line]["resolution"] == "UNRESOLVED_INTERFACE_DISPATCH"
         assert rows[line].get("declaration") is None
     assert rows[6]["forwards_result"] and not rows[7].get("forwards_result")
+    bounds = [(item["caller"]["start_line"], item["name"], item["receiver_stores"])
+              for item in alpha["state_accesses"] if "receiver_stores" in item]
+    assert bounds == [(19, "Dirty", 2)], bounds
     exits = [(item["caller"]["start_line"], item["name"], item["exit_bool"])
              for item in alpha["state_accesses"] if "exit_bool" in item]
     assert sorted(exits) == [

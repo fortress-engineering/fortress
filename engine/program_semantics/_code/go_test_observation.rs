@@ -412,7 +412,8 @@ impl GoTestSourceProfile {
             for access in &mut body.state_accesses {
                 let base =
                     access.bind_test_site(&text, &decl.span, extent, body.receiver.as_deref())?;
-                if !positions.insert(access.field.start_byte)
+                if access.receiver_stores.is_some()
+                    || !positions.insert(access.field.start_byte)
                     || (access.receiver && access.root.start_byte < previous_end)
                     || (access.exit_bool.is_some() && !exits.insert(access.name.as_str()))
                 {

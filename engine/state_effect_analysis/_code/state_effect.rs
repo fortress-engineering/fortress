@@ -794,7 +794,15 @@ impl StateEffectAnalysisModel {
                     summary.output_receiver_state,
                     Some(TypestateClassification::Exact { .. })
                 )
-                && summary.direct_effects == [FunctionEffect::ReceiverStateWrite]
+                && summary
+                    .direct_effects
+                    .contains(&FunctionEffect::ReceiverStateWrite)
+                && summary.direct_effects.iter().all(|e| {
+                    matches!(
+                        e,
+                        FunctionEffect::ReceiverStateWrite | FunctionEffect::MayPanic
+                    )
+                })
                 && summary
                     .uncertainty
                     .iter()
@@ -1691,6 +1699,13 @@ fn analyze_state_effects_with_summaries_core(
         schema: STATE_EFFECT_ANALYSIS_SCHEMA.into(),
         schema_version: STATE_EFFECT_ANALYSIS_SCHEMA_VERSION,
         semantic_version: if psm.native_graphs().into_iter().flatten().any(|graph| {
+            graph
+                .state_accesses
+                .iter()
+                .any(|a| a.receiver_stores.is_some())
+        }) {
+            "5.4.0"
+        } else if psm.native_graphs().into_iter().flatten().any(|graph| {
             graph.symbols.iter().any(|symbol| symbol.effect_free_body)
                 || graph.effect_calls().any(|call| call.forwards_result)
         }) {
@@ -1801,14 +1816,26 @@ fn native_state_exits<'a>(
             .get(access.symbol.as_str())
             .ok_or_else(|| StateEffectAnalysisError::InvalidSummarySite(access.symbol.clone()))?;
         let site = &access.site;
-        for (observed, write, operation) in [
-            (access.read, false, "psm.state_read"),
-            (access.write, true, "psm.state_mutation"),
+        for (observed, effect, operation) in [
+            (
+                access.read,
+                state_access_effect(access.receiver, false),
+                "psm.state_read",
+            ),
+            (
+                access.write,
+                state_access_effect(access.receiver, true),
+                "psm.state_mutation",
+            ),
+            (
+                access.receiver_stores.is_some(),
+                FunctionEffect::MayPanic,
+                "go.receiver_dereference",
+            ),
         ] {
             if !observed {
                 continue;
             }
-            let effect = state_access_effect(access.receiver, write);
             let key = (
                 &graph.language,
                 &symbol.package,
@@ -1847,7 +1874,7 @@ fn native_state_exits<'a>(
 // The admitted forwarding witness covers the complete body (ordinary call,
 // unchanged result, return). Only the local bound is closed here. The shared
 // effect closure propagates the callee's effects and uncertainty.
-fn native_forwarders(
+fn native_bounded_bodies(
     graph: &crate::program_semantics::native_graph::NativeLanguageGraph,
 ) -> BTreeSet<&str> {
     let mut wrappers = graph
@@ -1871,6 +1898,15 @@ fn native_forwarders(
             wrappers.remove(symbol.as_str());
         }
     }
+    // The compiler counted the entire body and admission reconciled all
+    // stores. The first dereference also contributes a possible panic.
+    wrappers.extend(
+        graph
+            .state_accesses
+            .iter()
+            .filter(|a| a.receiver_stores.is_some())
+            .map(|a| a.symbol.as_str()),
+    );
     wrappers
 }
 
@@ -1891,10 +1927,10 @@ fn append_native_effects(
         let mut work = BTreeMap::new();
         let mut provenance = BTreeMap::new();
         let mut edges = BTreeSet::new();
-        let wrappers = native_forwarders(graph);
+        let bounded = native_bounded_bodies(graph);
         for symbol in &graph.symbols {
             let mut seed = empty_effect_work();
-            if !symbol.effect_free_body && !wrappers.contains(symbol.id.as_str()) {
+            if !symbol.effect_free_body && !bounded.contains(symbol.id.as_str()) {
                 seed.uncertain.insert_borrowed(NATIVE_EFFECT_UPPER_BOUND);
             }
             work.insert(symbol.id.clone(), seed);

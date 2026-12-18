@@ -245,6 +245,8 @@ pub(super) struct StateAccess {
     boolean_field: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) exit_bool: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) receiver_stores: Option<usize>,
     caller: Span,
     body: Span,
     pub(super) root: Span,
@@ -257,6 +259,45 @@ pub(super) struct StateAccess {
 }
 
 impl StateAccess {
+    fn verify_store_bounds(package: &Facts) -> Result<(), GoObservationError> {
+        let mut bounds = BTreeMap::new();
+        for access in &package.state_accesses {
+            if let Some(count) = access.receiver_stores
+                && (count == 0
+                    || bounds
+                        .insert(&access.caller, (count, &access.root))
+                        .is_some())
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
+        if bounds.is_empty() {
+            return Ok(());
+        }
+        for access in &package.state_accesses {
+            if let Some((remaining, root)) = bounds.get_mut(&access.caller) {
+                if *remaining == 0
+                    || *root != &access.root
+                    || access.read
+                    || access.exit_bool.is_none()
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+                *remaining -= 1;
+            }
+        }
+        if bounds.values().any(|(remaining, _)| *remaining != 0)
+            || package
+                .calls
+                .iter()
+                .filter_map(|call| call.caller_declaration.as_ref())
+                .any(|caller| bounds.contains_key(caller))
+        {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        Ok(())
+    }
+
     // Production and Test workers emit the same physical field witnesses.
     fn verify_site<'a>(
         &self,
@@ -1249,7 +1290,7 @@ impl GoModuleRequest<'_> {
                 return Err(GoObservationError::InvalidResponse);
             }
         }
-        Ok(())
+        StateAccess::verify_store_bounds(package)
     }
 
     fn verify_package_calls(

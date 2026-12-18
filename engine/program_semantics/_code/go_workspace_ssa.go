@@ -500,6 +500,43 @@ func (out goSSAObservations) observeForward(fn *ssa.Function) {
 	out.forwards[call.Common().Pos()] = true
 }
 
+// Close the effect bound only when every instruction is accounted for.
+// The first field address can panic on a nil receiver. Subsequent stores
+// through the same receiver can only execute after that dereference succeeds.
+func (out goSSAObservations) observeReceiverStores(fn *ssa.Function) {
+	if fn.Synthetic != "" || len(fn.Blocks) != 1 || len(fn.Params) != 1 ||
+		len(fn.AnonFuncs) != 0 || fn.Signature.Results().Len() != 0 {
+		return
+	}
+	var first token.Pos
+	var stores int
+	for _, inst := range fn.Blocks[0].Instrs {
+		switch op := inst.(type) {
+		case *ssa.FieldAddr:
+			if op.X != fn.Params[0] || !op.Pos().IsValid() || op.Referrers() == nil || len(*op.Referrers()) != 1 {
+				return
+			}
+			if !first.IsValid() {
+				first = op.Pos()
+			}
+		case *ssa.Store:
+			field, ok := op.Addr.(*ssa.FieldAddr)
+			if !ok || out.fields[field.Pos()].exitBool == nil {
+				return
+			}
+			stores++
+		case *ssa.Return:
+			if first.IsValid() && stores > 0 {
+				access := out.fields[first]
+				access.receiverStores = stores
+				out.fields[first] = access
+			}
+		default:
+			return
+		}
+	}
+}
+
 // Only stores through the original pointer receiver may participate. For
 // each field require a single writing block dominating every normal return.
 // A call, defer or aliased store can invalidate the entire receiver.
@@ -727,6 +764,9 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 			}
 		}
 		out.observeReceiverExit(fn, reachable)
+		if fn.Signature.Recv() != nil {
+			out.observeReceiverStores(fn)
+		}
 	}
 	for _, pkg := range workspace {
 		pkg.Build()

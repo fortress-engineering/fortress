@@ -21,6 +21,7 @@ fn graph_state_access(symbol: &str, access: &super::StateAccess) -> NativeStateA
     NativeStateAccess {
         boolean_field: access.boolean_field,
         exit_bool: access.exit_bool,
+        receiver_stores: access.receiver_stores,
         symbol: symbol.to_owned(),
         root: graph_span(&access.root),
         field: access.name.clone(),

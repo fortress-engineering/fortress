@@ -61,9 +61,10 @@ type goModuleIdentity struct {
 }
 
 type goFieldAccess struct {
-	root        *types.Var
-	read, write bool
-	exitBool    *bool
+	root           *types.Var
+	read, write    bool
+	exitBool       *bool
+	receiverStores int
 }
 
 type goSSAObservations struct {
@@ -118,17 +119,18 @@ type goSourceDeclaration struct {
 }
 
 type goStateAccess struct {
-	BooleanField bool       `json:"boolean_field,omitempty"`
-	ExitBool     *bool      `json:"exit_bool,omitempty"`
-	Caller       sourceSpan `json:"caller"`
-	Body         sourceSpan `json:"body"`
-	Root         sourceSpan `json:"root"`
-	Base         sourceSpan `json:"base"`
-	Field        sourceSpan `json:"field"`
-	Name         string     `json:"name"`
-	Receiver     bool       `json:"receiver"`
-	Read         bool       `json:"read"`
-	Write        bool       `json:"write"`
+	BooleanField   bool       `json:"boolean_field,omitempty"`
+	ExitBool       *bool      `json:"exit_bool,omitempty"`
+	ReceiverStores int        `json:"receiver_stores,omitempty"`
+	Caller         sourceSpan `json:"caller"`
+	Body           sourceSpan `json:"body"`
+	Root           sourceSpan `json:"root"`
+	Base           sourceSpan `json:"base"`
+	Field          sourceSpan `json:"field"`
+	Name           string     `json:"name"`
+	Receiver       bool       `json:"receiver"`
+	Read           bool       `json:"read"`
+	Write          bool       `json:"write"`
 }
 
 type goModuleFacts struct {
@@ -549,8 +551,9 @@ func (out goSSAObservations) stateAccess(expr *ast.SelectorExpr, info *types.Inf
 		return goStateAccess{}, false
 	}
 	return goStateAccess{
-		BooleanField: root.Parent() != pkg.Scope() && types.Identical(sel.Type(), types.Typ[types.Bool]),
-		ExitBool:     access.exitBool, Caller: caller, Body: body,
+		BooleanField:   root.Parent() != pkg.Scope() && types.Identical(sel.Type(), types.Typ[types.Bool]),
+		ReceiverStores: access.receiverStores,
+		ExitBool:       access.exitBool, Caller: caller, Body: body,
 		Root:  span(positions, root.Pos(), root.Pos()+token.Pos(len(root.Name()))),
 		Base:  span(positions, base.Pos(), base.End()),
 		Field: span(positions, expr.Sel.Pos(), expr.Sel.End()),

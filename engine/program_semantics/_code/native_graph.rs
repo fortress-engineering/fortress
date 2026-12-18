@@ -207,6 +207,9 @@ pub struct NativeStateAccess {
     /// Final receiver value on normal return under the admitted SSA conditions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_bool: Option<bool>,
+    /// First dereference in a closed body consisting solely of these receiver stores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiver_stores: Option<usize>,
     /// Executable symbol containing the access.
     pub symbol: String,
     /// Declaration of the accessed storage or receiver.

@@ -595,8 +595,13 @@ fn go_rule_covered(
         .collect::<std::collections::BTreeSet<_>>();
     let closed = graph.closed_test_files();
     selected.extend(closed.iter().copied());
-    let production =
-        |kind: &str| kind == "FUNCTION" || (rule_id == PROGRAM_STATE_RULE_ID && kind == "METHOD");
+    let production = |kind: &str| {
+        kind == "FUNCTION"
+            || (matches!(
+                rule_id,
+                PROGRAM_STATE_RULE_ID | PROGRAM_EFFECT_RULE_ID | ARCH_SEMANTIC_RULE_ID
+            ) && kind == "METHOD")
+    };
     if !graph.symbols.iter().any(|symbol| production(&symbol.kind))
         || graph.symbols.iter().any(|symbol| {
             !symbol.has_body

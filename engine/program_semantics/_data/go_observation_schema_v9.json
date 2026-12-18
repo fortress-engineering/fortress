@@ -796,13 +796,15 @@
               "name": {"type": "string", "minLength": 1},
               "boolean_field": {"const": true},
               "exit_bool": {"type": "boolean"},
+              "receiver_stores": {"type":"integer","minimum":1},
               "receiver": {"type": "boolean"},
               "read": {"type": "boolean"},
               "write": {"type": "boolean"}
             },
             "dependentSchemas": {
               "boolean_field": {"properties":{"receiver":{"const":true}}},
-              "exit_bool": {"required":["boolean_field"],"properties":{"write":{"const":true}}}
+              "exit_bool": {"required":["boolean_field"],"properties":{"write":{"const":true}}},
+              "receiver_stores": {"required":["exit_bool"],"properties":{"read":{"const":false}}}
             },
             "anyOf": [
               { "properties": { "read": { "const": true } } },
