@@ -74,6 +74,61 @@ mod test_declarations {
         fixture
     }
 
+    fn check_member_selection(fixture: &Fixture, workspace: &Path) {
+        let other = fixture.root.join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("go.mod"), "module example.test/other\ngo 1.22\n").unwrap();
+        for definition in [
+            "go 1.22\nuse ./src\nuse\t\"./other\" // second\n",
+            "go 1.22\nuse (\n \"./other\"\n ./src\n)\n",
+        ] {
+            fs::write(workspace, definition).unwrap();
+            let source =
+                fortress_core::audit::GoWorkspaceAuthoredSource::capture(&fixture.root).unwrap();
+            let members: Vec<_> = source
+                .modules()
+                .iter()
+                .map(|m| (m.directory(), m.module_path()))
+                .collect();
+            assert_eq!(
+                members,
+                [
+                    ("other", "example.test/other"),
+                    ("src", "example.test/sample")
+                ]
+            );
+            fs::write(workspace, definition.replace("\"./other\"", "./other")).unwrap();
+            assert!(source.revalidate().is_err());
+        }
+        fs::remove_file(other.join("go.mod")).unwrap();
+        fs::remove_dir(other).unwrap();
+    }
+
+    fn check_nested_test_boundary(fixture: &Fixture) {
+        let child = fixture.root.join("src/child");
+        let deep = child.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("deep_test.go"), "package deep\n").unwrap();
+        let observe = || {
+            let request: Value = serde_json::from_slice(SOURCE).unwrap();
+            fortress_core::go_observation::observe_go_authored_workspace_native_tests(
+                &fixture.root,
+                "example.test/sample",
+                "example.test/sample/child/deep",
+                ("windows", "amd64"),
+                serde_json::from_value(request["build_context"].clone()).unwrap(),
+                &TEST_PIN,
+                |_| Err(GoObservationError::Execution("reached collector".into())),
+            )
+        };
+        assert!(matches!(observe(), Err(GoObservationError::Execution(_))));
+        fs::write(child.join("go.mod"), "module example.test/child\ngo 1.22\n").unwrap();
+        assert!(matches!(
+            observe(),
+            Err(GoObservationError::UnsupportedContext)
+        ));
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-035`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R28
     #[test]
@@ -122,7 +177,13 @@ mod test_declarations {
         assert_eq!(selected.modules()[0].module_path(), "example.test/sample");
         fs::write(&module, &original).unwrap();
         assert!(selected.revalidate().is_err());
+        check_member_selection(&fixture, &workspace);
         for invalid in [
+            "go 1.22\nuse ./src\nuse \"./src\"\n",
+            "go 1.22\nuse\"./src\"\n",
+            "go 1.22\nuse \"./src\n",
+            "go 1.22\nuse \"./s\\x72c\"\n",
+            "go 1.22\nuse \"./../src\"\n",
             "go 1.22 // version\nuse ./src\nreplace example.test/x => ./src // unsupported\n",
             "go 1.22\nuse ./src//ambiguous\n",
             "go 1.22\nuse ../src\n",
@@ -169,6 +230,7 @@ mod test_declarations {
             ));
             fs::remove_file(src.join(name)).unwrap();
         }
+        check_nested_test_boundary(&fixture);
     }
 
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R28-018`

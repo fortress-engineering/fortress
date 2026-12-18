@@ -498,19 +498,34 @@ pub(crate) struct GoWorkspaceRequest<'a> {
 
 fn workspace_directories(bytes: &[u8]) -> Result<Vec<&str>, GoObservationError> {
     let lines = manifest_lines(bytes)?;
-    let entries = match lines.as_slice() {
-        ["go 1.22", single] => std::slice::from_ref(single),
-        ["go 1.22", "use (", entries @ .., ")"] if (1..=MAX_PACKAGES).contains(&entries.len()) => {
-            entries
-        }
+    // Select portable candidates only. The v9 worker checks the exact bytes
+    // with modfile.ParseWork and compares the complete set before analysis.
+    let (entries, block) = match lines.as_slice() {
+        ["go 1.22", "use (", entries @ .., ")"] => (entries, true),
+        ["go 1.22", entries @ ..] => (entries, false),
         _ => return Err(GoObservationError::UnsupportedContext),
     };
-    let prefix = if lines.len() == 2 { "use ./" } else { "./" };
+    if !(1..=MAX_PACKAGES).contains(&entries.len()) {
+        return Err(GoObservationError::UnsupportedContext);
+    }
     entries
         .iter()
-        .map(|line| {
-            line.strip_prefix(prefix)
-                .filter(|path| !path.is_empty() && !path.contains(char::is_whitespace))
+        .map(|&line| {
+            let literal = if block {
+                line
+            } else {
+                line.strip_prefix("use")
+                    .filter(|rest| rest.starts_with([' ', '\t']))
+                    .ok_or(GoObservationError::UnsupportedContext)?
+                    .trim_start()
+            };
+            // No unescaping or path normalization in the authority precheck.
+            let path = literal
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(literal);
+            path.strip_prefix("./")
+                .filter(|path| portable_ascii_path(path))
                 .ok_or(GoObservationError::UnsupportedContext)
         })
         .collect()
@@ -592,8 +607,7 @@ pub(crate) fn authored_workspace_modules(
     let mut seen_directories = BTreeSet::new();
     let mut seen_paths = BTreeSet::new();
     for directory in directories {
-        if !portable_ascii_path(directory)
-            || directory.split('/').any(reserved)
+        if directory.split('/').any(reserved)
             || !seen_directories.insert(directory.to_ascii_lowercase())
         {
             return Err(GoObservationError::UnsupportedContext);
