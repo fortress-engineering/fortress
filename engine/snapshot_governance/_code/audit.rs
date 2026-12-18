@@ -4058,6 +4058,27 @@ pub fn prepare_repository_certification_source(
     ))
 }
 
+/// Returns the subject and enabled Test names from the same source inventory.
+/// Repeated names are retained for native harness coverage checks.
+///
+/// # Errors
+/// Returns an audit error for unstable repository bytes or invalid test metadata.
+pub fn prepare_repository_rust_suite(
+    root: impl AsRef<Path>,
+) -> Result<(CertificationSourceIdentity, Vec<String>), AuditError> {
+    let prepared = prepare_audit(root.as_ref())?;
+    let identity =
+        certification_identity_from_tests(&prepared.observed_files, &prepared.rust_tests);
+    let mut symbols = prepared
+        .rust_tests
+        .iter()
+        .filter(|test| test.eligibility() == RustTestEligibility::Enabled)
+        .map(|test| test.symbol().trim_start_matches("r#").to_owned())
+        .collect::<Vec<_>>();
+    symbols.sort();
+    Ok((identity, symbols))
+}
+
 fn certification_identity_from_tests(
     files: &SourceView,
     tests: &[crate::rust_test_analyzer::RustTestFact],

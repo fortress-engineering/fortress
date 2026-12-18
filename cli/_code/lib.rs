@@ -23,7 +23,7 @@ use fortress_core::audit::{
     compile_repository_semantic_analysis, compile_repository_semantic_conformance,
     compile_repository_source_artifact_model, compile_repository_state_effect_analysis,
     inspect_repository_modules, prepare_repository_certification_source,
-    prepare_repository_projection_cache,
+    prepare_repository_projection_cache, prepare_repository_rust_suite,
 };
 use fortress_core::bootstrap::{
     BootstrapDiscoveryOptions, BootstrapProposal, apply_repository_bootstrap,
@@ -1099,7 +1099,7 @@ fn run_certify<O: Write, E: Write>(
             }
         }
     } else {
-        let before = match prepare_repository_certification_source(&request.root) {
+        let (before, symbols) = match prepare_repository_rust_suite(&request.root) {
             Ok(value) => value,
             Err(source_error) => {
                 writeln!(
@@ -1110,7 +1110,10 @@ fn run_certify<O: Write, E: Write>(
             }
         };
         let suite_started = std::time::Instant::now();
-        let suite_passed = execute_canonical_rust_suite(&request.root, error)?;
+        let Some(suite_passed) = execute_canonical_rust_suite(&request.root, &symbols, error)?
+        else {
+            return Ok(EXIT_USAGE);
+        };
         writeln!(
             error,
             "[fortress-execution-phase] {}",
@@ -1333,7 +1336,12 @@ fn compile_go_certification_request<E: Write>(
     }
 }
 
-fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::Result<bool> {
+fn execute_canonical_rust_suite<E: Write>(
+    root: &PathBuf,
+    symbols: &[String],
+    error: &mut E,
+) -> io::Result<Option<bool>> {
+    use std::io::BufRead;
     let cargo = std::env::var_os("CARGO")
         .map(PathBuf::from)
         .or_else(|| {
@@ -1372,7 +1380,7 @@ fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::
         error,
         "[fortress-certify] executing canonical local Rust suite with external build target"
     )?;
-    let status = Command::new(cargo)
+    let mut child = Command::new(cargo)
         .current_dir(root)
         .env("RUSTUP_TOOLCHAIN", "1.97.1")
         .env("CARGO_TARGET_DIR", suite_target)
@@ -1384,8 +1392,69 @@ fn execute_canonical_rust_suite<E: Write>(root: &PathBuf, error: &mut E) -> io::
         .arg("--workspace")
         .arg("--all-targets")
         .arg("--all-features")
-        .status()?;
-    Ok(status.success())
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("missing Cargo stdout"))?;
+    let mut needed = std::collections::BTreeMap::<&str, usize>::new();
+    for name in symbols {
+        *needed.entry(name).or_default() += 1;
+    }
+    // A successful Cargo exit alone can represent an empty or filtered run.
+    // This necessary coverage check cannot distinguish same-named substitutions.
+    let read = io::BufReader::new(stdout).lines().try_for_each(|line| {
+        let line = line?;
+        observe_rust_test_success(&line, &mut needed);
+        writeln!(error, "{line}")
+    });
+    let status = child.wait()?;
+    read?;
+    if status.success()
+        && let Some((name, count)) = needed.iter().find(|(_, count)| **count != 0)
+    {
+        writeln!(
+            error,
+            "Rust execution evidence incomplete: missing {count} successful harness result(s) for {name}"
+        )?;
+        return Ok(None);
+    }
+    Ok(Some(status.success()))
+}
+
+fn observe_rust_test_success(line: &str, needed: &mut std::collections::BTreeMap<&str, usize>) {
+    let Some(path) = line
+        .strip_prefix("test ")
+        .and_then(|v| v.strip_suffix(" ... ok"))
+    else {
+        return;
+    };
+    let path = path.strip_suffix(" - should panic").unwrap_or(path);
+    if let Some(name) = path.rsplit("::").next()
+        && let Some(count) = needed.get_mut(name.trim_start_matches("r#"))
+    {
+        *count = count.saturating_sub(1);
+    }
+}
+
+/// `T-RUST-HARNESS-COVERAGE-001`
+/// Fortress classification: infrastructure
+#[test]
+fn rust_harness_success_requires_individual_completed_tests() {
+    let mut needed = std::collections::BTreeMap::from([("receive", 2), ("reject", 1)]);
+    for line in [
+        "test receive ... ignored",
+        "test receive ... FAILED",
+        "test unrelated ... ok",
+        "test result: ok. 0 passed; 0 failed",
+        "test wire::receive ... ok",
+        "test wire::reject - should panic ... ok",
+    ] {
+        observe_rust_test_success(line, &mut needed);
+    }
+    assert_eq!(needed["receive"], 1);
+    assert_eq!(needed["reject"], 0);
 }
 
 fn certification_host(
