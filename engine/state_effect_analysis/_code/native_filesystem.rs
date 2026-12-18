@@ -22,6 +22,16 @@ const MAX_SOURCE: usize = 64 << 10;
 const MAX_SITES: usize = 64;
 const MAX_METADATA: usize = 240;
 
+impl OperationSummaryCatalog {
+    /// Loads the same installed Go environment summaries used by native effect analysis.
+    ///
+    /// # Errors
+    /// Returns the catalog validation error if the installed summaries are invalid.
+    pub fn go_environment() -> Result<Self, OperationSummaryError> {
+        Self::from_json_str(ENVIRONMENT_CATALOG)
+    }
+}
+
 /// Identity of the installed bytes that can affect native operation selection.
 pub(crate) fn native_filesystem_catalog_source_ref() -> String {
     format!("sha256:{:x}", Sha256::digest(CATALOG.as_bytes()))

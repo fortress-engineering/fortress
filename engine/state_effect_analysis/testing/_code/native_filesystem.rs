@@ -355,10 +355,7 @@ fn go_environment_operations_bind_isolated_native_results() {
     use fortress_core::state_effect_analysis::OperationSummaryCatalog;
     let record: Value =
         serde_json::from_str(include_str!("../_data/go_env_reference_v1.json")).unwrap();
-    let catalog = OperationSummaryCatalog::from_json_str(include_str!(
-        "../../_data/go_environment_catalog_v1.json"
-    ))
-    .unwrap();
+    let catalog = OperationSummaryCatalog::go_environment().unwrap();
     let (_, contexts) = fixture();
     let results = record["results"].as_array().unwrap();
     assert_eq!(results.len(), 2);
