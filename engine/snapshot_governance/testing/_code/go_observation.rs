@@ -6075,6 +6075,16 @@ ROOT_ECOSYSTEM  "provides": [],
             .filter(|f| f["rule_id"] == "PROGRAM-DOMAIN-001");
         let legacy = findings.next().unwrap();
         assert_eq!(legacy["location"]["path"], "beta/beta.go");
+        let explanation = legacy["message"].as_str().unwrap();
+        assert!(explanation.contains("example.test/beta.CanStart"));
+        assert!(explanation.contains("returns `false` on normal exit"));
+        assert!(explanation.contains("native_function_contracts.json"));
+        assert!(explanation.contains("requires `true`"));
+        assert!(
+            explanation
+                .contains("Forwards the result of `example.test/alpha.Ready` at `beta/beta.go:")
+        );
+        assert!(!explanation.contains("sha256:"));
         assert!(findings.next().is_none());
         let ordinary = path.with_file_name("function_contracts.json");
         let write = |name: &str, required: bool, effects: Value| {
@@ -6109,6 +6119,12 @@ ROOT_ECOSYSTEM  "provides": [],
             .find(|row| row["rule_id"] == "PROGRAM-DOMAIN-001")
             .unwrap();
         assert_eq!(finding["finding_id"], legacy["finding_id"]);
+        assert!(
+            finding["message"]
+                .as_str()
+                .unwrap()
+                .contains("authoring/alpha/data/function_contracts.json")
+        );
         write("CanStart", false, json!({"allowed":[]}));
         let report = serde_json::to_value(audit().unwrap()).unwrap();
         assert!(

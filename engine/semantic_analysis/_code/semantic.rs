@@ -606,7 +606,7 @@ fn assemble_program_domains(
         .values()
         .map(|symbol| context.summarize(symbol, outputs, &mut state))
         .collect::<Vec<_>>();
-    state.check_native_returns(psm, contracts);
+    let mut explanations = state.check_native_returns(psm, contracts);
     state.check_receiver_dereferences(psm, contracts);
     summaries.sort();
     state.checks.sort();
@@ -678,7 +678,14 @@ fn assemble_program_domains(
     let findings = model
         .violations
         .iter()
-        .map(|violation| finding_from_violation(violation, standard_edition, contracts))
+        .map(|violation| {
+            finding_from_violation(
+                violation,
+                standard_edition,
+                contracts,
+                explanations.remove(&violation.producer_symbol),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(SemanticAnalysisEvaluation { model, findings })
 }
@@ -3027,10 +3034,11 @@ impl AnalysisState {
         &mut self,
         psm: &ProgramSemanticModel,
         contracts: &ResolvedFunctionContracts,
-    ) {
+    ) -> BTreeMap<String, String> {
         if contracts.native_returns.is_empty() {
-            return;
+            return BTreeMap::new();
         }
+        let start = self.violations.len();
         let symbols = psm
             .native_graphs()
             .into_iter()
@@ -3090,6 +3098,7 @@ impl AnalysisState {
                 flow,
             );
         }
+        native_return_messages(psm, &symbols, contracts, &self.violations[start..])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3794,10 +3803,85 @@ fn coverage_for_checks<'a>(
     }
 }
 
+// Project only unambiguous static context. A transformed result (for example,
+// a tuple projection) is not an unchanged return or a runtime call trace.
+fn native_return_messages(
+    psm: &ProgramSemanticModel,
+    symbols: &BTreeMap<&str, &crate::program_semantics::native_graph::NativeGraphSymbol>,
+    contracts: &ResolvedFunctionContracts,
+    violations: &[SemanticViolation],
+) -> BTreeMap<String, String> {
+    use std::fmt::Write as _;
+    let mut messages = BTreeMap::new();
+    if violations.is_empty() {
+        return messages;
+    }
+    let graphs = psm.native_graphs().into_iter().flatten();
+    let mut calls = BTreeMap::new();
+    for call in
+        graphs.flat_map(crate::program_semantics::native_graph::NativeLanguageGraph::effect_calls)
+    {
+        calls
+            .entry(call.caller.as_str())
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(call));
+    }
+    for failure in violations {
+        let SemanticDomain::Boolean { values, .. } = &failure.producer_domain else {
+            continue;
+        };
+        let [actual] = values.as_slice() else {
+            continue;
+        };
+        let id = &failure.producer_symbol;
+        let (Some(binding), Some(&symbol)) =
+            (contracts.native_returns.get(id), symbols.get(id.as_str()))
+        else {
+            continue;
+        };
+        let mut message = format!(
+            "`{}.{}` returns `{}` on normal exit. The contract in `{}` requires `{}`.",
+            symbol.package, symbol.name, actual, binding.path, binding.required
+        );
+        let mut current = symbol;
+        let mut seen = BTreeSet::from([symbol.id.as_str()]);
+        for _ in 0..native_calls::MAX_DEPTH {
+            let Some(Some(call)) = calls.get(current.id.as_str()) else {
+                break;
+            };
+            let Some(&target) = call.callee.as_deref().and_then(|key| symbols.get(key)) else {
+                break;
+            };
+            if call.activation != "ORDINARY" || !seen.insert(target.id.as_str()) {
+                break;
+            }
+            let relation = if call.forwards_result {
+                "Forwards the result of"
+            } else {
+                "Static call to"
+            };
+            write!(
+                message,
+                " {relation} `{}.{}` at `{}:{}:{}`.",
+                target.package,
+                target.name,
+                call.site.path,
+                call.site.start_line,
+                call.site.start_byte_column
+            )
+            .expect("writing to a string");
+            current = target;
+        }
+        messages.insert(id.clone(), message);
+    }
+    messages
+}
+
 fn finding_from_violation(
     violation: &SemanticViolation,
     standard_edition: &str,
     contracts: &ResolvedFunctionContracts,
+    explanation: Option<String>,
 ) -> Result<CanonicalFinding, FindingError> {
     let definition = RuleFindingDefinition::new(
         PROGRAM_DOMAIN_RULE_ID,
@@ -3824,15 +3908,17 @@ fn finding_from_violation(
             .or_else(|| receiver.map(|(owner, _)| vec![owner.clone()]))
             .unwrap_or_default(),
         location,
-        format!(
-            "{}; abstract counter-domain: {}",
-            violation.message,
-            violation.counter_domain.as_ref().map_or_else(
-                || "not representable by Semantic Value Domains v1".into(),
-                |domain| serde_json::to_string(domain)
-                    .unwrap_or_else(|_| "unserializable counter-domain".into())
+        explanation.unwrap_or_else(|| {
+            format!(
+                "{}; abstract counter-domain: {}",
+                violation.message,
+                violation.counter_domain.as_ref().map_or_else(
+                    || "not representable by Semantic Value Domains v1".into(),
+                    |domain| serde_json::to_string(domain)
+                        .unwrap_or_else(|_| "unserializable counter-domain".into())
+                )
             )
-        ),
+        }),
     )?;
     let occurrence = if let Some(binding) = native {
         occurrence.with_discriminator(fact_id(
