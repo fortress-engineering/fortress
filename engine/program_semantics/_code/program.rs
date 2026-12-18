@@ -2710,6 +2710,19 @@ impl ProgramSemanticModel {
         Ok(document)
     }
 
+    /// Keep the authored program context stable. A composed evaluation also
+    /// binds each analyzer, receipt, target and native semantic contribution.
+    pub(crate) fn evaluation_context_digest(&self) -> Result<String, serde_json::Error> {
+        if self
+            .native_graphs()
+            .is_some_and(|graphs| !graphs.is_empty())
+        {
+            self.digest()
+        } else {
+            Ok(self.program_context().digest())
+        }
+    }
+
     /// Computes SHA-256 over canonical serialized bytes.
     ///
     /// # Errors

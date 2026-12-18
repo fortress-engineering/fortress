@@ -416,7 +416,7 @@ struct RetainedCandidate {
 /// A bounded, physical-repository-bound owner of isolated client buffers.
 /// It never changes files, publishes actual evidence, or implements a transaction engine.
 pub struct CandidateWorkspace {
-    go_host: Option<crate::go_observation::GoOverlayHost>,
+    go_host: Option<Arc<crate::go_observation::GoOverlayHost>>,
     root: PathBuf,
     physical_base: SourceView,
     base: MigrationEvaluation,
@@ -452,12 +452,31 @@ impl CandidateWorkspace {
         root: &Path,
         host: crate::go_observation::GoOverlayHost,
     ) -> Result<Self, MigrationError> {
-        Self::open_internal(root, None, Some(host))
+        Self::open_internal(root, None, Some(Arc::new(host)))
+    }
+
+    /// Opens a bounded resident workspace with the same pinned compiler for
+    /// the actual base and all isolated Go proposals. No suite is executed.
+    /// # Errors
+    /// Rejects execution inputs, source drift, unsafe storage and failed observations.
+    pub fn open_resident_with_go(
+        root: &Path,
+        storage: &Path,
+        options: SessionOptions,
+        host: crate::go_observation::GoOverlayHost,
+    ) -> Result<Self, MigrationError> {
+        if options.suite_execution.is_some() {
+            return Err(error(
+                "INVALID_INPUT",
+                "Go overlay sessions accept only static inputs",
+            ));
+        }
+        Self::open_internal(root, Some((storage, options)), Some(Arc::new(host)))
     }
     fn open_internal(
         root: &Path,
         resident: Option<(&Path, SessionOptions)>,
-        go_host: Option<crate::go_observation::GoOverlayHost>,
+        go_host: Option<Arc<crate::go_observation::GoOverlayHost>>,
     ) -> Result<Self, MigrationError> {
         let root = root.canonicalize().map_err(convert)?;
         crate::heavy_admission::assert_no_incomplete_migration(&root).map_err(convert)?;
@@ -468,13 +487,17 @@ impl CandidateWorkspace {
             Some((storage, options))
                 if crate::audit::candidate_supports_session(&physical_base).map_err(convert)? =>
             {
-                match Session::open(&root, storage, options) {
+                match Session::open_selected(&root, storage, options, go_host.clone()) {
                     Ok(session) => Some(session),
                     Err(cause) => {
                         // Preserve canonical input-error precedence on a failed
                         // acceleration attempt; no failed preparation is reused.
-                        crate::audit::evaluate_candidate_source(&physical_base, None)
-                            .map_err(convert)?;
+                        crate::audit::evaluate_selected_candidate(
+                            &physical_base,
+                            None,
+                            go_host.as_deref().map(|host| (host, true)),
+                        )
+                        .map_err(convert)?;
                         return Err(session_error(&cause));
                     }
                 }
@@ -501,11 +524,11 @@ impl CandidateWorkspace {
             crate::audit::evaluate_selected_candidate(
                 &physical_base,
                 None,
-                go_host.as_ref().map(|host| (host, true)),
+                go_host.as_deref().map(|host| (host, true)),
             )
             .map_err(convert)?
         };
-        let context_ref = overlay_context(&base.state, go_host.as_ref())?;
+        let context_ref = overlay_context(&base.state, go_host.as_deref())?;
         if crate::audit::observe_candidate_source(&root).map_err(convert)? != physical_base {
             return Err(error(
                 "STALE_BASE",
@@ -953,7 +976,15 @@ impl CandidateWorkspace {
                 .map_err(|e| session_error(&e))?;
             let update = session
                 .evaluate_overlay_view(base.input_revision(), target.clone())
-                .map_err(|e| session_error(&e))?;
+                .map_err(|e| {
+                    if self.go_host.is_some()
+                        && e.kind() == crate::session::SessionErrorKind::InvalidInput
+                    {
+                        convert(e.detail())
+                    } else {
+                        session_error(&e)
+                    }
+                })?;
             let (endpoint, owner_facts) = update
                 .generation
                 .candidate_endpoint(target)
@@ -975,7 +1006,7 @@ impl CandidateWorkspace {
                 let (endpoint, facts) = crate::audit::evaluate_selected_candidate(
                     target,
                     None,
-                    self.go_host.as_ref().map(|host| (host, false)),
+                    self.go_host.as_deref().map(|host| (host, false)),
                 )
                 .map_err(convert)?;
                 (endpoint, facts, None, "FULL_REEVALUATION_REQUIRED", vec!["No qualified resident generation; complete canonical immutable evaluation performed.".into()])
@@ -1042,7 +1073,7 @@ impl CandidateWorkspace {
         check_cancelled(cancelled)?;
         let retained = self.retained(client, candidate)?;
         if self.observe()? != self.physical_base
-            || reevaluate_endpoint(&self.physical_base, self.go_host.as_ref(), true)?
+            || reevaluate_endpoint(&self.physical_base, self.go_host.as_deref(), true)?
                 .state
                 .digest()
                 .map_err(convert)?
@@ -1315,7 +1346,7 @@ impl CandidateWorkspace {
         if observed == *retained.changes.view() {
             let actual = reevaluate_endpoint(
                 &observed,
-                self.go_host.as_ref(),
+                self.go_host.as_deref(),
                 observed == self.physical_base,
             )?;
             let state_ref = actual.state.digest().map_err(convert)?;

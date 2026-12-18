@@ -464,14 +464,18 @@ fn execute<O: Write>(args: &[String], output: &mut O) -> Result<(), MigrationErr
         }
     } else {
         let mut workspace = if let Some(registration) = options.get("--go-host") {
-            if options.contains_key("--storage-root") {
-                return Err(error(
-                    "Go overlay evaluations require a fresh workspace without resident storage",
-                ));
-            }
             let host = super::go_observation_command::overlay_host(&root, Path::new(registration))
                 .map_err(convert)?;
-            CandidateWorkspace::open_with_go(&root, host)?
+            if let Some(storage) = options.get("--storage-root") {
+                CandidateWorkspace::open_resident_with_go(
+                    &root,
+                    Path::new(storage),
+                    fortress_core::session::SessionOptions::default(),
+                    host,
+                )?
+            } else {
+                CandidateWorkspace::open_with_go(&root, host)?
+            }
         } else if let Some(storage) = options.get("--storage-root") {
             CandidateWorkspace::open(
                 &root,

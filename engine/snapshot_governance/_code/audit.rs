@@ -6526,18 +6526,31 @@ impl ResidentWork {
 
 /// Evaluates a private immutable view without discovery or filesystem writes.
 pub(crate) fn prepare_resident_view(
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
     root: &Path,
     view: SourceView,
     previous: Option<&ResidentPreparation>,
     suite_execution: Option<&RustSuiteExecution>,
 ) -> Result<(ResidentEvaluation, ResidentPreparation, ResidentWork), AuditError> {
     let mut measurements = EvaluationPhaseRecorder::new();
+    let original = go.map(|_| view.clone());
     let analysis = prepare_analysis_from_view(view)?;
+    if let Some(original) = original
+        && (analysis.project_state != ProjectGovernanceState::Declared
+            || analysis.observed_files != original
+            || !analysis.ownership_diagnostics.is_empty()
+            || suite_execution.is_some())
+    {
+        return Err(AuditError::InputMismatch(
+            "Go overlays require an exact declared source view and static evaluation".into(),
+        ));
+    }
     measurements.record("source_preparation");
-    prepare_resident_analysis(root, analysis, previous, suite_execution, measurements)
+    prepare_resident_analysis(go, root, analysis, previous, suite_execution, measurements)
 }
 
 fn prepare_resident_analysis(
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
     root: &Path,
     analysis: PreparedAnalysis,
     previous: Option<&ResidentPreparation>,
@@ -6553,13 +6566,12 @@ fn prepare_resident_analysis(
         preparation,
         mut work,
         dependencies,
-    } = compile_certification_stack_from_prepared(
+    } = compile_candidate_stack(
         audit_inputs,
+        &analysis,
         PreparationRequest::Resident(previous),
         &mut measurements,
-        None,
-        None,
-        &NativeArtifactProjection::default(),
+        go,
     )?;
     let evaluation_key = prepared_evaluation_key(&analysis, &stack.models.psm)?;
     let affected_snapshot = build_affected_snapshot(
@@ -8072,7 +8084,8 @@ fn prepared_evaluation_key(
 ) -> Result<EvaluationKey, AuditError> {
     Ok(EvaluationKey::new(
         prepared.source_manifest.entries_digest(),
-        psm.program_context().digest(),
+        psm.evaluation_context_digest()
+            .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?,
         prepared_authority_binding(prepared)?.digest(),
     ))
 }
@@ -8493,16 +8506,19 @@ fn projection_dependencies_from_files(
 }
 
 fn go_semantic_input_path(path: &str) -> bool {
-    path.strip_suffix(".go").is_some()
-        || [
-            "go.mod",
-            "go.sum",
-            "go.work",
-            "go.work.sum",
-            "vendor/modules.txt",
-        ]
-        .iter()
-        .any(|name| path == *name || path.ends_with(&format!("/{name}")))
+    path.strip_suffix(".go").is_some() || go_manifest_input_path(path)
+}
+
+pub(crate) fn go_manifest_input_path(path: &str) -> bool {
+    [
+        "go.mod",
+        "go.sum",
+        "go.work",
+        "go.work.sum",
+        "vendor/modules.txt",
+    ]
+    .iter()
+    .any(|name| path == *name || path.ends_with(&format!("/{name}")))
 }
 
 fn projection_uses_file(
@@ -11029,6 +11045,53 @@ pub(crate) fn audit_migration_source(source: &SourceView) -> Result<AuditResult,
     Ok(compile_transient_certification_stack(prepared, &mut measurements)?.audit)
 }
 
+fn compile_candidate_stack(
+    prepared: PreparedAudit,
+    analysis: &PreparedAnalysis,
+    preparation: PreparationRequest<'_>,
+    measurements: &mut EvaluationPhaseRecorder,
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
+) -> Result<PreparedCertificationStack, AuditError> {
+    if let Some((host, actual)) = go {
+        let binding = bind_prepared_native_source(
+            analysis.clone(),
+            "Go",
+            NativeAuthorityScope::Dependencies,
+        )?;
+        let facts = host
+            .observe(&prepared.observed_files, &binding, actual)
+            .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
+        let context = NativeRegionContext {
+            actual,
+            view: &prepared.observed_files,
+            manifest_ref: &binding.source_manifest_digest,
+            authority_ref: &binding.authority_digest,
+        };
+        let native = workspace_artifacts(&context, &facts.receipt, &[])?;
+        compile_certification_stack_from_prepared(
+            prepared,
+            preparation,
+            measurements,
+            facts.observed.as_ref(),
+            Some(GoProgramSelection {
+                receipt: &facts.receipt,
+                ownerships: &facts.native_ownerships,
+                tests: &[],
+            }),
+            &native,
+        )
+    } else {
+        compile_certification_stack_from_prepared(
+            prepared,
+            preparation,
+            measurements,
+            None,
+            None,
+            &NativeArtifactProjection::default(),
+        )
+    }
+}
+
 fn evaluate_declared_migration(
     analysis: PreparedAnalysis,
     validations: &mut BTreeMap<
@@ -11059,36 +11122,14 @@ fn evaluate_declared_migration(
     let affected_inputs = analysis.clone();
     let prepared = prepare_audit_from_analysis(Path::new("."), analysis)?;
     let mut measurements = EvaluationPhaseRecorder::new();
-    let stack = if let Some((host, actual)) = go {
-        let binding = bind_prepared_native_source(
-            affected_inputs.clone(),
-            "Go",
-            NativeAuthorityScope::Dependencies,
-        )?;
-        let facts = host
-            .observe(&prepared.observed_files, &binding, actual)
-            .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
-        let context = NativeRegionContext {
-            actual,
-            view: &prepared.observed_files,
-            manifest_ref: &binding.source_manifest_digest,
-            authority_ref: &binding.authority_digest,
-        };
-        let native = workspace_artifacts(&context, &facts.receipt, &[])?;
-        compile_transient_certification_stack_selected(
-            prepared,
-            &mut measurements,
-            facts.observed.as_ref(),
-            Some(GoProgramSelection {
-                receipt: &facts.receipt,
-                ownerships: &facts.native_ownerships,
-                tests: &[],
-            }),
-            &native,
-        )?
-    } else {
-        compile_transient_certification_stack(prepared, &mut measurements)?
-    };
+    let stack = compile_candidate_stack(
+        prepared,
+        &affected_inputs,
+        PreparationRequest::Transient,
+        &mut measurements,
+        go,
+    )?
+    .stack;
     let state = lifecycle_comparison(&stack, &ownerships)?;
     let affected_snapshot = build_affected_snapshot(
         &affected_inputs,

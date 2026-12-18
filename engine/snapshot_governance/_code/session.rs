@@ -754,6 +754,7 @@ struct WorkerResources {
 
 /// Single coordinator with immutable concurrent-reader generations.
 pub struct Session {
+    go_host: Option<Arc<crate::go_observation::GoOverlayHost>>,
     root: PathBuf,
     directory: DirectoryIdentity,
     options: SessionOptions,
@@ -787,6 +788,15 @@ impl Session {
         root: &Path,
         storage_root: &Path,
         options: SessionOptions,
+    ) -> Result<Self, SessionError> {
+        Self::open_selected(root, storage_root, options, None)
+    }
+
+    pub(crate) fn open_selected(
+        root: &Path,
+        storage_root: &Path,
+        options: SessionOptions,
+        go_host: Option<Arc<crate::go_observation::GoOverlayHost>>,
     ) -> Result<Self, SessionError> {
         if options.limits.max_accounted_bytes == 0
             || options.limits.max_generations == 0
@@ -828,6 +838,7 @@ impl Session {
         )?;
         let parser_charge = account.reserve(worker.maximum_parser_charge(), false)?;
         let mut session = Self {
+            go_host,
             root,
             directory,
             options,
@@ -1118,19 +1129,12 @@ impl Session {
         let inputs = InputCharge::new(&view, &availability, &self.options.limits)?;
         let mut charge = Some(self.account.reserve(inputs.pending, true)?);
         let result = (|| {
-            let produced = self.produce(view, reuse)?;
+            let produced = self.produce(view, reuse, subject)?;
             let mut request_work = SessionWork::from(&produced);
             let evaluation = produced.evaluation;
             let work = produced.work;
             let mut measurements = EvaluationPhaseRecorder::new();
-            if evaluation.psm.symbols().len() > self.options.limits.max_symbols
-                || evaluation.psm.calls().len() > self.options.limits.max_calls
-                || evaluation.dependencies.len() > self.options.limits.max_dependencies
-            {
-                return Err(resource_error(
-                    "completed semantic inventory exceeds resident limits",
-                ));
-            }
+            self.check_inventory_limits(&evaluation)?;
             let dependency_index = generation_dependencies(&evaluation, &availability)?;
             measurements.record("session_dependency_index");
             let completed = inputs.completed(&evaluation)?;
@@ -1215,7 +1219,38 @@ impl Session {
         result
     }
 
-    fn produce(&mut self, view: SourceView, reuse: bool) -> Result<WorkerEvaluation, SessionError> {
+    fn check_inventory_limits(&self, evaluation: &ResidentEvaluation) -> Result<(), SessionError> {
+        let (symbols, calls) = evaluation
+            .psm
+            .native_graphs()
+            .unwrap_or_default()
+            .iter()
+            .fold(
+                (evaluation.psm.symbols().len(), evaluation.psm.calls().len()),
+                |(symbols, calls), graph| {
+                    (
+                        symbols.saturating_add(graph.symbols.len()),
+                        calls.saturating_add(graph.calls.len()),
+                    )
+                },
+            );
+        if symbols > self.options.limits.max_symbols
+            || calls > self.options.limits.max_calls
+            || evaluation.dependencies.len() > self.options.limits.max_dependencies
+        {
+            return Err(resource_error(
+                "completed semantic inventory exceeds resident limits",
+            ));
+        }
+        Ok(())
+    }
+
+    fn produce(
+        &mut self,
+        view: SourceView,
+        reuse: bool,
+        subject: GenerationSubject,
+    ) -> Result<WorkerEvaluation, SessionError> {
         let produced_result = self
             .worker
             .as_mut()
@@ -1223,7 +1258,16 @@ impl Session {
                 SessionError::new(SessionErrorKind::Closed, "resident worker was released")
             })?
             .worker
-            .evaluate(view, reuse);
+            .evaluate(
+                crate::resident_worker::EvaluationInput {
+                    view,
+                    go: self
+                        .go_host
+                        .as_ref()
+                        .map(|host| (Arc::clone(host), subject == GenerationSubject::Actual)),
+                },
+                reuse,
+            );
         if self
             .worker
             .as_ref()
@@ -1584,9 +1628,20 @@ fn input_descriptors(
     let layout = ControlLayout::standard();
     let mut descriptors = Vec::with_capacity(evaluation.affected_snapshot.inputs().len());
     let mut authorities = BTreeSet::new();
+    let go = evaluation
+        .psm
+        .native_graphs()
+        .unwrap_or_default()
+        .iter()
+        .any(|graph| graph.language == "go");
     for input in evaluation.affected_snapshot.inputs() {
         let role = layout.resolve(input.path()).map_or_else(
             || match classify_authority_path(input.path()) {
+                AuthorityInputKind::RepositoryInput
+                    if go && crate::audit::go_manifest_input_path(input.path()) =>
+                {
+                    SessionInputRole::Authority
+                }
                 AuthorityInputKind::Source | AuthorityInputKind::RepositoryInput => {
                     SessionInputRole::Source
                 }

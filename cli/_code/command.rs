@@ -23,7 +23,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "overlay",
         aliases: &[],
         description: "Evaluate exact proposed source changes and inspect post-write agreement without writing source or granting actual certification.",
-        usage: "fortress overlay base --root path [--go-host registration]; fortress overlay evaluate --root path --request file [--go-host registration | --storage-root external-path] [--base-selection file] [--original-state reference] [--export | --native-inspection external-file] [--format human|json]; fortress overlay inspect --root path --proposal file [--format human|json]; fortress overlay reconcile --root path --proposal file [--go-host registration] [--format human|json]",
+        usage: "fortress overlay base --root path [--go-host registration]; fortress overlay evaluate --root path --request file [--go-host registration] [--storage-root external-path] [--base-selection file] [--original-state reference] [--export | --native-inspection external-file] [--format human|json]; fortress overlay inspect --root path --proposal file [--format human|json]; fortress overlay reconcile --root path --proposal file [--go-host registration] [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-GOVERNANCE-MIGRATE",

@@ -487,6 +487,8 @@ impl SessionDependencyIndex {
         }
         let mut index = Self {
             source_fingerprint: snapshot.source_fingerprint.clone(),
+            // Context and cfg lookup descriptors belong to the Rust producer.
+            // Native receipts participate in the separate evaluation key.
             context_digest: psm.program_context().digest(),
             authority_digest: authority_digest.into(),
             ownership_digest: String::new(),
@@ -508,6 +510,14 @@ impl SessionDependencyIndex {
             || snapshot.semantic_version != AFFECTED_ANALYSIS_VERSION
         {
             index.incomplete("snapshot_version_unsupported".into());
+        }
+        for graph in psm.native_graphs().unwrap_or_default() {
+            // The Rust producer's lookup trace cannot prove a native compiler's
+            // successful and missed reads. Reobserve every native contribution.
+            index.incomplete(format!(
+                "native_dependency_trace_unavailable:{}",
+                graph.language
+            ));
         }
         index.validate_inventory(snapshot, selected_authority_paths, psm);
         let symbols = psm

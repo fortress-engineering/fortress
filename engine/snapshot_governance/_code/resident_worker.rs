@@ -67,9 +67,15 @@ struct EvaluationReply {
     exhausted: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct EvaluationInput {
+    pub(crate) view: SourceView,
+    pub(crate) go: Option<(std::sync::Arc<crate::go_observation::GoOverlayHost>, bool)>,
+}
+
 enum Request {
     Evaluate {
-        view: SourceView,
+        input: EvaluationInput,
         reuse: bool,
         reply: SyncSender<EvaluationReply>,
     },
@@ -185,11 +191,15 @@ impl ResidentWorker {
 
     fn evaluate_once(
         &mut self,
-        view: SourceView,
+        input: EvaluationInput,
         reuse: bool,
     ) -> Result<EvaluationReply, SessionError> {
         let (reply, response) = mpsc::sync_channel(1);
-        self.send(Request::Evaluate { view, reuse, reply })?;
+        self.send(Request::Evaluate {
+            input,
+            reuse,
+            reply,
+        })?;
         let reply = response
             .recv()
             .map_err(|_| worker_error("resident parser worker did not return a completed response"))
@@ -208,11 +218,11 @@ impl ResidentWorker {
 
     pub(crate) fn evaluate(
         &mut self,
-        view: SourceView,
+        input: EvaluationInput,
         reuse: bool,
     ) -> Result<WorkerEvaluation, SessionError> {
         let initial = self.usage;
-        let digest = view.digest().to_owned();
+        let digest = input.view.digest().to_owned();
         let cold_program = !reuse || !self.retained_program;
         let predicted_rotation = cold_program
             && initial.input_count > 0
@@ -235,7 +245,7 @@ impl ResidentWorker {
         }
         let mut rebuilt_program = cold_program || rotated;
         let mut before = self.usage;
-        let mut reply = self.evaluate_once(view.clone(), reuse && !rotated)?;
+        let mut reply = self.evaluate_once(input.clone(), reuse && !rotated)?;
         if reply.exhausted && before.input_count > 0 {
             discarded_bytes = reply.usage.admission_bytes - before.admission_bytes;
             discarded_input_bytes = reply.usage.input_bytes - before.input_bytes;
@@ -244,7 +254,7 @@ impl ResidentWorker {
             rotated = true;
             rebuilt_program = true;
             before = self.usage;
-            reply = self.evaluate_once(view, false)?;
+            reply = self.evaluate_once(input, false)?;
         }
         let mut evaluation = reply.result?;
         if rebuilt_program {
@@ -380,6 +390,13 @@ fn parser_limit() -> SessionError {
 fn evaluation_error(error: &AuditError) -> SessionError {
     let kind = if matches!(error, AuditError::ResidentSourceLimit { .. }) {
         SessionErrorKind::ResourceLimit
+    } else if matches!(
+        error,
+        AuditError::ProgramSemantics(crate::program_semantics::ProgramSemanticError::NativeGraph(
+            _
+        ))
+    ) {
+        SessionErrorKind::InvalidInput
     } else {
         SessionErrorKind::Evaluation
     };
@@ -400,12 +417,16 @@ fn run_epoch(
     let mut pending = PendingPreparation::Empty;
     while let Ok(request) = requests.recv() {
         match request {
-            Request::Evaluate { view, reuse, reply } => {
+            Request::Evaluate {
+                input,
+                reuse,
+                reply,
+            } => {
                 let result = prepare_evaluation(
                     root,
                     suite,
                     limits,
-                    view,
+                    input,
                     reuse,
                     retained.as_ref(),
                     &mut pending,
@@ -446,14 +467,23 @@ fn prepare_evaluation(
     root: &Path,
     suite: Option<&RustSuiteExecution>,
     limits: WorkerLimits,
-    view: SourceView,
+    input: EvaluationInput,
     reuse: bool,
     retained: Option<&ResidentPreparation>,
     pending: &mut PendingPreparation,
 ) -> EvaluationReply {
     *pending = PendingPreparation::Empty;
     let prior = if reuse { retained } else { None };
-    let result = prepare_resident_view(root, view, prior, suite);
+    let result = prepare_resident_view(
+        input
+            .go
+            .as_ref()
+            .map(|(host, actual)| (host.as_ref(), *actual)),
+        root,
+        input.view,
+        prior,
+        suite,
+    );
     let usage = input_retention::current().unwrap_or_default();
     let result = if usage.exhausted {
         Err(parser_limit())

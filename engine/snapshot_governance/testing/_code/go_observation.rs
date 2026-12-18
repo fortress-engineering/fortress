@@ -5857,8 +5857,6 @@ ROOT_ECOSYSTEM  "provides": [],
             .root
             .join("authoring/alpha/data/native_function_contracts.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let wire = include_bytes!("../_data/go_constant_response_v9.json");
-        let response: Value = serde_json::from_slice(wire).unwrap();
         let audit = || {
             fortress_core::audit::audit_repository_with_go_workspace_version(
                 &fixture.root,
@@ -5871,18 +5869,8 @@ ROOT_ECOSYSTEM  "provides": [],
                     comparison: None,
                 },
                 context(),
-                &GoCollectorPin {
-                    executable_sha256: "sha256:71682bcd1505e0035c23c344ee77948186af653b1a4e9d13cbb10b393a8bae84",
-                    supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
-                    go_toolchain: "go1.22.12",
-                },
-                |request| {
-                    assert_eq!(
-                        response["request_sha256"],
-                        fortress_core::portable::digest(request)
-                    );
-                    Ok(wire.to_vec())
-                },
+                &CONSTANT_PIN,
+                replay_constant_response,
                 9,
             )
         };
@@ -5912,6 +5900,8 @@ ROOT_ECOSYSTEM  "provides": [],
                 if required { "FAILED" } else { "UNSUPPORTED" }
             );
         }
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        check_resident_go_contract(&fixture, &path);
         settings["logical_modules"][0]["bindings"]
             .as_array_mut()
             .unwrap()
@@ -5930,6 +5920,120 @@ ROOT_ECOSYSTEM  "provides": [],
             )) if owner == "AF-GO-ALPHA-0001" && declaring_module == "AF-GO-BETA-0001"
         ));
         verify_forwarded_contract(&path, audit);
+    }
+
+    const CONSTANT_PIN: GoCollectorPin<'static> = GoCollectorPin {
+        executable_sha256: "sha256:71682bcd1505e0035c23c344ee77948186af653b1a4e9d13cbb10b393a8bae84",
+        supervisor_context_sha256: "sha256:0000000000000000000000000000000000000000000000000000000000000009",
+        go_toolchain: "go1.22.12",
+    };
+
+    fn replay_constant_response(request: &[u8]) -> Result<Vec<u8>, GoObservationError> {
+        let wire = include_bytes!("../_data/go_constant_response_v9.json");
+        let expected: Value = serde_json::from_slice(wire).unwrap();
+        if expected["request_sha256"] != fortress_core::portable::digest(request) {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        Ok(wire.to_vec())
+    }
+
+    // The frozen request is specific to windows/amd64 and Go 1.22.12.
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    fn check_resident_go_contract(fixture: &Fixture, path: &std::path::Path) {
+        use fortress_core::candidate::{CandidateRequest, CandidateWorkspace};
+        use fortress_core::development_governance::{NoGrantValidator, UnmediatedHost};
+        use fortress_core::migration_adapter::CanonicalMigrationAuthority;
+        use fortress_core::migration_governance::MigrationOperation;
+        use fortress_core::session::SessionOptions;
+        use std::sync::atomic::AtomicBool;
+        let host = || {
+            fortress_core::go_observation::GoOverlayHost::new(
+                context(),
+                &CONSTANT_PIN,
+                replay_constant_response,
+            )
+        };
+        let scratch = Fixture::new("go-resident-storage");
+        let storage = scratch.root.join("storage");
+        fs::create_dir(&storage).unwrap();
+        let mut cold = CandidateWorkspace::open_with_go(&fixture.root, host()).unwrap();
+        let mut options = SessionOptions::default();
+        options.storage_policy.reserve_bytes = 0;
+        options.storage_policy.retain_shared_compiler = false;
+        let mut resident = CandidateWorkspace::open_resident_with_go(
+            &fixture.root,
+            &storage,
+            options.clone(),
+            host(),
+        )
+        .unwrap();
+        assert!(resident.session_control().is_some());
+        assert_eq!(
+            cold.base_state().to_canonical_bytes().unwrap(),
+            resident.base_state().to_canonical_bytes().unwrap()
+        );
+        let original = fs::read_to_string(path).unwrap();
+        let proposal = original.replace("\"required_return\":true", "\"required_return\":false");
+        assert_ne!(original, proposal);
+        let request = CandidateRequest {
+            schema_version: 1,
+            base_source_ref: cold.base_source_ref().into(),
+            context_ref: cold.context_ref().into(),
+            operations: vec![MigrationOperation::ReplaceFile {
+                path: "authoring/alpha/data/native_function_contracts.json".into(),
+                preimage: original.as_bytes().to_vec(),
+                postimage: proposal.into_bytes(),
+            }],
+            comparison_context: fortress_core::state_governance::ComparisonContext::default(),
+        };
+        let authority = CanonicalMigrationAuthority {
+            policy: None,
+            host: &UnmediatedHost,
+            validator: &NoGrantValidator,
+            evaluation_time: None,
+            reviewed_initial_intent_ref: None,
+            finding_proposal: None,
+            identity_plan: None,
+        };
+        let run = |workspace: &mut CandidateWorkspace| {
+            workspace
+                .evaluate(
+                    "client",
+                    "contract",
+                    request.clone(),
+                    &authority,
+                    &AtomicBool::new(false),
+                )
+                .unwrap()
+        };
+        let expected = run(&mut cold);
+        let actual = run(&mut resident);
+        assert_eq!(expected.evaluation_ref(), actual.evaluation_ref());
+        assert_eq!(actual.evaluation_mode(), "FULL_REEVALUATION_REQUIRED");
+        let result = serde_json::to_value(&actual).unwrap();
+        assert!(
+            result["fallback_reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v
+                    .as_str()
+                    .is_some_and(|s| s.contains("native_dependency_trace_unavailable:go")))
+        );
+        assert!(
+            !result["fallback_reasons"]
+                .to_string()
+                .contains("global_descriptor_missing:")
+        );
+        assert_ne!(result["base_state"], result["predicted_state"]);
+        assert_eq!(result["actual_state"], false);
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        drop(resident);
+        options.limits.max_symbols = 0;
+        assert!(
+            CandidateWorkspace::open_resident_with_go(&fixture.root, &storage, options, host())
+                .is_err()
+        );
     }
 
     fn verify_forwarded_contract(
