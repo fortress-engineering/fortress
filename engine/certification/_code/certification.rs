@@ -1198,6 +1198,7 @@ pub fn compile_certification(
         None,
         &BTreeSet::new(),
         &NativeSuiteFacts::from_rust(&input.suite_execution),
+        None,
     )
 }
 
@@ -1214,6 +1215,7 @@ pub fn compile_certification_go(
         None,
         &BTreeSet::new(),
         &NativeSuiteFacts::from_go(&input.suite_execution),
+        None,
     )
 }
 
@@ -1268,12 +1270,15 @@ pub(crate) fn compile_certification_go_with_pending_native(
         provider.map(|(_, _, envelope)| envelope),
         pending,
         &NativeSuiteFacts::from_go(&input.suite_execution),
+        None,
     )
 }
 
 // Repository Certification verifies both authority domains before admitting
 // the controlled Go envelope to the common Evidence DAG.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compile_certification_go_with_reconciled_provider(
+    cargo: Option<(&RustSuiteExecution, &CertificationSourceIdentity)>,
     input: &CertificationInput<GoSuiteExecution>,
     pending: &BTreeSet<String>,
     source: &CertificationSourceIdentity,
@@ -1303,11 +1308,28 @@ pub(crate) fn compile_certification_go_with_reconciled_provider(
         ));
     }
     input.suite_execution.validate()?;
+    let secondary = cargo
+        .map(|(execution, inventory)| {
+            if inventory.digest != input.source_digest
+                || execution.executor != CARGO_ARTIFACT_EXECUTOR
+                || execution.toolchain != "1.97.1"
+                || !execution.canonical_unfiltered
+                || inventory.eligible_test_ids.is_empty()
+            {
+                return Err(CertificationError::InvalidSuiteExecution);
+            }
+            let (envelope, _) =
+                crate::provider::normalize_controlled_cargo(execution, inventory, binding)
+                    .map_err(CertificationError::Provider)?;
+            Ok((execution, envelope))
+        })
+        .transpose()?;
     compile_certification_internal(
         input,
         Some(envelope),
         pending,
         &NativeSuiteFacts::from_go(&input.suite_execution),
+        secondary.as_ref(),
     )
 }
 
@@ -1368,7 +1390,87 @@ pub(crate) fn compile_certification_with_pending_native(
         provider.map(|(_, _, envelope)| envelope),
         pending,
         &NativeSuiteFacts::from_rust(&input.suite_execution),
+        None,
     )
+}
+
+fn append_native_suite<S: Serialize>(
+    project_id: &str,
+    source_ref: &str,
+    execution: &S,
+    provider: Option<&crate::provider::EvidenceEnvelope>,
+    suite_facts: &NativeSuiteFacts<'_>,
+    nodes: &mut Vec<EvidenceNode>,
+    test_refs: &mut BTreeMap<String, String>,
+) -> Result<String, CertificationError> {
+    let mut suite_inputs = vec![source_ref.to_owned()];
+    if let Some(envelope) = provider {
+        let provider_node_kind = if suite_facts.go_execution.is_some() {
+            "controlled_go_provider_envelope"
+        } else {
+            "controlled_cargo_provider_envelope"
+        };
+        let node = EvidenceNode::new(
+            provider_node_kind,
+            project_id,
+            EvidenceResult::Observed,
+            vec![source_ref.to_owned()],
+            "fortress-provider-normalizer",
+            crate::provider::PROVIDER_SEMANTIC_VERSION,
+            EvidenceClass::Observation,
+            json!({"envelope":envelope,"raw_execution_record":execution}),
+        )?;
+        suite_inputs.push(node.id.clone());
+        suite_inputs.sort();
+        nodes.push(node);
+    }
+    let mut suite_payload = json!({
+        "command": &suite_facts.command,
+        "toolchain": suite_facts.toolchain,
+        "certification_source_digest": suite_facts.certification_source_digest,
+        "test_inventory_digest": suite_facts.test_inventory_digest,
+        "canonical_unfiltered": suite_facts.canonical_unfiltered,
+        "eligible_test_ids": suite_facts.eligible_test_ids,
+        "ignored_test_ids": suite_facts.ignored_test_ids,
+    });
+    if let Some(go_execution) = suite_facts.go_execution {
+        suite_payload["go_execution"] = json!(go_execution);
+    }
+    let suite = EvidenceNode::new(
+        suite_facts.suite_node_kind,
+        project_id,
+        if suite_facts.passed {
+            EvidenceResult::Pass
+        } else {
+            EvidenceResult::Fail
+        },
+        suite_inputs,
+        suite_facts.executor,
+        suite_facts.executor_version,
+        EvidenceClass::ExecutedTest,
+        suite_payload,
+    )?;
+    let suite_ref = suite.id.clone();
+    nodes.push(suite);
+    let suite_sufficient = suite_facts.passed && suite_facts.canonical_unfiltered;
+    if suite_sufficient {
+        for test_id in suite_facts.eligible_test_ids {
+            let node = EvidenceNode::new(
+                suite_facts.test_node_kind,
+                test_id,
+                EvidenceResult::Pass,
+                vec![suite_ref.clone()],
+                suite_facts.executor,
+                suite_facts.executor_version,
+                EvidenceClass::ExecutedTest,
+                json!({"derivation": "eligible member of successful canonical unfiltered suite"}),
+            )?;
+            test_refs.insert(test_id.clone(), node.id.clone());
+            nodes.push(node);
+        }
+    }
+
+    Ok(suite_ref)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1377,6 +1479,7 @@ fn compile_certification_internal<S: Serialize>(
     provider: Option<&crate::provider::EvidenceEnvelope>,
     pending_native: &BTreeSet<String>,
     suite_facts: &NativeSuiteFacts<'_>,
+    cargo: Option<&(&RustSuiteExecution, crate::provider::EvidenceEnvelope)>,
 ) -> Result<CertificationProducts, CertificationError> {
     input.profile.validate()?;
     if !input.applicable_rules.is_empty() && !is_strictly_sorted(&input.applicable_rules) {
@@ -1606,83 +1709,68 @@ fn compile_certification_internal<S: Serialize>(
         nodes.push(node);
     }
 
-    let mut suite_inputs = vec![source_ref.clone()];
-    if let Some(envelope) = provider {
-        let provider_node_kind = if suite_facts.go_execution.is_some() {
-            "controlled_go_provider_envelope"
-        } else {
-            "controlled_cargo_provider_envelope"
-        };
-        let node = EvidenceNode::new(
-            provider_node_kind,
-            &input.project_id,
-            EvidenceResult::Observed,
-            vec![source_ref.clone()],
-            "fortress-provider-normalizer",
-            crate::provider::PROVIDER_SEMANTIC_VERSION,
-            EvidenceClass::Observation,
-            json!({"envelope":envelope,"raw_execution_record":input.suite_execution}),
-        )?;
-        suite_inputs.push(node.id.clone());
-        suite_inputs.sort();
-        nodes.push(node);
-    }
-    let mut suite_payload = json!({
-        "command": &suite_facts.command,
-        "toolchain": suite_facts.toolchain,
-        "certification_source_digest": suite_facts.certification_source_digest,
-        "test_inventory_digest": suite_facts.test_inventory_digest,
-        "canonical_unfiltered": suite_facts.canonical_unfiltered,
-        "eligible_test_ids": suite_facts.eligible_test_ids,
-        "ignored_test_ids": suite_facts.ignored_test_ids,
-    });
-    if let Some(go_execution) = suite_facts.go_execution {
-        suite_payload["go_execution"] = json!(go_execution);
-    }
-    let suite = EvidenceNode::new(
-        suite_facts.suite_node_kind,
+    let mut test_refs = BTreeMap::new();
+    let suite_ref = append_native_suite(
         &input.project_id,
-        if suite_facts.passed {
-            EvidenceResult::Pass
-        } else {
-            EvidenceResult::Fail
-        },
-        suite_inputs,
-        suite_facts.executor,
-        suite_facts.executor_version,
-        EvidenceClass::ExecutedTest,
-        suite_payload,
+        &source_ref,
+        &input.suite_execution,
+        provider,
+        suite_facts,
+        &mut nodes,
+        &mut test_refs,
     )?;
-    let suite_ref = suite.id.clone();
-    nodes.push(suite);
-    let suite_sufficient = suite_facts.passed && suite_facts.canonical_unfiltered;
-    let eligible: BTreeSet<&str> = suite_facts
+    let mut passed = suite_facts.passed;
+    let mut eligible: BTreeSet<&str> = suite_facts
         .eligible_test_ids
         .iter()
         .map(String::as_str)
         .collect();
-    let ignored: BTreeSet<&str> = suite_facts
+    let mut ignored: BTreeSet<&str> = suite_facts
         .ignored_test_ids
         .iter()
         .map(String::as_str)
         .collect();
-    let mut test_refs = BTreeMap::new();
-    if suite_sufficient {
-        for test_id in suite_facts.eligible_test_ids {
-            let node = EvidenceNode::new(
-                suite_facts.test_node_kind,
-                test_id,
-                EvidenceResult::Pass,
-                vec![suite_ref.clone()],
-                suite_facts.executor,
-                suite_facts.executor_version,
-                EvidenceClass::ExecutedTest,
-                json!({"derivation": "eligible member of successful canonical unfiltered suite"}),
-            )?;
-            test_refs.insert(test_id.clone(), node.id.clone());
-            nodes.push(node);
+    let suite_ref = if let Some((execution, envelope)) = cargo {
+        if execution
+            .eligible_test_ids
+            .iter()
+            .chain(&execution.ignored_test_ids)
+            .any(|id| eligible.contains(id.as_str()) || ignored.contains(id.as_str()))
+        {
+            return Err(CertificationError::ContradictoryTestEligibility);
         }
-    }
+        eligible.extend(execution.eligible_test_ids.iter().map(String::as_str));
+        ignored.extend(execution.ignored_test_ids.iter().map(String::as_str));
+        let rust_ref = append_native_suite(
+            &input.project_id,
+            &source_ref,
+            *execution,
+            Some(envelope),
+            &NativeSuiteFacts::from_rust(execution),
+            &mut nodes,
+            &mut test_refs,
+        )?;
+        passed &= execution.passed;
+        let collection = EvidenceNode::new(
+            "native_suite_collection",
+            &input.project_id,
+            if passed {
+                EvidenceResult::Pass
+            } else {
+                EvidenceResult::Fail
+            },
+            vec![suite_ref, rust_ref],
+            "fortress-certification",
+            CERTIFICATION_SEMANTIC_VERSION,
+            EvidenceClass::Aggregate,
+            json!({"certification_source_digest":input.source_digest}),
+        )?;
+        let id = collection.id.clone();
+        nodes.push(collection);
+        id
+    } else {
+        suite_ref
+    };
 
     let expected_rules = input
         .applicable_rules
@@ -1783,7 +1871,7 @@ fn compile_certification_internal<S: Serialize>(
         }
         let status = if !suite_current {
             CertificationStatus::Stale
-        } else if !suite_facts.passed {
+        } else if !passed {
             CertificationStatus::Fail
         } else if !suite_facts.canonical_unfiltered
             || requirement.test_ids.is_empty()
@@ -1851,7 +1939,7 @@ fn compile_certification_internal<S: Serialize>(
         let status =
             if !suite_current && binding.is_some() && missing.is_empty() && !refs.is_empty() {
                 CertificationStatus::Stale
-            } else if !suite_facts.passed {
+            } else if !passed {
                 CertificationStatus::Fail
             } else if binding.is_none() || !missing.is_empty() || refs.is_empty() {
                 CertificationStatus::Missing
@@ -2023,6 +2111,9 @@ fn compile_certification_internal<S: Serialize>(
     let aggregate_status =
         CertificationStatus::aggregate(obligations.iter().map(|value| value.status));
     let mut root_inputs = root_obligations.clone();
+    if cargo.is_some() {
+        root_inputs.push(suite_ref.clone());
+    }
     root_inputs.extend(trusted_refs.iter().cloned());
     let root = EvidenceNode::new(
         "certification_root",

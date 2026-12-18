@@ -1280,12 +1280,31 @@ fn portable_audit(stack: &CertificationSemanticStack) -> Result<serde_json::Valu
 pub struct RepositoryGoCcgPreparation {
     ccg: ContractCoherencyGraph,
     selected_go_tests: Vec<CcgObservedTestFact>,
+    rust_tests: Vec<crate::rust_test_analyzer::RustTestFact>,
     source: CertificationSourceIdentity,
     source_view_digest: String,
     authority_digest: String,
 }
 
 impl RepositoryGoCcgPreparation {
+    /// Select Cargo declarations independently from the same mixed Snapshot.
+    /// The completed suite must still match the final rebuilt inventory.
+    #[must_use]
+    pub fn rust_test_inventory(
+        &self,
+    ) -> (
+        CertificationSourceIdentity,
+        Vec<crate::rust_test_analyzer::RustTestFact>,
+    ) {
+        let identity = rust_inventory(self.source.digest.clone(), &self.rust_tests);
+        let enabled = self
+            .rust_tests
+            .iter()
+            .filter(|test| test.eligibility() == RustTestEligibility::Enabled)
+            .cloned()
+            .collect();
+        (identity, enabled)
+    }
     /// CCG compiled from governed Rust and selected Go Test declarations.
     #[must_use]
     pub const fn ccg(&self) -> &ContractCoherencyGraph {
@@ -1366,7 +1385,8 @@ pub fn compile_repository_go_ccg(
             "Go CCG ordinary source differs".into(),
         ));
     }
-    let compilation = prepare_audit_from_analysis(root, analysis)?.ccg_compilation;
+    let prepared = prepare_audit_from_analysis(root, analysis)?;
+    let compilation = prepared.ccg_compilation;
     let ccg = compilation.graph().cloned().ok_or_else(|| {
         AuditError::ContractState(
             compilation
@@ -1382,6 +1402,7 @@ pub fn compile_repository_go_ccg(
     Ok(RepositoryGoCcgPreparation {
         ccg,
         selected_go_tests: observed,
+        rust_tests: prepared.rust_tests,
         source: expected.clone(),
         source_view_digest: expected_source_view.into(),
         authority_digest: expected_authority.into(),
@@ -4104,7 +4125,13 @@ fn certification_identity_from_tests(
     files: &SourceView,
     tests: &[crate::rust_test_analyzer::RustTestFact],
 ) -> CertificationSourceIdentity {
-    let digest = certification_source_digest(files);
+    rust_inventory(certification_source_digest(files), tests)
+}
+
+fn rust_inventory(
+    digest: String,
+    tests: &[crate::rust_test_analyzer::RustTestFact],
+) -> CertificationSourceIdentity {
     let mut eligible_test_ids = tests
         .iter()
         .filter(|test| test.eligibility() == RustTestEligibility::Enabled)
@@ -4429,6 +4456,7 @@ pub fn compile_repository_go_certification_bundle(
         go_ccg,
         suite_execution,
         None,
+        None,
     )
 }
 
@@ -4482,6 +4510,34 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    compile_repository_workspace_suites(
+        root,
+        go_ccg,
+        suite_execution,
+        None,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+    )
+}
+
+/// Resolve selected native suites against a single source-bound semantic stack.
+/// The optional Cargo record has its own current inventory and provider envelope.
+///
+/// # Errors
+/// Rejects mismatched execution, selection, authority or source.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_repository_workspace_suites(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    suite_execution: GoSuiteExecution,
+    cargo: Option<&RustSuiteExecution>,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<RepositoryCertificationBundle, AuditError> {
     suite_execution
         .validate()
         .map_err(AuditError::Certification)?;
@@ -4525,6 +4581,7 @@ pub fn compile_repository_go_certification_bundle_with_workspace_version(
         go_ccg,
         suite_execution,
         Some((&evidence, test_inventories)),
+        cargo,
     )?;
     evidence
         .source
@@ -4611,6 +4668,7 @@ fn compile_repository_go_certification_bundle_selected(
     go_ccg: &RepositoryGoCcgPreparation,
     suite_execution: GoSuiteExecution,
     observation: Option<(&GoWorkspaceSnapshotEvidence<'_>, &[GoSelectedTestInventory])>,
+    cargo: Option<&RustSuiteExecution>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     if suite_execution.certification_source_digest != go_ccg.source().digest
         || suite_execution.test_inventory_digest != go_ccg.source().test_inventory_digest
@@ -4631,6 +4689,7 @@ fn compile_repository_go_certification_bundle_selected(
         suite_execution,
         go_ccg.source(),
         go_ccg.authority_digest(),
+        cargo,
     )?;
     physical.revalidate()?;
     measurements.record("certification_products_and_serialization");
@@ -4791,6 +4850,7 @@ fn certification_bundle_from_stack_go(
     suite_execution: GoSuiteExecution,
     provider_source: &CertificationSourceIdentity,
     expected_authored_authority: &str,
+    cargo: Option<&RustSuiteExecution>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     let expected_application_authority = format!(
         "sha256:{:x}",
@@ -4824,7 +4884,11 @@ fn certification_bundle_from_stack_go(
                 None
             };
             if let Some(envelope) = common.as_ref() {
+                let rust = cargo.map(|_| {
+                    certification_identity_from_tests(&stack.observed_files, &stack.rust_tests)
+                });
                 crate::certification::compile_certification_go_with_reconciled_provider(
+                    cargo.zip(rust.as_ref()),
                     input,
                     pending,
                     source,
@@ -4834,6 +4898,11 @@ fn certification_bundle_from_stack_go(
                     envelope,
                 )
             } else {
+                if cargo.is_some() {
+                    return Err(AuditError::InputMismatch(
+                        "Go provider unavailable for mixed execution".into(),
+                    ));
+                }
                 crate::certification::compile_certification_go_with_pending_native(
                     input, pending, None,
                 )

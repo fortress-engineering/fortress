@@ -2194,6 +2194,44 @@ fn certification_command_is_registered_with_exact_profile_surface() {
     assert!(descriptor.usage().contains("--verified-bfg-output"));
     assert!(descriptor.usage().contains("--projection-output-dir"));
     assert!(descriptor.usage().contains("--audit-output"));
+    assert!(descriptor.usage().contains("--with-rust-suite"));
+    for args in [
+        vec!["certify", "--with-rust-suite"],
+        vec![
+            "certify",
+            "--go-host",
+            "tests",
+            "--go-tool",
+            "go",
+            "--go-tool-sha",
+            "sha256",
+            "--go-scratch",
+            "tmp",
+            "--with-rust-suite",
+        ],
+        vec![
+            "certify",
+            "--go-host",
+            "tests",
+            "--go-tool",
+            "go",
+            "--go-tool-sha",
+            "sha256",
+            "--go-scratch",
+            "tmp",
+            "--go-analysis-host",
+            "analysis",
+            "--with-rust-suite",
+            "--with-rust-suite",
+        ],
+    ] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(i32::from(EXIT_USAGE)));
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            format!("usage: {}", descriptor.usage())
+        );
+    }
 }
 
 /// `T-TF-CLI-0001-R13-002`

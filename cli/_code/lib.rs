@@ -1075,6 +1075,7 @@ struct CertificationArguments {
     projection_output_dir: Option<PathBuf>,
     audit_output: Option<PathBuf>,
     go_host: Option<GoCertificationHost>,
+    with_rust_suite: bool,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1086,7 +1087,7 @@ fn run_certify<O: Write, E: Write>(
     let request = match parse_certification_arguments(arguments) {
         Ok(value) => value,
         Err(message) => {
-            writeln!(error, "{message}")?;
+            writeln!(error, "usage: {message}")?;
             return Ok(EXIT_USAGE);
         }
     };
@@ -1094,7 +1095,12 @@ fn run_certify<O: Write, E: Write>(
         match compile_go_certification_request(&request, host, error) {
             Ok(value) => value,
             Err(message) => {
-                writeln!(error, "Go certification failed: {message}")?;
+                let scope = if request.with_rust_suite {
+                    "Rust and Go"
+                } else {
+                    "Go"
+                };
+                writeln!(error, "{scope} certification failed: {message}")?;
                 return Ok(EXIT_USAGE);
             }
         }
@@ -1109,18 +1115,9 @@ fn run_certify<O: Write, E: Write>(
                 return Ok(EXIT_USAGE);
             }
         };
-        let suite_started = std::time::Instant::now();
-        let Some(suite_passed) = execute_canonical_rust_suite(&request.root, &tests, error)? else {
+        let Some(execution) = controlled_cargo(&request.root, &before, &tests, error)? else {
             return Ok(EXIT_USAGE);
         };
-        writeln!(
-            error,
-            "[fortress-execution-phase] {}",
-            serde_json::json!({
-                "phase":"canonical_unfiltered_rust_suite", "wall_time_ns":suite_started.elapsed().as_nanos(),
-                "scope":"registered workspace/all-target/all-feature execution including its compilation and harness overhead"
-            })
-        )?;
         let after = match prepare_repository_certification_source(&request.root) {
             Ok(value) => value,
             Err(source_error) => {
@@ -1138,20 +1135,7 @@ fn run_certify<O: Write, E: Write>(
             )?;
             return Ok(EXIT_USAGE);
         }
-        match compile_repository_certification_bundle(
-            &request.root,
-            RustSuiteExecution {
-                executor: fortress_core::certification::CARGO_ARTIFACT_EXECUTOR.into(),
-                executor_version: env!("CARGO_PKG_VERSION").into(),
-                toolchain: "1.97.1".into(),
-                certification_source_digest: before.digest,
-                test_inventory_digest: before.test_inventory_digest,
-                canonical_unfiltered: true,
-                passed: suite_passed,
-                eligible_test_ids: before.eligible_test_ids,
-                ignored_test_ids: before.ignored_test_ids,
-            },
-        ) {
+        match compile_repository_certification_bundle(&request.root, execution) {
             Ok(value) => value,
             Err(certification_error) => {
                 writeln!(
@@ -1211,6 +1195,7 @@ fn run_certify<O: Write, E: Write>(
                 output,
                 &products.certification,
                 request.go_host.is_some(),
+                request.with_rust_suite,
             )?;
         }
     }
@@ -1237,6 +1222,7 @@ fn write_certification_summary(
     output: &mut impl Write,
     result: &fortress_core::certification::CertificationResult,
     go_selected: bool,
+    combined: bool,
 ) -> io::Result<()> {
     let summary = result.summary();
     let suite = if go_selected {
@@ -1251,10 +1237,17 @@ fn write_certification_summary(
         "Status: {}",
         certification_status_name(result.status())
     )?;
-    writeln!(
-        output,
-        "Executed the {suite} suite. Other native suites and cross-language behavior require separate evidence."
-    )?;
+    if combined {
+        writeln!(
+            output,
+            "Executed the Rust and Go workspace suites. Cross-language behavior requires separate evidence."
+        )?;
+    } else {
+        writeln!(
+            output,
+            "Executed the {suite} suite. Other native suites and cross-language behavior require separate evidence."
+        )?;
+    }
     writeln!(
         output,
         "{} of {} profile obligations passed.",
@@ -1317,6 +1310,19 @@ fn compile_go_certification_request<E: Write>(
     let prepared = run.certification_test_preparation()?;
     let go_ccg = prepared.graph();
     let execution = run.certification_suite_execution()?;
+    let cargo = if request.with_rust_suite {
+        let (inventory, tests) = go_ccg.rust_test_inventory();
+        if tests.is_empty() {
+            return Err("No enabled Rust Tests in the selected Snapshot".into());
+        }
+        Some(
+            controlled_cargo(&root, &inventory, &tests, error)
+                .map_err(|e| e.to_string())?
+                .ok_or("Rust suite evidence incomplete")?,
+        )
+    } else {
+        None
+    };
     if let Some(registration) = &host.analysis_registration {
         go_observation_command::collect_test_workspace(
             &root,
@@ -1324,8 +1330,15 @@ fn compile_go_certification_request<E: Write>(
             host,
             run.certification_test_import_inventories()?,
             |root, observed, workspace, launch, version| {
-                fortress_core::audit::compile_repository_go_certification_bundle_with_workspace_version(
-                    root,go_ccg,execution,observed,workspace,launch,version,
+                fortress_core::audit::compile_repository_workspace_suites(
+                    root,
+                    go_ccg,
+                    execution,
+                    cargo.as_ref(),
+                    observed,
+                    workspace,
+                    launch,
+                    version,
                 )
             },
         )
@@ -1333,6 +1346,37 @@ fn compile_go_certification_request<E: Write>(
         compile_repository_go_certification_bundle(&root, go_ccg, execution)
             .map_err(|error| error.to_string())
     }
+}
+
+fn controlled_cargo(
+    root: &PathBuf,
+    before: &fortress_core::certification::CertificationSourceIdentity,
+    tests: &[fortress_core::rust_test_analyzer::RustTestFact],
+    error: &mut impl Write,
+) -> io::Result<Option<RustSuiteExecution>> {
+    let suite_started = std::time::Instant::now();
+    let Some(suite_passed) = execute_canonical_rust_suite(root, tests, error)? else {
+        return Ok(None);
+    };
+    writeln!(
+        error,
+        "[fortress-execution-phase] {}",
+        serde_json::json!({
+            "phase":"canonical_unfiltered_rust_suite", "wall_time_ns":suite_started.elapsed().as_nanos(),
+            "scope":"registered workspace/all-target/all-feature execution including its compilation and harness overhead"
+        })
+    )?;
+    Ok(Some(RustSuiteExecution {
+        executor: fortress_core::certification::CARGO_ARTIFACT_EXECUTOR.into(),
+        executor_version: env!("CARGO_PKG_VERSION").into(),
+        toolchain: "1.97.1".into(),
+        certification_source_digest: before.digest.clone(),
+        test_inventory_digest: before.test_inventory_digest.clone(),
+        canonical_unfiltered: true,
+        passed: suite_passed,
+        eligible_test_ids: before.eligible_test_ids.clone(),
+        ignored_test_ids: before.ignored_test_ids.clone(),
+    }))
 }
 
 fn execute_canonical_rust_suite<E: Write>(
@@ -1580,8 +1624,9 @@ impl CertificationOutputFormat {
 fn parse_certification_arguments(
     arguments: &[String],
 ) -> Result<CertificationArguments, &'static str> {
-    const USAGE: &str = "usage: fortress certify [path] [--format human|json] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory [--go-analysis-host v8-or-v9-registration]]";
+    const USAGE: &str = command::CERTIFICATION_USAGE;
     let mut root = None;
+    let mut with_rust_suite = false;
     let mut format = CertificationOutputFormat::Human;
     let mut evidence_output = None;
     let mut certification_output = None;
@@ -1593,15 +1638,15 @@ fn parse_certification_arguments(
     let mut go_tool = None;
     let mut go_tool_sha = None;
     let mut go_scratch = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
-        if argument == "--format" || argument.starts_with("--format=") {
+    let mut args = arguments.iter();
+    while let Some(argument) = args.next() {
+        if argument == "--with-rust-suite" && !with_rust_suite {
+            with_rust_suite = true;
+        } else if argument == "--format" || argument.starts_with("--format=") {
             let value = if let Some(value) = argument.strip_prefix("--format=") {
                 value
             } else {
-                index += 1;
-                arguments.get(index).ok_or(USAGE)?.as_str()
+                args.next().ok_or(USAGE)?.as_str()
             };
             format = CertificationOutputFormat::parse(value).ok_or(USAGE)?;
         } else if [
@@ -1613,10 +1658,7 @@ fn parse_certification_arguments(
         ]
         .contains(&argument.as_str())
         {
-            index += 1;
-            let Some(path) = arguments.get(index).map(PathBuf::from) else {
-                return Err(USAGE);
-            };
+            let path = PathBuf::from(args.next().ok_or(USAGE)?);
             let slot = match argument.as_str() {
                 "--evidence-output" => &mut evidence_output,
                 "--certification-output" => &mut certification_output,
@@ -1636,10 +1678,7 @@ fn parse_certification_arguments(
         ]
         .contains(&argument.as_str())
         {
-            index += 1;
-            let Some(value) = arguments.get(index) else {
-                return Err(USAGE);
-            };
+            let value = args.next().ok_or(USAGE)?;
             let inserted = match argument.as_str() {
                 "--go-host" => go_registration.replace(PathBuf::from(value)).is_none(),
                 "--go-tool" => go_tool.replace(PathBuf::from(value)).is_none(),
@@ -1657,7 +1696,9 @@ fn parse_certification_arguments(
         } else {
             root = Some(PathBuf::from(argument));
         }
-        index += 1;
+    }
+    if with_rust_suite && go_analysis_registration.is_none() {
+        return Err(USAGE);
     }
     let go_host = certification_host(
         go_registration,
@@ -1668,6 +1709,7 @@ fn parse_certification_arguments(
     )
     .map_err(|()| USAGE)?;
     Ok(CertificationArguments {
+        with_rust_suite,
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         format,
         evidence_output,

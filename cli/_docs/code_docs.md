@@ -107,6 +107,12 @@ Use that registration with `--go-host` for audit, affected analysis and baseline
 capture, or `--go-analysis-host` alongside the separate Test host for certify.
 Only public packages in the pinned export set are available for type checking.
 
+For a governed Rust and Go workspace, add `--with-rust-suite` to `certify`
+with both Go hosts. This also executes Cargo against `_data/Cargo.toml`.
+Each suite contributes its own Test evidence to the same snapshot. Follow a
+requirement’s evidence references to inspect the native executions. A passing
+pair of local tests leaves any untested interaction between the programs open.
+
 Select the original Go module and target context using the existing module
 inspection arguments. Append `--authored-return FUNCTION BODY_REGISTRATION`
 to compare a zero-argument Boolean callable with its original requirement.
