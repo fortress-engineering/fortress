@@ -98,6 +98,19 @@ class PortableControls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 consumer._provider_reference_go_suite_rows(altered, manifest)
 
+        support = "example.test/wire/bridge"
+        suite["package_paths"].append(support)
+        suite["packages"].append(dict(package=support, native_list_digest=D, compiled_binary_digest=None))
+        descriptor["arguments"].append(support)
+        descriptor["inputs"].insert(6, dict(name="package-000001-listing", digest=D))
+        with self.assertRaises(ValueError):
+            consumer._provider_reference_go_suite_rows(suite, manifest)
+        suite["executor_version"] = "0.2.0"
+        self.assertEqual(consumer._provider_reference_go_suite_rows(suite, manifest), rows)
+        suite["tests"][0]["package"] = support
+        with self.assertRaises(ValueError):
+            consumer._provider_reference_go_suite_rows(suite, manifest)
+
     def test_public_provider_vectors_match_independent_raw_replay(self):
         vectors=json.loads((ROOT/'engine/certification/testing/_data/provider_vectors_v1.json').read_text(encoding='utf-8'))
         checked=0

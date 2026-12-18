@@ -347,6 +347,35 @@ pub fn observe_go_test_json(
     expected_tests: &[GoTestIdentity],
     exit_code: i32,
 ) -> Result<GoSuiteObservation, GoSuiteError> {
+    observe_package_events(
+        raw,
+        expected_packages,
+        expected_tests,
+        exit_code,
+        &BTreeSet::new(),
+    )
+}
+
+fn check_event_fields(event: &Event) -> Result<(), GoSuiteError> {
+    if event.failed_build.is_some()
+        || event
+            .elapsed
+            .is_some_and(|elapsed| !elapsed.is_finite() || elapsed < 0.0)
+        || event.output.is_some() != matches!(event.action, Action::Output)
+        || event.test.as_deref().is_some_and(str::is_empty)
+    {
+        return Err(GoSuiteError::Invalid("contradictory event fields"));
+    }
+    Ok(())
+}
+
+fn observe_package_events(
+    raw: &[u8],
+    expected_packages: &[String],
+    expected_tests: &[GoTestIdentity],
+    exit_code: i32,
+    without_tests: &BTreeSet<&str>,
+) -> Result<GoSuiteObservation, GoSuiteError> {
     check_inventory(raw, expected_packages, expected_tests)?;
     let mut packages = expected_packages
         .iter()
@@ -372,15 +401,7 @@ pub fn observe_go_test_json(
         let package = packages
             .get_mut(event.package.as_str())
             .ok_or(GoSuiteError::Invalid("unselected package event"))?;
-        if event.failed_build.is_some()
-            || event
-                .elapsed
-                .is_some_and(|elapsed| !elapsed.is_finite() || elapsed < 0.0)
-            || event.output.is_some() != matches!(event.action, Action::Output)
-            || event.test.as_deref().is_some_and(str::is_empty)
-        {
-            return Err(GoSuiteError::Invalid("contradictory event fields"));
-        }
+        check_event_fields(&event)?;
         if !matches!(event.action, Action::Output)
             && event.time.as_deref().is_none_or(str::is_empty)
         {
@@ -414,9 +435,16 @@ pub fn observe_go_test_json(
     let passed = complete
         && fresh
         && exit_code == 0
-        && packages
+        && packages.iter().all(|(name, state)| {
+            let expected = if without_tests.contains(name) {
+                GoTestOutcome::Skip
+            } else {
+                GoTestOutcome::Pass
+            };
+            state.terminal() == Some(expected)
+        })
+        && tests
             .values()
-            .chain(tests.values())
             .chain(children.values())
             .all(|state| state.terminal() == Some(GoTestOutcome::Pass));
     Ok(GoSuiteObservation {
@@ -770,7 +798,19 @@ pub fn observe_go_test_json_from_selected_sources(
             }
         }
     }
-    let report = observe_go_test_json(raw, &packages, &tests, exit_code)?;
+    let without_tests = inventories
+        .iter()
+        .filter(|inventory| !inventory.has_test_files())
+        .map(GoSelectedTestInventory::package_path)
+        .collect();
+    let report = observe_package_events(raw, &packages, &tests, exit_code, &without_tests)?;
+    if report.packages.iter().any(|(name, result)| {
+        without_tests.contains(name.as_str()) && *result != GoTestOutcome::Skip
+    }) {
+        return Err(GoSuiteError::Invalid(
+            "package without Test files lacks native skip",
+        ));
+    }
     Ok(GoSelectedSuiteObservation {
         selection_digest: selected_inventory_digest(inventories)?,
         selected_sources,

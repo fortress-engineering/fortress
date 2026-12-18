@@ -1768,10 +1768,12 @@ fn go_execution_inputs(
         },
     ];
     for (index, package) in suite.packages.iter().enumerate() {
-        inputs.push(ExecutionInput {
-            name: format!("package-{index:06}-binary"),
-            digest: package.compiled_binary_digest.clone(),
-        });
+        if let Some(digest) = &package.compiled_binary_digest {
+            inputs.push(ExecutionInput {
+                name: format!("package-{index:06}-binary"),
+                digest: digest.clone(),
+            });
+        }
         inputs.push(ExecutionInput {
             name: format!("package-{index:06}-listing"),
             digest: package.native_list_digest.clone(),

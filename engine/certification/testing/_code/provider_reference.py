@@ -97,7 +97,11 @@ def go_suite_rows(suite, manifest):
     for index, (package, path) in enumerate(zip(suite["packages"], paths)):
         shape(package, "package native_list_digest compiled_binary_digest")
         require(package["package"] == path, "Go package identity")
-        inputs[f"package-{index:06}-binary"] = package["compiled_binary_digest"]
+        if package["compiled_binary_digest"] is None:
+            require(suite["executor"] == "fortress-controlled-go-executor" and
+                    suite["executor_version"] == "0.2.0", "Go testless package executor")
+        else:
+            inputs[f"package-{index:06}-binary"] = package["compiled_binary_digest"]
         inputs[f"package-{index:06}-listing"] = package["native_list_digest"]
     require(all(type(v) is str and DIGEST.fullmatch(v) for v in [suite["tool_digest"], *inputs.values()]),
             "Go input digest")
@@ -109,7 +113,7 @@ def go_suite_rows(suite, manifest):
                 "PASS_WITH_SKIPPED_SUBTESTS": "SKIPPED"}
     rows = []
     seen = set()
-    packages = set(paths)
+    packages = {p["package"] for p in suite["packages"] if p["compiled_binary_digest"] is not None}
     require(all(len(path) <= 1024 and re.fullmatch(r"[a-zA-Z0-9_.~/\-]+", path)
                 and not {"", ".", ".."}.intersection(path.split("/")) for path in paths), "Go package path")
     require(type(suite["tests"]) is list and len(suite["tests"]) == len(ids), "Go test closure")

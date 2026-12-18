@@ -666,8 +666,9 @@ pub struct GoSuitePackageExecution {
     pub package: String,
     /// Exact pinned native selected-file listing digest.
     pub native_list_digest: String,
-    /// Exact compiled test binary digest.
-    pub compiled_binary_digest: String,
+    /// Null only for a package selected without Test files by executor 0.2.0.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub compiled_binary_digest: Option<String>,
 }
 
 /// Native execution outcome, independent of the selected inventory.
@@ -761,7 +762,13 @@ impl GoSuiteExecution {
                     package.package != *path
                         || !crate::go_suite::valid_package(path)
                         || !valid_suite_digest(&package.native_list_digest)
-                        || !valid_suite_digest(&package.compiled_binary_digest)
+                        || match &package.compiled_binary_digest {
+                            Some(digest) => !valid_suite_digest(digest),
+                            None => {
+                                self.executor != "fortress-controlled-go-executor"
+                                    || self.executor_version != "0.2.0"
+                            }
+                        }
                 })
             || self.eligible_test_ids.is_empty()
             || !is_strictly_sorted(&self.eligible_test_ids)
@@ -778,7 +785,10 @@ impl GoSuiteExecution {
                         || !crate::go_suite::valid_test(&test.name)
                         || !native.insert((&test.package, &test.name))
                         || test.outcome == crate::go_suite::GoTestOutcome::Missing
-                        || self.package_paths.binary_search(&test.package).is_err()
+                        || self
+                            .package_paths
+                            .binary_search(&test.package)
+                            .map_or(true, |i| self.packages[i].compiled_binary_digest.is_none())
                 })
             || self.outcome.passed
                 != (self.outcome.complete

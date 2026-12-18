@@ -301,6 +301,17 @@ fn check_skipped_descendants(
     assert!(!nodes.iter().any(|node| node["kind"] == "go_test_execution"));
 }
 fn check_go_native_identity(suite: &GoSuiteExecution) {
+    let mut testless = suite.clone();
+    let mut support = testless.packages[0].clone();
+    support.package.push_str("/support");
+    support.compiled_binary_digest = None;
+    testless.package_paths.push(support.package.clone());
+    testless.packages.push(support);
+    assert!(testless.validate().is_err());
+    testless.executor_version = "0.2.0".into();
+    testless.validate().unwrap();
+    testless.packages[0].compiled_binary_digest = None;
+    assert!(testless.validate().is_err());
     let mut altered = suite.clone();
     altered.tests[0].name.push_str("/child");
     assert!(altered.validate().is_err());
@@ -337,7 +348,7 @@ fn go_certification_input() -> CertificationInput<GoSuiteExecution> {
         packages: vec![GoSuitePackageExecution {
             package: "example.test/alpha".into(),
             native_list_digest: format!("sha256:{}", "8".repeat(64)),
-            compiled_binary_digest: format!("sha256:{}", "9".repeat(64)),
+            compiled_binary_digest: Some(format!("sha256:{}", "9".repeat(64))),
         }],
         test_inventory_digest: test_inventory_digest(&eligible_test_ids, &[]),
         eligible_test_ids,

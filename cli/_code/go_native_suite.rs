@@ -917,18 +917,15 @@ fn reconcile_selected_go_package_results(
     run: &GoControlledSuiteRun,
     observations: &[GoNativeTestObservation],
 ) -> Result<(GoMappedSuiteObservation, Vec<GoSelectedTestInventory>), String> {
-    if packages.len() != observations.len()
-        || packages.len() != run.native_lists.len()
-        || packages.len() != run.compiled_tests.len()
-    {
+    if packages.len() != observations.len() || packages.len() != run.native_lists.len() {
         return Err("native Go package evidence is incomplete".into());
     }
+    let mut compiled = run.compiled_tests.iter();
     let mut inventories = Vec::with_capacity(packages.len());
     for (index, package) in packages.iter().enumerate() {
         let listed = &run.native_lists[index];
-        let compiled = &run.compiled_tests[index];
+
         if listed.package() != package
-            || compiled.package() != package
             || digest(listed.raw_json()) != listed.digest()
             || !observations[index].matches_native_toolchain(run.toolchain())
             || !observations[index].matches_source_files(source_files)
@@ -938,10 +935,18 @@ fn reconcile_selected_go_package_results(
         let inventory = observations[index]
             .reconcile_native_selected_files(listed.raw_json(), 0)
             .map_err(|error| error.to_string())?;
-        if inventory.package_path() != package {
+        if inventory.package_path() != package
+            || (inventory.has_test_files()
+                && compiled
+                    .next()
+                    .is_none_or(|binary| binary.package() != package))
+        {
             return Err(format!("native Go package selection differs: {package}"));
         }
         inventories.push(inventory);
+    }
+    if compiled.next().is_some() {
+        return Err("unexpected native Go test binary".into());
     }
     let facts = observe_go_test_governance(&inventories, source_files)
         .map_err(|error| error.to_string())?;
@@ -1115,9 +1120,20 @@ impl GoGovernedSuiteRun {
             .collect::<Vec<_>>();
         let eligible_test_ids = tests.iter().map(|test| test.id.clone()).collect::<Vec<_>>();
         let ignored_test_ids = Vec::new();
+        let binaries = self
+            .controlled
+            .compiled_tests()
+            .iter()
+            .map(|binary| (binary.package(), binary.digest()))
+            .collect::<std::collections::BTreeMap<_, _>>();
         let execution = GoSuiteExecution {
             executor: "fortress-controlled-go-executor".into(),
-            executor_version: env!("CARGO_PKG_VERSION").into(),
+            executor_version: if binaries.len() == self.controlled.native_lists().len() {
+                env!("CARGO_PKG_VERSION")
+            } else {
+                "0.2.0"
+            }
+            .into(),
             toolchain: self.controlled.toolchain().into(),
             tool_digest: self.controlled.tool_digest().into(),
             repository_digest: self.controlled.source_digest().into(),
@@ -1137,11 +1153,12 @@ impl GoGovernedSuiteRun {
                 .controlled
                 .native_lists()
                 .iter()
-                .zip(self.controlled.compiled_tests())
-                .map(|(listed, compiled)| GoSuitePackageExecution {
+                .map(|listed| GoSuitePackageExecution {
                     package: listed.package().to_owned(),
                     native_list_digest: listed.digest().to_owned(),
-                    compiled_binary_digest: compiled.digest().to_owned(),
+                    compiled_binary_digest: binaries
+                        .get(listed.package())
+                        .map(|digest| (*digest).to_owned()),
                 })
                 .collect(),
             test_inventory_digest: test_inventory_digest(&eligible_test_ids, &ignored_test_ids),
@@ -1623,14 +1640,23 @@ pub fn execute_selected_go_suite(
         if status != 0 {
             return Err(format!("native selected-file listing failed for {package}"));
         }
+        let listing: ListedGoPackage =
+            serde_json::from_slice(&raw_json).map_err(|e| e.to_string())?;
+        if listing.import_path != *package || listing.incomplete || listing.error.is_some() {
+            return Err(format!(
+                "invalid native selected-file listing for {package}"
+            ));
+        }
         native_lists.push(GoNativeListRun {
             package: package.clone(),
             digest: digest(&raw_json),
             raw_json,
         });
-        compiled_tests.push(compile_test_package(
-            host, &root, &scratch, index, package, &before,
-        )?);
+        if !listing.test_go_files.is_empty() || !listing.x_test_go_files.is_empty() {
+            compiled_tests.push(compile_test_package(
+                host, &root, &scratch, index, package, &before,
+            )?);
+        }
     }
     let mut execute = go_command(host.go_executable, &root, &scratch.path);
     execute.args(["test", "-json", "-count=1"]);

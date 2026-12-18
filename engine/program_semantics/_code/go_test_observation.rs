@@ -244,6 +244,7 @@ impl GoSelectedTest {
 /// This does not authenticate the `go list` process or prove compilation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GoSelectedTestInventory {
+    has_test_files: bool,
     package_path: String,
     source_binding: String,
     native_list_digest: String,
@@ -632,6 +633,12 @@ impl GoTestSourceProfile {
 }
 
 impl GoSelectedTestInventory {
+    /// Includes helper-only Test files even without runnable Test declarations.
+    #[must_use]
+    pub const fn has_test_files(&self) -> bool {
+        self.has_test_files
+    }
+
     /// Join host-controlled Go analysis output to the exact selected files and declarations.
     /// The supervisor must pin the driver and worker and isolate their output directory.
     ///
@@ -1039,6 +1046,7 @@ impl GoNativeTestObservation {
             return Err(GoObservationError::UnsupportedContext);
         }
         Ok(GoSelectedTestInventory {
+            has_test_files: !native.test_go_files.is_empty() || !native.x_test_go_files.is_empty(),
             profiles: self.selected_source_profiles()?,
             package_path: context.package_path.clone(),
             source_binding: self.binding_sha256.clone(),
@@ -1494,6 +1502,7 @@ pub(crate) fn test_selected_inventory(
     selected: &[(&str, &str, &[u8], usize)],
 ) -> GoSelectedTestInventory {
     GoSelectedTestInventory {
+        has_test_files: true,
         package_path: package.into(),
         source_binding: "sha256:test-source-binding".into(),
         native_list_digest: "sha256:test-native-list".into(),
