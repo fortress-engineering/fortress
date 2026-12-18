@@ -1523,9 +1523,17 @@ impl GoNativeWorkspacePackageList {
 
 fn go_command(go: &Path, root: &Path, scratch: &Path) -> Command {
     let mut command = Command::new(go);
+    command.env_clear().current_dir(root);
+    configure_go_environment(&mut command, root, scratch);
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
     command
-        .env_clear()
-        .current_dir(root)
+}
+
+fn configure_go_environment(command: &mut Command, root: &Path, scratch: &Path) {
+    command
         .env("GOENV", "off")
         .env("GOWORK", root.join("go.work"))
         .env("GOTOOLCHAIN", "local")
@@ -1540,11 +1548,51 @@ fn go_command(go: &Path, root: &Path, scratch: &Path) -> Command {
         .env("GOTELEMETRYDIR", scratch.join("telemetry"))
         .env("GOMAXPROCS", "2")
         .env("GOMEMLIMIT", "512MiB");
-    #[cfg(windows)]
-    if let Some(root) = std::env::var_os("SystemRoot") {
-        command.env("SystemRoot", root);
+}
+
+// A Rust Test can invoke Go itself. Do not let ambient overlays, build tags,
+// toolchain selection or module caches give it a different Go workspace.
+// This controls inherited defaults, not arbitrary subprocesses created by Tests.
+pub(super) fn configure_mixed_cargo(
+    host: GoSuiteHost<'_>,
+    command: &mut Command,
+) -> Result<impl Drop + use<>, String> {
+    let (root, scratch, _, _) = prepare_native_go(host)?;
+    let bin = host
+        .go_executable
+        .parent()
+        .ok_or("missing Go tool directory")?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths = std::iter::once(bin.to_owned()).chain(std::env::split_paths(&path));
+    command.env(
+        "PATH",
+        std::env::join_paths(paths).map_err(|e| e.to_string())?,
+    );
+    for name in [
+        "GOROOT",
+        "GOARCH",
+        "GOOS",
+        "GOAMD64",
+        "GOEXPERIMENT",
+        "GO111MODULE",
+        "GODEBUG",
+        "GOWASM",
+        "GO_EXTLINK_ENABLED",
+        "GOTOOLDIR",
+    ] {
+        command.env_remove(name);
     }
-    command
+    command.env("GOFLAGS", "");
+    configure_go_environment(command, &root, &scratch.path);
+    Ok(scratch)
+}
+
+pub(super) fn check_mixed_tool(host: GoSuiteHost<'_>) -> Result<(), String> {
+    super::verifier_process::require_external_asset(host.go_executable, host.project_root)?;
+    if native_binary_digest(host.go_executable)? != host.go_sha256 {
+        return Err("Go executable changed during Rust suite execution".into());
+    }
+    Ok(())
 }
 
 fn run_go(

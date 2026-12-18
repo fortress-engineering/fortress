@@ -1118,7 +1118,7 @@ fn run_certify<O: Write, E: Write>(
                 return Ok(EXIT_USAGE);
             }
         };
-        let Some(execution) = controlled_cargo(&request.root, &before, &tests, error)? else {
+        let Some(execution) = controlled_cargo(&request.root, &before, &tests, None, error)? else {
             return Ok(EXIT_USAGE);
         };
         let after = match prepare_repository_certification_source(&request.root) {
@@ -1349,15 +1349,13 @@ fn compile_go_certification_request<E: Write>(
         .canonicalize()
         .map_err(|error| error.to_string())?;
     let started = std::time::Instant::now();
-    let run = go_native_suite::execute_authored_governed_workspace_suite(
-        go_native_suite::GoSuiteHost {
-            project_root: &root,
-            go_executable: &host.tool,
-            go_sha256: &host.tool_sha,
-            scratch_parent: &host.scratch,
-        },
-        &host.registration,
-    )?;
+    let go = go_native_suite::GoSuiteHost {
+        project_root: &root,
+        go_executable: &host.tool,
+        go_sha256: &host.tool_sha,
+        scratch_parent: &host.scratch,
+    };
+    let run = go_native_suite::execute_authored_governed_workspace_suite(go, &host.registration)?;
     writeln!(
         error,
         "[fortress-execution-phase] {}",
@@ -1399,7 +1397,7 @@ fn compile_go_certification_request<E: Write>(
             return Err("No enabled Rust Tests in the selected Snapshot".into());
         }
         Some(
-            controlled_cargo(&root, &inventory, &tests, error)
+            controlled_cargo(&root, &inventory, &tests, Some(go), error)
                 .map_err(|e| e.to_string())?
                 .ok_or("Rust suite evidence incomplete")?,
         )
@@ -1439,10 +1437,11 @@ fn controlled_cargo(
     root: &PathBuf,
     before: &fortress_core::certification::CertificationSourceIdentity,
     tests: &[fortress_core::rust_test_analyzer::RustTestFact],
+    go: Option<go_native_suite::GoSuiteHost<'_>>,
     error: &mut impl Write,
 ) -> io::Result<Option<RustSuiteExecution>> {
     let suite_started = std::time::Instant::now();
-    let Some(suite_passed) = execute_canonical_rust_suite(root, tests, error)? else {
+    let Some(suite_passed) = execute_canonical_rust_suite(root, tests, go, error)? else {
         return Ok(None);
     };
     writeln!(
@@ -1469,6 +1468,7 @@ fn controlled_cargo(
 fn execute_canonical_rust_suite<E: Write>(
     root: &PathBuf,
     tests: &[fortress_core::rust_test_analyzer::RustTestFact],
+    go: Option<go_native_suite::GoSuiteHost<'_>>,
     error: &mut E,
 ) -> io::Result<Option<bool>> {
     let cargo = std::env::var_os("CARGO")
@@ -1509,7 +1509,12 @@ fn execute_canonical_rust_suite<E: Write>(
         error,
         "[fortress-certify] executing canonical local Rust suite with external build target"
     )?;
-    let mut child = Command::new(cargo)
+    let mut command = Command::new(cargo);
+    let _go_scratch = go
+        .map(|host| go_native_suite::configure_mixed_cargo(host, &mut command))
+        .transpose()
+        .map_err(io::Error::other)?;
+    let mut child = command
         .current_dir(root)
         .env("RUSTUP_TOOLCHAIN", "1.97.1")
         .env("CARGO_TARGET_DIR", &suite_target)
@@ -1524,7 +1529,12 @@ fn execute_canonical_rust_suite<E: Write>(
         .arg(fortress_core::certification::CARGO_ARTIFACT_FORMAT)
         .stdout(std::process::Stdio::piped())
         .spawn()?;
-    reconcile_cargo_execution(&mut child, &suite_target, &canonical_root, tests, error)
+    let result =
+        reconcile_cargo_execution(&mut child, &suite_target, &canonical_root, tests, error)?;
+    if let Some(host) = go {
+        go_native_suite::check_mixed_tool(host).map_err(io::Error::other)?;
+    }
+    Ok(result)
 }
 
 fn reconcile_cargo_execution<E: Write>(

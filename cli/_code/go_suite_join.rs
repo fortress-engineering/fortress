@@ -1657,6 +1657,21 @@ fn bind_beta_testing_module(project: &std::path::Path) {
 }
 
 fn verify_paired_execution(project: &Path, mut args: Vec<String>, host: &Path) {
+    let consumer = project.join("beta/tests/consumer.rs");
+    let body = fs::read_to_string(&consumer).unwrap();
+    fs::write(
+        &consumer,
+        body.replace(
+            "assert!(accepts(6));",
+            r#"
+        assert_eq!(std::env::var("GOFLAGS").as_deref(), Ok(""));
+        assert_eq!(std::env::var("GOENV").as_deref(), Ok("off"));
+        assert_eq!(std::env::var("GOTOOLCHAIN").as_deref(), Ok("local"));
+        assert!(std::path::Path::new(&std::env::var_os("GOWORK").unwrap()).is_file());
+        assert!(accepts(6));"#,
+        ),
+    )
+    .unwrap();
     fs::write(project.join("_data/Cargo.toml"), concat!(
         "[workspace]\n[package]\nname='consumer'\nversion='0.1.0'\nedition='2021'\n",
         "[lib]\npath='../beta/src/lib.rs'\n[[test]]\nname='consumer_check'\npath='../beta/tests/consumer.rs'\n"
