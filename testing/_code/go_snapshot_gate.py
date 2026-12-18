@@ -36,7 +36,7 @@ def go_snapshot_project(project, negative):
     write(profile, (ROOT / profile).read_bytes())
     write("go.work", "go 1.22\n\nuse (\n ./alpha\n ./beta\n)\n")
     write("alpha/alpha.go", """package alpha
-func Ready() bool { return true }
+func Ready() bool { x := true; for i := 0; i < 3; i++ { if i == 1 { x = 4 > 3 } }; return x }
 type Gate struct { Dirty, Open bool }
 func (g *Gate) Unlock() { g.Dirty = false; g.Open = true }
 """)

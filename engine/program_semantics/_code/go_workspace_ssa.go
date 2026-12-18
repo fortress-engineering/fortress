@@ -459,11 +459,22 @@ func scalarLeaf(fn *ssa.Function) bool {
 }
 
 func exactBool(value ssa.Value) (bool, bool) {
-	c, ok := value.(*ssa.Const)
-	if !ok || c.Value == nil || c.Value.Kind() != constant.Bool || !types.Identical(c.Type(), types.Typ[types.Bool]) {
-		return false, false
-	}
-	return constant.BoolVal(c.Value), true
+	// A phi (including a loop backedge) is exact only when every concrete
+	// input has the same compiler constant. No branch feasibility inference.
+	var result, found bool
+	ok := visitMergedValues(value, func(v ssa.Value) bool {
+		c, ok := v.(*ssa.Const)
+		if !ok || c.Value == nil || c.Value.Kind() != constant.Bool || !types.Identical(c.Type(), types.Typ[types.Bool]) {
+			return false
+		}
+		b := constant.BoolVal(c.Value)
+		if found && b != result {
+			return false
+		}
+		result, found = b, true
+		return true
+	})
+	return result, ok && found
 }
 
 // Use the compiler's lifted values. A missing or disagreeing normal exit

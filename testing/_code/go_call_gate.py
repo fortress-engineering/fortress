@@ -112,6 +112,14 @@ func Read(p *int) int { return *p }
 type Gate struct { Dirty, Open bool }
 func (g *Gate) Unlock() { g.Dirty = false; g.Open = true }
 func (g *Gate) Partial(skip bool) { g.Dirty = false; if skip { return }; g.Open = true }
+func Joined() bool { x := false; if Choice { x = 3 == 4 }; return x }
+func Disagree() bool { x := false; if Choice { x = true }; return x }
+func Input() bool { x := false; if Choice { x = Choice }; return x }
+func (s *Switch) SetJoined(b bool) { x := true; if b { x = 4 > 3 }; s.On = x }
+func (s *Switch) SetDisagree(b bool) { x := true; if b { x = false }; s.On = x }
+func (s *Switch) SetInput(b bool) { x := true; if b { x = b }; s.On = x }
+func LoopJoined() bool { x := true; for i := 0; i < 3; i++ { if Choice { x = 4 > 3 } }; return x }
+func LoopDiff() bool { x := true; for i := 0; i < 3; i++ { if Choice { x = false } }; return x }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -191,6 +199,8 @@ func TestWitnesses(t *testing.T) {
   if b && !Conditional(b) { t.Fatal("conditional function") }
   if !Loop(0) || !Loop(3) { t.Fatal("loop function") }
   if alpha.Same() || alpha.Diff() == b || !Relay() || Invert() { t.Fatal("returns", b) }
+  if alpha.Joined() || alpha.Disagree() != b || alpha.Input() != b { t.Fatal("joined return", b) }
+  if !alpha.LoopJoined() || alpha.LoopDiff() == b { t.Fatal("loop return", b) }
   for _, initial := range []bool{false, true} {
    g := alpha.Gate{Dirty:b, Open:initial}
    g.Unlock()
@@ -201,6 +211,13 @@ func TestWitnesses(t *testing.T) {
     if g.Dirty || g.Open != (initial || !skip) { t.Fatal("partial exit", initial, b, skip) }
    }
    s := &alpha.Switch{On:initial}
+   s.SetJoined(b)
+   if !s.On { t.Fatal("joined store", b) }
+   s.SetDisagree(b)
+   if s.On == b { t.Fatal("different stores", b) }
+   s.SetInput(b)
+   if !s.On { t.Fatal("input store", b) }
+   s.On = initial
    n := 0
    if b { n = 1 }
    if s.Reset(b) != n || s.On { t.Fatal("reset", initial, b) }
@@ -367,7 +384,7 @@ def check_ssa(go, worker, digest, environment, directory):
     declarations = alpha["declarations"] + beta["declarations"]
     assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag"}
     assert {d["name"]: d["constant_bool_return"] for d in declarations
-            if "constant_bool_return" in d} == {"Same": False, "Flag": True}
+            if "constant_bool_return" in d} == {"Same": False, "Flag": True, "Joined": False, "LoopJoined": True}
     rows = {row["caller_declaration"]["start_line"]: row for row in beta["calls"]}
     assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48, 53, 54, 55, 56}, rows.keys()
     for line in (53, 54, 55, 56):
@@ -399,7 +416,7 @@ def check_ssa(go, worker, digest, environment, directory):
              for item in alpha["state_accesses"] if "exit_bool" in item]
     assert sorted(exits) == [
         (4, "On", True), (7, "On", False), (19, "Dirty", False),
-        (19, "Open", True), (20, "Dirty", False),
+        (19, "Open", True), (20, "Dirty", False), (24, "On", True),
     ], exits
     check_test_ssa(go, worker, environment, directory)
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
