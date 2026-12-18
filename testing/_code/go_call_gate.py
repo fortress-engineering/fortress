@@ -497,6 +497,14 @@ func TestGuards(t *testing.T) {
     t.Run("later",func(t *testing.T){defer t.Parallel(); if beta.Copied(){t.Fatal("true")}})
 }
 """
+    conditional = b"""package beta_test
+import ("testing"; "example.test/beta")
+func TestOther(t *testing.T) {
+    t.Run("with space", func(t *testing.T){})
+    t.Run(t.Name(), func(t *testing.T){})
+    if beta.Copied() { t.Run("conditional", func(t *testing.T){}) }
+}
+"""
     direct = b"""package alpha
 import "testing"
 func TestMain(m *testing.M){ m.Run() }
@@ -505,7 +513,8 @@ func TestMain(m *testing.M){ m.Run() }
 import ("flag"; "testing")
 func TestMain(m *testing.M){ flag.Set("test.run","TestGuards/no"); m.Run() }
 """
-    selected = {"alpha/direct_test.go": direct, "beta/narrow_test.go": narrowed,
+    selected = {"beta/conditions_test.go": conditional,
+                "alpha/direct_test.go": direct, "beta/narrow_test.go": narrowed,
                 "beta/guard_test.go": guards, "beta/nested_test.go": callbacks, "alpha/flag_test.go": internal, "beta/other_test.go": external,
                 "alpha/leaf_test.go": b"package alpha\nfunc leaf() bool { return true }\n"}
     for name, raw in selected.items():
@@ -529,6 +538,9 @@ func TestMain(m *testing.M){ flag.Set("test.run","TestGuards/no"); m.Run() }
     files = {row["file"]: row for path in scratch.glob("*.json")
              for row in [json.loads(path.read_bytes())]}
     assert set(files) == {Path(name).name for name in selected} | {"oracle_test.go"}
+    other = files["conditions_test.go"]["bodies"]
+    assert len(other) == 4
+    assert all("entry_label" not in body["callback"] for body in other[1:])
     hook, = files["direct_test.go"]["bodies"]
     assert hook["main_run"] == direct.index(b"(", direct.index(b"m.Run"))
     changed, = files["narrow_test.go"]["bodies"]
@@ -554,6 +566,8 @@ func TestMain(m *testing.M){ flag.Set("test.run","TestGuards/no"); m.Run() }
         site = callbacks.index(b"func(", start)
         child = children[site]
         edge = child["callback"]
+        witness = edge["entry_label"]
+        assert callbacks[witness["start_byte"]:witness["end_byte"]] == label
         assert (edge["parent"], edge["registration"]) == (parent, start - 1)
         assert edge["site"]["start_byte"] == site and edge["site"]["end_byte"] == site + 4
         assert [c["name"] for c in child["calls"]] == [operation]
@@ -562,7 +576,10 @@ func TestMain(m *testing.M){ flag.Set("test.run","TestGuards/no"); m.Run() }
     assert "functions_only" not in files["other_test.go"]
     for name, raw in selected.items():
         row = files[Path(name).name]
-        assert row["schema_version"] == {"beta/nested_test.go": 2, "beta/guard_test.go": 3, "alpha/direct_test.go": 4}.get(name, 1)
+        assert row["schema_version"] == {
+            "beta/nested_test.go": 5, "beta/guard_test.go": 5,
+            "beta/conditions_test.go": 2, "alpha/direct_test.go": 4,
+        }.get(name, 1)
         assert row["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
         assert (directory / name).read_bytes() == raw
         for body in row["bodies"]:

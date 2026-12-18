@@ -1103,7 +1103,8 @@ impl GoGovernedSuiteRun {
             ignored_test_ids,
             canonical_unfiltered: inventories
                 .iter()
-                .all(GoSelectedTestInventory::test_main_preserves_selection),
+                .all(GoSelectedTestInventory::test_main_preserves_selection)
+                && self.mapped.unaccounted_subtest(inventories).is_none(),
             outcome: GoSuiteOutcome {
                 complete: self.mapped.complete(),
                 fresh: self.mapped.fresh(),

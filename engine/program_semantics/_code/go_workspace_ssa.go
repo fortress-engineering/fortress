@@ -79,10 +79,11 @@ type testSSAFile struct {
 
 // A registration is a possible invocation, never a native execution result.
 type testCallback struct {
-	Parent       int        `json:"parent"`
-	Registration int        `json:"registration"`
-	Site         sourceSpan `json:"site"`
-	Extent       sourceSpan `json:"extent"`
+	EntryLabel   *sourceSpan `json:"entry_label,omitempty"`
+	Parent       int         `json:"parent"`
+	Registration int         `json:"registration"`
+	Site         sourceSpan  `json:"site"`
+	Extent       sourceSpan  `json:"extent"`
 }
 type testSSABody struct {
 	MainRun    int             `json:"main_run,omitempty"`
@@ -306,22 +307,27 @@ func writeTestSSA(directory string, row testSSAFile) error {
 	return f.Close()
 }
 
+type registeredTestCall struct {
+	call   *ssa.Call
+	syntax *ast.CallExpr
+}
+
 // Require both the SDK method object and the exact literal passed at this
 // call. A local Run method, function variable, wrapper or asynchronous
 // registration has no such direct edge.
-func registeredCallbacks(fn *ssa.Function) map[*ssa.Function]token.Pos {
-	sites := make(map[*ssa.Function]token.Pos)
+func registeredCallbacks(fn *ssa.Function) map[*ssa.Function]registeredTestCall {
+	sites := make(map[*ssa.Function]registeredTestCall)
 	if len(fn.AnonFuncs) == 0 {
 		return sites
 	}
-	args := make(map[token.Pos]*ast.FuncLit)
+	args := make(map[token.Pos]*ast.CallExpr)
 	ast.Inspect(fn.Syntax(), func(n ast.Node) bool {
 		if _, nested := n.(*ast.FuncLit); nested && n != fn.Syntax() {
 			return false
 		}
 		if c, ok := n.(*ast.CallExpr); ok && len(c.Args) > 0 {
-			if lit, ok := ast.Unparen(c.Args[len(c.Args)-1]).(*ast.FuncLit); ok {
-				args[c.Lparen] = lit
+			if _, ok := ast.Unparen(c.Args[len(c.Args)-1]).(*ast.FuncLit); ok {
+				args[c.Lparen] = c
 			}
 		}
 		return true
@@ -350,8 +356,8 @@ func registeredCallbacks(fn *ssa.Function) map[*ssa.Function]token.Pos {
 				value = closure.Fn
 			}
 			child, ok := value.(*ssa.Function)
-			if ok && child.Parent() == fn && child.Syntax() == args[call.Pos()] {
-				sites[child] = call.Pos()
+			if ok && child.Parent() == fn && child.Syntax() == ast.Unparen(args[call.Pos()].Args[len(args[call.Pos()].Args)-1]) {
+				sites[child] = registeredTestCall{call, args[call.Pos()]}
 			}
 		}
 	}
@@ -398,6 +404,39 @@ func directMainRun(fn *ssa.Function, file *token.File) int {
 	return file.Offset(call.Pos())
 }
 
+// A direct registration in the entry block on the supplied *testing.T
+// must be accounted for on a passing run. Restrict this witness to plain
+// string literals whose bytes Go preserves in its reported subtest names.
+func entryLabel(pass *analysis.Pass, fn *ssa.Function, reg registeredTestCall, path string) *sourceSpan {
+	call, expr := reg.call, reg.syntax
+	if call.Block() != fn.Blocks[0] || len(fn.Params) != 1 || call.Call.Args[0] != fn.Params[0] {
+		return nil
+	}
+	label, ok := call.Call.Args[1].(*ssa.Const)
+	if !ok || label.Value == nil || label.Value.Kind() != constant.String {
+		return nil
+	}
+	value := constant.StringVal(label.Value)
+	if len(value) == 0 || len(value) > 1024 {
+		return nil
+	}
+	for _, c := range value {
+		if c < '!' || c > '~' || c == '"' || c == '\\' {
+			return nil
+		}
+	}
+	if len(expr.Args) != 2 {
+		return nil
+	}
+	lit, ok := ast.Unparen(expr.Args[0]).(*ast.BasicLit)
+	if !ok || lit.Value != "\""+value+"\"" {
+		return nil
+	}
+	site := span(pass.Fset, lit.Pos(), lit.End())
+	site.Path = path
+	return &site
+}
+
 func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File, row *testSSAFile, count *int) error {
 	type work struct {
 		fn       *ssa.Function
@@ -422,7 +461,7 @@ func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File
 			obj := fn.Object().(*types.Func)
 			body.Name, body.Receiver = obj.Name(), testSSAReceiver(obj)
 			body.MainRun = directMainRun(fn, file)
-			if body.MainRun != 0 {
+			if row.Version < 4 && body.MainRun != 0 {
 				row.Version = 4
 			}
 		} else {
@@ -436,7 +475,7 @@ func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File
 		row.Bodies = append(row.Bodies, body)
 		sites := registeredCallbacks(fn)
 		for _, child := range fn.AnonFuncs {
-			pos, ok := sites[child]
+			registration, ok := sites[child]
 			if !ok {
 				continue
 			}
@@ -444,7 +483,11 @@ func collectTestBodies(pass *analysis.Pass, root *ssa.Function, file *token.File
 			site := span(pass.Fset, literal.Pos(), literal.Pos()+4)
 			extent := span(pass.Fset, literal.Body.Pos(), literal.Body.End())
 			site.Path, extent.Path = row.File, row.File
-			queue = append(queue, work{child, &testCallback{body.Offset, file.Offset(pos), site, extent}})
+			label := entryLabel(pass, fn, registration, row.File)
+			if label != nil {
+				row.Version = 5
+			}
+			queue = append(queue, work{child, &testCallback{label, body.Offset, file.Offset(registration.call.Pos()), site, extent}})
 		}
 	}
 	return nil

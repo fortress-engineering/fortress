@@ -97,6 +97,7 @@ impl GoTestResult {
 /// Structurally checked native report, still unauthenticated.
 #[derive(Clone, Debug)]
 pub struct GoSuiteObservation {
+    subtests: BTreeSet<(String, String)>,
     payload_digest: String,
     packages: Vec<(String, GoTestOutcome)>,
     tests: Vec<GoTestResult>,
@@ -419,6 +420,7 @@ pub fn observe_go_test_json(
             .chain(children.values())
             .all(|state| state.terminal() == Some(GoTestOutcome::Pass));
     Ok(GoSuiteObservation {
+        subtests: children.into_keys().collect(),
         payload_digest: format!("sha256:{:x}", Sha256::digest(raw)),
         packages: packages
             .into_iter()
@@ -521,6 +523,7 @@ impl GoGovernedTestResult {
 /// Selected source, governed ID mapping and native report kept distinct.
 #[derive(Clone, Debug)]
 pub struct GoMappedSuiteObservation {
+    subtests: BTreeSet<(String, String)>,
     mapping_digest: String,
     selection_digest: String,
     report_digest: String,
@@ -531,6 +534,24 @@ pub struct GoMappedSuiteObservation {
 }
 
 impl GoMappedSuiteObservation {
+    /// First source-bound registration lacking distinct native execution
+    /// evidence. An observed name alone never proves the callback passed.
+    #[must_use]
+    pub fn unaccounted_subtest(
+        &self,
+        inventories: &[GoSelectedTestInventory],
+    ) -> Option<GoTestIdentity> {
+        inventories.iter().find_map(|inventory| {
+            let package = inventory.package_path();
+            inventory
+                .unaccounted_subtest(|name| {
+                    self.subtests
+                        .contains(&(package.to_owned(), name.to_owned()))
+                })
+                .map(|name| GoTestIdentity::new(package, &name))
+        })
+    }
+
     /// Digest of selected source and every governed ID association.
     #[must_use]
     pub fn mapping_digest(&self) -> &str {
@@ -686,6 +707,7 @@ impl GoSelectedSuiteObservation {
         }
         let digest = hasher.finalize();
         Ok(GoMappedSuiteObservation {
+            subtests: self.report.subtests.clone(),
             mapping_digest: format!("sha256:{digest:x}"),
             selection_digest: self.selection_digest.clone(),
             report_digest: self.report.payload_digest().into(),

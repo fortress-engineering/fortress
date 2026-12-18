@@ -269,6 +269,9 @@ struct TestFileEvidence {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TestCallback {
+    entry_label: Option<Span>,
+    #[serde(skip)]
+    bound_label: Option<String>,
     pub(super) parent: usize,
     pub(super) registration: usize,
     site: Span,
@@ -308,6 +311,25 @@ impl TestCallback {
         {
             return Err(GoObservationError::InvalidResponse);
         }
+        if let Some(label) = &self.entry_label {
+            let value = text
+                .span(label)?
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .ok_or(GoObservationError::InvalidResponse)?;
+            if file != Some(&label.path)
+                || label.start_byte <= self.registration
+                || label.end_byte >= self.site.start_byte
+                || value.is_empty()
+                || value.len() > 1024
+                || !value
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\\'))
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+            self.bound_label = Some(value.to_owned());
+        }
         path.clone_into(&mut self.site.path);
         path.clone_into(&mut self.extent.path);
         Ok(self.declaration())
@@ -342,7 +364,13 @@ pub(super) struct TestReturnPath {
 
 impl TestFileEvidence {
     fn expected_version(&self, roots: usize) -> u16 {
-        if self.bodies.iter().any(|body| body.main_run.is_some()) {
+        if self.bodies.iter().any(|b| {
+            b.callback
+                .as_ref()
+                .is_some_and(|cb| cb.entry_label.is_some())
+        }) {
+            5
+        } else if self.bodies.iter().any(|body| body.main_run.is_some()) {
             4
         } else if self.bodies.iter().any(TestBodyEvidence::parallel_guard) {
             3
@@ -670,6 +698,43 @@ impl GoSelectedTestInventory {
 }
 
 impl GoSelectedTestInventory {
+    // A callback is relevant here only through an unbroken chain of
+    // entry-block registrations rooted at an independently selected Test.
+    pub(crate) fn unaccounted_subtest(
+        &self,
+        mut observed: impl FnMut(&str) -> bool,
+    ) -> Option<String> {
+        let selected = self
+            .tests
+            .iter()
+            .map(|t| (t.path(), t.name()))
+            .collect::<BTreeSet<_>>();
+        for file in &self.profiles {
+            let mut paths = BTreeMap::new();
+            let mut seen = BTreeSet::new();
+            for (&offset, body) in &file.bodies {
+                if let Some(cb) = &body.callback {
+                    let (Some(parent), Some(label)) = (paths.get(&cb.parent), &cb.bound_label)
+                    else {
+                        continue;
+                    };
+                    let path = format!("{parent}/{label}");
+                    // The SDK may suffix duplicate names. A single event must
+                    // never discharge two registrations with the same path.
+                    if path.len() > 1024 || !observed(&path) || !seen.insert(path.clone()) {
+                        return Some(path);
+                    }
+                    paths.insert(offset, path);
+                } else if body.receiver.is_none()
+                    && selected.contains(&(file.path.as_str(), body.name.as_str()))
+                {
+                    paths.insert(offset, body.name.clone());
+                }
+            }
+        }
+        None
+    }
+
     /// Whether the package has no `TestMain` hook or the selected compiler
     /// proved that hook dispatches the original `testing.M` without filtering.
     #[must_use]

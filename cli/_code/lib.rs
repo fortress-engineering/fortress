@@ -1298,10 +1298,15 @@ fn write_certification_summary(
     writeln!(output, "Digest: {}", result.certification_digest())
 }
 
-fn go_execution_review(suite: &fortress_core::certification::GoSuiteExecution) -> Vec<String> {
+fn go_execution_review(
+    suite: &fortress_core::certification::GoSuiteExecution,
+    unaccounted: Option<&fortress_core::go_suite::GoTestIdentity>,
+) -> Vec<String> {
     use fortress_core::go_suite::GoTestOutcome;
     let mut review = Vec::new();
-    if !suite.canonical_unfiltered {
+    if let Some(test) = unaccounted {
+        review.push(format!("Go subtest {}.{} lacks a distinct native event. Check filters and duplicate labels before relying on the parent result.",test.package().escape_debug(),test.name().escape_debug()));
+    } else if !suite.canonical_unfiltered {
         review.push("Go TestMain selection is unverified. Check the hook for test filters or directly dispatch m.Run() with compiler evidence.".into());
     }
     for test in &suite.tests {
@@ -1369,7 +1374,10 @@ fn compile_go_certification_request<E: Write>(
     let mut prepare = |inventories: &[fortress_core::go_observation::GoSelectedTestInventory]| {
         let execution = run.execution_for_selection(inventories)?;
         if matches!(request.format, CertificationOutputFormat::Human) {
-            review = go_execution_review(&execution);
+            let missing = (!execution.canonical_unfiltered)
+                .then(|| run.mapped().unaccounted_subtest(inventories))
+                .flatten();
+            review = go_execution_review(&execution, missing.as_ref());
         }
         Ok::<_, String>(execution)
     };
