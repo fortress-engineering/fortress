@@ -927,6 +927,17 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     );
     let cli_certificate: serde_json::Value = serde_json::from_slice(&cli_output).unwrap();
     assert_eq!(cli_certificate["status"], "MISSING");
+    let certificate = serde_json::from_slice(&cli_output).unwrap();
+    let mut review = Vec::new();
+    crate::write_certification_summary(&mut review, &certificate, true).unwrap();
+    let review = String::from_utf8(review).unwrap();
+    assert!(review.contains("Executed the Go workspace suite"));
+    assert!(review.contains("cross-language behavior require separate evidence"));
+    assert!(review.contains(certificate.certification_digest()));
+    assert!(certificate.obligations().iter().any(|item| {
+        item.status == fortress_core::certification::CertificationStatus::Missing
+            && review.contains(&format!("MISSING {} ", item.subject))
+    }));
     let cli_audit: serde_json::Value =
         serde_json::from_slice(&fs::read(cli_audit_path).unwrap()).unwrap();
     for id in ["ARCH-REALIZATION-001", "SOURCE-PROFILE-001"] {

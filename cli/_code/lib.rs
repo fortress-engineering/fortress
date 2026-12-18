@@ -1205,31 +1205,10 @@ fn run_certify<O: Write, E: Write>(
     match request.format {
         CertificationOutputFormat::Json => write!(output, "{certification}")?,
         CertificationOutputFormat::Human => {
-            let status = match products.certification.status() {
-                CertificationStatus::Pass => "PASS",
-                CertificationStatus::Fail => "FAIL",
-                CertificationStatus::Missing => "MISSING",
-                CertificationStatus::Invalid => "INVALID",
-                CertificationStatus::Stale => "STALE",
-            };
-            writeln!(output, "Fortress Snapshot Certification")?;
-            writeln!(output, "Profile: CERT-FULL-SNAPSHOT-V1")?;
-            writeln!(output, "Status: {status}")?;
-            if products.certification.status() != CertificationStatus::Pass {
-                writeln!(
-                    output,
-                    "Reason: one or more applicable certification obligations are {status}; no successful certification conclusion is available."
-                )?;
-            }
-            writeln!(
+            write_certification_summary(
                 output,
-                "Digest: {}",
-                products.certification.certification_digest()
-            )?;
-            writeln!(
-                output,
-                "Obligations: {}",
-                products.certification.summary().obligations
+                &products.certification,
+                request.go_host.is_some(),
             )?;
         }
     }
@@ -1240,6 +1219,68 @@ fn run_certify<O: Write, E: Write>(
             EXIT_VIOLATION
         },
     )
+}
+
+fn certification_status_name(status: CertificationStatus) -> &'static str {
+    match status {
+        CertificationStatus::Pass => "PASS",
+        CertificationStatus::Fail => "FAIL",
+        CertificationStatus::Missing => "MISSING",
+        CertificationStatus::Invalid => "INVALID",
+        CertificationStatus::Stale => "STALE",
+    }
+}
+
+fn write_certification_summary(
+    output: &mut impl Write,
+    result: &fortress_core::certification::CertificationResult,
+    go_selected: bool,
+) -> io::Result<()> {
+    let summary = result.summary();
+    let suite = if go_selected {
+        "Go workspace"
+    } else {
+        "Rust workspace (Cargo)"
+    };
+    writeln!(output, "Fortress Snapshot Certification")?;
+    writeln!(output, "Profile: CERT-FULL-SNAPSHOT-V1")?;
+    writeln!(
+        output,
+        "Status: {}",
+        certification_status_name(result.status())
+    )?;
+    writeln!(
+        output,
+        "Executed the {suite} suite. Other native suites and cross-language behavior require separate evidence."
+    )?;
+    writeln!(
+        output,
+        "{} of {} profile obligations passed.",
+        summary.pass, summary.obligations
+    )?;
+    let mut open = result
+        .obligations()
+        .iter()
+        .filter(|item| item.status != CertificationStatus::Pass)
+        .collect::<Vec<_>>();
+    open.sort_by_key(|item| std::cmp::Reverse(item.status));
+    for item in open.iter().take(4) {
+        writeln!(
+            output,
+            "  {} {} — {}",
+            certification_status_name(item.status),
+            item.subject.escape_debug(),
+            item.reason.escape_debug()
+        )?;
+    }
+    if open.len() > 4 {
+        writeln!(
+            output,
+            "Use --format json to inspect all {} outstanding obligations.",
+            open.len()
+        )?;
+    }
+    writeln!(output, "Digest: {}", result.certification_digest())
 }
 
 fn compile_go_certification_request<E: Write>(
