@@ -128,6 +128,8 @@ struct Selection {
     sha256: String,
     native_match: Option<bool>,
     disposition: Disposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generated: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1145,7 +1147,7 @@ impl GoModuleRequest<'_> {
         {
             return Err(GoObservationError::InvalidResponse);
         }
-        let selected = self.verify_selection(&answer.selection)?;
+        let selected = self.verify_selection(&answer.selection, false)?;
         if answer.status == Status::Observed {
             self.verify_facts(&answer, &selected, true, false)?;
         } else {
@@ -1164,6 +1166,7 @@ impl GoModuleRequest<'_> {
     fn verify_selection<'a>(
         &self,
         inventory: &'a [Selection],
+        allow_generated: bool,
     ) -> Result<BTreeSet<&'a str>, GoObservationError> {
         if inventory.len() != self.base.context.source_inventory.len() {
             return Err(GoObservationError::InvalidResponse);
@@ -1185,7 +1188,20 @@ impl GoModuleRequest<'_> {
                     self.build_context.test_mode,
                 )
             };
-            if !legal || admitted.path != entry.path || admitted.sha256 != entry.sha256 {
+            if entry.generated.is_some_and(|marked| {
+                !marked
+                    || !allow_generated
+                    || !matches!(
+                        entry.disposition,
+                        Disposition::SelectedGoSource
+                            | Disposition::ProductionTestExcluded
+                            | Disposition::ExcludedByNameOrConstraint
+                            | Disposition::TestContextRequired
+                    )
+            }) || !legal
+                || admitted.path != entry.path
+                || admitted.sha256 != entry.sha256
+            {
                 return Err(GoObservationError::InvalidResponse);
             }
             if entry.disposition == Disposition::SelectedGoSource {

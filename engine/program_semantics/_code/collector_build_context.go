@@ -48,6 +48,7 @@ type goFileSelection struct {
 	SHA256      string `json:"sha256"`
 	NativeMatch *bool  `json:"native_match"`
 	Disposition string `json:"disposition"`
+	Generated   bool   `json:"generated,omitempty"`
 }
 
 type goBuildResponse struct {
@@ -321,6 +322,14 @@ func selectedGoFileForObservation(req goBuildRequest, source sourceFile, positio
 		result.Disposition = "NATIVE_SELECTION_ERROR"
 		return result, nil
 	}
+	// Keep physical provenance separate from build membership. An inactive
+	// file may contain invalid or platform-specific code. Read only its header
+	// and never expose its declarations to the selected package.
+	if req.Version == 9 && (!matched || strings.HasSuffix(source.Path, "_test.go")) {
+		header, parseErr := parser.ParseFile(token.NewFileSet(), source.Path, source.bytes,
+			parser.PackageClauseOnly|parser.ParseComments|parser.SkipObjectResolution)
+		result.Generated = parseErr == nil && ast.IsGenerated(header)
+	}
 	if !matched {
 		return result, nil
 	}
@@ -341,7 +350,10 @@ func selectedGoFileForObservation(req goBuildRequest, source sourceFile, positio
 		result.Disposition = "DUAL_CONSTRAINTS_UNSUPPORTED"
 		return result, nil
 	}
-	if ast.IsGenerated(file) {
+	// Workspace v9 and test receipts carry generated provenance. The marker says
+	// nothing about the generator's identity or whether regeneration is safe.
+	generated := ast.IsGenerated(file)
+	if generated && !testDeclarations && (req.Version != 9 || !localImports) {
 		result.Disposition = "GENERATED_SOURCE_CONTEXT_REQUIRED"
 		return result, nil
 	}
@@ -390,6 +402,7 @@ func selectedGoFileForObservation(req goBuildRequest, source sourceFile, positio
 		result.Disposition = "GO_AST_LIMIT"
 		return result, nil
 	}
+	result.Generated = generated
 	result.Disposition = "SELECTED_GO_SOURCE"
 	return result, file
 }

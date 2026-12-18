@@ -136,7 +136,7 @@ use crate::snapshot::{
     observe_repository_stably_bounded,
 };
 use crate::source_architecture::{
-    CodeFileResponsibility, GO_SOURCE_PROFILE_ADAPTER, LanguageAssignment,
+    CodeFileResponsibility, GO_SOURCE_PROFILE_ADAPTER, GeneratedSource, LanguageAssignment,
     SourceArchetypeObservation, SourceArchitectureEvaluation, SourceArchitectureInput,
     SourceArtifactInput, SourceArtifactModel, SourceArtifactOwnershipAuthority, SourceObservation,
     SourceProfileFact, SourceProfileRegistry, SourceVerificationRelationship,
@@ -821,8 +821,22 @@ fn workspace_artifacts(
             receipt: NativeRegionInput::GoWorkspace(receipt),
         })
         .collect::<Vec<_>>();
-    selected_native_source_observations_with_tests(binding, &selected_files, inventories)
-        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))
+    let mut projection =
+        selected_native_source_observations_with_tests(binding, &selected_files, inventories)
+            .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    for (path, digest) in receipt.inactive_generated_sources() {
+        if binding
+            .view
+            .bytes(path)
+            .is_none_or(|bytes| crate::affected_analysis::sha256(bytes) != digest)
+        {
+            return Err(AuditError::InputMismatch(
+                "Generated source differs from the observed file".into(),
+            ));
+        }
+        projection.generated.push(GeneratedSource::new(path, None));
+    }
+    Ok(projection)
 }
 
 /// Uses the selected Go worker protocol with the shared Snapshot pipeline.
@@ -2875,6 +2889,7 @@ pub fn compile_repository_source_artifact_model_with_native(
 
 #[derive(Default)]
 struct NativeArtifactProjection {
+    generated: Vec<GeneratedSource>,
     observations: Vec<SourceObservation>,
     archetypes: Vec<SourceArchetypeObservation>,
     facts: BTreeMap<String, Vec<SourceProfileFact>>,
@@ -2929,6 +2944,17 @@ fn selected_native_source_observations_with_tests(
                 .or_default()
                 .insert(GO_SOURCE_PROFILE_ADAPTER.to_owned());
             native.facts.insert(path.to_owned(), projection.facts);
+        }
+    }
+    for entry in selected {
+        if let NativeRegionInput::GoWorkspace(receipt) = entry.receipt
+            && receipt.generated_source(entry.path)
+        {
+            // A compiler marker cannot authenticate a generator. Preserve
+            // the shared missing-provenance conclusion until independently bound.
+            native
+                .generated
+                .push(GeneratedSource::new(entry.path, None));
         }
     }
     Ok(native)
@@ -3327,7 +3353,7 @@ fn compile_source_architecture(
         observations: &observations,
         archetype_observations: &archetypes,
         profile_facts: &profile_facts,
-        generated_sources: &[],
+        generated_sources: &snapshot.native.generated,
         verification_relationships,
         available_adapters: &available_adapters,
         available_adapters_by_path: &snapshot.native.adapters_by_path,

@@ -46,6 +46,8 @@ struct TestFile {
     sha256: String,
     native_match: Option<bool>,
     disposition: Disposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generated: Option<bool>,
     package_name: Option<String>,
     package_role: Option<PackageRole>,
     package_span: Option<Span>,
@@ -75,6 +77,7 @@ impl TestSourceDeclaration {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct GoTestSourceProfile {
+    pub(crate) generated: bool,
     pub(super) functions_only: bool,
     pub(super) body_ref: Option<String>,
     pub(super) bodies: BTreeMap<usize, TestBodyEvidence>,
@@ -163,6 +166,7 @@ pub struct GoSelectedTestImport {
 /// Native selected production file for the package that owns Test imports.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GoSelectedProductionFile {
+    pub(crate) generated: bool,
     path: String,
     source_digest: String,
 }
@@ -760,6 +764,7 @@ impl GoNativeTestObservation {
                     && file.package_role == Some(PackageRole::Production)
             })
             .map(|file| GoSelectedProductionFile {
+                generated: file.generated == Some(true),
                 path: file.path.clone(),
                 source_digest: file.sha256.clone(),
             })
@@ -812,6 +817,7 @@ impl GoNativeTestObservation {
                 profiles.insert(
                     &file.path,
                     GoTestSourceProfile {
+                        generated: file.generated == Some(true),
                         functions_only: false,
                         body_ref: None,
                         bodies: BTreeMap::new(),
@@ -1184,6 +1190,12 @@ fn valid_test_name(name: &str) -> bool {
 }
 
 fn valid_disposition(row: &TestFile) -> bool {
+    if row
+        .generated
+        .is_some_and(|flag| !flag || row.disposition != Disposition::SelectedGoSource)
+    {
+        return false;
+    }
     if row.disposition != Disposition::SelectedGoSource
         && (row.package_name.is_some() || row.package_role.is_some() || row.package_span.is_some())
     {

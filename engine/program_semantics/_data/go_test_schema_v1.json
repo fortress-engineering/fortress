@@ -500,6 +500,14 @@
         "package_role",
         "package_span"
       ],
+      "dependentSchemas": {
+        "generated": {
+          "properties": {
+            "native_match": {"const": true},
+            "disposition": {"const": "SELECTED_GO_SOURCE"}
+          }
+        }
+      },
       "properties": {
         "path": {
           "type": "string",
@@ -508,6 +516,9 @@
         },
         "sha256": {
           "$ref": "#/$defs/sha256"
+        },
+        "generated": {
+          "const": true
         },
         "native_match": {
           "type": [

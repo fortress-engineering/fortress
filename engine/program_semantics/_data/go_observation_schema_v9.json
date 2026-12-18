@@ -634,6 +634,15 @@
         "native_match",
         "disposition"
       ],
+      "dependentSchemas": {
+        "generated": {
+          "properties": {
+            "disposition": {
+              "enum": ["SELECTED_GO_SOURCE", "PRODUCTION_TEST_EXCLUDED", "EXCLUDED_BY_NAME_OR_CONSTRAINT", "TEST_CONTEXT_REQUIRED"]
+            }
+          }
+        }
+      },
       "properties": {
         "path": {
           "type": "string",
@@ -642,6 +651,9 @@
         },
         "sha256": {
           "$ref": "#/$defs/sha256"
+        },
+        "generated": {
+          "const": true
         },
         "native_match": {
           "type": [

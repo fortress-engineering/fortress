@@ -619,7 +619,17 @@ impl GoWorkspaceSnapshotEvidence<'_> {
             return Err(GoObservationError::InvalidResponse);
         }
         for inventory in inventories {
+            if inventory
+                .profiles
+                .iter()
+                .any(|profile| profile.generated != self.receipt.generated_source(&profile.path))
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
             for file in inventory.production_files() {
+                if file.generated != self.receipt.generated_source(file.path()) {
+                    return Err(GoObservationError::InvalidResponse);
+                }
                 if self.source.view.bytes(file.path()).is_none_or(|bytes| {
                     crate::affected_analysis::sha256(bytes) != file.source_digest()
                 }) {

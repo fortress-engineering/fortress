@@ -299,6 +299,27 @@ impl GoNativeWorkspaceObservation {
             })
     }
 
+    pub(crate) fn generated_source(&self, path: &str) -> bool {
+        self.is_observed()
+            && self
+                .observation
+                .selection
+                .iter()
+                .any(|entry| entry.path == path && entry.generated == Some(true))
+    }
+
+    pub(crate) fn inactive_generated_sources(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.observation
+            .selection
+            .iter()
+            .filter(|entry| {
+                self.is_observed()
+                    && entry.generated == Some(true)
+                    && entry.disposition != Disposition::SelectedGoSource
+            })
+            .map(|entry| (entry.path.as_str(), entry.sha256.as_str()))
+    }
+
     pub(crate) fn selected_source_paths(&self) -> impl Iterator<Item = &str> {
         self.observation
             .selection
@@ -1255,7 +1276,9 @@ impl GoWorkspaceRequest<'_> {
             type_comparison: answer.type_comparison,
             limitations: Vec::new(),
         };
-        let selected = self.core.verify_selection(&module_answer.selection)?;
+        let selected = self
+            .core
+            .verify_selection(&module_answer.selection, self.version == 9)?;
         if module_answer.status == Status::Observed {
             self.core.verify_facts(
                 &module_answer,
