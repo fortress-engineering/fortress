@@ -275,15 +275,7 @@ impl Generation {
         &self,
         physical: &SourceView,
     ) -> Result<crate::audit::CandidateEndpoint, crate::audit::AuditError> {
-        crate::audit::evaluate_candidate_source(
-            physical,
-            Some((
-                self.source_view(),
-                &self.evaluation.comparison_state,
-                self.audit(),
-                &self.evaluation.affected_snapshot,
-            )),
-        )
+        crate::audit::evaluate_candidate_source(physical, Some(&self.evaluation))
     }
     /// Returns the physical machine-local repository identity.
     #[must_use]

@@ -1607,6 +1607,46 @@ fn test_go_executable() -> Option<PathBuf> {
     );
     go.is_file().then_some(go)
 }
+/// Give the native compiler a private copy of exactly the proposed bytes.
+pub(super) fn with_staged_view<T>(
+    view: &fortress_core::observation::SourceView,
+    parent: &Path,
+    run: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    use std::io::Write as _;
+    let scratch = ScratchSession::create(&parent.canonicalize().map_err(|e| e.to_string())?)?;
+    let root = scratch.path.join("project");
+    fs::create_dir(&root).map_err(|e| e.to_string())?;
+    for (path, bytes) in view.files() {
+        if !fortress_core::observation::is_canonical_relative_path(path)
+            || !Path::new(path)
+                .components()
+                .all(|p| matches!(p, std::path::Component::Normal(_)))
+        {
+            return Err("Invalid Go selection source path".into());
+        }
+        let target = root.join(path);
+        fs::create_dir_all(target.parent().ok_or("Invalid Go selection parent")?)
+            .map_err(|e| e.to_string())?;
+        fs::File::create_new(&target)
+            .and_then(|mut file| file.write_all(bytes))
+            .map_err(|e| e.to_string())?;
+    }
+    let check = || {
+        let source =
+            fortress_core::audit::GoWorkspaceAuthoredSource::capture_for_test_discovery(&root)
+                .map_err(|e| e.to_string())?;
+        if source.source_files() != view.files() {
+            return Err("SOURCE_DRIFT: Staged Go source differs".to_string());
+        }
+        Ok(())
+    };
+    check()?;
+    let result = run(&root)?;
+    check()?;
+    Ok(result)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use std::fs::{self, File};

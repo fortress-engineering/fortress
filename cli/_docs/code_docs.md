@@ -119,6 +119,12 @@ Test registration with `--go-test-host`, plus `--go-tool`, `--go-tool-sha`
 and `--go-scratch`. Discovery checks the selected Test sources without
 running either suite. Retained execution inputs still require separate admission.
 
+Use those same options with a v9 analysis registration for Overlay and
+Migration when contracts reference Go Tests. Keep the selection fixed
+from base through reconciliation. Fortress compiles private copies of
+the selected sources under the external scratch directory. A proposal
+can include a compiling Test whose assertion would fail at runtime.
+
 To retain the exact products from that run, add `--bundle-output DIRECTORY`
 and `--predicate-type URI` with the owner’s versioned HTTPS predicate.
 Run `fortress bundle verify DIRECTORY --predicate-type URI` offline to

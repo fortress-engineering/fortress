@@ -28,6 +28,7 @@ fn overlay_cli_preserves_source_and_shares_human_json_proposals() {
         &fixture.root,
     )
     .unwrap();
+    check_overlay_selection(&root);
     let base = run(&["overlay", "base", "--root", &root, "--format", "json"]);
     assert!(
         base.status.success(),
@@ -93,6 +94,38 @@ fn overlay_cli_preserves_source_and_shares_human_json_proposals() {
         run(&["overlay", "apply", "--root", &root]).status.code(),
         Some(i32::from(EXIT_USAGE))
     );
+}
+
+fn check_overlay_selection(root: &str) {
+    for (args, reason) in [
+        (
+            &["--go-test-host", "registration"][..],
+            "Incomplete Go test host selection",
+        ),
+        (
+            &[
+                "--go-test-host",
+                "registration",
+                "--go-tool",
+                "go",
+                "--go-tool-sha",
+                "digest",
+                "--go-scratch",
+                "scratch",
+            ][..],
+            "Go test selection requires --go-host",
+        ),
+    ] {
+        let mut command = vec!["overlay", "base", "--root", root, "--format", "json"];
+        command.extend_from_slice(args);
+        let result = run(&command);
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
 }
 
 /// `T-TF-CLI-0001-R23-003`

@@ -4709,6 +4709,35 @@ fn observe_test_workspace<'a>(
             "complete Go workspace protocol required".into(),
         ));
     }
+    require_suite_build(&build_context)?;
+    let mut evidence = crate::go_observation::observe_workspace_with_authority(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        NativeAuthorityScope::DependenciesWithTests(&go_ccg.selected_go_tests),
+    )
+    .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    require_suite_packages(
+        &evidence.receipt,
+        evidence.observed.is_some(),
+        toolchain,
+        test_inventories,
+    )?;
+    let workspace_modules = selected
+        .members
+        .iter()
+        .map(|member| member.module_path)
+        .collect::<Vec<_>>();
+    evidence
+        .admit_test_imports(test_inventories, &workspace_modules)
+        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
+    Ok(evidence)
+}
+
+fn require_suite_build(build_context: &GoBuildContext) -> Result<(), AuditError> {
     // The controlled suite runs native Go with the default gc/amd64 v1
     // production context, no user tags, and cgo disabled. A separately
     // registered collector must select those same implementation files.
@@ -4724,20 +4753,17 @@ fn observe_test_workspace<'a>(
             "Go analysis build context differs from the native suite context".into(),
         ));
     }
-    let mut evidence = crate::go_observation::observe_workspace_with_authority(
-        root,
-        selected,
-        build_context,
-        collector,
-        launch,
-        version,
-        NativeAuthorityScope::DependenciesWithTests(&go_ccg.selected_go_tests),
-    )
-    .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
-    if evidence.observed.is_none()
-        || !evidence.receipt.matches_native_toolchain(toolchain)
-        || evidence
-            .receipt
+    Ok(())
+}
+fn require_suite_packages(
+    receipt: &GoNativeWorkspaceObservation,
+    observed: bool,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+) -> Result<(), AuditError> {
+    if !observed
+        || !receipt.matches_native_toolchain(toolchain)
+        || receipt
             .selected_library_package_paths()
             .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?
             .iter()
@@ -4752,15 +4778,7 @@ fn observe_test_workspace<'a>(
                 .into(),
         ));
     }
-    let workspace_modules = selected
-        .members
-        .iter()
-        .map(|member| member.module_path)
-        .collect::<Vec<_>>();
-    evidence
-        .admit_test_imports(test_inventories, &workspace_modules)
-        .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
-    Ok(evidence)
+    Ok(())
 }
 
 fn compile_repository_go_certification_bundle_selected(
@@ -6383,6 +6401,7 @@ struct AnalysisModels {
 /// Finished immutable repository evaluation, separate from coordinator caches.
 #[derive(Debug)]
 pub(crate) struct ResidentEvaluation {
+    go_test_facts: Vec<CcgObservedTestFact>,
     pub(crate) comparison_state: crate::state_governance::ComparisonState,
     pub(crate) source_view: SourceView,
     pub(crate) source_manifest: SourceManifest,
@@ -6534,7 +6553,7 @@ pub(crate) fn prepare_resident_view(
 ) -> Result<(ResidentEvaluation, ResidentPreparation, ResidentWork), AuditError> {
     let mut measurements = EvaluationPhaseRecorder::new();
     let original = go.map(|_| view.clone());
-    let analysis = prepare_analysis_from_view(view)?;
+    let (analysis, tests) = prepare_candidate_analysis(view, go)?;
     if let Some(original) = original
         && (analysis.project_state != ProjectGovernanceState::Declared
             || analysis.observed_files != original
@@ -6546,11 +6565,20 @@ pub(crate) fn prepare_resident_view(
         ));
     }
     measurements.record("source_preparation");
-    prepare_resident_analysis(go, root, analysis, previous, suite_execution, measurements)
+    prepare_resident_analysis(
+        go,
+        tests,
+        root,
+        analysis,
+        previous,
+        suite_execution,
+        measurements,
+    )
 }
 
 fn prepare_resident_analysis(
     go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
+    tests: CandidateTests,
     root: &Path,
     analysis: PreparedAnalysis,
     previous: Option<&ResidentPreparation>,
@@ -6572,6 +6600,7 @@ fn prepare_resident_analysis(
         PreparationRequest::Resident(previous),
         &mut measurements,
         go,
+        &tests,
     )?;
     let evaluation_key = prepared_evaluation_key(&analysis, &stack.models.psm)?;
     let affected_snapshot = build_affected_snapshot(
@@ -6616,6 +6645,7 @@ fn prepare_resident_analysis(
     } = stack.models;
     Ok((
         ResidentEvaluation {
+            go_test_facts: tests.facts,
             comparison_state,
             source_view: stack.observed_files,
             source_manifest: analysis.source_manifest,
@@ -10787,24 +10817,14 @@ pub(crate) fn candidate_supports_session(source: &SourceView) -> Result<bool, Au
 /// Composes existing resident results only when their entire observed source is exact.
 pub(crate) fn evaluate_candidate_source(
     source: &SourceView,
-    resident: Option<(
-        &SourceView,
-        &crate::state_governance::ComparisonState,
-        &AuditResult,
-        &AffectedSnapshot,
-    )>,
+    resident: Option<&ResidentEvaluation>,
 ) -> Result<CandidateEndpoint, AuditError> {
     evaluate_selected_candidate(source, resident, None)
 }
 
 pub(crate) fn evaluate_selected_candidate(
     source: &SourceView,
-    resident: Option<(
-        &SourceView,
-        &crate::state_governance::ComparisonState,
-        &AuditResult,
-        &AffectedSnapshot,
-    )>,
+    resident: Option<&ResidentEvaluation>,
     go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
 ) -> Result<CandidateEndpoint, AuditError> {
     // Canonical parsing also observes test syntax. A joined per-request worker
@@ -10830,21 +10850,19 @@ pub(crate) fn evaluate_selected_candidate(
     })
 }
 
-fn evaluate_candidate_source_inner(
+fn candidate_inputs(
     source: &SourceView,
-    resident: Option<(
-        &SourceView,
-        &crate::state_governance::ComparisonState,
-        &AuditResult,
-        &AffectedSnapshot,
-    )>,
+    resident: Option<&ResidentEvaluation>,
     go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
-) -> Result<CandidateEndpoint, AuditError> {
-    use crate::migration_governance::{
-        MigrationEvaluation, MigrationValidation as V, MigrationValidationFact as Fact,
-        MigrationValidationState as S,
+) -> Result<(PreparedAnalysis, CandidateTests), AuditError> {
+    let (analysis, tests) = if let Some(r) = resident {
+        (
+            prepare_view_with_tests(source.clone(), Some(&r.go_test_facts))?,
+            CandidateTests::default(),
+        )
+    } else {
+        prepare_candidate_analysis(source.clone(), go)?
     };
-    let analysis = prepare_analysis_from_view(source.clone())?;
     if go.is_some()
         && (resident.is_some()
             || analysis.project_state != ProjectGovernanceState::Declared
@@ -10854,6 +10872,19 @@ fn evaluate_candidate_source_inner(
             "Go overlays require an exact declared source view without exclusions".into(),
         ));
     }
+    Ok((analysis, tests))
+}
+
+fn evaluate_candidate_source_inner(
+    source: &SourceView,
+    resident: Option<&ResidentEvaluation>,
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
+) -> Result<CandidateEndpoint, AuditError> {
+    use crate::migration_governance::{
+        MigrationEvaluation, MigrationValidation as V, MigrationValidationFact as Fact,
+        MigrationValidationState as S,
+    };
+    let (analysis, tests) = candidate_inputs(source, resident, go)?;
     let evaluated_source = analysis.observed_files.clone();
     let ownership = migration_ownership(&analysis, source)?;
     let mut validations = BTreeMap::from([(
@@ -10892,7 +10923,13 @@ fn evaluate_candidate_source_inner(
             },
         );
         (crate::state_governance::ComparisonState {schema:"urn:fortress:derived:v2:comparison-state".into(),schema_version:2,source_ref:Some(subject),view:Some(view),retained_application:None,assets:Some(assets),origin_ref:None,limitations:vec!["Canonical ungoverned source evaluation; no execution, authentication or semantic pass inferred.".into()]}, None)
-    } else if let Some((observed, state, audit, affected_snapshot)) = resident {
+    } else if let Some(r) = resident {
+        let (observed, state, audit, affected_snapshot) = (
+            &r.source_view,
+            &r.comparison_state,
+            &r.audit,
+            &r.affected_snapshot,
+        );
         if observed != &evaluated_source
             || state.source_ref.as_deref()
                 != Some(certification_source_digest(&evaluated_source).as_str())
@@ -10912,7 +10949,7 @@ fn evaluate_candidate_source_inner(
             }),
         )
     } else {
-        evaluate_declared_migration(analysis, &mut validations, go)?
+        evaluate_declared_migration(analysis, &mut validations, go, &tests)?
     };
     state
         .validate()
@@ -11054,12 +11091,54 @@ pub(crate) fn audit_migration_source(source: &SourceView) -> Result<AuditResult,
     Ok(compile_transient_certification_stack(prepared, &mut measurements)?.audit)
 }
 
+#[derive(Default)]
+struct CandidateTests {
+    toolchain: String,
+    inventories: Vec<GoSelectedTestInventory>,
+    facts: Vec<CcgObservedTestFact>,
+}
+
+fn prepare_candidate_analysis(
+    view: SourceView,
+    go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
+) -> Result<(PreparedAnalysis, CandidateTests), AuditError> {
+    let mut tests = CandidateTests::default();
+    if let Some((host, _)) = go
+        && host.selects_tests()
+    {
+        require_suite_build(host.context().0)?;
+        let (toolchain, inventories) = host
+            .select_tests(&view)
+            .map_err(|e| AuditError::InputMismatch(e.into()))?
+            .ok_or_else(|| AuditError::InputMismatch("Missing Go selection".into()))?;
+        let declarations =
+            crate::go_test_analyzer::observe_go_test_governance(&inventories, view.files())
+                .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
+        let facts = declarations
+            .iter()
+            .filter_map(crate::go_test_analyzer::GoTestGovernanceFact::governed_fact)
+            .collect::<BTreeSet<_>>();
+        if facts.is_empty() || facts.len() != declarations.len() {
+            return Err(AuditError::InputMismatch(
+                "Incomplete governed Go Test selection".into(),
+            ));
+        }
+        tests = CandidateTests {
+            toolchain,
+            inventories,
+            facts: facts.into_iter().collect(),
+        };
+    }
+    Ok((prepare_view_with_tests(view, Some(&tests.facts))?, tests))
+}
+
 fn compile_candidate_stack(
     prepared: PreparedAudit,
     analysis: &PreparedAnalysis,
     preparation: PreparationRequest<'_>,
     measurements: &mut EvaluationPhaseRecorder,
     go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
+    tests: &CandidateTests,
 ) -> Result<PreparedCertificationStack, AuditError> {
     if let Some((host, actual)) = go {
         let binding = bind_prepared_native_source(
@@ -11068,15 +11147,28 @@ fn compile_candidate_stack(
             NativeAuthorityScope::Dependencies,
         )?;
         let facts = host
-            .observe(&prepared.observed_files, &binding, actual)
+            .observe(
+                &prepared.observed_files,
+                &binding,
+                actual,
+                &tests.inventories,
+            )
             .map_err(|e| AuditError::InputMismatch(e.to_string().into()))?;
+        if host.selects_tests() {
+            require_suite_packages(
+                &facts.receipt,
+                facts.observed.is_some(),
+                &tests.toolchain,
+                &tests.inventories,
+            )?;
+        }
         let context = NativeRegionContext {
             actual,
             view: &prepared.observed_files,
             manifest_ref: &binding.source_manifest_digest,
             authority_ref: &binding.authority_digest,
         };
-        let native = workspace_artifacts(&context, &facts.receipt, &[])?;
+        let native = workspace_artifacts(&context, &facts.receipt, &tests.inventories)?;
         compile_certification_stack_from_prepared(
             prepared,
             preparation,
@@ -11085,7 +11177,7 @@ fn compile_candidate_stack(
             Some(GoProgramSelection {
                 receipt: &facts.receipt,
                 ownerships: &facts.native_ownerships,
-                tests: &[],
+                tests: &tests.inventories,
             }),
             &native,
         )
@@ -11108,6 +11200,7 @@ fn evaluate_declared_migration(
         crate::migration_governance::MigrationValidationFact,
     >,
     go: Option<(&crate::go_observation::GoOverlayHost, bool)>,
+    tests: &CandidateTests,
 ) -> Result<
     (
         crate::state_governance::ComparisonState,
@@ -11136,6 +11229,7 @@ fn evaluate_declared_migration(
         PreparationRequest::Transient,
         &mut measurements,
         go,
+        tests,
     )?
     .stack;
     let state = lifecycle_comparison(&stack, &stack.ownerships)?;

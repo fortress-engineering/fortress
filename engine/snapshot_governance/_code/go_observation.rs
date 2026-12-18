@@ -600,6 +600,27 @@ pub(crate) struct GoWorkspaceSnapshotEvidence<'a> {
 }
 
 impl GoWorkspaceSnapshotEvidence<'_> {
+    pub(crate) fn admit_test_imports(
+        &mut self,
+        inventories: &[GoSelectedTestInventory],
+        modules: &[&str],
+    ) -> Result<(), GoObservationError> {
+        WorkspaceTestImports {
+            view: &self.source.view,
+            binding: &self.source.binding,
+            receipt: &self.receipt,
+            observed: &mut self.observed,
+        }
+        .admit_test_imports(inventories, modules)
+    }
+}
+struct WorkspaceTestImports<'a> {
+    view: &'a SourceView,
+    binding: &'a NativeObservationBinding,
+    receipt: &'a GoNativeWorkspaceObservation,
+    observed: &'a mut Option<ObservedImplementation>,
+}
+impl WorkspaceTestImports<'_> {
     fn checked_test_packages<'a>(
         &self,
         inventories: &'a [GoSelectedTestInventory],
@@ -635,21 +656,16 @@ impl GoWorkspaceSnapshotEvidence<'_> {
                 if file.generated != self.receipt.generated_source(file.path()) {
                     return Err(GoObservationError::InvalidResponse);
                 }
-                if self.source.view.bytes(file.path()).is_none_or(|bytes| {
+                if self.view.bytes(file.path()).is_none_or(|bytes| {
                     crate::affected_analysis::sha256(bytes) != file.source_digest()
                 }) {
                     return Err(GoObservationError::SourceChanged);
                 }
             }
             for import in inventory.imports() {
-                if self
-                    .source
-                    .view
-                    .bytes(import.source_path())
-                    .is_none_or(|bytes| {
-                        crate::affected_analysis::sha256(bytes) != import.source_digest()
-                    })
-                {
+                if self.view.bytes(import.source_path()).is_none_or(|bytes| {
+                    crate::affected_analysis::sha256(bytes) != import.source_digest()
+                }) {
                     return Err(GoObservationError::SourceChanged);
                 }
             }
@@ -657,7 +673,7 @@ impl GoWorkspaceSnapshotEvidence<'_> {
         Ok(packages)
     }
     /// Adds compiler-selected Test imports through the existing native dependency adapter.
-    pub(crate) fn admit_test_imports(
+    fn admit_test_imports(
         &mut self,
         inventories: &[GoSelectedTestInventory],
         workspace_modules: &[&str],
@@ -709,10 +725,9 @@ impl GoWorkspaceSnapshotEvidence<'_> {
                 });
             }
         }
-        let (input, diagnostics) = self
-            .source
-            .dependency_input(paths)
-            .map_err(source_failure)?;
+        let (input, diagnostics) =
+            crate::native_observation::dependency_input(self.view, self.binding, paths)
+                .map_err(source_failure)?;
         if endpoints.iter().any(|endpoint| {
             diagnostics
                 .iter()
@@ -734,9 +749,9 @@ impl GoWorkspaceSnapshotEvidence<'_> {
             .join("\n");
         let context_digest = crate::affected_analysis::sha256(identity.as_bytes());
         let context = NativeDependencyContext {
-            snapshot_fingerprint: &self.source.binding.source_fingerprint,
-            source_view_sha256: self.source.view.digest(),
-            authority_sha256: &self.source.binding.authority_digest,
+            snapshot_fingerprint: &self.binding.source_fingerprint,
+            source_view_sha256: self.view.digest(),
+            authority_sha256: &self.binding.authority_digest,
             context_sha256: &context_digest,
         };
         let admitted = NativeDependencyBatch {
@@ -755,8 +770,8 @@ impl GoWorkspaceSnapshotEvidence<'_> {
         facts.extend_from_slice(projection.observation().observations());
         let mut issues = existing.issues().to_vec();
         issues.extend_from_slice(projection.observation().issues());
-        self.observed = Some(ObservedImplementation::from_facts(
-            &self.source.binding.source_fingerprint,
+        *self.observed = Some(ObservedImplementation::from_facts(
+            &self.binding.source_fingerprint,
             "fortress-go-compiler-workspace-and-test-imports",
             "0.1.0",
             facts,
@@ -843,6 +858,15 @@ pub(crate) struct WorkspaceFacts {
 
 type OverlayLauncher = dyn Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Send + Sync;
 
+type TestSelector =
+    dyn Fn(&SourceView) -> Result<(String, Vec<GoSelectedTestInventory>), String> + Send + Sync;
+#[derive(Serialize)]
+struct OverlayContext<'a>(
+    &'a GoBuildContext,
+    GoCollectorPin<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")] Option<&'a str>,
+);
+
 /// Pinned compiler input for read-only Go workspace overlays. The caller
 /// supplies a trusted worker independently of the proposed source.
 pub struct GoOverlayHost {
@@ -850,6 +874,7 @@ pub struct GoOverlayHost {
     executable: String,
     supervisor: String,
     toolchain: String,
+    selector: Option<(String, Box<TestSelector>)>,
     launch: Box<OverlayLauncher>,
 }
 
@@ -865,10 +890,45 @@ impl GoOverlayHost {
             executable: pin.executable_sha256.into(),
             supervisor: pin.supervisor_context_sha256.into(),
             toolchain: pin.go_toolchain.into(),
+            selector: None,
             launch: Box::new(launch),
         }
     }
 
+    /// Bind trusted native declaration and body observation to each immutable view.
+    /// The selector must compile the exact view without executing project tests.
+    #[must_use]
+    pub fn with_test_selection(
+        mut self,
+        identity: String,
+        select: impl Fn(&SourceView) -> Result<(String, Vec<GoSelectedTestInventory>), String>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.selector = Some((identity, Box::new(select)));
+        self
+    }
+    pub(crate) fn selects_tests(&self) -> bool {
+        self.selector.is_some()
+    }
+    pub(crate) fn select_tests(
+        &self,
+        view: &SourceView,
+    ) -> Result<Option<(String, Vec<GoSelectedTestInventory>)>, String> {
+        self.selector
+            .as_ref()
+            .map(|(_, select)| select(view))
+            .transpose()
+    }
+    pub(crate) fn binding_context(&self) -> impl Serialize + '_ {
+        let (build, pin) = self.context();
+        OverlayContext(
+            build,
+            pin,
+            self.selector.as_ref().map(|(id, _)| id.as_str()),
+        )
+    }
     pub(crate) fn context(&self) -> (&GoBuildContext, GoCollectorPin<'_>) {
         (
             &self.build,
@@ -885,6 +945,7 @@ impl GoOverlayHost {
         view: &SourceView,
         binding: &NativeObservationBinding,
         actual: bool,
+        tests: &[GoSelectedTestInventory],
     ) -> Result<WorkspaceFacts, GoObservationError> {
         if std::env::consts::ARCH != "x86_64" {
             return Err(GoObservationError::UnsupportedContext);
@@ -910,7 +971,7 @@ impl GoOverlayHost {
             comparison: None,
         };
         let (build, pin) = self.context();
-        observe_workspace_view(
+        let mut facts = observe_workspace_view(
             view,
             binding,
             actual,
@@ -919,7 +980,18 @@ impl GoOverlayHost {
             &pin,
             &self.launch,
             9,
-        )
+        )?;
+        if self.selects_tests() {
+            let modules = members.iter().map(|m| m.module_path).collect::<Vec<_>>();
+            WorkspaceTestImports {
+                view,
+                binding,
+                receipt: &facts.receipt,
+                observed: &mut facts.observed,
+            }
+            .admit_test_imports(tests, &modules)?;
+        }
+        Ok(facts)
     }
 }
 

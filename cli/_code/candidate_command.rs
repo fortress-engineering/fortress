@@ -368,6 +368,10 @@ fn parse(args: &[String]) -> Result<OverlayRequest<'_>, MigrationError> {
             "--format",
             "--original-state",
             "--go-host",
+            "--go-test-host",
+            "--go-tool",
+            "--go-tool-sha",
+            "--go-scratch",
             "--native-inspection",
         ]
         .contains(&key)
@@ -407,6 +411,14 @@ fn parse(args: &[String]) -> Result<OverlayRequest<'_>, MigrationError> {
         "reconcile" => vec!["--proposal", "--go-host"],
         _ => vec![],
     });
+    if allowed.contains(&"--go-host") {
+        allowed.extend([
+            "--go-test-host",
+            "--go-tool",
+            "--go-tool-sha",
+            "--go-scratch",
+        ]);
+    }
     if options.keys().any(|k| !allowed.contains(k)) {
         return Err(error("option does not apply to this overlay mode"));
     }
@@ -447,10 +459,7 @@ fn execute<O: Write>(args: &[String], output: &mut O) -> Result<(), MigrationErr
             .ok_or_else(|| error("explicit --proposal required"))?;
         let candidate = HypotheticalEvaluation::from_json_str(&load(&root, path)?)?;
         if mode == "reconcile" {
-            let host = options
-                .get("--go-host")
-                .map(|path| super::go_observation_command::overlay_host(&root, Path::new(path)))
-                .transpose()
+            let host = super::go_observation_command::selected_overlay_host(&root, &options)
                 .map_err(convert)?;
             serde_json::to_value(inspect_post_write_selected(
                 &root,
@@ -463,9 +472,10 @@ fn execute<O: Write>(args: &[String], output: &mut O) -> Result<(), MigrationErr
             serde_json::to_value(candidate).map_err(convert)?
         }
     } else {
-        let mut workspace = if let Some(registration) = options.get("--go-host") {
-            let host = super::go_observation_command::overlay_host(&root, Path::new(registration))
-                .map_err(convert)?;
+        let mut workspace = if let Some(host) =
+            super::go_observation_command::selected_overlay_host(&root, &options)
+                .map_err(convert)?
+        {
             if let Some(storage) = options.get("--storage-root") {
                 CandidateWorkspace::open_resident_with_go(
                     &root,

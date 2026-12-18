@@ -485,7 +485,9 @@ impl CandidateWorkspace {
         let physical_base = crate::audit::observe_candidate_source(&root).map_err(convert)?;
         let mut session = match resident {
             Some((storage, options))
-                if crate::audit::candidate_supports_session(&physical_base).map_err(convert)? =>
+                if go_host.as_ref().is_some_and(|host| host.selects_tests())
+                    || crate::audit::candidate_supports_session(&physical_base)
+                        .map_err(convert)? =>
             {
                 match Session::open_selected(&root, storage, options, go_host.clone()) {
                     Ok(session) => Some(session),
@@ -1244,7 +1246,7 @@ fn overlay_context(
         digest(&(
             "go-workspace-v9",
             context_ref,
-            host.context(),
+            host.binding_context(),
             std::env::consts::OS,
             std::env::consts::ARCH,
         ))?

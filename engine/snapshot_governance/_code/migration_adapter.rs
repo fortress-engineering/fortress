@@ -61,7 +61,7 @@ impl SelectedMigrationEvaluator {
             .map(|worker| {
                 serde_json::to_vec(&(
                     "go-workspace-v9",
-                    worker.context(),
+                    worker.binding_context(),
                     std::env::consts::OS,
                     std::env::consts::ARCH,
                 ))

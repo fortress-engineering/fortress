@@ -1135,7 +1135,91 @@ pub(super) fn observe_registered_workspace_tests(
 }
 
 /// Recheck the external registration and executable for every immutable view.
-pub(super) fn overlay_host(
+pub(super) fn selected_overlay_host(
+    root: &Path,
+    options: &std::collections::BTreeMap<&str, &str>,
+) -> Result<Option<fortress_core::go_observation::GoOverlayHost>, String> {
+    let path = |key: &str| options.get(key).map(PathBuf::from);
+    let tests = super::certification_host(
+        path("--go-test-host"),
+        None,
+        path("--go-tool"),
+        options.get("--go-tool-sha").map(|v| (*v).to_owned()),
+        path("--go-scratch"),
+    )
+    .map_err(|()| "Incomplete Go test host selection")?;
+    let Some(registration) = path("--go-host") else {
+        return if tests.is_some() {
+            Err("Go test selection requires --go-host".into())
+        } else {
+            Ok(None)
+        };
+    };
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let host = overlay_host(&root, &registration)?;
+    let Some(tests) = tests else {
+        return Ok(Some(host));
+    };
+    let expected = selection_identity(&root, &registration, &tests)?;
+    Ok(Some(host.with_test_selection(
+        expected.clone(),
+        move |view| {
+            if selection_identity(&root, &registration, &tests)? != expected {
+                return Err("SOURCE_DRIFT: Go selection changed".into());
+            }
+            let selected =
+                super::go_native_suite::with_staged_view(view, &tests.scratch, |stage| {
+                    super::projection_command::static_workspace(
+                        stage,
+                        &registration,
+                        &tests,
+                        |_, prepared, toolchain, inventories, _, _, version| {
+                            if version != 9 || prepared.source_view_digest() != view.digest() {
+                                return Err(fortress_core::audit::AuditError::InputMismatch(
+                                    "Go selection requires the exact v9 source".into(),
+                                ));
+                            }
+                            Ok((toolchain.to_owned(), inventories.to_vec()))
+                        },
+                    )
+                })?;
+            if selection_identity(&root, &registration, &tests)? != expected {
+                return Err("SOURCE_DRIFT: Go selection changed".into());
+            }
+            Ok(selected)
+        },
+    )))
+}
+
+fn selection_identity(
+    root: &Path,
+    registration: &Path,
+    tests: &super::GoCertificationHost,
+) -> Result<String, String> {
+    super::verifier_process::require_external_asset(&tests.tool, root)?;
+    super::verifier_process::require_external_asset(&tests.scratch, root)?;
+    if fortress_core::heavy_admission::DirectoryIdentity::capture(root)
+        .and_then(|identity| identity.matches(&tests.scratch))
+        .map_err(|error| error.to_string())?
+    {
+        return Err("Go scratch directory must be outside the project".into());
+    }
+    with_registered_collector(
+        root,
+        registration,
+        Mode::WorkspaceV9,
+        |build, analysis, _| {
+            with_registered_collector(root, &tests.registration, Mode::Tests, |context, pin, _| {
+                Ok(digest(
+                    &serde_json::to_vec(&(analysis, build, pin, context, &tests.tool_sha))
+                        .map_err(|e| e.to_string())?,
+                ))
+            })
+        },
+    )
+}
+
+fn overlay_host(
     root: &Path,
     registration: &Path,
 ) -> Result<fortress_core::go_observation::GoOverlayHost, String> {

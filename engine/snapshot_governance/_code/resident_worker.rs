@@ -387,15 +387,17 @@ fn parser_limit() -> SessionError {
     )
 }
 
-fn evaluation_error(error: &AuditError) -> SessionError {
+fn evaluation_error(error: &AuditError, selected_go_tests: bool) -> SessionError {
     let kind = if matches!(error, AuditError::ResidentSourceLimit { .. }) {
         SessionErrorKind::ResourceLimit
-    } else if matches!(
-        error,
-        AuditError::ProgramSemantics(crate::program_semantics::ProgramSemanticError::NativeGraph(
-            _
-        ))
-    ) {
+    } else if (selected_go_tests && matches!(error, AuditError::InputMismatch(_)))
+        || matches!(
+            error,
+            AuditError::ProgramSemantics(
+                crate::program_semantics::ProgramSemanticError::NativeGraph(_)
+            )
+        )
+    {
         SessionErrorKind::InvalidInput
     } else {
         SessionErrorKind::Evaluation
@@ -474,6 +476,10 @@ fn prepare_evaluation(
 ) -> EvaluationReply {
     *pending = PendingPreparation::Empty;
     let prior = if reuse { retained } else { None };
+    let selected_go_tests = input
+        .go
+        .as_ref()
+        .is_some_and(|(host, _)| host.selects_tests());
     let result = prepare_resident_view(
         input
             .go
@@ -488,8 +494,9 @@ fn prepare_evaluation(
     let result = if usage.exhausted {
         Err(parser_limit())
     } else {
-        result.map_err(|error| evaluation_error(&error)).map(
-            |(evaluation, mut preparation, work)| {
+        result
+            .map_err(|error| evaluation_error(&error, selected_go_tests))
+            .map(|(evaluation, mut preparation, work)| {
                 let preparation_bytes = preparation.accounted_resident_bytes();
                 let preparation_units = preparation.cached_unit_cardinality();
                 let preparation_bytes_by_owner = preparation.accounted_bytes_by_owner();
@@ -542,8 +549,7 @@ fn prepare_evaluation(
                     parser_rotated: false,
                     reasons,
                 }
-            },
-        )
+            })
     };
     EvaluationReply {
         result,

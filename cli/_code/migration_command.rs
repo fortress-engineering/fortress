@@ -112,6 +112,10 @@ fn parse(args: &[String]) -> Result<Request<'_>, MigrationError> {
             "--base-selection",
             "--reviewed-intent",
             "--go-host",
+            "--go-test-host",
+            "--go-tool",
+            "--go-tool-sha",
+            "--go-scratch",
             "--format",
         ]
         .contains(&key)
@@ -133,7 +137,13 @@ fn parse(args: &[String]) -> Result<Request<'_>, MigrationError> {
     };
     let mut allowed = vec!["--root", "--format"];
     if matches!(mode.as_str(), "preview" | "apply" | "recover") {
-        allowed.push("--go-host");
+        allowed.extend([
+            "--go-host",
+            "--go-test-host",
+            "--go-tool",
+            "--go-tool-sha",
+            "--go-scratch",
+        ]);
     }
     allowed.extend(match mode.as_str() {
         "preview" => vec!["--operations", "--base-selection", "--reviewed-intent"],
@@ -224,11 +234,8 @@ fn selected_evaluator(
     options: &Options<'_>,
     plan: Option<&MigrationPlan>,
 ) -> Result<SelectedMigrationEvaluator, MigrationError> {
-    let host = options
-        .get("--go-host")
-        .map(|path| super::go_observation_command::overlay_host(root, Path::new(path)))
-        .transpose()
-        .map_err(convert)?;
+    let host =
+        super::go_observation_command::selected_overlay_host(root, options).map_err(convert)?;
     SelectedMigrationEvaluator::new(host, plan)
 }
 
