@@ -148,6 +148,25 @@ func Load() (bool,error) { if Choice { return true, (*Fault)(nil) }; return fals
 func Good() (bool,error) { return true,nil }
 func Bad() (bool,error) { return true,(*Fault)(nil) }
 func Mixed() (bool,error) { if Choice { return true,nil }; return false,nil }
+var Alternate bool
+func LoopPair() (bool,error) {
+ x := true
+ for i:=0;i<3;i++ { if Choice { x = 4 > 3 } }
+ return x,nil
+}
+func JoinedPair() (v bool, err error) {
+ if Choice { v,err=true,(*Fault)(nil) }
+ return
+}
+func NestedPair() (v bool, err error) {
+ if Choice { if Alternate { v,err=true,(*Fault)(nil) } } else { v,err=true,(*Fault)(nil) }
+ return
+}
+func SeparatePair() (v bool, err error) {
+ if Choice { v=true }
+ if Alternate { err=(*Fault)(nil) }
+ return
+}
 func Later() (v bool, err error) { defer func(){v=Choice}(); return true,nil }
 """,
     "beta/beta.go": """package beta
@@ -240,6 +259,11 @@ func Reversed() bool { v, err := alpha.Load(); return !(err != nil || !v) }
 func Selected() bool { v, err := alpha.Load(); if err != nil { v = !v }; return v }
 func Dependent() bool { v, err := alpha.Mixed(); return v && err == nil }
 func Foreign() bool { v, err := alpha.Load(); if alpha.Choice { return v }; return err != nil }
+func PairedLoop() bool { v, err := alpha.LoopPair(); return v && err == nil }
+func Paired() bool { v, err := alpha.JoinedPair(); return v && err == nil }
+func PairedComplement() bool { v, err := alpha.JoinedPair(); return !v || err != nil }
+func PairedNested() bool { v, err := alpha.NestedPair(); return v && err == nil }
+func Separate() bool { v, err := alpha.SeparatePair(); return v && err == nil }
 func Repeated() bool { v, _ := alpha.Load(); _, e := alpha.Load(); return v && e == nil }
 """,
 }
@@ -259,6 +283,12 @@ func TestNilReceiver(t *testing.T) {
 func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
+  for _, other := range []bool{false,true} {
+   alpha.Alternate = other
+   if !PairedLoop() || Paired() || !PairedComplement() || PairedNested() || Separate() != (b && !other) {
+    t.Fatal("return pair", b, other)
+   }
+  }
   if !InRange() || Neither() || Uncertain()==b { t.Fatal("short circuit", b) }
   if Both() || !Either() || Reversed() || Selected() || Dependent()!=b || Foreign()!=b || Repeated() {
    t.Fatal("correlated branch selection", b)
@@ -558,7 +588,8 @@ def check_ssa(go, worker, digest, environment, directory):
             if "constant_bool_return" in d} == {
                 "Same": False, "Flag": True, "Joined": False, "LoopJoined": True, "Unused": False,
                 "InRange": True, "Neither": False, "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False,
-                "Changed": False, "Both": False, "Either": True, "Reversed": False, "Selected": False}
+                "Changed": False, "Both": False, "Either": True, "Reversed": False, "Selected": False,
+                "PairedLoop": True, "Paired": False, "PairedComplement": True, "PairedNested": False}
     sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
     literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
     assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [

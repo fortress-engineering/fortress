@@ -701,6 +701,48 @@ func nilConstant(v ssa.Value) bool {
 	return ok && c.IsNil()
 }
 
+// Phi edges are indexed by predecessor within one block only. Preserve
+// paired assignments at a common return, including nested joins. Never
+// zip independently merged slots just because their edge counts match.
+func collectExitPairs(v, err ssa.Value, exits map[boolErrorExit]bool) bool {
+	type pair struct{ value, failure ssa.Value }
+	pending := []pair{{v, err}}
+	for i := 0; i < len(pending); i++ {
+		p := pending[i]
+		errorPhi, merged := p.failure.(*ssa.Phi)
+		if !merged {
+			// A concrete typed nil still boxes into a non-nil interface.
+			_, boxed := p.failure.(*ssa.MakeInterface)
+			if !boxed && !nilConstant(p.failure) {
+				return false
+			}
+			// With a fixed error, the existing bounded scalar walk handles
+			// loop-carried values without repeatedly expanding a backedge.
+			value, exact := exactBool(p.value)
+			if !exact {
+				return false
+			}
+			exits[boolErrorExit{value, !boxed}] = true
+			continue
+		}
+		values, paired := p.value.(*ssa.Phi)
+		if paired && values.Block() != errorPhi.Block() {
+			return false
+		}
+		if len(errorPhi.Edges) == 0 || len(errorPhi.Edges) > 256-len(pending) {
+			return false
+		}
+		for j, failure := range errorPhi.Edges {
+			value := p.value
+			if paired {
+				value = values.Edges[j]
+			}
+			pending = append(pending, pair{value, failure})
+		}
+	}
+	return true
+}
+
 func boolErrorExits(fn *ssa.Function, depth int) map[boolErrorExit]bool {
 	if depth == 0 || !boolErrorFunction(fn) {
 		return nil
@@ -729,13 +771,9 @@ func boolErrorExits(fn *ssa.Function, depth int) map[boolErrorExit]bool {
 					}
 					return boolErrorExits(forwarded.Common().StaticCallee(), depth-1)
 				}
-				value, exact := exactBool(v)
-				// Boxing a concrete typed nil still produces a non-nil interface.
-				_, boxed := err.(*ssa.MakeInterface)
-				if !exact || (!boxed && !nilConstant(err)) {
+				if !collectExitPairs(v, err, exits) {
 					return nil
 				}
-				exits[boolErrorExit{value, !boxed}] = true
 			}
 		}
 	}
