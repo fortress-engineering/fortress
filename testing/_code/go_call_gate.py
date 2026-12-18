@@ -142,6 +142,13 @@ func PackageField() { func(){ Shared.On = !Shared.On }() }
 func (s *Switch) Async() { done := make(chan bool); go func(){ s.On = true; done <- true }(); <-done }
 func (s *Switch) Escape() { f := func(){ s.On = true }; replace(&s); f() }
 func replace(p **Switch) { *p = &Switch{} }
+type Fault struct{}
+func (*Fault) Error() string { return "failure" }
+func Load() (bool,error) { if Choice { return true, (*Fault)(nil) }; return false,nil }
+func Good() (bool,error) { return true,nil }
+func Bad() (bool,error) { return true,(*Fault)(nil) }
+func Mixed() (bool,error) { if Choice { return true,nil }; return false,nil }
+func Later() (v bool, err error) { defer func(){v=Choice}(); return true,nil }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -212,6 +219,17 @@ func Concurrent() bool { c := make(chan bool, 1); go func() { c <- alpha.Flag() 
 func Ambiguous(b bool) bool { f := func() bool { return true }; if b { f = func() bool { return false } }; return f() }
 func Nested() bool { return func() bool { return func() bool { return alpha.Flag() }() }() }
 func Unused() bool { _ = func() bool { return alpha.Flag() }; return false }
+func Project() bool { v, _ := alpha.Good(); return v }
+func Boxed() bool { _, err := alpha.Bad(); return err == nil }
+func Missing() bool { _, err := alpha.Good(); return nil != err }
+func Guard() bool { v, err := alpha.Load(); if err != nil { return false }; return v }
+func Pair() (bool,error) { return alpha.Bad() }
+func ViaPair() bool { _, err := Pair(); return err == nil }
+func Conflict() bool { v, err := alpha.Mixed(); if err != nil { return false }; return v }
+func Changed() bool { v, _ := alpha.Good(); return !v }
+func Delayed() bool { v, _ := alpha.Later(); return v }
+func Cycle() (bool,error) { return Cycle() }
+func Recursive() bool { v, _ := Cycle(); return v }
 """,
 }
 
@@ -230,6 +248,9 @@ func TestNilReceiver(t *testing.T) {
 func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
+  if !Project() || Boxed() || Missing() || Guard() || ViaPair() || Conflict()!=b || Changed() || Delayed()!=b {
+   t.Fatal("correlated results", b)
+  }
   if !Inline() || Captured(b) != b || !DeferredResult() || !Concurrent() || Ambiguous(b) == b || !Nested() || Unused() {
    t.Fatal("literal calls", b)
   }
@@ -460,7 +481,8 @@ def check_ssa(go, worker, digest, environment, directory):
     assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag", "Unused"}
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {
-                "Same": False, "Flag": True, "Joined": False, "LoopJoined": True, "Unused": False}
+                "Same": False, "Flag": True, "Joined": False, "LoopJoined": True, "Unused": False,
+                "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False}
     sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
     literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
     assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [

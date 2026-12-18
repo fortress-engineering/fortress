@@ -539,11 +539,151 @@ func exactBool(value ssa.Value) (bool, bool) {
 	return result, ok && found
 }
 
+// Preserve the correlation between result slots. Joining the Boolean and
+// error independently would admit combinations absent from every return.
+type boolErrorExit struct{ value, nilError bool }
+
+func boolErrorFunction(fn *ssa.Function) bool {
+	if fn == nil || fn.Parent() != nil || fn.Synthetic != "" || fn.Recover != nil || len(fn.Blocks) == 0 {
+		return false
+	}
+	sig := fn.Signature
+	r := sig.Results()
+	return sig.Recv() == nil && sig.TypeParams().Len() == 0 && sig.Params().Len() == 0 &&
+		r.Len() == 2 && types.Identical(r.At(0).Type(), types.Typ[types.Bool]) &&
+		types.Identical(r.At(1).Type(), types.Universe.Lookup("error").Type())
+}
+
+func resultSlot(v ssa.Value, call *ssa.Call, index int) bool {
+	x, ok := v.(*ssa.Extract)
+	return ok && call != nil && x.Tuple == call && x.Index == index
+}
+
+func nilConstant(v ssa.Value) bool {
+	c, ok := v.(*ssa.Const)
+	return ok && c.IsNil()
+}
+
+func boolErrorExits(fn *ssa.Function, depth int) map[boolErrorExit]bool {
+	if depth == 0 || !boolErrorFunction(fn) {
+		return nil
+	}
+	exits := make(map[boolErrorExit]bool)
+	live := reachableBlocks(fn)
+	var forwarded *ssa.Call
+	for _, block := range fn.Blocks {
+		if !live[block.Index] {
+			continue
+		}
+		for _, inst := range block.Instrs {
+			switch op := inst.(type) {
+			case *ssa.Call:
+				if forwarded != nil || len(fn.Blocks) != 1 {
+					return nil
+				}
+				forwarded = op
+			case ssa.CallInstruction, *ssa.RunDefers, *ssa.Panic:
+				return nil
+			case *ssa.Return:
+				v, err := op.Results[0], op.Results[1]
+				if forwarded != nil {
+					if !resultSlot(v, forwarded, 0) || !resultSlot(err, forwarded, 1) {
+						return nil
+					}
+					return boolErrorExits(forwarded.Common().StaticCallee(), depth-1)
+				}
+				value, exact := exactBool(v)
+				// Boxing a concrete typed nil still produces a non-nil interface.
+				_, boxed := err.(*ssa.MakeInterface)
+				if !exact || (!boxed && !nilConstant(err)) {
+					return nil
+				}
+				exits[boolErrorExit{value, !boxed}] = true
+			}
+		}
+	}
+	return exits
+}
+
+func projectedBool(v ssa.Value, call *ssa.Call, exit boolErrorExit) (bool, bool) {
+	if resultSlot(v, call, 0) {
+		return exit.value, true
+	}
+	if cmp, ok := v.(*ssa.BinOp); ok && (cmp.Op == token.EQL || cmp.Op == token.NEQ) {
+		if (resultSlot(cmp.X, call, 1) && nilConstant(cmp.Y)) ||
+			(resultSlot(cmp.Y, call, 1) && nilConstant(cmp.X)) {
+			return exit.nilError == (cmp.Op == token.EQL), true
+		}
+	}
+	return exactBool(v)
+}
+
+// Follow only SSA branches decided by the same result or a compiler
+// constant. Cycles, recovery, additional invocations and unknown guards
+// withhold the proof. This says nothing about effects or termination.
+func projectionExit(fn *ssa.Function, call *ssa.Call, exit boolErrorExit) (bool, bool) {
+	block := fn.Blocks[0]
+	for steps := 0; steps < len(fn.Blocks); steps++ {
+		switch end := block.Instrs[len(block.Instrs)-1].(type) {
+		case *ssa.Return:
+			return projectedBool(end.Results[0], call, exit)
+		case *ssa.If:
+			test, known := projectedBool(end.Cond, call, exit)
+			if !known {
+				return false, false
+			}
+			if test {
+				block = block.Succs[0]
+			} else {
+				block = block.Succs[1]
+			}
+		case *ssa.Jump:
+			block = block.Succs[0]
+		default:
+			return false, false
+		}
+	}
+	return false, false
+}
+
+func boolProjection(fn *ssa.Function) *bool {
+	var call *ssa.Call
+	for _, block := range fn.Blocks {
+		for _, inst := range block.Instrs {
+			switch op := inst.(type) {
+			case *ssa.Call:
+				if call != nil || block.Index != 0 {
+					return nil
+				}
+				call = op
+			case ssa.CallInstruction, *ssa.RunDefers, *ssa.Panic:
+				return nil
+			}
+		}
+	}
+	if call == nil {
+		return nil
+	}
+	var result *bool
+	for exit := range boolErrorExits(call.Common().StaticCallee(), 16) {
+		value, known := projectionExit(fn, call, exit)
+		if !known || (result != nil && *result != value) {
+			return nil
+		}
+		result = &value
+	}
+	return result
+}
+
 // Use the compiler's lifted values. A missing or disagreeing normal exit
 // cannot establish a singleton domain. Do not infer termination or purity.
 func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []bool) {
 	object, ok := fn.Object().(*types.Func)
 	if !ok || fn.Synthetic != "" || fn.Recover != nil || !nullaryBool(fn.Signature) {
+		return
+	}
+	if projected := boolProjection(fn); projected != nil {
+		out.returns[object] = projected
 		return
 	}
 	var result *bool
@@ -933,6 +1073,9 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	}
 	for _, pkg := range workspace {
 		pkg.Build()
+	}
+	// Cross-package result projections require every source body to be built.
+	for _, pkg := range workspace {
 		for id, obj := range graph.members[pkg.Pkg.Path()].info.Defs {
 			if f, ok := obj.(*types.Func); ok && id.Name != "_" {
 				if fn := program.FuncValue(f); fn != nil {
