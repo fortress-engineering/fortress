@@ -291,11 +291,20 @@ func init() { panic("must never run") }
                 "alpha/leaf_test.go": b"package alpha\nfunc leaf() bool { return true }\n"}
     for name, raw in selected.items():
         (directory / name).write_bytes(raw)
+    installed = directory / "User applications - 安装" / worker.name
+    installed.parent.mkdir()
+    shutil.copy2(worker, installed)
+    env = dict(environment, GO111MODULE="on", GOWORK=str(directory / "go.work"),
+               FORTRESS_GO_TEST_SSA_DIR=str(scratch))
+    version = subprocess.run([installed, "-V=full"], cwd=directory, env=env,
+                             capture_output=True, check=True, timeout=30)
+    digest = hashlib.sha256(worker.read_bytes()).hexdigest()
+    assert version.stdout.split() == [b"fortresstestssa", b"version", b"devel",
+                                      b"buildID=" + digest.encode()]
     result = subprocess.run(
-        [go, "vet", "-vettool=" + str(worker.resolve()), "./alpha", "./beta"],
+        [go, "vet", "-vettool=" + str(installed.resolve()), "./alpha", "./beta"],
         cwd=directory, capture_output=True, timeout=180,
-        env=dict(environment, GO111MODULE="on", GOWORK=str(directory / "go.work"),
-                 FORTRESS_GO_TEST_SSA_DIR=str(scratch)),
+        env=env,
     )
     assert result.returncode == 0, result.stderr[-1000:]
     files = {row["file"]: row for path in scratch.glob("*.json")

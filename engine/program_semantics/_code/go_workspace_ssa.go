@@ -1,12 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -264,7 +267,34 @@ func observeTestSSA(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
+// Go 1.22 parses vet tool identity by whitespace. The pinned x/tools
+// version prints the full executable path, which splits in installed slots
+// such as "User applications". Keep the content digest and a single name.
+func testSSAVersion() error {
+	path, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return err
+	}
+	_, err = fmt.Printf("fortresstestssa version devel buildID=%x\n", hash.Sum(nil))
+	return err
+}
+
 func runTestSSA() {
+	if len(os.Args) == 2 && os.Args[1] == "-V=full" {
+		if testSSAVersion() != nil {
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
 	unitchecker.Main(&analysis.Analyzer{
 		Name: "fortresstestssa", Doc: "collect source-bound Go test call targets",
 		Requires: []*analysis.Analyzer{buildssa.Analyzer}, Run: observeTestSSA,
