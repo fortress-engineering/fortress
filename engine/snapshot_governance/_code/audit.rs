@@ -1041,7 +1041,7 @@ fn compile_repository_state_view_selected(
     let root = root.as_ref();
     let (project, observation, files) = capture_resident_source(root, limits)?;
     let source_ref = certification_source_digest(&files);
-    let analysis = match prepare_analysis_from_observed(project, observation, files) {
+    let analysis = match prepare_analysis_from_observed(project, observation, files, &[]) {
         Ok(analysis) => analysis,
         Err(
             error @ (AuditError::Project(_)
@@ -1264,13 +1264,14 @@ fn portable_audit(stack: &CertificationSemanticStack) -> Result<serde_json::Valu
 /// evaluation, not a certification result or native execution claim.
 pub struct RepositoryGoCcgPreparation {
     ccg: ContractCoherencyGraph,
+    selected_go_tests: Vec<CcgObservedTestFact>,
     source: CertificationSourceIdentity,
     source_view_digest: String,
     authority_digest: String,
 }
 
 impl RepositoryGoCcgPreparation {
-    /// CCG compiled from the complete selected Go Test facts.
+    /// CCG compiled from governed Rust and selected Go Test declarations.
     #[must_use]
     pub const fn ccg(&self) -> &ContractCoherencyGraph {
         &self.ccg
@@ -1314,18 +1315,9 @@ pub fn compile_repository_go_ccg(
             "Go CCG source or inventory differs".into(),
         ));
     }
-    let analysis = prepare_analysis(root)?;
-    let source_digest = certification_source_digest(&analysis.observed_files);
-    if source_digest != expected.digest
-        || source_digest != certification_source_digest(physical.source_files())
-    {
-        return Err(AuditError::InputMismatch(
-            "Go CCG ordinary source differs".into(),
-        ));
-    }
     let mut observed = Vec::with_capacity(facts.len());
     for fact in facts {
-        let bytes = analysis.observed_files.get(fact.path()).ok_or_else(|| {
+        let bytes = physical.source_files().get(fact.path()).ok_or_else(|| {
             AuditError::InputMismatch(format!("Go Test source is absent: {}", fact.path()).into())
         })?;
         if format!("sha256:{:x}", Sha256::digest(bytes)) != fact.source_digest() {
@@ -1350,17 +1342,16 @@ pub fn compile_repository_go_ccg(
             "Go CCG Test inventory differs".into(),
         ));
     }
-    let logical_contracts = analysis
-        .project_configuration
-        .as_ref()
-        .map(logical_contract_sources)
-        .unwrap_or_default();
-    let compilation = compile_contract_coherency_graph_with_logical_modules(
-        &analysis.observed_files,
-        &ContractStandardIndex::from_bundle(&analysis.standard.bundle),
-        Some(&observed),
-        &logical_contracts,
-    );
+    let analysis = prepare_analysis_with_tests(root, &observed)?;
+    let source_digest = certification_source_digest(&analysis.observed_files);
+    if source_digest != expected.digest
+        || source_digest != certification_source_digest(physical.source_files())
+    {
+        return Err(AuditError::InputMismatch(
+            "Go CCG ordinary source differs".into(),
+        ));
+    }
+    let compilation = analysis.ccg_compilation;
     let ccg = compilation.graph().cloned().ok_or_else(|| {
         AuditError::ContractState(
             compilation
@@ -1372,14 +1363,10 @@ pub fn compile_repository_go_ccg(
                 .into(),
         )
     })?;
-    if ccg.observed_tests() != Some(observed.as_slice()) {
-        return Err(AuditError::InputMismatch(
-            "Go CCG lost selected Test facts".into(),
-        ));
-    }
     physical.revalidate()?;
     Ok(RepositoryGoCcgPreparation {
         ccg,
+        selected_go_tests: observed,
         source: expected.clone(),
         source_view_digest: expected_source_view.into(),
         authority_digest: expected_authority.into(),
@@ -4613,7 +4600,7 @@ fn compile_source_bound_go_stack_selected<'a>(
             "Go CCG no longer matches the physical Snapshot".into(),
         ));
     }
-    let analysis = prepare_analysis(root)?;
+    let analysis = prepare_analysis_with_tests(root, &go_ccg.selected_go_tests)?;
     if certification_source_digest(&analysis.observed_files) != go_ccg.source().digest {
         return Err(AuditError::InputMismatch(
             "Go CCG no longer matches ordinary Certification source".into(),
@@ -4621,11 +4608,7 @@ fn compile_source_bound_go_stack_selected<'a>(
     }
     let source_manifest_digest = analysis.source_manifest.entries_digest().to_owned();
     let source_identity = analysis.source_identity.clone();
-    let selected_tests = go_ccg
-        .ccg()
-        .observed_tests()
-        .ok_or_else(|| AuditError::ContractState("Go CCG lacks source-observed Tests".into()))?;
-    let prepared = prepare_audit_from_analysis_with_tests(root, analysis, Some(selected_tests))?;
+    let prepared = prepare_audit_from_analysis(root, analysis)?;
     let selected_ccg = prepared.ccg_compilation.graph().ok_or_else(|| {
         AuditError::ContractState("Go Test facts did not compile a repository CCG".into())
     })?;
@@ -4648,12 +4631,17 @@ fn compile_source_bound_go_stack_selected<'a>(
             physical.source_files(),
         )
         .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?;
-        let mut ids = selected_facts
+        let actual = selected_facts
             .iter()
-            .filter_map(crate::go_test_analyzer::GoTestGovernanceFact::id)
-            .collect::<Vec<_>>();
-        ids.sort_unstable();
-        if ids.len() != selected_facts.len() || ids != go_ccg.source().eligible_test_ids {
+            .filter_map(crate::go_test_analyzer::GoTestGovernanceFact::governed_fact)
+            .collect::<BTreeSet<_>>();
+        if actual.len() != selected_facts.len()
+            || actual.len() != go_ccg.selected_go_tests.len()
+            || !go_ccg
+                .selected_go_tests
+                .iter()
+                .all(|fact| actual.contains(fact))
+        {
             return Err(AuditError::InputMismatch(
                 "Go workspace Test declarations differ from CCG".into(),
             ));
@@ -8441,8 +8429,15 @@ const fn projection_uses_standard(kind: ProjectionKind) -> bool {
 }
 
 fn prepare_analysis(root: &Path) -> Result<PreparedAnalysis, AuditError> {
+    prepare_analysis_with_tests(root, &[])
+}
+
+fn prepare_analysis_with_tests(
+    root: &Path,
+    selected_tests: &[CcgObservedTestFact],
+) -> Result<PreparedAnalysis, AuditError> {
     let (project, observation, observed_files) = capture_resident_source(root, None)?;
-    prepare_analysis_from_observed(project, observation, observed_files)
+    prepare_analysis_from_observed(project, observation, observed_files, selected_tests)
 }
 
 /// Prepares only existing source, authority and CCG/reference products for inspection.
@@ -8512,7 +8507,7 @@ fn prepare_analysis_from_view(view: SourceView) -> Result<PreparedAnalysis, Audi
         .map_err(|error| AuditError::InputMismatch(error.to_string().into()))?
     };
     verify_project_view_binding(&project, &observed_files)?;
-    prepare_analysis_from_observed(project, observation, observed_files)
+    prepare_analysis_from_observed(project, observation, observed_files, &[])
 }
 
 fn project_native_artifact_ownership(
@@ -8545,10 +8540,47 @@ fn project_native_artifact_ownership(
     (selected.ownerships().to_vec(), diagnostics)
 }
 
+// Compose declarations before resolving ownership. Execution eligibility
+// remains local to the exact native suite and its inventory digest.
+fn compose_test_declarations(
+    rust_tests: &[RustTestObservation],
+    selected_tests: &[CcgObservedTestFact],
+) -> Result<Vec<CcgObservedTestFact>, AuditError> {
+    let mut facts = rust_tests
+        .iter()
+        .filter_map(RustTestObservation::governed_fact)
+        .map(|fact| CcgObservedTestFact::from(&fact))
+        .collect::<Vec<_>>();
+    // Preserve existing single-language order and evidence identities.
+    if selected_tests.is_empty() {
+        return Ok(facts);
+    }
+    if facts.is_empty() {
+        return Ok(selected_tests.to_vec());
+    }
+    facts.extend_from_slice(selected_tests);
+    facts.sort();
+    for pair in facts.windows(2) {
+        if pair[0].id() == pair[1].id() {
+            return Err(AuditError::InputMismatch(
+                format!(
+                    "ambiguous Test identity {} at {} and {}",
+                    pair[0].id(),
+                    pair[0].path(),
+                    pair[1].path()
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(facts)
+}
+
 fn prepare_analysis_from_observed(
     project: LoadedProjectAuthority,
     observation: RepositoryObservation,
     observed_files: SourceView,
+    selected_tests: &[CcgObservedTestFact],
 ) -> Result<PreparedAnalysis, AuditError> {
     let source_manifest =
         SourceManifest::from_observation(&observation, &project.observation_policy)
@@ -8563,11 +8595,7 @@ fn prepare_analysis_from_observed(
             .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
     )
     .map_err(AuditError::RustAnalyzer)?;
-    let observed_test_facts = rust_tests
-        .iter()
-        .filter_map(RustTestObservation::governed_fact)
-        .map(|fact| CcgObservedTestFact::from(&fact))
-        .collect::<Vec<_>>();
+    let observed_test_facts = compose_test_declarations(&rust_tests, selected_tests)?;
     let logical_contracts = project
         .configuration
         .as_ref()
@@ -9108,13 +9136,6 @@ fn prepare_audit(root: &Path) -> Result<PreparedAudit, AuditError> {
     prepare_audit_from_analysis(root, analysis)
 }
 
-fn prepare_audit_from_analysis(
-    root: &Path,
-    analysis: PreparedAnalysis,
-) -> Result<PreparedAudit, AuditError> {
-    prepare_audit_from_analysis_with_tests(root, analysis, None)
-}
-
 fn read_finding_governance(
     observed_files: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<FindingGovernanceDocument>, AuditError> {
@@ -9130,10 +9151,9 @@ fn read_finding_governance(
         })
         .transpose()
 }
-fn prepare_audit_from_analysis_with_tests(
+fn prepare_audit_from_analysis(
     _root: &Path,
     analysis: PreparedAnalysis,
-    selected_tests: Option<&[CcgObservedTestFact]>,
 ) -> Result<PreparedAudit, AuditError> {
     let project_document = analysis.project_document.ok_or_else(|| {
         AuditError::ProjectAuthority(
@@ -9156,17 +9176,7 @@ fn prepare_audit_from_analysis_with_tests(
         .iter()
         .filter_map(RustTestObservation::governed_fact)
         .collect::<Vec<_>>();
-    let observed_test_facts = selected_tests.map_or_else(
-        || rust_tests.iter().map(CcgObservedTestFact::from).collect(),
-        <[CcgObservedTestFact]>::to_vec,
-    );
-    let logical_contracts = logical_contract_sources(&project);
-    let ccg_compilation = compile_contract_coherency_graph_with_logical_modules(
-        &observed_files,
-        &ContractStandardIndex::from_bundle(&standard.bundle),
-        Some(&observed_test_facts),
-        &logical_contracts,
-    );
+    let ccg_compilation = analysis.ccg_compilation;
     let ccg = ccg_compilation.graph().ok_or_else(|| {
         AuditError::ContractState(
             ccg_compilation
@@ -10067,7 +10077,7 @@ pub struct FindingCapture {
 pub fn capture_finding_adoption(root: &Path) -> Result<FindingCapture, AuditError> {
     let (project, observation, files) =
         capture_resident_source(root, Some((32 * 1024 * 1024, 50_000)))?;
-    let analysis = prepare_analysis_from_observed(project, observation, files)?;
+    let analysis = prepare_analysis_from_observed(project, observation, files, &[])?;
     if analysis.project_state != ProjectGovernanceState::Declared
         || analysis.ccg().is_none()
         || !analysis.ownership_diagnostics.is_empty()

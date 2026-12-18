@@ -481,6 +481,14 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     );
     for (path, source) in [
         (
+            "beta/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "beta/src/lib.rs",
+            "/// `T-AF-CERTIFICATION-0001-R01-105`\n/// Fortress classification: infrastructure\n#[test]\nfn rust_consumer() {}\n",
+        ),
+        (
             "alpha/only/only_test.go",
             "package only\nimport \"testing\"\n// `T-AF-CERTIFICATION-0001-R01-103`\n// Fortress classification: infrastructure\nfunc TestOnly(t *testing.T) {}\n",
         ),
@@ -592,7 +600,20 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         prepared.authority_digest(),
     )
     .unwrap();
-    assert_eq!(go_ccg.ccg().observed_tests().unwrap().len(), 4);
+    let tests = go_ccg.ccg().observed_tests().unwrap();
+    assert_eq!(tests.len(), 5);
+    let rust = tests
+        .iter()
+        .find(|fact| fact.path() == "beta/src/lib.rs")
+        .unwrap();
+    assert_eq!(rust.id(), "T-AF-CERTIFICATION-0001-R01-105");
+    assert!(
+        !go_ccg
+            .source()
+            .eligible_test_ids
+            .iter()
+            .any(|id| id == rust.id())
+    );
     assert_eq!(go_ccg.source(), prepared.identity());
     assert_eq!(go_ccg.source_view_digest(), prepared.source_view_digest());
     assert_eq!(go_ccg.authority_digest(), prepared.authority_digest());
@@ -606,13 +627,13 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        projected_ccg["verification"]["observed_tests"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
-    );
+    let projected = projected_ccg["verification"]["observed_tests"]
+        .as_array()
+        .unwrap();
+    assert_eq!(projected.len(), 5);
+    assert!(projected.iter().any(|row| row["id"] == rust.id()
+        && row["path"] == rust.path()
+        && row["symbol"] == rust.symbol()));
     let audit: serde_json::Value = serde_json::from_str(&projection.audit_json).unwrap();
     assert!(audit["summary"]["unsupported"].as_u64().unwrap() > 0);
     let workspace = || fortress_core::audit::GoCertificationWorkspace {
