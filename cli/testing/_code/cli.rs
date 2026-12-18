@@ -3084,6 +3084,33 @@ fn python_dependency_cli_refuses_a_repository_controlled_root_scope() {
     assert_eq!(fs::read(scope).unwrap(), declaration);
 }
 
+fn check_cargo_target_identity(target: &Path, certify: impl Fn(&str) -> Output) {
+    let mut entries = fs::read_dir(target).unwrap();
+    let marker = entries
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("source.sha256");
+    assert!(entries.next().is_none());
+    let original = fs::read(&marker).unwrap();
+    let mut altered = original.clone();
+    let suffix = altered.last_mut().unwrap();
+    *suffix = if *suffix == b'0' { b'1' } else { b'0' };
+    fs::write(&marker, altered).unwrap();
+    let rejected = certify("suite");
+    let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+    assert_eq!(rejected.status.code(), Some(i32::from(EXIT_USAGE)));
+    assert!(
+        rejected.stdout.is_empty()
+            && diagnostic.contains(
+                "Rust certification execution failed: Cargo target source identity mismatch"
+            ),
+        "{diagnostic}"
+    );
+    fs::write(marker, original).unwrap();
+}
+
 /// `T-RUST-HARNESS-COVERAGE-002`
 /// Fortress classification: infrastructure
 #[test]
@@ -3139,6 +3166,36 @@ fn certification_rejects_same_name_from_a_different_cargo_target() {
     let certificate: serde_json::Value = serde_json::from_slice(&selected.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&selected.stderr)));
     assert!(certificate["obligations"].is_array());
+    check_cargo_target_identity(&external.root.join("target"), certify);
+    let declared = root.join("engine/_code/declared.rs");
+    let original = fs::read_to_string(&declared).unwrap();
+    let stamp = fs::metadata(&declared).unwrap().modified().unwrap();
+    for (body, reason) in [
+        ("let _: u32 = false;", "no successful Cargo build"),
+        ("std::process::exit(9);", "harness failure summary disagree"),
+    ] {
+        fs::write(&declared, original.replace("{}", &format!("{{{body}}}"))).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&declared)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let incomplete = certify("suite");
+        let message = String::from_utf8_lossy(&incomplete.stderr);
+        assert_eq!(
+            incomplete.status.code(),
+            Some(i32::from(EXIT_USAGE)),
+            "{message}"
+        );
+        assert!(
+            incomplete.stdout.is_empty() && message.contains(reason),
+            "{message}"
+        );
+    }
+    fs::write(&declared, original).unwrap();
+    let restored = certify("suite");
+    assert_eq!(selected.stdout, restored.stdout);
     let replaced = certify("shadow");
     let diagnostics = String::from_utf8_lossy(&replaced.stderr);
     assert_eq!(

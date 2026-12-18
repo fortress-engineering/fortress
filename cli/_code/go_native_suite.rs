@@ -9,8 +9,9 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use super::SuiteScratch as ScratchSession;
 use fortress_core::audit::GoWorkspaceAuthoredSource;
 use fortress_core::certification::{
     CertificationSourceIdentity, GoSuiteExecution, GoSuiteOutcome, GoSuitePackageExecution,
@@ -21,7 +22,6 @@ use fortress_core::go_observation::{
 };
 use fortress_core::go_suite::GoMappedSuiteObservation;
 use fortress_core::go_test_analyzer::{GoTestGovernanceFact, observe_go_test_governance};
-use fortress_core::heavy_admission::DirectoryIdentity;
 use fortress_core::observation::{
     ObservationLimits, ObservationPolicy, observe_repository_bounded, physical,
 };
@@ -1281,41 +1281,19 @@ pub fn execute_authored_governed_workspace_suite(
     })
 }
 
-struct ScratchSession {
-    path: PathBuf,
-    identity: DirectoryIdentity,
-}
-
-impl ScratchSession {
-    fn create(parent: &Path) -> Result<Self, String> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| error.to_string())?
-            .as_nanos();
-        let path = parent.join(format!("fortress-go-suite-{}-{nanos}", std::process::id()));
-        fs::create_dir(&path).map_err(|error| error.to_string())?;
-        let identity = DirectoryIdentity::capture(&path).map_err(|error| error.to_string())?;
-        let session = Self { path, identity };
-        for child in [
-            "cache",
-            "temp",
-            "modules",
-            "gopath",
-            "binaries",
-            "telemetry",
-        ] {
-            fs::create_dir(session.path.join(child)).map_err(|error| error.to_string())?;
-        }
-        Ok(session)
+fn go_scratch(parent: &Path) -> Result<ScratchSession, String> {
+    let session = ScratchSession::create(parent, "go")?;
+    for child in [
+        "cache",
+        "temp",
+        "modules",
+        "gopath",
+        "binaries",
+        "telemetry",
+    ] {
+        fs::create_dir(session.path.join(child)).map_err(|error| error.to_string())?;
     }
-}
-
-impl Drop for ScratchSession {
-    fn drop(&mut self) {
-        if self.identity.matches(&self.path).unwrap_or(false) {
-            let _ = fs::remove_dir_all(&self.path);
-        }
-    }
+    Ok(session)
 }
 
 fn source_digest(root: &Path) -> Result<String, String> {
@@ -1385,7 +1363,7 @@ fn prepare_native_go(
     if !scratch_parent.is_dir() {
         return Err("trusted scratch parent is not a directory".into());
     }
-    let scratch = ScratchSession::create(&scratch_parent)?;
+    let scratch = go_scratch(&scratch_parent)?;
     let before = source_digest(&root)?;
     let mut version = go_command(host.go_executable, &root, &scratch.path);
     version.arg("version");
@@ -1744,7 +1722,7 @@ pub(super) fn with_staged_view<T>(
     run: impl FnOnce(&Path) -> Result<T, String>,
 ) -> Result<T, String> {
     use std::io::Write as _;
-    let scratch = ScratchSession::create(&parent.canonicalize().map_err(|e| e.to_string())?)?;
+    let scratch = go_scratch(&parent.canonicalize().map_err(|e| e.to_string())?)?;
     let root = scratch.path.join("project");
     fs::create_dir(&root).map_err(|e| e.to_string())?;
     for (path, bytes) in view.files() {

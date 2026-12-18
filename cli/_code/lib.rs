@@ -8,10 +8,12 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs, rustdoc::broken_intra_doc_links, warnings)]
 
+use fortress_core::heavy_admission::DirectoryIdentity;
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use fortress_core::affected_analysis::{IncrementalCacheState, ProjectionKind};
 use fortress_core::audit::{
@@ -1118,8 +1120,13 @@ fn run_certify<O: Write, E: Write>(
                 return Ok(EXIT_USAGE);
             }
         };
-        let Some(execution) = controlled_cargo(&request.root, &before, &tests, None, error)? else {
-            return Ok(EXIT_USAGE);
+        let execution = match controlled_cargo(&request.root, &before, &tests, None, error) {
+            Ok(Some(execution)) => execution,
+            Ok(None) => return Ok(EXIT_USAGE),
+            Err(cause) => {
+                writeln!(error, "Rust certification execution failed: {cause}")?;
+                return Ok(EXIT_USAGE);
+            }
         };
         let after = match prepare_repository_certification_source(&request.root) {
             Ok(value) => value,
@@ -1441,7 +1448,8 @@ fn controlled_cargo(
     error: &mut impl Write,
 ) -> io::Result<Option<RustSuiteExecution>> {
     let suite_started = std::time::Instant::now();
-    let Some(suite_passed) = execute_canonical_rust_suite(root, tests, go, error)? else {
+    let Some(suite_passed) = execute_canonical_rust_suite(root, &before.digest, tests, go, error)?
+    else {
         return Ok(None);
     };
     writeln!(
@@ -1465,8 +1473,106 @@ fn controlled_cargo(
     }))
 }
 
+struct SuiteScratch {
+    path: PathBuf,
+    identity: DirectoryIdentity,
+}
+
+impl SuiteScratch {
+    fn create(parent: &std::path::Path, language: &str) -> Result<Self, String> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos();
+        let path = parent.join(format!(
+            "fortress-{language}-suite-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).map_err(|error| error.to_string())?;
+        let identity = DirectoryIdentity::capture(&path).map_err(|error| error.to_string())?;
+        Ok(Self { path, identity })
+    }
+}
+
+impl Drop for SuiteScratch {
+    fn drop(&mut self) {
+        if self.identity.matches(&self.path).unwrap_or(false) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+// Cargo may treat relative rustc inputs from another checkout as fresh.
+// Scope reuse to the exact selected source even when timestamps are restored.
+fn cargo_suite_target(
+    root: &std::path::Path,
+    source: &str,
+    go: Option<go_native_suite::GoSuiteHost<'_>>,
+) -> io::Result<(PathBuf, Option<SuiteScratch>)> {
+    let Some(parent) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) else {
+        let temp = std::env::temp_dir().canonicalize()?;
+        verifier_process::require_external_asset(&temp, root).map_err(io::Error::other)?;
+        if temp == root {
+            return Err(io::Error::other(
+                "temporary directory is the governed repository",
+            ));
+        }
+        let scratch = SuiteScratch::create(&temp, "rust").map_err(io::Error::other)?;
+        verifier_process::require_external_asset(&scratch.path, root).map_err(io::Error::other)?;
+        return Ok((scratch.path.clone(), Some(scratch)));
+    };
+    if !parent.is_absolute()
+        || parent.starts_with(root)
+        || parent
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "certification Cargo target must be absolute and outside the governed repository",
+        ));
+    }
+    let mut key = root.as_os_str().as_encoded_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(source.as_bytes());
+    if let Some(host) = go {
+        key.extend_from_slice(host.go_sha256.as_bytes());
+    }
+    let digest = fortress_core::portable::digest(&key);
+    // Keep the linker path short. The prefix locates a candidate only.
+    let target = parent.join(format!(
+        "fc-{}",
+        &digest.trim_start_matches("sha256:")[..32]
+    ));
+    let ancestor = target
+        .ancestors()
+        .find(|path| path.symlink_metadata().is_ok())
+        .ok_or_else(|| io::Error::other("missing Cargo target ancestor"))?;
+    verifier_process::require_external_asset(ancestor, root).map_err(io::Error::other)?;
+    if ancestor.canonicalize()? == root {
+        return Err(io::Error::other("Cargo target inside governed repository"));
+    }
+    fs::create_dir_all(&parent)?;
+    verifier_process::require_external_asset(&parent, root).map_err(io::Error::other)?;
+    let marker = target.join("source.sha256");
+    match fs::create_dir(&target) {
+        Ok(()) => fs::File::create_new(&marker)?.write_all(digest.as_bytes())?,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    verifier_process::require_external_asset(&marker, root).map_err(io::Error::other)?;
+    let mut input = fortress_core::observation::physical::open_regular(&marker)?;
+    let mut identity = vec![0_u8; digest.len()];
+    io::Read::read_exact(&mut input, &mut identity)?;
+    if identity != digest.as_bytes() || input.metadata()?.len() != identity.len() as u64 {
+        return Err(io::Error::other("Cargo target source identity mismatch"));
+    }
+    Ok((target, None))
+}
+
 fn execute_canonical_rust_suite<E: Write>(
     root: &PathBuf,
+    source: &str,
     tests: &[fortress_core::rust_test_analyzer::RustTestFact],
     go: Option<go_native_suite::GoSuiteHost<'_>>,
     error: &mut E,
@@ -1480,31 +1586,8 @@ fn execute_canonical_rust_suite<E: Write>(
                 .filter(|path| path.is_file())
         })
         .unwrap_or_else(|| PathBuf::from("cargo"));
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || std::env::temp_dir().join("fortress-certification-target"),
-        PathBuf::from,
-    );
     let canonical_root = fs::canonicalize(root)?;
-    let resolved_target = match fs::canonicalize(&target) {
-        Ok(path) => path,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => target.clone(),
-        Err(error) => return Err(error),
-    };
-    if !target.is_absolute() || resolved_target.starts_with(&canonical_root) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "certification Cargo target must be absolute and outside the governed repository",
-        ));
-    }
-    // A staged issuer executable leaves the compiler target free for the full
-    // test build. Direct invocation inside that target still needs isolation
-    // because Windows cannot replace the running CLI image.
-    let suite_target = if fs::canonicalize(std::env::current_exe()?)?.starts_with(&resolved_target)
-    {
-        target.join("certification-tests")
-    } else {
-        target
-    };
+    let (suite_target, _scratch) = cargo_suite_target(&canonical_root, source, go)?;
     writeln!(
         error,
         "[fortress-certify] executing canonical local Rust suite with external build target"
@@ -1518,6 +1601,7 @@ fn execute_canonical_rust_suite<E: Write>(
         .current_dir(root)
         .env("RUSTUP_TOOLCHAIN", "1.97.1")
         .env("CARGO_TARGET_DIR", &suite_target)
+        .env("CARGO_BUILD_BUILD_DIR", &suite_target)
         .arg("--config")
         .arg("_data/cargo_config.toml")
         .arg("test")
@@ -1557,9 +1641,11 @@ fn reconcile_cargo_execution<E: Write>(
     }
     let mut compiled = std::collections::BTreeSet::new();
     let mut built = false;
+    let mut failure_summary = false;
     let read = io::BufReader::new(stdout).lines().try_for_each(|line| {
         let line = line?;
         if built {
+            failure_summary |= line.starts_with("test result: FAILED. ");
             observe_rust_test_success(&line, &mut needed);
             writeln!(error, "{line}")
         } else {
@@ -1576,6 +1662,31 @@ fn reconcile_cargo_execution<E: Write>(
     });
     let status = child.wait()?;
     read?;
+    if !built {
+        writeln!(
+            error,
+            "Rust execution evidence incomplete: no successful Cargo build"
+        )?;
+        return Ok(None);
+    }
+    if status.success() == failure_summary {
+        writeln!(
+            error,
+            "Rust execution evidence incomplete: process status and harness failure summary disagree"
+        )?;
+        return Ok(None);
+    }
+    for test in tests {
+        if !compiled.contains(std::path::Path::new(test.path())) {
+            writeln!(
+                error,
+                "Rust execution evidence incomplete: {} ({}) absent from Cargo test artifacts",
+                test.id(),
+                test.path()
+            )?;
+            return Ok(None);
+        }
+    }
     if status.success()
         && let Some((name, count)) = needed.iter().find(|(_, count)| **count != 0)
     {
@@ -1584,26 +1695,6 @@ fn reconcile_cargo_execution<E: Write>(
             "Rust execution evidence incomplete: missing {count} successful harness result(s) for {name}"
         )?;
         return Ok(None);
-    }
-    if status.success() {
-        if !built {
-            writeln!(
-                error,
-                "Rust execution evidence incomplete: missing Cargo build completion"
-            )?;
-            return Ok(None);
-        }
-        for test in tests {
-            if !compiled.contains(std::path::Path::new(test.path())) {
-                writeln!(
-                    error,
-                    "Rust execution evidence incomplete: {} ({}) absent from Cargo test artifacts",
-                    test.id(),
-                    test.path()
-                )?;
-                return Ok(None);
-            }
-        }
     }
     Ok(Some(status.success()))
 }
