@@ -357,40 +357,38 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
     let selection = || workspace_selection(&members, &context, &pin);
     let launch = |bytes: &[u8]| run_workspace_worker(&worker, &scratch, &worker_sha, bytes);
     let observe = || {
-        observe_go_native_workspace_v8(
+        let observed = observe_go_native_workspace_v8(
             &project,
             selection().selected,
             context.clone(),
             &pin,
             launch,
         )
-        .unwrap()
+        .unwrap();
+        assert_eq!(
+            observed.selected_library_package_paths().unwrap(),
+            ["example.test/alpha", "example.test/beta"]
+        );
+        observed
     };
     let workspace = observe();
-    assert_eq!(
-        workspace.selected_library_package_paths().unwrap(),
-        ["example.test/alpha", "example.test/beta"]
-    );
     let (registration, analysis_registration) =
         register_workers(&fixture, &worker, &worker_sha, &context);
     let run = || execute_observed_governed_workspace_suite(host, &workspace, &registration);
     check_initial_suite(&fixture, &workspace, run().unwrap());
     install_mixed_sources(&fixture);
     let with_test_only = observe();
-    assert_eq!(
-        with_test_only.selected_library_package_paths().unwrap(),
-        ["example.test/alpha", "example.test/beta"]
-    );
     let authored_tests =
         observe_authored_go_workspace_test_declarations(host, &registration).unwrap();
     let (prepared, inventories) = check_inventory(&authored_tests, &project);
     let go_ccg = check_projection(&prepared, &project);
 
+    let toolchain = authored_tests.closure().native().toolchain();
     let selected_static =
         fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version(
             &project,
             &go_ccg,
-            authored_tests.closure().native().toolchain(),
+            toolchain,
             &inventories,
             selection(),
             launch,
@@ -398,6 +396,7 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         )
         .unwrap();
     assert_eq!(selected_static.source_ref, prepared.identity().digest);
+    check_provider_binding(host, &go_ccg, toolchain, &inventories, selection, launch);
     let full = execute_authored_governed_workspace_suite(host, &registration).unwrap();
     let (execution, certified) = check_certification(&full, &prepared, &project, &go_ccg);
     reject_mismatched_build(&project, &go_ccg, &full, &execution, selection());
@@ -430,6 +429,106 @@ fn workspace_test_observation_reaches_governed_native_outcomes() {
         run().is_err(),
         "stale v8 workspace receipt must fail before execution"
     );
+}
+
+// Refuse at the executor boundary. This checks dispatch only and cannot
+// manufacture an execution receipt or receive verification credit.
+fn check_provider_binding<'a>(
+    host: GoSuiteHost<'_>,
+    graph: &fortress_core::audit::RepositoryGoCcgPreparation,
+    toolchain: &str,
+    inventories: &[fortress_core::go_observation::GoSelectedTestInventory],
+    selection: impl Fn() -> fortress_core::audit::GoCertificationWorkspace<'a>,
+    launch: impl Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Copy,
+) {
+    use fortress_core::evidence_ingest::{
+        ProjectExecutionTrust, ProviderExecutionOutput, RegisteredJUnitRun,
+        RegisteredProviderCommand, TrustedProviderExecutor,
+    };
+    use fortress_core::provider::{ExecutionDescriptor, ExecutionDirectory, ProviderError};
+    use fortress_core::runtime_storage::{RunWorkspace, StoragePolicy};
+
+    struct Refuse(usize);
+    impl TrustedProviderExecutor for Refuse {
+        fn execute(
+            &mut self,
+            _: &Path,
+            _: &RegisteredProviderCommand,
+            _: &mut RunWorkspace,
+        ) -> Result<ProviderExecutionOutput, ProviderError> {
+            self.0 += 1;
+            Err(ProviderError::Invalid("dispatch reached".into()))
+        }
+    }
+    let project = host.project_root;
+    let scratch = host.scratch_parent;
+    let view = fortress_core::audit::compile_state_view_with_workspace_tests(
+        project,
+        graph,
+        toolchain,
+        inventories,
+        selection(),
+        launch,
+        8,
+        None,
+    )
+    .unwrap();
+    let binding = view.application.unwrap().declaration.binding;
+    let mut stale = binding.clone();
+    stale.context_ref = digest(b"unselected context");
+    let exe = std::env::current_exe().unwrap();
+    let sha = file_digest(&exe);
+    let command = RegisteredProviderCommand::new(
+        "dispatch-control",
+        &exe,
+        ExecutionDescriptor {
+            binary_digest: Some(sha.clone()),
+            tool_digest: Some(sha),
+            arguments: Some(Vec::new()),
+            working_directory: Some(ExecutionDirectory::SubjectRoot),
+            inputs: Vec::new(),
+            environment_dependencies: Vec::new(),
+            dependencies_complete: false,
+        },
+    )
+    .unwrap();
+    let trust = ProjectExecutionTrust::authorize(project, &command).unwrap();
+    let storage = scratch.join("dispatch-control");
+    fs::create_dir(&storage).unwrap();
+    let mut executor = Refuse(0);
+    for (expected, calls) in [(&stale, 0), (&binding, 1)] {
+        let result = RegisteredJUnitRun {
+            trust: Some(&trust),
+            command: &command,
+            expected,
+            storage_root: &storage,
+            policy: StoragePolicy {
+                reserve_bytes: 0,
+                retain_shared_compiler: false,
+                ..StoragePolicy::default()
+            },
+        }
+        .execute_with_workspace_tests(
+            project,
+            graph,
+            toolchain,
+            inventories,
+            selection(),
+            launch,
+            8,
+            &mut executor,
+        );
+        let error = result.err().expect("no execution evidence").to_string();
+        assert_eq!(executor.0, calls, "{error}");
+        assert!(
+            error.contains(if calls == 0 {
+                "not the current application binding"
+            } else {
+                "dispatch reached"
+            }),
+            "{error}"
+        );
+    }
 }
 
 fn check_toolchain(go: &Path) {

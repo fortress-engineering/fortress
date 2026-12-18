@@ -4485,6 +4485,36 @@ pub fn compile_state_view_with_workspace_tests(
         &mut crate::provider::ProviderAcceptancePolicy,
     )>,
 ) -> Result<StateView, AuditError> {
+    with_workspace_test_view(
+        root,
+        go_ccg,
+        toolchain,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+        selection,
+        |view| view,
+    )
+}
+
+// Keep both physical source guards alive through the caller's operation.
+// No result escapes if either source or authored authority changed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_workspace_test_view<T>(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    selection: Option<(
+        &crate::provider_inputs::EvidenceInputSet,
+        &mut crate::provider::ProviderAcceptancePolicy,
+    )>,
+    use_view: impl FnOnce(StateView) -> T,
+) -> Result<T, AuditError> {
     with_selected_test_stack(
         go_ccg.analysis(root)?,
         root,
@@ -4496,7 +4526,7 @@ pub fn compile_state_view_with_workspace_tests(
         version,
         |stack, _| {
             let view = empty_state_view(certification_source_digest(&stack.observed_files), None);
-            finish_state_view(root, view, stack, selection, None)
+            finish_state_view(root, view, stack, selection, None).map(use_view)
         },
     )
 }

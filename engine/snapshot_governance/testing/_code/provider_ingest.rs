@@ -272,7 +272,7 @@ fn actual_native_suite_needs_explicit_physical_trust_and_fresh_admission_preserv
         .is_err()
     );
     assert_eq!(executor.calls, 0);
-    let grant = ProjectExecutionTrust::authorize(&fixture.root, &command).unwrap();
+    let grant = check_registered_inputs(&fixture, &command, &mut executor);
     let actual = execute_registered_junit(
         &fixture.root,
         Some(&grant),
@@ -323,6 +323,45 @@ fn actual_native_suite_needs_explicit_physical_trust_and_fresh_admission_preserv
         &before,
         &obligation.id,
     );
+}
+
+fn check_registered_inputs(
+    fixture: &provider_fixture::NativeFixture,
+    command: &fortress_core::evidence_ingest::RegisteredProviderCommand,
+    executor: &mut provider_fixture::NativeRunner,
+) -> fortress_core::evidence_ingest::ProjectExecutionTrust {
+    use fortress_core::evidence_ingest::{ProjectExecutionTrust, execute_registered_junit};
+    let name = "src/math_ops.py";
+    let source = fixture.root.join(name);
+    let copy = fixture.directory.join("registered-copy");
+    std::fs::copy(&source, &copy).unwrap();
+    let authorize = |files: &[(&str, &std::path::Path)]| {
+        ProjectExecutionTrust::authorize_with_inputs(&fixture.root, command, files)
+    };
+    assert!(authorize(&[("undeclared", &copy)]).is_err());
+    assert!(authorize(&[(name, &copy), (name, &source)]).is_err());
+    let grant = authorize(&[(name, &copy)]).unwrap();
+    std::fs::write(&copy, b"substitution").unwrap();
+    assert!(authorize(&[(name, &copy)]).is_err());
+    let error = execute_registered_junit(
+        &fixture.root,
+        Some(&grant),
+        command,
+        &fixture.binding(),
+        &fixture.directory.join("storage"),
+        provider_fixture::NativeFixture::policy(),
+        executor,
+    )
+    .err()
+    .expect("substituted host file");
+    assert!(
+        error
+            .to_string()
+            .contains("registered execution input changed")
+    );
+    assert_eq!(executor.calls, 0);
+    std::fs::copy(&source, &copy).unwrap();
+    grant
 }
 
 fn assert_retained_requires_fresh(

@@ -331,6 +331,8 @@ impl RegisteredProviderCommand {
 pub struct ProjectExecutionTrust {
     directory: DirectoryIdentity,
     command_digest: String,
+    executable: PathBuf,
+    inputs: std::collections::BTreeMap<String, (PathBuf, String)>,
 }
 impl ProjectExecutionTrust {
     /// Records an explicit caller authorization for this project and registered command.
@@ -343,10 +345,56 @@ impl ProjectExecutionTrust {
         root: &Path,
         command: &RegisteredProviderCommand,
     ) -> Result<Self, ProviderError> {
-        Ok(Self {
+        Self::authorize_with_inputs(root, command, &[])
+    }
+
+    /// Bind host-selected runtime files, such as a shared library beside the
+    /// executable, to named input digests already present in the descriptor.
+    /// Physical paths stay local to the grant. Endpoint checks neither establish
+    /// loader behavior nor imply completeness of the execution dependencies.
+    /// The caller must obtain owner authorization for this project and command.
+    ///
+    /// # Errors
+    /// Rejects duplicate or undeclared names, relative paths and changed bytes.
+    pub fn authorize_with_inputs(
+        root: &Path,
+        command: &RegisteredProviderCommand,
+        files: &[(&str, &Path)],
+    ) -> Result<Self, ProviderError> {
+        let mut inputs = std::collections::BTreeMap::new();
+        for &(name, path) in files {
+            let declared = command
+                .descriptor
+                .inputs
+                .iter()
+                .find(|input| input.name == name)
+                .ok_or_else(|| ProviderError::Invalid("undeclared execution input".into()))?;
+            ensure(
+                path.is_absolute()
+                    && inputs
+                        .insert(name.to_owned(), (path.to_owned(), declared.digest.clone()))
+                        .is_none(),
+                "registered inputs require unique names and absolute paths",
+            )?;
+        }
+        let grant = Self {
             directory: DirectoryIdentity::capture(root)?,
             command_digest: command.digest.clone(),
-        })
+            executable: command.binary.clone(),
+            inputs,
+        };
+        grant.check_inputs()?;
+        Ok(grant)
+    }
+
+    fn check_inputs(&self) -> Result<(), ProviderError> {
+        for (path, expected) in self.inputs.values() {
+            ensure(
+                &binary_digest(path)? == expected,
+                "registered execution input changed",
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -407,82 +455,168 @@ pub fn execute_registered_junit(
     policy: StoragePolicy,
     executor: &mut impl TrustedProviderExecutor,
 ) -> Result<ExecutedProviderEvidence, ProviderError> {
-    let trust = trust.ok_or_else(|| {
-        ProviderError::Invalid("explicit project execution trust is required".into())
-    })?;
-    ensure(
-        trust.command_digest == command.digest && trust.directory.matches(root)?,
-        "execution grant differs from physical project/registered command",
-    )?;
-    ensure(
-        command.descriptor.binary_digest.as_ref() == Some(&binary_digest(&command.binary)?),
-        "registered binary changed",
-    )?;
+    let run = RegisteredJUnitRun {
+        trust,
+        command,
+        expected,
+        storage_root,
+        policy,
+    };
+    run.check_grant(root)?;
     let before = crate::audit::prepare_repository_certification_source(root)
         .map_err(|e| ProviderError::Invalid(e.to_string()))?;
     let view = crate::audit::compile_repository_state_view(root)
         .map_err(|e| ProviderError::Invalid(e.to_string()))?;
-    let actual = view.application.as_ref().ok_or_else(|| {
-        ProviderError::Invalid("current governed application binding is required".into())
-    })?;
-    ensure(
-        &actual.declaration.binding == expected,
-        "execution request is not the current application binding",
-    )?;
-    let storage = RuntimeStorage::new(root, storage_root, policy)?;
-    let mut workspace = storage.acquire_workspace()?;
-    let output = executor.execute(root, command, &mut workspace)?;
-    workspace.ensure_children_closed()?;
-    preflight(&output.payload)?;
-    workspace.reserve(
-        u64::try_from(output.payload.len())
-            .map_err(|_| ProviderError::ResourceLimit("captured payload"))?,
-    )?;
-    ensure(
-        output.manifest.binding == *expected && output.manifest.execution == command.descriptor,
-        "executor returned another request",
-    )?;
-    ensure(
-        output.manifest.invocation.succeeded == Some(output.process_succeeded)
-            && output.manifest.invocation.exit_code == output.exit_code,
-        "companion differs from actual executor process outcome",
-    )?;
-    let envelope = ingest_junit(
-        &output.payload,
-        Some(output.manifest.clone()),
-        &output.manifest.provider,
-        &output.manifest.provider_version,
-    )?;
-    let after = crate::audit::prepare_repository_certification_source(root)
-        .map_err(|e| ProviderError::Invalid(e.to_string()))?;
-    let after_view = crate::audit::compile_repository_state_view(root)
-        .map_err(|e| ProviderError::Invalid(e.to_string()))?;
-    ensure(
-        before == after
-            && after_view
-                .application
-                .as_ref()
-                .is_some_and(|a| &a.declaration.binding == expected)
-            && trust.directory.matches(root)?,
-        "source/context/inventory changed during registered execution",
-    )?;
-    ensure(
-        command.descriptor.binary_digest.as_ref() == Some(&binary_digest(&command.binary)?),
-        "registered binary changed during execution",
-    )?;
-    workspace.validating()?;
-    workspace.publish(&envelope.digest()?)?;
-    let report = workspace.release()?;
-    ensure(
-        report.lifecycle == "CLEANUP_COMPLETE",
-        "provider run requires unresolved lifecycle recovery",
-    )?;
-    let receipt = completed_fresh_execution(&envelope, expected, &command.descriptor)?;
-    Ok(ExecutedProviderEvidence {
-        envelope,
-        payload: output.payload,
-        fresh_receipt: receipt,
+    run.execute(root, &view, executor, || {
+        let after = crate::audit::prepare_repository_certification_source(root)
+            .map_err(|e| ProviderError::Invalid(e.to_string()))?;
+        let after_view = crate::audit::compile_repository_state_view(root)
+            .map_err(|e| ProviderError::Invalid(e.to_string()))?;
+        ensure(
+            before == after
+                && after_view
+                    .application
+                    .as_ref()
+                    .is_some_and(|a| &a.declaration.binding == expected),
+            "source/context/inventory changed during registered execution",
+        )?;
+        Ok(())
     })
+}
+
+/// Explicit host inputs for one registered execution. No retained evidence
+/// or authored project file can supply the physical execution grant.
+pub struct RegisteredJUnitRun<'a> {
+    /// Physical project and command authorization.
+    pub trust: Option<&'a ProjectExecutionTrust>,
+    /// Pinned binary, arguments and declared dependencies.
+    pub command: &'a RegisteredProviderCommand,
+    /// Independently selected application binding.
+    pub expected: &'a DeclarationBinding,
+    /// External host runtime storage.
+    pub storage_root: &'a Path,
+    /// Host resource and retention policy.
+    pub policy: StoragePolicy,
+}
+
+impl RegisteredJUnitRun<'_> {
+    /// Run against the same selected Rust and Go declarations as State View.
+    /// The compiler observation and project guards span the entire execution.
+    ///
+    /// # Errors
+    /// Rejects missing grants, mismatched selection, drift or an invalid run.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_with_workspace_tests(
+        self,
+        root: &Path,
+        go_ccg: &crate::audit::RepositoryGoCcgPreparation,
+        toolchain: &str,
+        test_inventories: &[crate::go_observation::GoSelectedTestInventory],
+        workspace: crate::audit::GoCertificationWorkspace<'_>,
+        launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, crate::go_observation::GoObservationError>,
+        version: u16,
+        executor: &mut impl TrustedProviderExecutor,
+    ) -> Result<ExecutedProviderEvidence, ProviderError> {
+        self.check_grant(root)?;
+        crate::audit::with_workspace_test_view(
+            root,
+            go_ccg,
+            toolchain,
+            test_inventories,
+            workspace,
+            launch,
+            version,
+            None,
+            |view| self.execute(root, &view, executor, || Ok(())),
+        )
+        .map_err(|e| ProviderError::Invalid(e.to_string()))?
+    }
+
+    fn check_grant(&self, root: &Path) -> Result<&ProjectExecutionTrust, ProviderError> {
+        let command = self.command;
+        let trust = self.trust.ok_or_else(|| {
+            ProviderError::Invalid("explicit project execution trust is required".into())
+        })?;
+        ensure(
+            trust.command_digest == command.digest
+                && trust.executable == command.binary
+                && trust.directory.matches(root)?,
+            "execution grant differs from physical project/registered command",
+        )?;
+        Ok(trust)
+    }
+    fn check_command(&self, root: &Path) -> Result<(), ProviderError> {
+        self.check_grant(root)?.check_inputs()?;
+        let command = self.command;
+        ensure(
+            command.descriptor.binary_digest.as_ref() == Some(&binary_digest(&command.binary)?),
+            "registered binary changed",
+        )?;
+        Ok(())
+    }
+
+    fn execute(
+        self,
+        root: &Path,
+        view: &crate::audit::StateView,
+        executor: &mut impl TrustedProviderExecutor,
+        recheck: impl FnOnce() -> Result<(), ProviderError>,
+    ) -> Result<ExecutedProviderEvidence, ProviderError> {
+        self.check_command(root)?;
+        let Self {
+            command,
+            expected,
+            storage_root,
+            ref policy,
+            ..
+        } = self;
+        let actual = view.application.as_ref().ok_or_else(|| {
+            ProviderError::Invalid("current governed application binding is required".into())
+        })?;
+        ensure(
+            &actual.declaration.binding == expected,
+            "execution request is not the current application binding",
+        )?;
+        let storage = RuntimeStorage::new(root, storage_root, policy.clone())?;
+        let mut workspace = storage.acquire_workspace()?;
+        let output = executor.execute(root, command, &mut workspace)?;
+        workspace.ensure_children_closed()?;
+        preflight(&output.payload)?;
+        workspace.reserve(
+            u64::try_from(output.payload.len())
+                .map_err(|_| ProviderError::ResourceLimit("captured payload"))?,
+        )?;
+        ensure(
+            output.manifest.binding == *expected && output.manifest.execution == command.descriptor,
+            "executor returned another request",
+        )?;
+        ensure(
+            output.manifest.invocation.succeeded == Some(output.process_succeeded)
+                && output.manifest.invocation.exit_code == output.exit_code,
+            "companion differs from actual executor process outcome",
+        )?;
+        let envelope = ingest_junit(
+            &output.payload,
+            Some(output.manifest.clone()),
+            &output.manifest.provider,
+            &output.manifest.provider_version,
+        )?;
+        recheck()?;
+        self.check_command(root)?;
+        workspace.validating()?;
+        workspace.publish(&envelope.digest()?)?;
+        let report = workspace.release()?;
+        ensure(
+            report.lifecycle == "CLEANUP_COMPLETE",
+            "provider run requires unresolved lifecycle recovery",
+        )?;
+        let receipt = completed_fresh_execution(&envelope, expected, &command.descriptor)?;
+        Ok(ExecutedProviderEvidence {
+            envelope,
+            payload: output.payload,
+            fresh_receipt: receipt,
+        })
+    }
 }
 
 fn binary_digest(path: &Path) -> Result<String, ProviderError> {
