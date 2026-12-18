@@ -2256,8 +2256,19 @@ fn certification_command_is_registered_with_exact_profile_surface() {
     assert!(descriptor.usage().contains("--projection-output-dir"));
     assert!(descriptor.usage().contains("--audit-output"));
     assert!(descriptor.usage().contains("--with-rust-suite"));
+    assert!(descriptor.usage().contains("--evidence-inputs"));
+    assert!(descriptor.usage().contains("--provider-policy"));
     for args in [
         vec!["certify", "--with-rust-suite"],
+        vec!["certify", "--provider-policy", "policy"],
+        vec![
+            "certify",
+            "--evidence-inputs",
+            "a",
+            "--evidence-inputs",
+            "b",
+        ],
+        vec!["certify", "--evidence-inputs", "--provider-policy"],
         vec!["certify", "--bundle-output", "missing-predicate"],
         vec![
             "certify",

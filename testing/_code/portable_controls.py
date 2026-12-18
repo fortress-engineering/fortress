@@ -166,6 +166,60 @@ class PortableControls(unittest.TestCase):
         verify(expected, selected, partial)
         verify(expected, {}, authored)
 
+    def test_failed_boundary_still_retains_passing_native_support(self):
+        ccg = {"verification": {"observed_test_source_resolution_supported": True,
+                                "requirement_support": [dict(requirement="exchange", declared_tests=["send", "receive"])]}}
+        raw = consumer.canonical(ccg)
+        descriptor = dict(id="ccg", content_digest=consumer.sha(raw), byte_count=len(raw))
+        row = dict(subject="exchange", kind="FEATURE_REQUIREMENT", status="FAIL",
+                   evidence_refs=["go", "rust", "boundary"])
+        artifacts = {"ccg": ccg, "conformance-declaration": {"proof_manifest": [descriptor]},
+                     "certification": {"certification_digest": "root", "obligations": [row]}}
+        nodes = {"root": dict(kind="certification_root", payload={"semantic_artifacts": {"ccg": "graph"}}),
+                 "graph": dict(kind="semantic_artifact:ccg", payload={"artifact_digest": consumer.sha(raw)}),
+                 "go": dict(kind="go_test_execution", subject="send"),
+                 "rust": dict(kind="rust_test_execution", subject="receive"),
+                 "boundary": dict(kind="external_verification", subject="exchange")}
+        consumer.native_requirement_check(artifacts, {"ccg": raw}, nodes)
+        row["evidence_refs"].remove("go")
+        with self.assertRaises(consumer.Invalid):
+            consumer.native_requirement_check(artifacts, {"ccg": raw}, nodes)
+
+    def test_certification_requires_matching_external_verdict_and_suite_support(self):
+        requirement = "AF-WIRE-0001-R02"
+        decision = dict(id="external-verification:" + requirement, decision="NOT_EVALUABLE", blockers=[])
+        row = dict(kind="FEATURE_REQUIREMENT", subject=requirement, status="MISSING", evidence_refs=["external"])
+        assessment = dict(obligations=[decision])
+        artifacts = {"profile-assessment": assessment, "certification": dict(certification_digest="root", obligations=[row]),
+                     "ccg": dict(requirements=[dict(id=requirement, external_verification="SUCCESSFUL_EXECUTION")])}
+        node = dict(kind="external_verification", subject=requirement, producer="fortress-certification",
+                    evidence_class="EXECUTED_TEST", inputs=[], result="UNSUPPORTED",
+                    payload=dict(profile_assessment_digest=consumer.hashed(assessment), obligation=decision))
+        root = dict(producer="fortress-certification", producer_semantic_version="2.0.0")
+        def check():
+            consumer.external_certification_check(artifacts, {"external": node, "root": root})
+        node["producer_semantic_version"] = "unrelated"
+        with self.assertRaises(consumer.Invalid):
+            check()
+        node["producer_semantic_version"] = root["producer_semantic_version"]
+        check()
+        row["status"] = "PASS"
+        with self.assertRaises(consumer.Invalid):
+            check()
+        decision["decision"] = "SATISFIED"
+        node["result"] = "PASS"
+        with self.assertRaises(consumer.Invalid):
+            check()
+        node["payload"]["profile_assessment_digest"] = consumer.hashed(assessment)
+        check()
+        row["evidence_refs"] = []
+        with self.assertRaises(consumer.Invalid):
+            check()
+        row["status"] = "MISSING"
+        artifacts["ccg"]["requirements"].clear()
+        with self.assertRaises(consumer.Invalid):
+            check()
+
     def test_independent_verifier_matches_assessment_truth_table(self):
         table = {"NO_SUPPORTED_VIOLATION": "SATISFIED", "SUPPORTED_VIOLATION": "NOT_SATISFIED",
                  "NOT_EVALUABLE": "NOT_EVALUABLE", "NOT_APPLICABLE": "NOT_EVALUABLE", "AUTHORIZATION": "NOT_EVALUABLE"}

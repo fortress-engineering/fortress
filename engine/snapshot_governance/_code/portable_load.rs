@@ -183,7 +183,11 @@ pub fn load_portable_artifacts(
     Ok((generation, artifacts))
 }
 
-fn load_provider_payloads(
+/// Load only the provider members named by the retained assessment replay.
+///
+/// # Errors
+/// Refuses changed, oversized, or malformed provider reports.
+pub fn load_provider_payloads(
     root: &Path,
     layout: &ControlLayout,
     artifacts: &mut BTreeMap<String, Vec<u8>>,

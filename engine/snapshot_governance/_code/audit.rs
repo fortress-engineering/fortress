@@ -1126,23 +1126,26 @@ fn empty_state_view(source_ref: String, detail: Option<String>) -> StateView {
     }
 }
 
-fn finish_state_view(
-    root: &Path,
-    mut view: StateView,
+/// Explicit provider selection with a host-owned policy. Fresh receipts
+/// are consumed once, during assessment of this exact selected subject.
+pub type ProviderSelection<'a> = (
+    &'a crate::provider_inputs::EvidenceInputSet,
+    &'a mut crate::provider::ProviderAcceptancePolicy,
+);
+type SelectedApplicationInputs<'a> = Option<(&'a Path, ProviderSelection<'a>)>;
+
+fn assess_selected_application(
     stack: &CertificationSemanticStack,
-    selection: Option<(
-        &crate::provider_inputs::EvidenceInputSet,
-        &mut crate::provider::ProviderAcceptancePolicy,
-    )>,
+    projections: &BTreeMap<String, String>,
+    selection: SelectedApplicationInputs<'_>,
     limits: Option<(usize, usize)>,
-) -> Result<StateView, AuditError> {
-    let (_, projections) = certification_artifacts(stack)?;
-    let application = if let Some((selection, policy)) = selection {
+) -> Result<crate::application::ApplicationAssessment, AuditError> {
+    if let Some((root, (selection, policy))) = selection {
         let imported = crate::evidence_ingest::load_selected_provider_inputs(root, selection)
             .map_err(|e| AuditError::ContractState(e.to_string().into()))?;
         let application = application_from_stack_with_inputs(
             stack,
-            &projections,
+            projections,
             Some((selection, &imported, policy)),
         )?;
         let (_, _, after) = capture_resident_source(root, limits)?;
@@ -1158,10 +1161,29 @@ fn finish_state_view(
                 "provider inputs changed during assessment".into(),
             ));
         }
-        application
+        Ok(application)
     } else {
-        application_from_stack(stack, &projections)?
-    };
+        application_from_stack(stack, projections)
+    }
+}
+
+fn finish_state_view(
+    root: &Path,
+    mut view: StateView,
+    stack: &CertificationSemanticStack,
+    selection: Option<(
+        &crate::provider_inputs::EvidenceInputSet,
+        &mut crate::provider::ProviderAcceptancePolicy,
+    )>,
+    limits: Option<(usize, usize)>,
+) -> Result<StateView, AuditError> {
+    let (_, projections) = certification_artifacts(stack)?;
+    let application = assess_selected_application(
+        stack,
+        &projections,
+        selection.map(|inputs| (root, inputs)),
+        limits,
+    )?;
     view.status = match application.assessment.decision {
         crate::assessment::AssessmentDecision::Satisfied => StateViewStatus::Complete,
         crate::assessment::AssessmentDecision::NotSatisfied => StateViewStatus::Negative,
@@ -4408,11 +4430,28 @@ pub fn compile_repository_certification_bundle(
     root: impl AsRef<Path>,
     suite_execution: RustSuiteExecution,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    compile_repository_certification_bundle_with_evidence(root, suite_execution, None)
+}
+
+/// Use the same explicit input selection and host admission as State View.
+/// Native suite coverage remains independently mandatory.
+///
+/// # Errors
+/// Also rejects mismatched provider bindings and changed retained reports.
+pub fn compile_repository_certification_bundle_with_evidence(
+    root: impl AsRef<Path>,
+    suite_execution: RustSuiteExecution,
+    selection: Option<ProviderSelection<'_>>,
+) -> Result<RepositoryCertificationBundle, AuditError> {
     let mut measurements = EvaluationPhaseRecorder::new();
     let prepared = prepare_audit(root.as_ref())?;
     measurements.record("source_preparation");
     let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
-    let mut bundle = certification_bundle_from_stack(&stack, suite_execution)?;
+    let mut bundle = certification_bundle_from_stack(
+        &stack,
+        suite_execution,
+        selection.map(|inputs| (root.as_ref(), inputs)),
+    )?;
     measurements.record("certification_products_and_serialization");
     bundle.phase_measurements = measurements.finish();
     Ok(bundle)
@@ -4581,12 +4620,27 @@ pub fn compile_repository_go_certification_bundle(
     go_ccg: &RepositoryGoCcgPreparation,
     suite_execution: GoSuiteExecution,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    compile_repository_go_certification_bundle_with_evidence(root, go_ccg, suite_execution, None)
+}
+
+/// Use the same explicit input selection and host admission as State View.
+/// Native suite coverage remains independently mandatory.
+///
+/// # Errors
+/// Also rejects mismatched provider bindings and changed retained reports.
+pub fn compile_repository_go_certification_bundle_with_evidence(
+    root: impl AsRef<Path>,
+    go_ccg: &RepositoryGoCcgPreparation,
+    suite_execution: GoSuiteExecution,
+    selection: Option<ProviderSelection<'_>>,
+) -> Result<RepositoryCertificationBundle, AuditError> {
     compile_repository_go_certification_bundle_selected(
         root.as_ref(),
         go_ccg,
         suite_execution,
         None,
         None,
+        selection,
     )
 }
 
@@ -4668,6 +4722,36 @@ pub fn compile_repository_workspace_suites(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
+    compile_repository_workspace_suites_with_evidence(
+        root,
+        go_ccg,
+        suite_execution,
+        cargo,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+        None,
+    )
+}
+
+/// Use the same explicit input selection and host admission as State View.
+/// Native suite coverage remains independently mandatory.
+///
+/// # Errors
+/// Also rejects mismatched provider bindings and changed retained reports.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_repository_workspace_suites_with_evidence(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    suite_execution: GoSuiteExecution,
+    cargo: Option<&RustSuiteExecution>,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    selection: Option<ProviderSelection<'_>>,
+) -> Result<RepositoryCertificationBundle, AuditError> {
     suite_execution
         .validate()
         .map_err(AuditError::Certification)?;
@@ -4721,6 +4805,7 @@ pub fn compile_repository_workspace_suites(
         suite_execution,
         Some((&evidence, test_inventories)),
         cargo,
+        selection,
     )?;
     evidence
         .source
@@ -4826,6 +4911,7 @@ fn compile_repository_go_certification_bundle_selected(
     suite_execution: GoSuiteExecution,
     observation: Option<(&GoWorkspaceSnapshotEvidence<'_>, &[GoSelectedTestInventory])>,
     cargo: Option<&RustSuiteExecution>,
+    selection: Option<ProviderSelection<'_>>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     if suite_execution.certification_source_digest != go_ccg.source().digest
         || suite_execution.test_inventory_digest != go_ccg.source().test_inventory_digest
@@ -4852,6 +4938,7 @@ fn compile_repository_go_certification_bundle_selected(
         go_ccg.source(),
         go_ccg.authority_digest(),
         cargo,
+        selection.map(|inputs| (root, inputs)),
     )?;
     physical.revalidate()?;
     measurements.record("certification_products_and_serialization");
@@ -4972,6 +5059,7 @@ fn compile_source_bound_go_stack_selected<'a>(
 fn certification_bundle_from_stack(
     stack: &CertificationSemanticStack,
     suite_execution: RustSuiteExecution,
+    selection: SelectedApplicationInputs<'_>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     let provider_source =
         certification_identity_from_tests(&stack.observed_files, &stack.rust_tests);
@@ -4979,6 +5067,7 @@ fn certification_bundle_from_stack(
         stack,
         suite_execution,
         &provider_source,
+        selection,
         |input, source, binding, pending| {
             let common = if input.suite_execution.certification_source_digest == source.digest
                 && input.suite_execution.test_inventory_digest == source.test_inventory_digest
@@ -5013,6 +5102,7 @@ fn certification_bundle_from_stack_go(
     provider_source: &CertificationSourceIdentity,
     expected_authored_authority: &str,
     cargo: Option<&RustSuiteExecution>,
+    selection: SelectedApplicationInputs<'_>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     let expected_application_authority = format!(
         "sha256:{:x}",
@@ -5025,6 +5115,7 @@ fn certification_bundle_from_stack_go(
         stack,
         suite_execution,
         provider_source,
+        selection,
         |input, source, binding, pending| {
             let common = if input.suite_execution.certification_source_digest == source.digest
                 && input.suite_execution.test_inventory_digest == source.test_inventory_digest
@@ -5079,16 +5170,17 @@ fn certification_bundle_from_stack_with_suite<S: Serialize>(
     stack: &CertificationSemanticStack,
     suite_execution: S,
     provider_source: &CertificationSourceIdentity,
+    selection: SelectedApplicationInputs<'_>,
     compile: impl FnOnce(
         &CertificationInput<S>,
         &CertificationSourceIdentity,
         &crate::declaration::DeclarationBinding,
-        &BTreeSet<String>,
+        &crate::certification::ExternalRequirements,
     ) -> Result<CertificationProducts, AuditError>,
 ) -> Result<RepositoryCertificationBundle, AuditError> {
     let source_digest = certification_source_digest(&stack.observed_files);
     let (artifacts, mut projections) = certification_artifacts(stack)?;
-    let application = application_from_stack(stack, &projections)?;
+    let application = assess_selected_application(stack, &projections, selection, None)?;
     for (path, bytes) in [
         (
             "_info/conformance_declaration.json",
@@ -5218,13 +5310,15 @@ fn certification_bundle_from_stack_with_suite<S: Serialize>(
         trusted_assertions,
         behavioral_projection,
     };
-    let pending_native = stack
-        .ccg
-        .requirements()
-        .iter()
-        .filter(|(_, r)| r.external_verification().is_some())
-        .map(|(id, _)| id.clone())
-        .collect::<BTreeSet<_>>();
+    let pending_native = crate::certification::external_requirements(
+        stack
+            .ccg
+            .requirements()
+            .iter()
+            .filter_map(|(id, r)| r.external_verification().map(|_| id.as_str())),
+        &application,
+    )
+    .map_err(AuditError::Certification)?;
     let mut products = compile(
         &certification_input,
         provider_source,
@@ -6650,7 +6744,7 @@ fn prepare_resident_analysis(
     )?;
     measurements.record("dependency_snapshot");
     let canonical_artifacts = if let Some(execution) = suite_execution {
-        let bundle = certification_bundle_from_stack(&stack, execution.clone())?;
+        let bundle = certification_bundle_from_stack(&stack, execution.clone(), None)?;
         let mut projections = bundle.projections;
         for (path, canonical) in [
             (

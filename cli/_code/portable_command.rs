@@ -149,6 +149,7 @@ fn load(root: &Path, options: &Options) -> Result<LoadedArtifacts, PortableError
 
 /// Publish the exact in-memory products without altering CONTROL selections.
 pub(super) fn export_certification(
+    root: &Path,
     destination: &Path,
     predicate: &str,
     projections: &BTreeMap<String, String>,
@@ -172,6 +173,11 @@ pub(super) fn export_certification(
             .ok_or_else(|| failure("MISSING_ARTIFACT", role))?;
         artifacts.insert(role.into(), document.as_bytes().to_vec());
     }
+    fortress_core::portable_load::load_provider_payloads(
+        root,
+        &fortress_core::control_layout::ControlLayout::standard(),
+        &mut artifacts,
+    )?;
     let bundle = fortress_core::bundle::PortableBundle::assemble(artifacts, None, predicate)?;
     fortress_core::portable_load::write_portable_bundle(&bundle, destination)
 }

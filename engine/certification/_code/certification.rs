@@ -1209,7 +1209,7 @@ pub fn compile_certification(
     compile_certification_internal(
         input,
         None,
-        &BTreeSet::new(),
+        &ExternalRequirements::new(),
         &NativeSuiteFacts::from_rust(&input.suite_execution),
         None,
     )
@@ -1226,7 +1226,7 @@ pub fn compile_certification_go(
     compile_certification_internal(
         input,
         None,
-        &BTreeSet::new(),
+        &ExternalRequirements::new(),
         &NativeSuiteFacts::from_go(&input.suite_execution),
         None,
     )
@@ -1244,7 +1244,7 @@ pub fn compile_certification_go_with_provider(
 ) -> Result<CertificationProducts, CertificationError> {
     compile_certification_go_with_pending_native(
         input,
-        &BTreeSet::new(),
+        &ExternalRequirements::new(),
         Some((source, binding, envelope)),
     )
 }
@@ -1253,7 +1253,7 @@ pub fn compile_certification_go_with_provider(
 // until an independent native provider for each obligation is admitted.
 pub(crate) fn compile_certification_go_with_pending_native(
     input: &CertificationInput<GoSuiteExecution>,
-    pending: &BTreeSet<String>,
+    pending: &ExternalRequirements,
     provider: Option<(
         &CertificationSourceIdentity,
         &crate::declaration::DeclarationBinding,
@@ -1293,7 +1293,7 @@ pub(crate) fn compile_certification_go_with_pending_native(
 pub(crate) fn compile_certification_go_with_reconciled_provider(
     cargo: Option<(&RustSuiteExecution, &CertificationSourceIdentity)>,
     input: &CertificationInput<GoSuiteExecution>,
-    pending: &BTreeSet<String>,
+    pending: &ExternalRequirements,
     source: &CertificationSourceIdentity,
     binding: &crate::declaration::DeclarationBinding,
     expected_authored_authority: &str,
@@ -1361,7 +1361,7 @@ pub fn compile_certification_with_provider(
 ) -> Result<CertificationProducts, CertificationError> {
     compile_certification_with_pending_native(
         input,
-        &BTreeSet::new(),
+        &ExternalRequirements::new(),
         Some((source, binding, envelope)),
     )
 }
@@ -1372,12 +1372,10 @@ type ControlledProviderInput<'a> = (
     &'a crate::provider::EvidenceEnvelope,
 );
 
-// This legacy implementation-qualification port always executes the unfiltered
-// Rust suite. External native obligations belong to the application assessor;
-// absent support here must remain Missing, including mixed legacy/native intent.
+// Preserve the controlled Cargo suite and independent external assessment.
 pub(crate) fn compile_certification_with_pending_native(
     input: &CertificationInput,
-    pending: &BTreeSet<String>,
+    pending: &ExternalRequirements,
     provider: Option<ControlledProviderInput<'_>>,
 ) -> Result<CertificationProducts, CertificationError> {
     if let Some((source, binding, envelope)) = provider {
@@ -1486,11 +1484,67 @@ fn append_native_suite<S: Serialize>(
     Ok(suite_ref)
 }
 
+// A required entry without a selected assessment remains Missing. Only
+// Snapshot's application assessor supplies decisions, never a caller verdict.
+pub(crate) type ExternalRequirements = BTreeMap<String, Option<EvidenceNode>>;
+
+pub(crate) fn external_requirements<'a>(
+    required: impl Iterator<Item = &'a str>,
+    application: &crate::application::ApplicationAssessment,
+) -> Result<ExternalRequirements, CertificationError> {
+    use crate::assessment::AssessmentDecision;
+    let assessment = &application.assessment;
+    let selected = application
+        .evidence_inputs
+        .as_ref()
+        .is_some_and(|inputs| !inputs.selected.is_empty());
+    let digest = if selected {
+        Some(digest_bytes(
+            &assessment
+                .to_canonical_bytes()
+                .map_err(|_| CertificationError::InvalidSuiteExecution)?,
+        ))
+    } else {
+        None
+    };
+    let mut result = ExternalRequirements::new();
+    for subject in required {
+        let Some(ref digest) = digest else {
+            result.insert(subject.to_owned(), None);
+            continue;
+        };
+        let id = format!("external-verification:{subject}");
+        let i = assessment
+            .obligations
+            .binary_search_by(|o| o.id.cmp(&id))
+            .map_err(|_| CertificationError::InvalidSuiteExecution)?;
+        let outcome = &assessment.obligations[i];
+        let verdict = match outcome.decision {
+            AssessmentDecision::Satisfied => EvidenceResult::Pass,
+            AssessmentDecision::NotSatisfied => EvidenceResult::Fail,
+            AssessmentDecision::NotEvaluable => EvidenceResult::Unsupported,
+            AssessmentDecision::Invalid => EvidenceResult::Invalid,
+        };
+        let node = EvidenceNode::new(
+            "external_verification",
+            subject,
+            verdict,
+            Vec::new(),
+            "fortress-certification",
+            CERTIFICATION_SEMANTIC_VERSION,
+            EvidenceClass::ExecutedTest,
+            json!({"profile_assessment_digest":digest,"obligation":outcome}),
+        )?;
+        result.insert(subject.to_owned(), Some(node));
+    }
+    Ok(result)
+}
+
 #[allow(clippy::too_many_lines)]
 fn compile_certification_internal<S: Serialize>(
     input: &CertificationInput<S>,
     provider: Option<&crate::provider::EvidenceEnvelope>,
-    pending_native: &BTreeSet<String>,
+    external: &ExternalRequirements,
     suite_facts: &NativeSuiteFacts<'_>,
     cargo: Option<&(&RustSuiteExecution, crate::provider::EvidenceEnvelope)>,
 ) -> Result<CertificationProducts, CertificationError> {
@@ -1882,13 +1936,24 @@ fn compile_certification_internal<S: Serialize>(
                 missing.push(test.clone());
             }
         }
-        let status = if !suite_current {
+        let external_result = external.get(&requirement.requirement_id).map(|entry| {
+            if let Some(node) = entry {
+                refs.push(node.id.clone());
+                nodes.push(node.clone());
+                node.result
+            } else {
+                EvidenceResult::Unsupported
+            }
+        });
+        let status = if external_result == Some(EvidenceResult::Invalid) {
+            CertificationStatus::Invalid
+        } else if !suite_current {
             CertificationStatus::Stale
-        } else if !passed {
+        } else if !passed || external_result == Some(EvidenceResult::Fail) {
             CertificationStatus::Fail
         } else if !suite_facts.canonical_unfiltered
             || requirement.test_ids.is_empty()
-            || pending_native.contains(&requirement.requirement_id)
+            || external_result == Some(EvidenceResult::Unsupported)
             || !missing.is_empty()
             || !ignored_tests.is_empty()
         {
@@ -1903,9 +1968,13 @@ fn compile_certification_internal<S: Serialize>(
             evidence_refs: refs,
             status,
             reason: match status {
+                CertificationStatus::Pass if external_result.is_some() => "the canonical suite covers every required test and the external execution obligation is satisfied".into(),
+                CertificationStatus::Fail if passed => "required external execution failed".into(),
+                CertificationStatus::Invalid => "external verification assessment is invalid".into(),
                 CertificationStatus::Pass => "every declared required test is eligible and covered by the successful canonical suite".into(),
                 CertificationStatus::Fail => "the canonical required test suite failed".into(),
-                CertificationStatus::Missing if pending_native.contains(&requirement.requirement_id) => "this Rust-only qualification port lacks the required external native verification support".into(),
+                CertificationStatus::Missing if suite_facts.go_execution.is_none() && matches!(external.get(&requirement.requirement_id),Some(None)) => "this Rust-only qualification port lacks the required external native verification support".into(),
+                CertificationStatus::Missing if external_result == Some(EvidenceResult::Unsupported) => "required external native execution evidence is unavailable or insufficient".into(),
                 CertificationStatus::Missing if requirement.test_ids.is_empty() => "required declared test inventory is empty".into(),
                 _ => format!("missing tests: {}; ignored tests: {}", missing.join(","), ignored_tests.join(",")),
             },

@@ -69,21 +69,28 @@ pub(super) fn split_static(arguments: &[String]) -> Result<ApplicationInputArgum
     Ok(inputs)
 }
 
-pub(super) fn capture(
+pub(super) fn load_selection(
     root: &Path,
-    inputs: &ApplicationInputArguments,
-    go_host: Option<&Path>,
-) -> Result<fortress_core::audit::StateView, String> {
-    let selection = inputs
-        .selection
-        .as_ref()
+    selection_path: Option<&Path>,
+    policy_path: Option<&Path>,
+) -> Result<
+    (
+        Option<fortress_core::provider_inputs::EvidenceInputSet>,
+        fortress_core::provider::ProviderAcceptancePolicy,
+    ),
+    String,
+> {
+    if policy_path.is_some() && selection_path.is_none() {
+        return Err("host policy requires explicit evidence selection".into());
+    }
+    let selection = selection_path
         .map(|path| {
             let json = read_bounded(path, 32 * 1024 * 1024)?;
             fortress_core::provider_inputs::EvidenceInputSet::from_json_str(&json)
                 .map_err(|e| e.to_string())
         })
         .transpose()?;
-    let mut policy = if let Some(path) = &inputs.host_policy {
+    let policy = if let Some(path) = policy_path {
         let subject = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
         let authority = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
         if authority.starts_with(&subject) {
@@ -97,6 +104,19 @@ pub(super) fn capture(
     } else {
         fortress_core::provider::ProviderAcceptancePolicy::default()
     };
+    Ok((selection, policy))
+}
+
+pub(super) fn capture(
+    root: &Path,
+    inputs: &ApplicationInputArguments,
+    go_host: Option<&Path>,
+) -> Result<fortress_core::audit::StateView, String> {
+    let (selection, mut policy) = load_selection(
+        root,
+        inputs.selection.as_deref(),
+        inputs.host_policy.as_deref(),
+    )?;
     if let Some(host) = &inputs.tests {
         let analysis =
             go_host.ok_or("Go Test discovery requires --go-host for workspace analysis")?;

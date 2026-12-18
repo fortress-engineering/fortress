@@ -538,9 +538,11 @@ fn mixed_legacy_mapping_cannot_hide_external_intent_from_rust_only_qualification
         eligible_test_ids: source.eligible_test_ids,
         ignored_test_ids: source.ignored_test_ids,
     };
-    let bundle =
-        fortress_core::audit::compile_repository_certification_bundle(&fixture.root, alleged)
-            .unwrap();
+    let bundle = fortress_core::audit::compile_repository_certification_bundle(
+        &fixture.root,
+        alleged.clone(),
+    )
+    .unwrap();
     let product = bundle.into_products();
     let requirement = product
         .certification
@@ -553,4 +555,68 @@ fn mixed_legacy_mapping_cannot_hide_external_intent_from_rust_only_qualification
         .unwrap();
     assert_eq!(requirement.status, CertificationStatus::Missing);
     assert!(requirement.reason.contains("external native"));
+    check_external_certification(&fixture, &alleged);
+}
+
+// Exercise admission independently of the synthetic green legacy suite.
+// The registered process is real. This control cannot qualify Cargo itself.
+fn check_external_certification(
+    fixture: &provider_fixture::NativeFixture,
+    alleged: &fortress_core::certification::RustSuiteExecution,
+) {
+    use fortress_core::certification::{CertificationStatus, EvidenceResult};
+    use fortress_core::evidence_ingest::{ProjectExecutionTrust, execute_registered_junit};
+    let binding = fixture.binding();
+    let command = fixture.command();
+    let grant = ProjectExecutionTrust::authorize(&fixture.root, &command).unwrap();
+    let mut runner = provider_fixture::NativeRunner {
+        binding: binding.clone(),
+        key: provider_fixture::NativeFixture::key(),
+        calls: 0,
+        leave_child_record: false,
+        last_reaped_pid: None,
+    };
+    let execution = execute_registered_junit(
+        &fixture.root,
+        Some(&grant),
+        &command,
+        &binding,
+        &fixture.directory.join("storage"),
+        provider_fixture::NativeFixture::policy(),
+        &mut runner,
+    )
+    .unwrap();
+    assert!(execution.envelope.full_success());
+    let selection = fixture.retain(&execution.envelope, &execution.payload);
+    let mut policy = fortress_core::provider::ProviderAcceptancePolicy::default();
+    policy.admit_fresh(execution.fresh_receipt);
+    for (status, result) in [
+        (CertificationStatus::Pass, EvidenceResult::Pass),
+        (CertificationStatus::Missing, EvidenceResult::Unsupported),
+    ] {
+        let products = fortress_core::audit::compile_repository_certification_bundle_with_evidence(
+            &fixture.root,
+            alleged.clone(),
+            Some((&selection, &mut policy)),
+        )
+        .unwrap()
+        .into_products();
+        let requirement = products
+            .certification
+            .obligations()
+            .iter()
+            .find(|o| o.subject == "AF-NATIVE-0001-R01")
+            .unwrap();
+        assert_eq!(requirement.status, status);
+        let node = products
+            .evidence_graph
+            .nodes()
+            .iter()
+            .find(|n| n.kind() == "external_verification")
+            .unwrap();
+        assert_eq!(node.subject(), requirement.subject);
+        assert_eq!(node.result(), result);
+        assert!(requirement.evidence_refs.iter().any(|id| id == node.id()));
+    }
+    assert_eq!(runner.calls, 1);
 }

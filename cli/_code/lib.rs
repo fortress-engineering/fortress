@@ -18,8 +18,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fortress_core::affected_analysis::{IncrementalCacheState, ProjectionKind};
 use fortress_core::audit::{
     RepositoryProjectionCache, audit_repository, compile_repository_affected_analysis,
-    compile_repository_bfg, compile_repository_ccg, compile_repository_certification_bundle,
-    compile_repository_environmental_analysis, compile_repository_go_certification_bundle,
+    compile_repository_bfg, compile_repository_ccg,
+    compile_repository_certification_bundle_with_evidence,
+    compile_repository_environmental_analysis,
+    compile_repository_go_certification_bundle_with_evidence,
     compile_repository_information_flow_analysis, compile_repository_psm,
     compile_repository_realized_bfg, compile_repository_reference_resolution,
     compile_repository_semantic_analysis, compile_repository_semantic_conformance,
@@ -1081,6 +1083,8 @@ struct CertificationArguments {
     audit_output: Option<PathBuf>,
     go_host: Option<GoCertificationHost>,
     with_rust_suite: bool,
+    selection: Option<PathBuf>,
+    host_policy: Option<PathBuf>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1096,8 +1100,20 @@ fn run_certify<O: Write, E: Write>(
             return Ok(EXIT_USAGE);
         }
     };
+    let (selection, mut policy) = match application_inputs::load_selection(
+        &request.root,
+        request.selection.as_deref(),
+        request.host_policy.as_deref(),
+    ) {
+        Ok(inputs) => inputs,
+        Err(message) => {
+            writeln!(error, "certification evidence selection failed: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
+    let selected = selection.as_ref().map(|inputs| (inputs, &mut policy));
     let (bundle, go_review) = if let Some(host) = request.go_host.as_ref() {
-        match compile_go_certification_request(&request, host, error) {
+        match compile_go_certification_request(&request, host, selected, error) {
             Ok(value) => value,
             Err(message) => {
                 let scope = if request.with_rust_suite {
@@ -1145,7 +1161,11 @@ fn run_certify<O: Write, E: Write>(
             )?;
             return Ok(EXIT_USAGE);
         }
-        match compile_repository_certification_bundle(&request.root, execution) {
+        match compile_repository_certification_bundle_with_evidence(
+            &request.root,
+            execution,
+            selected,
+        ) {
             Ok(value) => (value, Vec::new()),
             Err(certification_error) => {
                 writeln!(
@@ -1191,6 +1211,7 @@ fn run_certify<O: Write, E: Write>(
         .map_err(io::Error::other)?;
     if let Some((destination, predicate)) = request.portable
         && let Err(problem) = portable_command::export_certification(
+            &request.root,
             &destination,
             &predicate,
             bundle.projections(),
@@ -1343,6 +1364,7 @@ fn go_execution_review(
 fn compile_go_certification_request<E: Write>(
     request: &CertificationArguments,
     host: &GoCertificationHost,
+    selected: Option<fortress_core::audit::ProviderSelection<'_>>,
     error: &mut E,
 ) -> Result<
     (
@@ -1420,7 +1442,7 @@ fn compile_go_certification_request<E: Write>(
             |root, observed, workspace, launch, version| {
                 let execution = prepare(observed)
                     .map_err(|e| fortress_core::audit::AuditError::InputMismatch(e.into()))?;
-                fortress_core::audit::compile_repository_workspace_suites(
+                fortress_core::audit::compile_repository_workspace_suites_with_evidence(
                     root,
                     go_ccg,
                     execution,
@@ -1429,12 +1451,13 @@ fn compile_go_certification_request<E: Write>(
                     workspace,
                     launch,
                     version,
+                    selected,
                 )
             },
         )
     } else {
         let execution = prepare(run.certification_test_import_inventories()?)?;
-        compile_repository_go_certification_bundle(&root, go_ccg, execution)
+        compile_repository_go_certification_bundle_with_evidence(&root, go_ccg, execution, selected)
             .map_err(|error| error.to_string())
     }?;
     Ok((bundle, review))
@@ -1830,26 +1853,33 @@ fn parse_certification_arguments(
 ) -> Result<CertificationArguments, &'static str> {
     const USAGE: &str = command::CERTIFICATION_USAGE;
     let mut root = None;
-    let mut destination = None;
-    let mut predicate = None;
+    let (mut destination, mut predicate) = (None, None);
     let mut with_rust_suite = false;
+    let (mut selection, mut host_policy) = (None, None);
     let mut format = CertificationOutputFormat::Human;
-    let mut evidence_output = None;
-    let mut certification_output = None;
-    let mut verified_bfg_output = None;
-    let mut projection_output_dir = None;
-    let mut audit_output = None;
-    let mut go_registration = None;
-    let mut go_analysis_registration = None;
-    let mut go_tool = None;
-    let mut go_tool_sha = None;
-    let mut go_scratch = None;
+    let (mut evidence_output, mut certification_output) = (None, None);
+    let (mut verified_bfg_output, mut projection_output_dir, mut audit_output) = (None, None, None);
+    let (mut go_registration, mut go_analysis_registration) = (None, None);
+    let (mut go_tool, mut go_tool_sha, mut go_scratch) = (None, None, None);
     let mut args = arguments.iter();
     while let Some(argument) = args.next() {
         if argument == "--predicate-type" && predicate.is_none() {
             let value = args.next().ok_or(USAGE)?;
             fortress_core::bundle::validate_predicate(value).map_err(|_| USAGE)?;
             predicate = Some(value.clone());
+        } else if matches!(argument.as_str(), "--evidence-inputs" | "--provider-policy") {
+            let slot = if argument == "--evidence-inputs" {
+                &mut selection
+            } else {
+                &mut host_policy
+            };
+            let path = args
+                .next()
+                .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                .ok_or(USAGE)?;
+            if slot.replace(PathBuf::from(path)).is_some() {
+                return Err(USAGE);
+            }
         } else if argument == "--with-rust-suite" && !with_rust_suite {
             with_rust_suite = true;
         } else if argument == "--format" || argument.starts_with("--format=") {
@@ -1893,6 +1923,7 @@ fn parse_certification_arguments(
         }
     }
     if destination.is_some() != predicate.is_some()
+        || (host_policy.is_some() && selection.is_none())
         || (with_rust_suite && go_analysis_registration.is_none())
     {
         return Err(USAGE);
@@ -1906,6 +1937,8 @@ fn parse_certification_arguments(
     )
     .map_err(|()| USAGE)?;
     Ok(CertificationArguments {
+        selection,
+        host_policy,
         portable: destination.zip(predicate),
         with_rust_suite,
         root: root.unwrap_or_else(|| PathBuf::from(".")),

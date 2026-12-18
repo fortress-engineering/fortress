@@ -409,13 +409,20 @@ def native_execution_nodes(nodes, root, binding, obligations):
                 and test["producer_semantic_version"] == suite["producer_semantic_version"],
                 "BINDING_MISMATCH", "Test not executed by its selected suite")
     refs = {n["id"] for n in tests}
+    external = {n["id"]: n["subject"] for n in matching("external_verification")}
+    used_external = set()
     unfiltered = all(n["payload"]["canonical_unfiltered"] is True for n in suites)
     for row in obligations:
         if row["kind"] == "FEATURE_REQUIREMENT":
             support = row["evidence_refs"]
-            require(len(support) == len(set(support)) and set(support) <= refs
-                    and (row["status"] != "PASS" or (passed and unfiltered and support)),
+            extra = set(support) - refs
+            require(len(extra) <= 1 and all(external.get(ref) == row["subject"] for ref in extra),
+                    "BINDING_MISMATCH", "external evidence belongs to another requirement")
+            used_external.update(extra)
+            require(len(support) == len(set(support))
+                    and (row["status"] != "PASS" or (passed and unfiltered and refs.intersection(support))),
                     "INCONSISTENT_RESULT", "requirement execution support differs")
+    require(set(external) == used_external, "MISSING_REFERENCE", "unbound external execution assessment")
     return ({parent["id"]} if combined else set()), not passed
 
 
@@ -441,13 +448,51 @@ def native_requirement_check(artifacts, raw, nodes):
         ids = support["declared_tests"]
         require(identity not in declared and len(ids) == len(set(ids)), "DUPLICATE_IDENTITY", "ambiguous requirement")
         declared[identity] = set(ids)
+    executed = {node["subject"] for node in nodes.values()
+                if node["kind"] in ("go_test_execution", "rust_test_execution")}
     rows = [r for r in cert["obligations"] if r["kind"] == "FEATURE_REQUIREMENT"]
     require({r["subject"] for r in rows} == set(declared), "MISSING_REFERENCE", "requirement inventory differs")
     for row in rows:
-        actual = {nodes[ref]["subject"] for ref in row["evidence_refs"]}
+        actual = {nodes[ref]["subject"] for ref in row["evidence_refs"] if nodes[ref]["kind"] != "external_verification"}
         expected = declared[row["subject"]]
-        require(actual <= expected and (row["status"] != "PASS" or actual == expected),
+        require(actual == expected.intersection(executed) and (row["status"] != "PASS" or actual == expected),
                 "BINDING_MISMATCH", "execution evidence differs from declared Tests")
+
+
+def external_certification_check(artifacts, nodes):
+    """Keep suite coverage and authored provider obligations independently necessary."""
+    if "certification" not in artifacts:
+        return
+    decisions = {o["id"]: o for o in artifacts["profile-assessment"]["obligations"]
+                 if o["id"].startswith("external-verification:")}
+    if "ccg" in artifacts:
+        required = {"external-verification:" + item["id"] for item in artifacts["ccg"]["requirements"]
+                    if item.get("external_verification") is not None}
+        require(required == set(decisions), "BINDING_MISMATCH", "external requirements differ from CCG")
+    digest = hashed(artifacts["profile-assessment"])
+    root = nodes[artifacts["certification"]["certification_digest"]]
+    selected = (artifacts.get("assessment-replay", {}).get("evidence_inputs") or {}).get("selected", [])
+    outcomes = {"SATISFIED": "PASS", "NOT_SATISFIED": "FAIL", "NOT_EVALUABLE": "UNSUPPORTED", "INVALID": "INVALID"}
+    for row in artifacts["certification"]["obligations"]:
+        if row["kind"] != "FEATURE_REQUIREMENT":
+            continue
+        decision = decisions.get("external-verification:" + row["subject"])
+        support = [nodes[ref] for ref in row["evidence_refs"] if nodes[ref]["kind"] == "external_verification"]
+        if not support:
+            require(not decision or (not selected and row["status"] != "PASS"),
+                    "MISSING_REFERENCE", "external execution support absent")
+            continue
+        node, = support
+        require(decision and node["subject"] == row["subject"] and node["evidence_class"] == "EXECUTED_TEST"
+                and node["producer"] == root["producer"] == "fortress-certification"
+                and node["producer_semantic_version"] == root["producer_semantic_version"] and not node["inputs"]
+                and node["payload"] == dict(profile_assessment_digest=digest, obligation=decision)
+                and node["result"] == outcomes[decision["decision"]],
+                "BINDING_MISMATCH", "external execution assessment differs")
+        require((row["status"] != "PASS" or node["result"] == "PASS")
+                and (node["result"] != "FAIL" or row["status"] in ("FAIL", "STALE"))
+                and (node["result"] != "INVALID" or row["status"] == "INVALID"),
+                "INCONSISTENT_RESULT", "external execution verdict differs")
 
 
 def graph_check(graph, certification, graph_bytes, binding):
@@ -1747,6 +1792,7 @@ def verify(path, predicate_type, expected_binding=None, expected_profile=None):
         if "evidence-graph" in artifacts:
             by_id = graph_check(artifacts["evidence-graph"], artifacts.get("certification"), raw["evidence-graph"], binding)
             native_requirement_check(artifacts, raw, by_id)
+            external_certification_check(artifacts, by_id)
             if "ccg" not in artifacts and any(n["kind"] == "native_suite_collection" for n in by_id.values()):
                 unavailable.append("mixed native requirement-to-Test bindings unavailable")
             if certification_availability == "NOT_APPLICABLE_APPLICATION":
