@@ -57,12 +57,27 @@ fn go_fields(
             .iter()
             .map(|s| (s.id.as_str(), s))
             .collect::<BTreeMap<_, _>>();
+        // A closure has no receiver of its own. An admitted capture belongs
+        // to the enclosing method, even through nested local literals.
+        let parents = graph
+            .calls
+            .iter()
+            .filter(|c| c.resolution == "STATIC_FUNCTION_LITERAL")
+            .filter_map(|c| Some((c.callee.as_deref()?, c.caller.as_str())))
+            .collect::<BTreeMap<_, _>>();
         for access in graph
             .state_accesses
             .iter()
             .filter(|a| a.receiver && a.boolean_field == Some(true))
         {
-            let Some(symbol) = symbols.get(access.symbol.as_str()) else {
+            let mut owner_id = access.symbol.as_str();
+            for _ in 0..parents.len() {
+                let Some(parent) = parents.get(owner_id) else {
+                    break;
+                };
+                owner_id = parent;
+            }
+            let Some(symbol) = symbols.get(owner_id) else {
                 continue;
             };
             let Some(receiver) = &symbol.receiver_type else {

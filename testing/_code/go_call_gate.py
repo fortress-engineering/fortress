@@ -129,6 +129,19 @@ func (s *Switch) Change(n int) { s.On = true; for i := 0; i < n; i++ { s.On = fa
 func (s *Switch) NoEntry(n int) { for i := 0; i < n; i++ { s.On = false; if Choice { s.On = false } } }
 func (s *Switch) Deferred(b bool) { defer func() { s.On = false }(); if b { s.On = true; return }; s.On = true }
 func (s *Switch) Aliased(t *Switch, b bool) { if b { s.On = true } else { s.On = true }; t.On = false }
+func (s *Switch) Captured(b bool) { f := func(){ s.On = b }; f() }
+func (s *Switch) Nested() { func(){ defer func(){ s.On = true }() }() }
+func (s *Switch) ReadCaptured() bool { return func() bool { return s.On }() }
+func (s *Switch) Shadow() { func(){ s := &Switch{}; s.On = true }() }
+func (s *Switch) Rebound() { f := func(){ s.On = true }; s = &Switch{}; f() }
+func (s *Switch) ThroughSibling() { f := func(){ s.On = true }; func(){ s = &Switch{} }(); f() }
+func (s *Switch) Uncalled() { _ = func(){ s.On = true } }
+func (s Switch) Copy() { func(){ s.On = true }() }
+var Shared Switch
+func PackageField() { func(){ Shared.On = !Shared.On }() }
+func (s *Switch) Async() { done := make(chan bool); go func(){ s.On = true; done <- true }(); <-done }
+func (s *Switch) Escape() { f := func(){ s.On = true }; replace(&s); f() }
+func replace(p **Switch) { *p = &Switch{} }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -257,6 +270,19 @@ func TestWitnesses(t *testing.T) {
    }
    s.Deferred(b)
    if s.On { t.Fatal("deferred overwrite") }
+   s.Captured(b)
+   if s.On != b || s.ReadCaptured() != b { t.Fatal("captured receiver", b) }
+   s.On = false
+   s.Shadow(); s.Rebound(); s.ThroughSibling(); s.Uncalled(); s.Copy(); s.Escape()
+   if s.On { t.Fatal("unrelated storage") }
+   alpha.Shared.On = b
+   alpha.PackageField()
+   if alpha.Shared.On == b { t.Fatal("package field") }
+   s.Nested()
+   if !s.On { t.Fatal("nested deferred receiver") }
+   s.On = false
+   s.Async()
+   if !s.On { t.Fatal("synchronized write") }
    s.Aliased(s, b)
    if s.On { t.Fatal("aliased overwrite") }
    s.On = initial
@@ -317,7 +343,7 @@ def check_native_results(go, request, environment, directory):
         cwd=directory, capture_output=True, timeout=120,
         env=dict(environment, GO111MODULE="on", GOWORK=str(directory / "go.work")),
     )
-    assert b"--- PASS: TestNilReceiver " in process.stdout, process.stdout
+    assert b"--- PASS: TestNilReceiver " in process.stdout, (process.stdout, process.stderr)
     assert process.returncode == 0 and b"--- PASS: TestWitnesses " in process.stdout, (
         process.stdout, process.stderr)
 
@@ -486,6 +512,14 @@ def check_ssa(go, worker, digest, environment, directory):
         (19, "Open", True), (20, "Dirty", False), (24, "On", True),
         (29, "On", True), (31, "On", False), (33, "On", True),
     ], exits
+    targets = {c["literal_target"]["declaration"]["start_byte"] for c in alpha["calls"] if "literal_target" in c}
+    captured = [a for a in alpha["state_accesses"] if a["caller"]["start_byte"] in targets]
+    assert sorted((a["caller"]["start_line"], a["receiver"], a["read"], a["write"]) for a in captured) == [
+        (36, True, False, True), (38, True, False, True), (39, True, False, True),
+        (40, True, True, False), (47, False, False, True), (47, False, True, False),
+        (48, True, False, True),
+    ], captured
+    assert not any("exit_bool" in a or "receiver_stores" in a for a in captured)
     check_test_ssa(go, worker, environment, directory)
     assert hashlib.sha256(worker.read_bytes()).hexdigest() == digest
     print(f"native Go v9 SSA gate passed on {request['target_os']}/amd64, worker {digest}")

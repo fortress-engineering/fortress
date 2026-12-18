@@ -147,7 +147,7 @@ func testSSAOperations(pass *analysis.Pass, fn *ssa.Function, file *token.File, 
 			continue
 		}
 		for _, inst := range block.Instrs {
-			out.observeField(fn, inst)
+			out.observeField(fn, inst, nil)
 			call, ok := inst.(ssa.CallInstruction)
 			if !ok || !call.Common().Pos().IsValid() {
 				continue
@@ -301,9 +301,69 @@ func runTestSSA() {
 	})
 }
 
+// The receiver may be spilled to a cell when captured. Follow the SSA
+// bindings only if that cell is initialized from the pointer receiver once
+// and every subsequent use, including in nested literals, is a load or a
+// capture. A store through a sibling closure or an escaping address defeats
+// the identity proof for all users of the cell.
+func capturedReceiver(fn *ssa.Function) map[ssa.Value]*types.Var {
+	recv := fn.Signature.Recv()
+	if recv == nil || len(fn.AnonFuncs) == 0 || fn.Params[0].Referrers() == nil {
+		return nil
+	}
+	if _, ok := recv.Type().(*types.Pointer); !ok {
+		return nil
+	}
+	for _, ref := range *fn.Params[0].Referrers() {
+		init, ok := ref.(*ssa.Store)
+		if !ok || init.Val != fn.Params[0] {
+			continue
+		}
+		cell, ok := init.Addr.(*ssa.Alloc)
+		if !ok || cell.Pos() != recv.Pos() {
+			continue
+		}
+		roots := map[ssa.Value]*types.Var{cell: recv}
+		pending := []ssa.Value{cell}
+		for i := 0; i < len(pending); i++ {
+			current := pending[i]
+			if current.Referrers() == nil {
+				return nil
+			}
+			for _, use := range *current.Referrers() {
+				switch op := use.(type) {
+				case *ssa.Store:
+					if op != init {
+						return nil
+					}
+				case *ssa.UnOp:
+					if op.Op != token.MUL {
+						return nil
+					}
+				case *ssa.MakeClosure:
+					target, ok := op.Fn.(*ssa.Function)
+					if !ok || target.Parent() != current.Parent() || len(target.FreeVars) != len(op.Bindings) {
+						return nil
+					}
+					for j, binding := range op.Bindings {
+						if binding == current && roots[target.FreeVars[j]] == nil {
+							roots[target.FreeVars[j]] = recv
+							pending = append(pending, target.FreeVars[j])
+						}
+					}
+				default:
+					return nil
+				}
+			}
+		}
+		return roots
+	}
+	return nil
+}
+
 // Field selection alone does not establish a read or write. Follow actual
 // SSA memory operations only when their root still has a unique identity.
-func (out goSSAObservations) observeField(fn *ssa.Function, inst ssa.Instruction) {
+func (out goSSAObservations) observeField(fn *ssa.Function, inst ssa.Instruction, captured map[ssa.Value]*types.Var) {
 	var addr ssa.Value
 	var write bool
 	switch op := inst.(type) {
@@ -338,6 +398,11 @@ func (out goSSAObservations) observeField(fn *ssa.Function, inst ssa.Instruction
 	switch value := root.(type) {
 	case *ssa.Global:
 		object = value.Object()
+	case *ssa.UnOp:
+		if value.Op != token.MUL || captured[value.X] == nil {
+			return
+		}
+		object = captured[value.X]
 	case *ssa.Parameter:
 		if fn.Signature.Recv() == nil || value != fn.Params[0] {
 			return
@@ -816,10 +881,10 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	out.forwards = make(map[token.Pos]bool)
 	out.returns = make(map[*types.Func]*bool)
 	out.effectFree = make(map[*types.Func]bool)
-	var visit func(*ssa.Function)
-	visit = func(fn *ssa.Function) {
+	var visit func(*ssa.Function, map[ssa.Value]*types.Var)
+	visit = func(fn *ssa.Function, captured map[ssa.Value]*types.Var) {
 		for _, nested := range fn.AnonFuncs {
-			visit(nested)
+			visit(nested, captured)
 		}
 		reachable := reachableBlocks(fn)
 		out.observeForward(fn, reachable)
@@ -827,7 +892,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 		for _, block := range fn.Blocks {
 			for _, instruction := range block.Instrs {
 				if reachable[block.Index] {
-					out.observeField(fn, instruction)
+					out.observeField(fn, instruction, captured)
 				}
 				call, ok := instruction.(ssa.CallInstruction)
 				if !ok || !call.Common().Pos().IsValid() {
@@ -874,7 +939,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 					if scalarLeaf(fn) {
 						out.effectFree[f] = true
 					}
-					visit(fn)
+					visit(fn, capturedReceiver(fn))
 				}
 			}
 		}

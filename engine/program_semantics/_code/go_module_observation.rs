@@ -1273,6 +1273,19 @@ impl GoModuleRequest<'_> {
             .collect::<BTreeMap<_, _>>();
         let mut sites = BTreeSet::new();
         let mut exits = BTreeSet::new();
+        let mut literals = BTreeMap::new();
+        for target in package
+            .calls
+            .iter()
+            .filter_map(|call| call.literal_target.as_ref())
+        {
+            if literals
+                .insert(&target.declaration, &target.body)
+                .is_some_and(|old| old != &target.body)
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
+        }
         for access in &package.state_accesses {
             let path = access.field.path.as_str();
             let mut enclosing = declarations
@@ -1281,10 +1294,16 @@ impl GoModuleRequest<'_> {
             let caller = enclosing
                 .next()
                 .map(|(_, decl)| *decl)
-                .filter(|decl| {
-                    decl.span == access.caller && decl.implementation == Implementation::SourceBody
-                })
+                .filter(|decl| decl.implementation == Implementation::SourceBody)
                 .ok_or(GoObservationError::InvalidResponse)?;
+            if caller.span != access.caller
+                && (caller.span.end_byte >= access.caller.start_byte
+                    || literals.get(&access.caller).copied() != Some(&access.body)
+                    || access.exit_bool.is_some()
+                    || access.receiver_stores.is_some())
+            {
+                return Err(GoObservationError::InvalidResponse);
+            }
             let source = self
                 .base
                 .files
@@ -1299,6 +1318,7 @@ impl GoModuleRequest<'_> {
             }
             if access.receiver {
                 if caller.kind != DeclarationKind::Method
+                    || access.root.end_byte >= caller.span.start_byte
                     || enclosing
                         .next()
                         .is_some_and(|(_, prev)| prev.span.end_byte > access.root.start_byte)

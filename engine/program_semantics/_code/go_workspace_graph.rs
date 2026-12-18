@@ -202,12 +202,6 @@ impl GoNativeWorkspaceObservation {
         let mut calls = Vec::new();
         let mut state_accesses = Vec::new();
         for package in &self.observation.observed_packages {
-            for access in &package.state_accesses {
-                let symbol = declarations
-                    .get(&(package.import_path.clone(), access.caller.clone()))
-                    .ok_or(GoObservationError::InvalidResponse)?;
-                state_accesses.push(graph_state_access(symbol, access));
-            }
             let mut scope = |anchor: &Span, literal: bool| -> Result<String, GoObservationError> {
                 let (kind, name) = if literal {
                     ("FUNCTION_LITERAL", "<function literal>")
@@ -281,6 +275,15 @@ impl GoNativeWorkspaceObservation {
                     edge.callee = Some(scope(&target.declaration, true)?);
                 }
                 calls.push(edge);
+            }
+            for access in &package.state_accesses {
+                // Non-declaration sites were checked against a literal target.
+                let key = (package.import_path.clone(), access.caller.clone());
+                let symbol = match declarations.get(&key) {
+                    Some(id) => id.clone(),
+                    None => scope(&access.caller, true)?,
+                };
+                state_accesses.push(graph_state_access(&symbol, access));
             }
         }
         Ok((calls, state_accesses))

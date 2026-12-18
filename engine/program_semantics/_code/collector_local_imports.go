@@ -678,6 +678,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 	for index := range packages {
 		facts := &packages[index]
 		entry := graph.members[facts.ImportPath]
+		var literalAccesses []goStateAccess
 		for _, file := range entry.files {
 			var walkCalls func(ast.Node, string, *sourceSpan, *sourceSpan)
 			walkCalls = func(root ast.Node, callerKind string, callerDeclaration, callerBody *sourceSpan) {
@@ -695,10 +696,14 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 					}
 					switch current := node.(type) {
 					case *ast.SelectorExpr:
-						if callerKind == "FUNCTION" {
+						if callerKind == "FUNCTION" || callerKind == "FUNCTION_LITERAL" {
 							if access, ok := observations.stateAccess(current, entry.info, entry.pkg, graph.positions, *callerDeclaration, *callerBody); ok {
 								total++
-								facts.StateAccesses = append(facts.StateAccesses, access)
+								if callerKind == "FUNCTION_LITERAL" {
+									literalAccesses = append(literalAccesses, access)
+								} else {
+									facts.StateAccesses = append(facts.StateAccesses, access)
+								}
 							}
 						}
 						if staticCalls != nil && entry.info.Selections[current] == nil {
@@ -811,6 +816,19 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 			}
 			if total > maxRecords {
 				return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)
+			}
+		}
+		if len(literalAccesses) != 0 {
+			invoked := make(map[sourceSpan]bool)
+			for _, call := range facts.Calls {
+				if call.LiteralTarget != nil {
+					invoked[call.LiteralTarget.Declaration] = true
+				}
+			}
+			for _, access := range literalAccesses {
+				if invoked[access.Caller] {
+					facts.StateAccesses = append(facts.StateAccesses, access)
+				}
 			}
 		}
 	}
