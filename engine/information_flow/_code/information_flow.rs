@@ -54,6 +54,7 @@ pub const INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the information-flow analyzer.
 pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.0";
 const NATIVE_FLOW_VERSION: &str = "2.3.0";
+const MIXED_FLOW_VERSION: &str = "2.4.0";
 /// Stable analyzer identity.
 pub const INFORMATION_FLOW_ANALYZER_ID: &str = "fortress-information-flow";
 /// Normative information-flow rule identity.
@@ -301,7 +302,10 @@ pub struct InformationFlowAnalysisModel {
 impl InformationFlowAnalysisModel {
     pub(crate) fn proves_native_sinks(&self, psm_digest: &str) -> bool {
         self.psm_digest == psm_digest
-            && self.semantic_version == NATIVE_FLOW_VERSION
+            && matches!(
+                self.semantic_version.as_str(),
+                NATIVE_FLOW_VERSION | MIXED_FLOW_VERSION
+            )
             && self.coverage.source_classification == InformationFlowCoverage::Proven
             && self.coverage.sink_verification == InformationFlowCoverage::Proven
             && self.coverage.declared_sinks > 0
@@ -785,7 +789,9 @@ pub fn analyze_information_flow_with_selection(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: INFORMATION_FLOW_ANALYSIS_SCHEMA.into(),
         schema_version: INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: if native_count > 0 {
+        semantic_version: if native_count > 0 && !psm.symbols().is_empty() {
+            MIXED_FLOW_VERSION
+        } else if native_count > 0 {
             NATIVE_FLOW_VERSION
         } else {
             INFORMATION_FLOW_ANALYSIS_VERSION
@@ -1626,7 +1632,7 @@ fn native_return_sinks_closed(
     // A closed constant write consumes no explicit label and returns no
     // value. Any read, other state access, or call through it stays open.
     let stores = graph.receiver_store_bodies().collect::<BTreeSet<_>>();
-    if !psm.symbols().is_empty()
+    if graph.language != "go"
         || graph
             .state_accesses
             .iter()
@@ -1660,6 +1666,12 @@ fn native_return_sinks_closed(
         let Some(flow) = contract.information_flow() else {
             continue;
         };
+        // A Rust declaration alone cannot defeat a closed native return.
+        // Every authored flow (including a source-only declaration) must
+        // still belong to this graph. No transfer across graphs is inferred.
+        if contract.native_subject.is_none() {
+            return false;
+        }
         let Some(sink) = symbols.get(contract.symbol()) else {
             return false;
         };

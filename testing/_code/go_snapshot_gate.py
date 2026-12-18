@@ -117,6 +117,41 @@ def inspect_go_snapshot(run, exe, output, project, registration, inspect, failed
     (output / "inspection.json").write_bytes(json.dumps(observed).encode())
 
 
+def check_mixed_return(run, exe, output, registration, negative, snapshot):
+    """A Rust consumer is not a flow edge or a reason to discard a closed Go sink."""
+    project = output / "mixed-project"
+    go_snapshot_project(project, negative)
+    consumer = project / "beta/src/lib.rs"
+    consumer.parent.mkdir()
+    (project / "beta/Cargo.toml").write_bytes(
+        b'[package]\nname="consumer"\nversion="0.1.0"\nedition="2021"\n')
+    consumer.write_bytes(b'pub fn accepts(message: &str) -> bool { message == "1\\n" }\n')
+    source = project / "alpha/alpha.go"
+    source.write_bytes(source.read_bytes().replace(
+        b"return x }", b"return x && Number >= 1 && Number <= 2 }") + b"const Number = 1\n")
+    before = snapshot(project)
+    dest = output / "mixed-projections"
+    run(exe, "projections", project, "--go-host", registration,
+        "--output-dir", dest, "--format", "json")
+    assert snapshot(project) == before
+    model = json.loads((dest / "program_semantic_model.json").read_bytes())
+    assert model["languages"] == ["go", "rust"]
+    rust, = [s for s in model["symbols"] if s["qualified_name"] == "consumer::accepts"]
+    graph, = model["native_graphs"]
+    assert graph["language"] == "go" and all(
+        call["callee"] != rust["id"] for call in graph["calls"])
+    flow = json.loads((dest / "information_flow_analysis.json").read_bytes())
+    assert flow["semantic_version"] == "2.4.0"
+    coverage = flow["coverage"]
+    assert coverage["declared_sinks"] == coverage["sink_checks"] == 1
+    assert coverage["sink_violations"] == len(flow["violations"]) == int(negative)
+    assert coverage["sink_verification"] == ("PARTIAL" if negative else "PROVEN")
+    assert coverage["interprocedural_propagation"] == "PARTIAL"
+    assert coverage["external_flow"] == "UNKNOWN"
+    summary, = [row for row in flow["summaries"] if row["symbol"] == rust["id"]]
+    assert summary["sink_verification"] == "UNKNOWN" and not summary["sinks"]
+
+
 def mark_generated(project):
     # A marker documents origin but cannot establish the exact generator.
     for name in ("alpha/alpha.go", "beta/beta_test.go"):
@@ -187,5 +222,7 @@ def qualify_go_snapshots(run, exe, slot, manifest, results, go, snapshot, inspec
         assert cert["summary"]["trusted_assertions"] == 0 and not cert["trusted_assertion_dependencies"]
         inspect_go_snapshot(run, exe, output, project, registration, inspect, failed)
         assert snapshot(project) == before
+        if kind != "generated":
+            check_mixed_return(run, exe, output, registration, negative, snapshot)
         evidence[kind] = cert["certification_digest"]
     return {"status": "PASS", "go_tool_sha256": tool_digest, "certificates": evidence}
