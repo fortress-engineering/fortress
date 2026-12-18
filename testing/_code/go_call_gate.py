@@ -234,6 +234,13 @@ const Number = 1
 func InRange() bool { x := true; for i:=0;i<3;i++ { if i==1 { x=4>3 } }; return x && Number>=1 && Number<=2 }
 func Neither() bool { x := false; for i:=0;i<3;i++ { if i==1 { x=4<3 } }; return x || Number<1 || Number>2 }
 func Uncertain() bool { x := true; if alpha.Choice { x=false }; return x && Number>=1 && Number<=2 }
+func Both() bool { v, err := alpha.Load(); return v && err == nil }
+func Either() bool { v, err := alpha.Load(); return !v || nil != err }
+func Reversed() bool { v, err := alpha.Load(); return !(err != nil || !v) }
+func Selected() bool { v, err := alpha.Load(); if err != nil { v = !v }; return v }
+func Dependent() bool { v, err := alpha.Mixed(); return v && err == nil }
+func Foreign() bool { v, err := alpha.Load(); if alpha.Choice { return v }; return err != nil }
+func Repeated() bool { v, _ := alpha.Load(); _, e := alpha.Load(); return v && e == nil }
 """,
 }
 
@@ -253,6 +260,9 @@ func TestWitnesses(t *testing.T) {
  for _, b := range []bool{false, true} {
   alpha.Choice = b
   if !InRange() || Neither() || Uncertain()==b { t.Fatal("short circuit", b) }
+  if Both() || !Either() || Reversed() || Selected() || Dependent()!=b || Foreign()!=b || Repeated() {
+   t.Fatal("correlated branch selection", b)
+  }
   if !Project() || Boxed() || Missing() || Guard() || ViaPair() || Conflict()!=b || Changed() || Delayed()!=b {
    t.Fatal("correlated results", b)
   }
@@ -547,7 +557,8 @@ def check_ssa(go, worker, digest, environment, directory):
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {
                 "Same": False, "Flag": True, "Joined": False, "LoopJoined": True, "Unused": False,
-                "InRange": True, "Neither": False, "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False}
+                "InRange": True, "Neither": False, "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False,
+                "Changed": False, "Both": False, "Either": True, "Reversed": False, "Selected": False}
     sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
     literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
     assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [

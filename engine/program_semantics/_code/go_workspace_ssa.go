@@ -742,7 +742,33 @@ func boolErrorExits(fn *ssa.Function, depth int) map[boolErrorExit]bool {
 	return exits
 }
 
-func projectedBool(v ssa.Value, call *ssa.Call, exit boolErrorExit) (bool, bool) {
+// Use the predecessor taken on this particular tuple exit. Never combine
+// the Boolean from one predecessor with the error from another.
+func projectedBool(v ssa.Value, call *ssa.Call, exit boolErrorExit, incoming map[*ssa.BasicBlock]int) (bool, bool) {
+	invert := false
+	for steps := 0; steps < 256; steps++ {
+		switch op := v.(type) {
+		case *ssa.Phi:
+			index, seen := incoming[op.Block()]
+			if !seen || index < 0 || index >= len(op.Edges) {
+				return false, false
+			}
+			v = op.Edges[index]
+		case *ssa.UnOp:
+			if op.Op != token.NOT {
+				return false, false
+			}
+			invert = !invert
+			v = op.X
+		default:
+			value, known := projectedOperand(v, call, exit)
+			return value != invert, known
+		}
+	}
+	return false, false
+}
+
+func projectedOperand(v ssa.Value, call *ssa.Call, exit boolErrorExit) (bool, bool) {
 	if resultSlot(v, call, 0) {
 		return exit.value, true
 	}
@@ -760,12 +786,14 @@ func projectedBool(v ssa.Value, call *ssa.Call, exit boolErrorExit) (bool, bool)
 // withhold the proof. This says nothing about effects or termination.
 func projectionExit(fn *ssa.Function, call *ssa.Call, exit boolErrorExit) (bool, bool) {
 	block := fn.Blocks[0]
+	incoming := map[*ssa.BasicBlock]int{block: -1}
 	for steps := 0; steps < len(fn.Blocks); steps++ {
+		previous := block
 		switch end := block.Instrs[len(block.Instrs)-1].(type) {
 		case *ssa.Return:
-			return projectedBool(end.Results[0], call, exit)
+			return projectedBool(end.Results[0], call, exit, incoming)
 		case *ssa.If:
-			test, known := projectedBool(end.Cond, call, exit)
+			test, known := projectedBool(end.Cond, call, exit, incoming)
 			if !known {
 				return false, false
 			}
@@ -779,6 +807,22 @@ func projectionExit(fn *ssa.Function, call *ssa.Call, exit boolErrorExit) (bool,
 		default:
 			return false, false
 		}
+		if _, visited := incoming[block]; visited {
+			return false, false
+		}
+		edge := -1
+		for i, pred := range block.Preds {
+			if pred == previous {
+				if edge >= 0 {
+					return false, false
+				}
+				edge = i
+			}
+		}
+		if edge < 0 {
+			return false, false
+		}
+		incoming[block] = edge
 	}
 	return false, false
 }
