@@ -682,6 +682,30 @@ impl WorkspaceTestImports<'_> {
         }
         Ok(packages)
     }
+    fn test_import_digest(
+        &self,
+        inventories: &[GoSelectedTestInventory],
+        uses_replacement: bool,
+    ) -> String {
+        let mut identity = inventories
+            .iter()
+            .map(|inventory| {
+                format!(
+                    "{}:{}:{}",
+                    inventory.package_path(),
+                    inventory.source_binding(),
+                    inventory.native_list_digest()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if uses_replacement {
+            identity.push('\n');
+            identity.push_str(&self.receipt.dependency_receipt_identity());
+        }
+        crate::affected_analysis::sha256(identity.as_bytes())
+    }
+
     /// Adds compiler-selected Test imports through the existing native dependency adapter.
     fn admit_test_imports(
         &mut self,
@@ -692,12 +716,19 @@ impl WorkspaceTestImports<'_> {
             return Err(GoObservationError::UnsupportedContext);
         }
         let packages = self.checked_test_packages(inventories)?;
+        let replacements = self.receipt.replacement_sources()?;
+        if replacements.keys().any(|path| packages.contains_key(path)) {
+            return Err(GoObservationError::InvalidResponse);
+        }
+        let mut uses_replacement = false;
         let mut paths = BTreeSet::new();
         let mut endpoints = Vec::new();
         for inventory in inventories {
             for import in inventory.imports() {
                 paths.insert(import.source_path());
-                let Some(target) = packages.get(import.path()) else {
+                let replacement = replacements.get(import.path());
+                uses_replacement |= replacement.is_some();
+                let Some(target) = packages.get(import.path()).or(replacement) else {
                     // Go's native compiler validated external and standard imports;
                     // they do not identify an authored workspace Module target.
                     if workspace_modules.iter().any(|module| {
@@ -745,19 +776,7 @@ impl WorkspaceTestImports<'_> {
         }) {
             return Err(GoObservationError::UnsupportedContext);
         }
-        let identity = inventories
-            .iter()
-            .map(|inventory| {
-                format!(
-                    "{}:{}:{}",
-                    inventory.package_path(),
-                    inventory.source_binding(),
-                    inventory.native_list_digest()
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let context_digest = crate::affected_analysis::sha256(identity.as_bytes());
+        let context_digest = self.test_import_digest(inventories, uses_replacement);
         let context = NativeDependencyContext {
             snapshot_fingerprint: &self.binding.source_fingerprint,
             source_view_sha256: self.view.digest(),

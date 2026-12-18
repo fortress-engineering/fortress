@@ -176,7 +176,6 @@ impl GoNativeWorkspaceObservation {
             .workspace
             .as_ref()
             .ok_or(GoObservationError::InvalidResponse)?;
-        let selected = self.selected_source_paths().collect::<BTreeSet<_>>();
         let mut packages = Vec::new();
         for module in workspace.compiler_modules() {
             for package in &module.packages {
@@ -190,19 +189,10 @@ impl GoNativeWorkspaceObservation {
                 {
                     continue;
                 }
-                let directory = if package.directory == "." {
-                    module.root_directory.clone()
-                } else {
-                    format!("{}/{}", module.root_directory, package.directory)
-                };
-                let mut source_files = selected
-                    .iter()
-                    .copied()
-                    .filter(|path| {
-                        path.rsplit_once('/')
-                            .is_some_and(|(parent, _)| parent == directory)
-                    })
-                    .map(str::to_owned)
+                let mut source_files = self
+                    .package_sources(module, package)
+                    .into_iter()
+                    .map(|file| file.path.to_owned())
                     .collect::<Vec<_>>();
                 source_files.sort();
                 if source_files.is_empty() {

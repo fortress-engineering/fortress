@@ -380,6 +380,69 @@ impl GoNativeWorkspaceObservation {
             .map(|entry| entry.path.as_str())
     }
 
+    fn package_sources<'a>(
+        &'a self,
+        module: &ModuleIdentity,
+        package: &Package,
+    ) -> Vec<NativeDependencyFile<'a>> {
+        let directory = if package.directory == "." {
+            module.root_directory.clone()
+        } else {
+            format!("{}/{}", module.root_directory, package.directory)
+        };
+        self.observation
+            .selection
+            .iter()
+            .filter(|file| {
+                file.disposition == Disposition::SelectedGoSource
+                    && file
+                        .path
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| parent == directory)
+            })
+            .map(|file| NativeDependencyFile {
+                path: &file.path,
+                sha256: &file.sha256,
+            })
+            .collect()
+    }
+
+    // A replacement may supply a Test import without being a Test root.
+    // Keep unvisited candidates explicit so they cannot look like external imports.
+    pub(crate) fn replacement_sources(
+        &self,
+    ) -> Result<BTreeMap<&str, Vec<NativeDependencyFile<'_>>>, GoObservationError> {
+        let workspace = self
+            .observation
+            .workspace
+            .as_ref()
+            .ok_or(GoObservationError::InvalidResponse)?;
+        let mut sources = BTreeMap::new();
+        for replacement in &workspace.local_replacements {
+            let module = &replacement.module;
+            for package in &module.packages {
+                let files = self.package_sources(module, package);
+                let observed = self
+                    .observation
+                    .observed_packages
+                    .iter()
+                    .any(|p| p.import_path == package.import_path);
+                if observed == files.is_empty()
+                    || sources
+                        .insert(package.import_path.as_str(), files)
+                        .is_some()
+                {
+                    return Err(GoObservationError::InvalidResponse);
+                }
+            }
+        }
+        Ok(sources)
+    }
+
+    pub(crate) fn dependency_receipt_identity(&self) -> String {
+        format!("{}:{}", self.binding_sha256, self.response_sha256)
+    }
+
     pub(crate) const fn status(&self) -> &Status {
         &self.observation.status
     }
