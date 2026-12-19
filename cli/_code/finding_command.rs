@@ -49,6 +49,10 @@ fn parse(args: &[String]) -> Result<Options, TransitionError> {
         "--base-selection",
         "--projection",
         "--go-host",
+        "--go-test-host",
+        "--go-tool",
+        "--go-tool-sha",
+        "--go-scratch",
     ];
     let mut i = 1;
     while i < args.len() {
@@ -241,7 +245,7 @@ fn baseline_execute(args: &[String], output: &mut impl Write) -> Result<(), Tran
         }
         _ => Err(fail(
             "INVALID_INPUT",
-            "usage: fortress baseline capture|create [path] [--go-host host-registration] [--format human|json]; fortress baseline review|prune|admission [path] [--format human|json]",
+            "usage: fortress baseline capture|create [path] [--go-host host-registration] [--format human|json]; fortress baseline review|prune [path] --from state --to state [--finding ID] [--format human|json]; fortress baseline admission [path] --operations file [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]] [--format human|json]",
         )),
     }
 }
@@ -254,6 +258,11 @@ fn admission_preview(
     reject_unused(
         options,
         &[
+            "--go-host",
+            "--go-test-host",
+            "--go-tool",
+            "--go-tool-sha",
+            "--go-scratch",
             "--operations",
             "--history",
             "--review",
@@ -277,9 +286,20 @@ fn admission_preview(
     )?)?)
     .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
     let history = admission_history(root, options.values.get("--history").map(String::as_str))?;
-    let evaluated =
-        fortress_core::admission_load::preview_repository_admission(root, operations, &history)
-            .map_err(admission_error)?;
+    let selection = options
+        .values
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let host = super::go_observation_command::selected_overlay_host(root, &selection)
+        .map_err(|e| fail("INVALID_INPUT", e))?;
+    let evaluated = fortress_core::admission_load::preview_repository_admission_selected(
+        root,
+        operations,
+        &history,
+        host.as_ref(),
+    )
+    .map_err(admission_error)?;
     let assessment = evaluated.assessment();
     if let Some(projection) = options.values.get("--projection") {
         if projection != "target-state" || options.values.contains_key("--review") || !options.json

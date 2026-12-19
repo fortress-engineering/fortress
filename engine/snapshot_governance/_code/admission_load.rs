@@ -5,6 +5,7 @@ use crate::finding_governance::{
     FindingGovernanceEvaluation, MAX_ADMISSION_FINDINGS, RetiredBaselineEntry,
     evaluate_finding_governance_in_context,
 };
+use crate::go_observation::GoOverlayHost;
 use crate::migration_governance::{
     EvaluatedAdmission, MigrationError, MigrationOperation, OperationGraph,
     admission_governance_path,
@@ -118,13 +119,14 @@ pub fn evaluate_governance_admission(
     operations: Vec<MigrationOperation>,
     history: &[ComparisonState],
 ) -> Result<EvaluatedAdmission, MigrationError> {
-    evaluate_admission_cancellable(before, operations, history, &AtomicBool::new(false))
+    evaluate_admission_cancellable(before, operations, history, None, &AtomicBool::new(false))
 }
 
 pub(crate) fn evaluate_admission_cancellable(
     before: &SourceView,
     operations: Vec<MigrationOperation>,
     history: &[ComparisonState],
+    host: Option<&GoOverlayHost>,
     cancelled: &AtomicBool,
 ) -> Result<EvaluatedAdmission, MigrationError> {
     let check_cancelled = || {
@@ -142,12 +144,14 @@ pub(crate) fn evaluate_admission_cancellable(
         return Err(error("RESOURCE_LIMIT", "admission inputs exceed bounds"));
     }
     let (base, old_facts) =
-        crate::audit::evaluate_candidate_source(before, None).map_err(invalid)?;
+        crate::audit::evaluate_selected_candidate(before, None, host.map(|h| (h, true)))
+            .map_err(invalid)?;
     check_cancelled()?;
     let graph = OperationGraph::compile(before, operations, &base.ownership)?;
     let target = graph.target();
     let (proposed, new_facts) =
-        crate::audit::evaluate_candidate_source(target, None).map_err(invalid)?;
+        crate::audit::evaluate_selected_candidate(target, None, host.map(|h| (h, false)))
+            .map_err(invalid)?;
     check_cancelled()?;
     let old_findings = old_facts
         .as_ref()
@@ -221,9 +225,27 @@ pub fn preview_repository_admission(
     operations: Vec<MigrationOperation>,
     history: &[ComparisonState],
 ) -> Result<EvaluatedAdmission, MigrationError> {
+    preview_repository_admission_selected(root, operations, history, None)
+}
+
+/// Previews both immutable endpoints with the same selected observation host.
+/// # Errors
+/// Refuses invalid selection or evidence and all errors of [`preview_repository_admission`].
+pub fn preview_repository_admission_selected(
+    root: &Path,
+    operations: Vec<MigrationOperation>,
+    history: &[ComparisonState],
+    host: Option<&GoOverlayHost>,
+) -> Result<EvaluatedAdmission, MigrationError> {
     crate::heavy_admission::assert_no_incomplete_migration(root).map_err(invalid)?;
     let before = crate::audit::observe_candidate_source(root).map_err(invalid)?;
-    let result = evaluate_governance_admission(&before, operations, history)?;
+    let result = evaluate_admission_cancellable(
+        &before,
+        operations,
+        history,
+        host,
+        &AtomicBool::new(false),
+    )?;
     if crate::audit::observe_candidate_source(root).map_err(invalid)? != before {
         return Err(error(
             "STALE_BASE",
@@ -245,11 +267,25 @@ pub fn evaluate_authorized_admission(
     permission: &crate::development_governance::ApplicationAuthorization,
     time: Option<u64>,
 ) -> Result<FindingGovernanceEvaluation, MigrationError> {
+    evaluate_authorized_admission_selected(root, reviewed, permission, time, None)
+}
+
+/// Reobserves a reviewed target with the selected host and existing process-local grant.
+/// # Errors
+/// Refuses invalid selection or evidence and all errors of [`evaluate_authorized_admission`].
+pub fn evaluate_authorized_admission_selected(
+    root: &Path,
+    reviewed: &crate::migration_governance::ReviewedAdmission,
+    permission: &crate::development_governance::ApplicationAuthorization,
+    time: Option<u64>,
+    host: Option<&GoOverlayHost>,
+) -> Result<FindingGovernanceEvaluation, MigrationError> {
     crate::migration_adapter::require_finding_grant(permission)?;
     crate::heavy_admission::assert_no_incomplete_migration(root).map_err(invalid)?;
     let observed = crate::audit::observe_candidate_source(root).map_err(invalid)?;
     let (evaluation, facts) =
-        crate::audit::evaluate_candidate_source(&observed, None).map_err(invalid)?;
+        crate::audit::evaluate_selected_candidate(&observed, None, host.map(|h| (h, true)))
+            .map_err(invalid)?;
     reviewed.validate_actual(&evaluation, &observed, permission, time)?;
     let facts =
         facts.ok_or_else(|| error("NOT_EVALUABLE", "canonical finding evidence is unavailable"))?;

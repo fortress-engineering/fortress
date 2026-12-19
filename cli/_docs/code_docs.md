@@ -611,7 +611,7 @@ Read-only protected-authority composition and explanation; repository assertions
 
 Thin read-only baseline capture/create/review/prune and exception list/review/create/retire adapters with strict selectors, explicit assessment time, matching human/JSON projections and structured errors; no proposal is automatically applied.
 
-`baseline admission` takes explicit immutable operations and optional original history. With a review it previews the exact governed postimage and, with an explicit base selection, the shared migration plan. The installed CLI supplies no production grant or trusted history attestation. `explain --proposal` and the same stdio query project loaded proposals or the registered current admission records without running an analyzer.
+`baseline admission` takes explicit immutable operations and optional original history. The same optional Go host and test selection as Overlay apply to both admission endpoints. A selected host must reproduce the reviewed evidence during authorized reobservation. With a review it previews the exact governed postimage and, with an explicit base selection, the shared migration plan. The installed CLI supplies no production grant or trusted history attestation. `explain --proposal` and the same stdio query project loaded proposals or the registered current admission records without running an analyzer.
 
 ### [`flow_command.rs`](../_code/flow_command.rs)
 

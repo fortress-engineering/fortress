@@ -826,6 +826,7 @@ impl CandidateWorkspace {
             &self.physical_base,
             request.operations,
             &history,
+            self.go_host.as_deref(),
             cancelled,
         )?;
         if self.observe()? != self.physical_base {

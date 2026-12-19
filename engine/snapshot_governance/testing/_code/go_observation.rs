@@ -6208,6 +6208,7 @@ ROOT_ECOSYSTEM  "provides": [],
                 .contains("global_descriptor_missing:")
         );
         check_workspace_assets(&result["predicted_state"]);
+        check_admission(&resident, request, actual.predicted_state());
         assert_ne!(result["base_state"], result["predicted_state"]);
         assert_eq!(result["actual_state"], false);
         assert_eq!(fs::read_to_string(path).unwrap(), original);
@@ -6216,6 +6217,25 @@ ROOT_ECOSYSTEM  "provides": [],
         assert!(
             CandidateWorkspace::open_resident_with_go(&fixture.root, &storage, options, host())
                 .is_err()
+        );
+    }
+
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    fn check_admission(
+        resident: &fortress_core::candidate::CandidateWorkspace,
+        request: fortress_core::candidate::CandidateRequest,
+        predicted: &fortress_core::state_governance::ComparisonState,
+    ) {
+        use std::sync::atomic::AtomicBool;
+        let admission = resident
+            .preview_governance_admission(request, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(
+            admission
+                .pre_admission_state()
+                .to_canonical_bytes()
+                .unwrap(),
+            predicted.to_canonical_bytes().unwrap()
         );
     }
 
