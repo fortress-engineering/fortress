@@ -387,7 +387,7 @@ struct DeclarationUnit {
     impls: Vec<ProgramImpl>,
     bodies: Vec<BodyFact>,
     transfers: Vec<ValueTransfer>,
-    reexports: BTreeMap<ReexportKey, Vec<String>>,
+    reexports: Reexports,
     types: Vec<TypeContribution>,
     dependencies: Vec<ProgramDependencyRead>,
 }
@@ -561,7 +561,7 @@ fn analyze_internal(
     let mut nominal_types = Vec::new();
     let mut impls = Vec::new();
     let mut parameter_transfers = Vec::new();
-    let mut reexports = BTreeMap::new();
+    let mut reexports = Reexports::new();
     let mut declarations = BTreeMap::new();
     for (path, contexts) in &source_contexts {
         let parsed = parsing.source(path, files[path])?;
@@ -601,11 +601,12 @@ fn analyze_internal(
         nominal_types.extend(unit.nominal_types.iter().cloned());
         impls.extend(unit.impls.iter().cloned());
         parameter_transfers.extend(unit.transfers.iter().cloned());
-        reexports.extend(
-            unit.reexports
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone())),
-        );
+        for (key, paths) in &unit.reexports {
+            reexports
+                .entry(key.clone())
+                .or_default()
+                .extend(paths.iter().cloned());
+        }
         declarations.insert(path.clone(), unit);
     }
     canonicalize_declarations(&mut symbols, &mut nominal_types, &mut impls);
@@ -2509,7 +2510,7 @@ struct SymbolCollection<'a> {
     impls: &'a mut Vec<ProgramImpl>,
     bodies: &'a mut Vec<BodyFact>,
     transfers: &'a mut Vec<ValueTransfer>,
-    reexports: &'a mut BTreeMap<ReexportKey, Vec<String>>,
+    reexports: &'a mut Reexports,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -2519,6 +2520,8 @@ struct ReexportKey {
     namespace: Vec<String>,
     alias: String,
 }
+
+type Reexports = BTreeMap<ReexportKey, BTreeSet<Vec<String>>>;
 
 impl SymbolCollection<'_> {
     fn collect_items(
@@ -2550,15 +2553,15 @@ impl SymbolCollection<'_> {
             for (path, alias) in expanded {
                 aliases.insert(alias.clone(), path.clone());
                 if matches!(item_use.vis, Visibility::Public(_)) {
-                    self.reexports.insert(
-                        ReexportKey {
+                    self.reexports
+                        .entry(ReexportKey {
                             package: self.package.name.clone(),
                             crate_name: self.context.crate_name.clone(),
                             namespace: namespace.to_vec(),
                             alias,
-                        },
-                        path,
-                    );
+                        })
+                        .or_default()
+                        .insert(path);
                 }
             }
         }
@@ -3438,7 +3441,7 @@ struct SymbolLookup {
     exact_methods: BTreeMap<(String, String, String), Vec<String>>,
     symbols: BTreeMap<String, ExecutableSymbol>,
     packages: BTreeMap<String, PackageLookup>,
-    reexports: BTreeMap<ReexportKey, Vec<String>>,
+    reexports: Reexports,
     nominal_fields: BTreeMap<(String, String, String), InterfaceType>,
     nominal_ids: BTreeMap<(String, String), String>,
     nominal_aliases: BTreeMap<(String, String), InterfaceType>,
@@ -3452,7 +3455,7 @@ impl SymbolLookup {
         nominal_types: &[NominalType],
         packages: &[CargoPackage],
         source_owners: &BTreeMap<String, String>,
-        reexports: BTreeMap<ReexportKey, Vec<String>>,
+        reexports: Reexports,
     ) -> Self {
         let mut path_to_symbols = BTreeMap::<_, Vec<String>>::new();
         let mut methods = BTreeMap::<_, Vec<String>>::new();
@@ -3838,9 +3841,28 @@ impl SymbolLookup {
         candidates.dedup();
         match candidates.len().cmp(&1) {
             Ordering::Equal => CallOutcome::resolved(candidates.remove(0), boundary_target_module),
-            Ordering::Greater => CallOutcome::ambiguous(candidates),
+            Ordering::Greater => {
+                CallOutcome::ambiguous(candidates).with_reason(CallResolutionReason::UnknownPath)
+            }
             Ordering::Less => CallOutcome::unresolved(),
         }
+    }
+
+    fn direct_symbols(
+        &self,
+        package: &str,
+        crate_name: &str,
+        path: &[String],
+    ) -> Option<&Vec<String>> {
+        let symbols = self
+            .path_to_symbols
+            .get(&(package.into(), crate_name.into(), path.to_vec()));
+        self.record_ids(
+            ProgramDependencyKind::Name,
+            format!("path:{package}:{crate_name}:{}", path.join("::")),
+            symbols.cloned().unwrap_or_default(),
+        );
+        symbols
     }
 
     fn resolve_reexport(
@@ -3858,14 +3880,7 @@ impl SymbolLookup {
             );
             return Vec::new();
         }
-        let symbols = self
-            .path_to_symbols
-            .get(&(package.into(), crate_name.into(), path.to_vec()));
-        self.record_ids(
-            ProgramDependencyKind::Name,
-            format!("path:{package}:{crate_name}:{}", path.join("::")),
-            symbols.cloned().unwrap_or_default(),
-        );
+        let symbols = self.direct_symbols(package, crate_name, path);
         if let Some(symbols) = symbols {
             return symbols.clone();
         }
@@ -3878,22 +3893,55 @@ impl SymbolLookup {
                 namespace: namespace.clone(),
                 alias: alias.clone(),
             };
-            let target = self.reexports.get(&key);
+            let targets = self.reexports.get(&key);
             self.record_ids(
                 ProgramDependencyKind::ImportScope,
                 format!(
                     "reexport:{package}:{crate_name}:{}:{alias}",
                     namespace.join("::")
                 ),
-                target
-                    .map(|target| vec![target.join("::")])
-                    .unwrap_or_default(),
+                targets
+                    .into_iter()
+                    .flatten()
+                    .map(|path| path.join("::"))
+                    .collect(),
             );
-            if let Some(target) = target {
+            let Some(targets) = targets else { continue };
+            let mut candidates = Vec::new();
+            for target in targets {
+                // Resolve the alias in the exporting crate. The original caller
+                // still crosses the facade recorded by resolve_in_scope.
                 let mut expanded = normalize_relative_path(&namespace, target);
                 expanded.extend_from_slice(&path[split + 1..]);
-                return self.resolve_reexport(package, crate_name, &expanded, depth + 1);
+                let (owner, library) = if let Some(first) = target.first()
+                    && let Some(DependencyResolution::WorkspacePackage(dependency)) =
+                        self.dependency(package, first)
+                    && let Some(provider) = self.package(dependency)
+                {
+                    expanded = target[1..]
+                        .iter()
+                        .chain(&path[split + 1..])
+                        .cloned()
+                        .collect();
+                    (dependency.as_str(), provider.lib_name.as_str())
+                } else {
+                    (package, crate_name)
+                };
+                if targets.len() == 1 {
+                    return self.resolve_reexport(owner, library, &expanded, depth + 1);
+                }
+                // Conflicting exports cannot authorize a unique callee. Preserve
+                // direct candidates without recursively expanding ambiguous paths.
+                if let Some(ids) = self.direct_symbols(owner, library, &expanded) {
+                    candidates.extend(ids.iter().cloned());
+                }
             }
+            candidates.sort();
+            candidates.dedup();
+            if candidates.len() < 2 {
+                candidates.clear();
+            }
+            return candidates;
         }
         Vec::new()
     }

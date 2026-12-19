@@ -916,6 +916,7 @@ fn static_external_dynamic_unresolved_and_collapsed_call_states_are_explicit() {
 /// Fortress requirement: AF-PROGRAM-SEMANTICS-0001-R02
 #[test]
 fn cross_module_cross_crate_alias_and_facade_calls_preserve_the_boundary() {
+    renamed_provider_preserves_the_facade();
     let fixture = input(
         &[
             (
@@ -1785,4 +1786,66 @@ fn compiler_features_select_only_the_bound_target() {
         assert_eq!(has("src/choice.rs"), !enabled);
         assert_eq!(has("src/guarded.rs"), enabled);
     }
+}
+
+fn renamed_provider_preserves_the_facade() {
+    let make = |exports: &'static str| {
+        input(
+            &[
+                (
+                    "client/_data/Cargo.toml",
+                    "[package]\nname='client'\nversion='1.0.0'\n[lib]\npath='../_code/lib.rs'\n[dependencies]\nbridge={path='../../bridge/_data'}\n",
+                ),
+                ("client/_code/lib.rs", "pub fn run()->u8{bridge::answer()}"),
+                (
+                    "bridge/_data/Cargo.toml",
+                    "[package]\nname='bridge'\nversion='1.0.0'\n[lib]\npath='../_code/lib.rs'\n[dependencies]\nprovider={package='api',path='../../api/_data'}\n",
+                ),
+                ("bridge/_code/lib.rs", exports),
+                (
+                    "api/_data/Cargo.toml",
+                    "[package]\nname='api'\nversion='1.0.0'\n[lib]\npath='../_code/lib.rs'\n",
+                ),
+                (
+                    "api/_code/lib.rs",
+                    "pub fn value()->u8{7} pub fn other()->u8{9}",
+                ),
+            ],
+            &[
+                ("PF-PSM-FIXTURE", ""),
+                ("AF-CLIENT-0001", "client"),
+                ("AF-BRIDGE-0001", "bridge"),
+                ("AF-API-0001", "api"),
+            ],
+            &[],
+            &[
+                ("AF-CLIENT-0001", "AF-BRIDGE-0001"),
+                ("AF-BRIDGE-0001", "AF-API-0001"),
+            ],
+        )
+    };
+    let model =
+        compile_program_semantic_model(&make("pub use provider::value as answer;")).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&model.to_canonical_json().unwrap()).unwrap();
+    assert_eq!(
+        json["module_boundaries"][0]["target_module"],
+        "AF-BRIDGE-0001"
+    );
+    assert_eq!(json["module_boundaries"][0]["callee_module"], "AF-API-0001");
+    let conflict = compile_program_semantic_model(&make(
+        "pub use provider::value as answer;pub use provider::other as answer;",
+    ))
+    .unwrap();
+    assert_eq!(conflict.calls()[0].state(), CallResolutionState::Unresolved);
+    let json: serde_json::Value =
+        serde_json::from_str(&conflict.to_canonical_json().unwrap()).unwrap();
+    assert_eq!(
+        json["calls"][0]["candidate_callees"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(conflict.calls()[0].callee().is_none());
 }
