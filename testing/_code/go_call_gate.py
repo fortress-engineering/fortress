@@ -180,6 +180,10 @@ type DistinctFlag bool
 type Inner struct { Hidden bool }
 type Inventory struct { Inner; Flag, other NativeFlag; Defined DistinctFlag; _ bool; Raw []bool; Count int }
 type EmptyInventory struct { Defined DistinctFlag }
+func (g *Gate) Publish(c chan *Gate) { g.Open=true; c<-g }
+func (g *Gate) SelectField(c chan *bool) { g.Open=true; select {case c<-&g.Open: default:} }
+func (g *Gate) Put(m map[int]*Gate) { g.Open=true; m[0]=g }
+func (g *Gate) CopyOut(c chan Gate) { g.Open=true; c<-*g }
 """,
     "beta/beta.go": """package beta
 import "example.test/alpha"
@@ -835,7 +839,18 @@ def check_ssa(go, worker, digest, environment, directory):
     alias_start = raw.index(b"WithAlias")
     indirect = raw.index(b"Indirect() { g.Dirty")
     accesses = [item for item in alpha["state_accesses"] if alias_start <= item["caller"]["start_byte"] < indirect]
-    partial = [item for item in alpha["state_accesses"] if item["caller"]["start_byte"] >= indirect]
+    publish = raw.index(b"Publish(c chan")
+    partial = [item for item in alpha["state_accesses"] if indirect <= item["caller"]["start_byte"] < publish]
+    published = [item for item in alpha["state_accesses"] if item["caller"]["start_byte"] >= publish]
+    assert all("receiver_stores" not in item for item in published)
+    for signature in (b"Publish(c", b"SelectField(c", b"Put(m", b"CopyOut(c"):
+        stores = [item for item in published if item["caller"]["start_byte"] == raw.index(signature)
+                  and item["write"] and item["name"] == "Open"]
+        assert len(stores) == 1, (signature, published)
+        if signature == b"CopyOut(c":
+            assert stores[0]["exit_bool"] is True
+        else:
+            assert "exit_bool" not in stores[0], signature
     assert [item["name"] for item in partial] == ["Dirty", "Dirty", "Open"]
     assert all("receiver_stores" not in item for item in partial)
     assert any(c["caller_declaration"]["start_byte"] == raw.index(b"FoldedLength")

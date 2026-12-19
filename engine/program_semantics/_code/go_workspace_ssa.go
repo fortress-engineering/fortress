@@ -1372,6 +1372,25 @@ func receiverExit(stores map[*ssa.BasicBlock]*ssa.Store, exits []*ssa.BasicBlock
 	return witness, result
 }
 
+// Transferring a pointer or an aggregate containing one can publish the
+// receiver to another goroutine. Admit only known scalar copies here.
+func independentCopy(v ssa.Value) bool {
+	t := v.Type().Underlying()
+	if basicScalar(t) {
+		return true
+	}
+	fields, ok := t.(*types.Struct)
+	if !ok {
+		return false
+	}
+	for i := 0; i < fields.NumFields(); i++ {
+		if !basicScalar(fields.Field(i).Type().Underlying()) {
+			return false
+		}
+	}
+	return true
+}
+
 // Only stores through the original pointer receiver may participate.
 // A call, defer or aliased store can invalidate the entire receiver.
 func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []bool) {
@@ -1390,6 +1409,20 @@ func (out goSSAObservations) observeReceiverExit(fn *ssa.Function, reachable []b
 		}
 		for _, inst := range block.Instrs {
 			switch op := inst.(type) {
+			case *ssa.Send:
+				if !independentCopy(op.X) {
+					return
+				}
+			case *ssa.Select:
+				for _, arm := range op.States {
+					if arm.Send != nil && !independentCopy(arm.Send) {
+						return
+					}
+				}
+			case *ssa.MapUpdate:
+				if !independentCopy(op.Key) || !independentCopy(op.Value) {
+					return
+				}
 			case ssa.CallInstruction, *ssa.RunDefers:
 				return
 			case *ssa.Return:
