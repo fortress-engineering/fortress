@@ -50,6 +50,9 @@ pub const GO_SOURCE_PROFILE_ID: &str = "FORTRESS-SOURCE-GO";
 /// Standard Go Source Profile adapter identity.
 pub const GO_SOURCE_PROFILE_ADAPTER: &str = "fortress-core/go-source-profile-v1";
 
+/// Per-source adapter for compiler-verified Go named-file commands.
+pub const GO_COMMAND_PROFILE_ADAPTER: &str = "fortress-core/go-named-command-v1";
+
 /// Universal source-profile conformance rule.
 pub const SOURCE_PROFILE_RULE_ID: &str = "SOURCE-PROFILE-001";
 /// Governed source-artifact coherence rule.
@@ -1463,6 +1466,44 @@ pub fn evaluate_source_architecture(
     })
 }
 
+// The two Go profiles share a suffix. Only an exact-path observation can
+// select the command convention. A second applicable adapter is a conflict.
+fn select_source_adapter<'a>(
+    input: &SourceArchitectureInput<'_>,
+    path: &str,
+    registered: &'a SourceProfile,
+) -> (&'a SourceProfile, bool) {
+    static COMMAND: std::sync::OnceLock<SourceProfileRegistry> = std::sync::OnceLock::new();
+    let local = |adapter: &str| {
+        input
+            .available_adapters_by_path
+            .get(path)
+            .is_some_and(|adapters| adapters.contains(adapter))
+    };
+    let available = |adapter: &str| input.available_adapters.contains(adapter) || local(adapter);
+    let command = local(GO_COMMAND_PROFILE_ADAPTER);
+    let eligible = input.standard_edition == "1.0.0-draft.3"
+        && command
+        && !available(GO_SOURCE_PROFILE_ADAPTER);
+    if registered.observation_adapter == GO_COMMAND_PROFILE_ADAPTER {
+        return (registered, eligible);
+    }
+    if registered.id == GO_SOURCE_PROFILE_ID
+        && registered.observation_adapter == GO_SOURCE_PROFILE_ADAPTER
+        && command
+    {
+        if !eligible {
+            return (registered, false);
+        }
+        let registry = COMMAND.get_or_init(|| {
+            SourceProfileRegistry::from_json_str(include_str!("../_data/go_command_profile.json"))
+                .expect("embedded Go command profile must validate")
+        });
+        return (&registry.profiles[0], true);
+    }
+    (registered, available(&registered.observation_adapter))
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines)]
 fn resolve_profile(
@@ -1481,26 +1522,13 @@ fn resolve_profile(
     let Some(language) = language else {
         return unresolved_profile(ArchetypeResolution::LanguageUnknown);
     };
-    let candidates = input
-        .profiles
-        .profiles
-        .iter()
-        .filter(|profile| {
-            profile.language == language
-                && profile.extensions.iter().any(|value| value == extension)
-        })
-        .collect::<Vec<_>>();
-    let Some(profile) = candidates.first().copied() else {
+    let Some(registered) = input.profiles.profiles.iter().find(|profile| {
+        profile.language == language && profile.extensions.iter().any(|value| value == extension)
+    }) else {
         return unresolved_profile(ArchetypeResolution::ProfileNotRegistered);
     };
-    if !input
-        .available_adapters
-        .contains(&profile.observation_adapter)
-        && !input
-            .available_adapters_by_path
-            .get(path)
-            .is_some_and(|adapters| adapters.contains(&profile.observation_adapter))
-    {
+    let (profile, available) = select_source_adapter(input, path, registered);
+    if !available {
         if profile.adapter_scope == AdapterScope::Global {
             push_conclusion(
                 conclusions,

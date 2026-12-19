@@ -1180,6 +1180,7 @@ fn ten_thousand_artifacts_remain_deterministic_and_lightweight() {
 #[test]
 fn exact_language_assignments_resist_shared_suffix_conflict_and_source_drift() {
     check_registered_language_conflicts();
+    check_go_command_selection();
     let mut files = fixture_files("h");
     let path = "_code/artifact.h";
     files.insert(
@@ -1392,5 +1393,60 @@ fn check_registered_language_conflicts() {
             );
             languages.reverse();
         }
+    }
+}
+
+fn check_go_command_selection() {
+    let mut files = fixture_files("go");
+    let path = "_code/artifact.go";
+    files.insert(path.into(), b"package main\nfunc main() {}\n".to_vec());
+    let artifacts = artifact_inputs(&files, &fixture_ccg(&files));
+    let command = "fortress-core/go-named-command-v1";
+    let workspace = "fortress-core/go-source-profile-v1";
+    let current = "1.0.0-draft.3";
+    let compile = |edition: &str, selected: &str, adapters: &[&str]| {
+        let result = evaluate_source_architecture(&SourceArchitectureInput {
+            project_id: Some("PF-SOURCE-FIXTURE"),
+            source_identity: "sha256:fixture-source",
+            project_model_authority: "fixture-project-model",
+            artifacts: &artifacts,
+            files: &files,
+            responsibilities: &[],
+            profiles: &SourceProfileRegistry::standard(),
+            languages: &[LanguageAssignment::new("go", "go", "native")],
+            observations: &[observation(
+                "go",
+                SemanticRegion::Declarations,
+                RegionCoverage::Observed,
+                "command:main",
+            )],
+            archetype_observations: &[],
+            profile_facts: &BTreeMap::new(),
+            generated_sources: &[],
+            verification_relationships: &[],
+            available_adapters: &BTreeSet::new(),
+            available_adapters_by_path: &BTreeMap::from([(
+                selected.to_owned(),
+                adapters.iter().map(|v| (*v).to_owned()).collect(),
+            )]),
+            psm_digest: None,
+            standard_edition: edition,
+        })
+        .expect("command selection");
+        result.model().artifacts()[0].profile().clone()
+    };
+    let selected = compile(current, path, &[command]);
+    assert_eq!(selected.profile_version(), Some("0.3.0"));
+    assert_eq!(selected.archetype_id(), Some("GO_COMMAND_SOURCE"));
+    assert_eq!(
+        compile(current, path, &[workspace]).profile_version(),
+        Some("0.2.0")
+    );
+    for refused in [
+        compile("1.0.0-draft.2", path, &[command]),
+        compile(current, "_code/other.go", &[command]),
+        compile(current, path, &[workspace, command]),
+    ] {
+        assert_eq!(refused.status(), ArchetypeResolution::ProfileUnsupported);
     }
 }
