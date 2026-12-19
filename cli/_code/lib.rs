@@ -1774,6 +1774,8 @@ fn execute_canonical_rust_suite<E: Write>(
         .env("RUSTC", &rustc)
         .env("RUSTC_WRAPPER", "")
         .env("RUSTC_WORKSPACE_WRAPPER", "")
+        // The caller may be certifying a different workspace with its own lockfile.
+        .env_remove("CARGO_RESOLVER_LOCKFILE_PATH")
         .env("CARGO_TARGET_DIR", &suite_target)
         .env("CARGO_BUILD_BUILD_DIR", &suite_target)
         .arg("--config")

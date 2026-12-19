@@ -3161,17 +3161,23 @@ fn certification_rejects_same_name_from_a_different_cargo_target() {
         "macro_rules! generate { () => { #[test] fn receive() {} } }\ngenerate!();\n",
     )
     .unwrap();
+    let caller_lock = external.root.join("Cargo.lock");
+    let caller_bytes = b"version = 4\n\n[[package]]\nname = \"caller\"\nversion = \"0.1.0\"\n";
+    fs::write(&caller_lock, caller_bytes).unwrap();
     let certify = |entry: &str| {
         fs::write(root.join("_data/Cargo.toml"),format!(
             "[workspace]\n[package]\nname='probe'\nversion='0.1.0'\nedition='2021'\n[lib]\npath='../engine/_code/{entry}.rs'\n"
         )).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_fortress"))
+        let output = Command::new(env!("CARGO_BIN_EXE_fortress"))
+            .env("CARGO_RESOLVER_LOCKFILE_PATH", &caller_lock)
             .env("CARGO_TARGET_DIR", external.root.join("target"))
             .arg("certify")
             .arg(root)
             .args(["--format", "json"])
             .output()
-            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(&caller_lock).unwrap(), caller_bytes);
+        output
     };
     let selected = certify("suite");
     let certificate: serde_json::Value = serde_json::from_slice(&selected.stdout)
