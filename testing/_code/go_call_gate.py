@@ -287,6 +287,10 @@ func MixedBound() bool { var n int8=-128; if alpha.Choice {n=127}; return n<0 }
 func SignedWrap() bool { var n int8=127; n++; return n<0 }
 func UnsignedWrap() bool { var n uint8=0; n--; return n<255 }
 func MixedWrap() bool { var n uint8=254; if alpha.Choice {n=255}; n++; return n>0 }
+func NarrowByte() bool { var n uint16=256; if alpha.Choice {n=512}; return uint8(n)==0 }
+func NegativeByte() bool { var n int8=-1; return uint8(n)==0 }
+func SignedByte() bool { var n uint16=255; return 0>int8(n) }
+func MixedByte() bool { var n uint16=256; if alpha.Choice {n=257}; return uint8(n)==1 }
 """,
 }
 
@@ -324,6 +328,9 @@ func TestWitnesses(t *testing.T) {
    if !PairedLoop() || Paired() || !PairedComplement() || PairedNested() || Separate() != (b && !other) {
     t.Fatal("return pair", b, other)
    }
+  }
+  if !NarrowByte() || NegativeByte() || !SignedByte() || MixedByte()!=b {
+   t.Fatal("integer conversion", b)
   }
   if UpperBound() || WideBound() || MixedBound()==b || !SignedWrap() || UnsignedWrap() || MixedWrap()==b {
    t.Fatal("integer boundary", b)
@@ -779,7 +786,8 @@ def check_ssa(go, worker, digest, environment, directory):
                 "InRange": True, "Neither": False, "Project": True, "Boxed": False, "Missing": False, "Guard": False, "ViaPair": False,
                 "Changed": False, "Both": False, "Either": True, "Reversed": False, "Selected": False,
                 "PairedLoop": True, "Paired": False, "PairedComplement": True, "PairedNested": False,
-                "UpperBound": False, "WideBound": False, "SignedWrap": True, "UnsignedWrap": False}
+                "UpperBound": False, "WideBound": False, "SignedWrap": True, "UnsignedWrap": False,
+                "NarrowByte": True, "NegativeByte": False, "SignedByte": True}
     sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
     literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
     assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [

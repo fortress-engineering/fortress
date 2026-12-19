@@ -862,13 +862,20 @@ func integerOperand(v ssa.Value) constant.Value {
 	}
 	x, left := integerBits(op.X)
 	y, right := integerBits(op.Y)
-	t, basic := op.Type().Underlying().(*types.Basic)
-	if !left || !right || !basic || t.Info()&types.IsInteger == 0 || t.Info()&types.IsUntyped != 0 {
+	if !left || !right {
 		return nil
 	}
 	bits := x + y
 	if op.Op == token.SUB {
 		bits = x - y
+	}
+	return typedInteger(bits, op.Type())
+}
+
+func typedInteger(bits uint64, target types.Type) constant.Value {
+	t, basic := target.Underlying().(*types.Basic)
+	if !basic || t.Info()&types.IsInteger == 0 || t.Info()&types.IsUntyped != 0 {
+		return nil
 	}
 	// Workspace admission requires the compiler and target to be amd64.
 	width := types.SizesFor("gc", "amd64").Sizeof(t) * 8
@@ -898,9 +905,24 @@ func integerComparison(cmp *ssa.BinOp) (bool, bool) {
 	if fixed == nil {
 		return false, false
 	}
+	// A compiler conversion after a join applies to every incoming value.
+	// Only integer constants have an admitted bit representation here.
+	conversion, converts := other.(*ssa.Convert)
+	if converts {
+		other = conversion.X
+	}
 	var result, found bool
 	ok := visitMergedValues(other, func(v ssa.Value) bool {
-		value := integerOperand(v)
+		var value constant.Value
+		if converts {
+			bits, known := integerBits(v)
+			if !known {
+				return false
+			}
+			value = typedInteger(bits, conversion.Type())
+		} else {
+			value = integerOperand(v)
+		}
 		if value == nil {
 			return false
 		}
