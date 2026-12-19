@@ -72,7 +72,20 @@ fn declared_project_loads_and_references_existing_documents() {
         .expect("self project configuration must be readable");
     let project = ProjectConfiguration::from_json_str(&source)
         .expect("self project configuration must validate");
-    assert_eq!(project.observation_exclusions(), [".git", "target"]);
+    assert!(project.observation_exclusions().is_empty());
+    let manifest = read_json("engine/standard_registry/_data/standard_manifest_v3.json");
+    assert_eq!(manifest["edition"], "1.0.0-draft.3");
+    let mut ids = array_member(&manifest, "rules")
+        .iter()
+        .map(|path| {
+            read_json(path.as_str().expect("rule path"))["id"]
+                .as_str()
+                .expect("rule identity")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, SELF_MODEL_RULES);
     assert!(repository_root().join("contract.json").is_file());
 }
 
@@ -148,7 +161,7 @@ fn live_contract_v2_v3_ecosystem_resolves_completely() {
         &files,
         &ContractStandardIndex::new(
             "STD-FORTRESS-ENGINEERING",
-            "1.0.0-draft.2",
+            "1.0.0-draft.3",
             SELF_MODEL_RULES,
         ),
         Some(&test_facts),
