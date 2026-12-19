@@ -1,10 +1,7 @@
 {
   "$schema": "urn:fortress:schema:v4:project-configuration",
   "schema_version": 4,
-  "observation_exclusions": [
-    ".git",
-    "target"
-  ],
+  "observation_exclusions": [],
   "logical_modules": [],
   "governance": {
     "default_layout": "canonical-filing-v1",
