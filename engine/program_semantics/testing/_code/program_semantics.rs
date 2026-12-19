@@ -1265,6 +1265,7 @@ fn receiver_types_resolve_inherent_methods_references_collisions_and_chains() {
 /// Fortress requirement: AF-PROGRAM-SEMANTICS-0001-R06
 #[test]
 fn residual_calls_distinguish_trait_objects_generics_external_and_unknown_receivers() {
+    explicit_trait_and_inherent_dispatch();
     let model = compile_program_semantic_model(&one_package(
         "trait Work { fn work(&self); }\nfn dynamic(value: &dyn Work) { value.work(); }\nfn generic<T>(value: T) { value.work(); }\nfn external(value: &String) { value.len(); }\nfn unknown() { missing().work(); }\n",
     ))
@@ -1917,4 +1918,55 @@ fn selected_observations_share_module_paths() {
             enabled
         );
     }
+}
+
+fn explicit_trait_and_inherent_dispatch() {
+    let model = compile_program_semantic_model(&one_package(
+        r"
+        struct Device;
+        trait Read { fn get(&self,n:u8)->u8; }
+        impl Read for Device{fn get(&self,n:u8)->u8{n}}
+        impl Device{fn get(&self,n:u8)->u8{n+1}}
+        fn inherent(d:&Device)->u8{d.get(1)}
+        fn qualified(d:&Device)->u8{<Device as Read>::get(d,2)}
+        fn generic<T:Read>(d:&T)->u8{<T as Read>::get(d,3)}
+    ",
+    ))
+    .unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&model.to_canonical_json().unwrap()).unwrap();
+    let symbol = |id: &serde_json::Value| {
+        json["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == *id)
+            .unwrap()
+    };
+    let calls = json["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 3);
+    for call in calls {
+        let caller = symbol(&call["caller"])["qualified_name"].as_str().unwrap();
+        if caller.ends_with("::generic") {
+            assert!(call["callee"].is_null());
+            continue;
+        }
+        let kind = if caller.ends_with("::qualified") {
+            "trait_method_implementation"
+        } else {
+            "inherent_method"
+        };
+        assert_eq!(symbol(&call["callee"])["kind"], kind);
+    }
+    let mut arguments = json["value_transfers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| {
+            t["kind"] == "argument_to_parameter" && t["resolution"] == "RESOLVED_STATIC_CALL"
+        })
+        .map(|t| t["producer"]["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    arguments.sort_unstable();
+    assert_eq!(arguments, ["1", "2"]);
 }

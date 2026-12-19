@@ -3720,9 +3720,12 @@ impl SymbolLookup {
         namespace: &[String],
         owner_type: Option<&str>,
         segments: &[String],
-        qualified_self: bool,
+        qualified_self: &PathQualifier,
     ) -> CallOutcome {
-        if qualified_self {
+        if let PathQualifier::Concrete(owner) = qualified_self {
+            return self.resolve_qualified(package, crate_name, namespace, owner, segments);
+        }
+        if matches!(qualified_self, PathQualifier::Unsupported) {
             self.recorder.record(
                 ProgramDependencyKind::Name,
                 format!(
@@ -3844,6 +3847,7 @@ impl SymbolLookup {
         }
         candidates.sort();
         candidates.dedup();
+        self.prefer_inherent(&mut candidates);
         match candidates.len().cmp(&1) {
             Ordering::Equal => CallOutcome::resolved(candidates.remove(0), boundary_target_module),
             Ordering::Greater => {
@@ -3951,6 +3955,83 @@ impl SymbolLookup {
         Vec::new()
     }
 
+    fn resolve_qualified(
+        &self,
+        package: &str,
+        crate_name: &str,
+        namespace: &[String],
+        owner: &str,
+        segments: &[String],
+    ) -> CallOutcome {
+        let (qualifier, method) = match segments {
+            [method] => (None, method),
+            [name, method] => (Some(name.as_str()), method),
+            _ => return CallOutcome::unsupported(),
+        };
+        if self.nominal_id(package, owner).is_none() {
+            return CallOutcome::unresolved();
+        }
+        let mut path = namespace.to_vec();
+        path.extend([owner.to_owned(), method.clone()]);
+        let candidates = self
+            .direct_symbols(package, crate_name, &path)
+            .into_iter()
+            .flatten()
+            .filter(|id| {
+                self.symbol(id).is_some_and(|symbol| {
+                    symbol.owner_type.as_deref() == Some(owner)
+                        && symbol.owner_trait.as_deref() == qualifier
+                        && symbol.generic_parameters.is_empty()
+                })
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        match candidates.as_slice() {
+            [id] => CallOutcome::resolved(id.clone(), None),
+            [] => CallOutcome::unresolved()
+                .with_reason(CallResolutionReason::UnresolvedTraitSelection),
+            _ => CallOutcome::ambiguous(candidates),
+        }
+    }
+
+    // Only apply inherent precedence at one identical receiver adjustment.
+    // Distinct namespaces, generic owners and differing receivers stay open.
+    fn prefer_inherent(&self, ids: &mut Vec<String>) {
+        if ids.len() < 2 {
+            return;
+        }
+        let Some(first) = self.symbol(&ids[0]) else {
+            return;
+        };
+        if first.receiver.is_none() || first.owner_type.is_none() {
+            return;
+        }
+        let mut inherent = None;
+        for id in ids.iter() {
+            let Some(candidate) = self.symbol(id) else {
+                return;
+            };
+            if candidate.owner_type != first.owner_type
+                || candidate.receiver != first.receiver
+                || candidate.rust_namespace != first.rust_namespace
+                || candidate.package != first.package
+                || !candidate.generic_parameters.is_empty()
+            {
+                return;
+            }
+            match candidate.kind {
+                ExecutableSymbolKind::InherentMethod if inherent.is_none() => {
+                    inherent = Some(id.clone());
+                }
+                ExecutableSymbolKind::TraitMethodImplementation => {}
+                _ => return,
+            }
+        }
+        if let Some(id) = inherent {
+            *ids = vec![id];
+        }
+    }
+
     fn resolve_method(&self, package: &str, owner: &str, method: &str) -> CallOutcome {
         let simple_owner = simple_type_name(owner);
         let normalized_owner = owner
@@ -3978,6 +4059,7 @@ impl SymbolLookup {
                 format!("exact_method:{package}:{normalized_owner}:{method}"),
                 exact.clone(),
             );
+            self.prefer_inherent(&mut exact);
             match exact.as_slice() {
                 [callee] => return CallOutcome::resolved(callee.clone(), None),
                 [] => {}
@@ -4010,6 +4092,7 @@ impl SymbolLookup {
             );
             boundary_target_module.clone_from(&target.facade_owner);
         }
+        self.prefer_inherent(&mut candidates);
         match candidates.as_slice() {
             [callee] => CallOutcome::resolved(callee.clone(), boundary_target_module),
             [] => CallOutcome::unresolved(),
@@ -4026,10 +4109,17 @@ struct RawArgument {
 }
 
 #[derive(Clone)]
+enum PathQualifier {
+    Ordinary,
+    Concrete(String),
+    Unsupported,
+}
+
+#[derive(Clone)]
 enum RawCallTarget {
     Path {
         segments: Vec<String>,
-        qualified_self: bool,
+        qualified_self: PathQualifier,
     },
     Method {
         method: String,
@@ -4829,6 +4919,33 @@ impl<'a> BodyAnalyzer<'a> {
         Some(owner)
     }
 
+    fn path_qualifier(&self, path: &syn::ExprPath) -> PathQualifier {
+        let Some(q) = &path.qself else {
+            return PathQualifier::Ordinary;
+        };
+        let Type::Path(ty) = q.ty.as_ref() else {
+            return PathQualifier::Unsupported;
+        };
+        let Some(owner) = ty.path.get_ident() else {
+            return PathQualifier::Unsupported;
+        };
+        let name = owner.to_string();
+        if path.path.leading_colon.is_some()
+            || ty.qself.is_some()
+            || q.position > 1
+            || q.position + 1 != path.path.segments.len()
+            || path.path.segments.iter().any(|s| !s.arguments.is_empty())
+            || self.body.aliases.contains_key(&name)
+            || self
+                .lookup
+                .symbol(&self.body.symbol)
+                .is_none_or(|caller| caller.generic_parameters.contains(&name))
+        {
+            return PathQualifier::Unsupported;
+        }
+        PathQualifier::Concrete(name)
+    }
+
     fn call_return_type(&mut self, call: &syn::ExprCall) -> Option<InterfaceType> {
         let Expr::Path(path) = call.func.as_ref() else {
             return None;
@@ -4871,10 +4988,15 @@ impl<'a> BodyAnalyzer<'a> {
             &self.body.context.namespace,
             self.body.owner_type.as_deref(),
             &segments,
-            path.qself.is_some(),
+            &self.path_qualifier(path),
         );
         let callee = self.lookup.symbol(outcome.callee.as_deref()?)?;
-        self.substitute_return(callee, call.args.iter())
+        self.substitute_return(
+            callee,
+            call.args
+                .iter()
+                .skip(usize::from(callee.receiver.is_some())),
+        )
     }
 
     fn method_return_type(&mut self, call: &syn::ExprMethodCall) -> Option<InterfaceType> {
@@ -5511,7 +5633,7 @@ impl<'ast> Visit<'ast> for BodyAnalyzer<'_> {
                 } else {
                     RawCallTarget::Path {
                         segments: self.expand_alias(&segments),
-                        qualified_self: path.qself.is_some(),
+                        qualified_self: self.path_qualifier(path),
                     }
                 }
             }
@@ -5987,7 +6109,7 @@ fn resolve_call(call: &RawCall, lookup: &SymbolLookup) -> CallOutcome {
             &call.namespace,
             call.owner_type.as_deref(),
             segments,
-            *qualified_self,
+            qualified_self,
         ),
         RawCallTarget::Method {
             method,
@@ -6076,7 +6198,10 @@ fn add_interprocedural_transfers(
     _registry: &mut TypeRegistry,
     outcome: &CallOutcome,
 ) {
-    for (argument, parameter) in call.arguments.iter().zip(&callee.parameters) {
+    // In path syntax the explicit receiver precedes the declared parameters.
+    let skip =
+        usize::from(callee.receiver.is_some() && matches!(call.target, RawCallTarget::Path { .. }));
+    for (argument, parameter) in call.arguments.iter().skip(skip).zip(&callee.parameters) {
         transfers.push(make_transfer(
             ValueTransferKind::ArgumentToParameter,
             ValueEndpoint::new(
