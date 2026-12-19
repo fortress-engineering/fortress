@@ -176,6 +176,12 @@ Go SDK’s `x/mod/modfile` package. The closed workspace profile permits line
 comments while retaining the exact byte identities. Replacements, extra
 dependencies and toolchain selection remain outside that profile.
 
+An independently selected command analysis runs the pinned Go nilness
+analyzer with the compiler's SSA builder. It records source offsets for
+loads, stores and field addresses. Only direct allocations establish a
+non-nil operand here. Unknown operands and operations without a source
+location remain explicit. The analysis never executes the command.
+
 The v9 worker uses Go SSA to bind static function values and observe field loads and stores on package variables and receivers. It follows compiler-constant branches and distinguishes value copies from pointer receivers. Dynamic targets and unknown aliases remain open.
 
 ### [`go_build_selection.rs`](../_code/go_build_selection.rs)

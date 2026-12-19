@@ -516,7 +516,7 @@ var goTestSSAMode func()
 // This file is linked only into trusted builds exposing the explicit v2 mode.
 // The single-file v1 collector and its byte identity remain untouched.
 func init() {
-	if goTestSSAMode != nil && os.Getenv("FORTRESS_GO_TEST_SSA_DIR") != "" {
+	if goTestSSAMode != nil && (os.Getenv("FORTRESS_GO_TEST_SSA_DIR") != "" || os.Getenv("FORTRESS_GO_COMMAND_DOMAINS") != "") {
 		goTestSSAMode()
 		os.Exit(2)
 	}

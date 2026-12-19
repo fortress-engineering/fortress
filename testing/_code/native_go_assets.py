@@ -57,7 +57,8 @@ def stage_ssa(home):
         raise PackageError("Go analysis archive differs from pinned x/tools v0.22.0")
     root = home / "src/golang.org/x/tools"
     packages = {"go/analysis", "go/analysis/internal/analysisflags", "go/analysis/unitchecker",
-                "go/analysis/passes/buildssa", "internal/analysisinternal", "internal/facts",
+                "go/analysis/passes/buildssa", "go/analysis/passes/nilness",
+                "go/analysis/passes/internal/analysisutil", "internal/analysisinternal", "internal/facts",
                 "go/types/objectpath", "go/ssa", "go/ast/astutil", "go/types/typeutil", "internal/aliases",
                 "internal/typeparams", "internal/stdlib", "internal/versions", "internal/typesinternal"}
     prefix = "golang.org/x/tools@v0.22.0/"
@@ -371,6 +372,77 @@ def _command_group(work, sources, library, binary_sha, exe, env, owner, run_comm
     return result
 
 
+def _compiler_environment(sdk, target, stage, compiler):
+    env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
+    selected_environment = native_go_environment(target)
+    env.update(selected_environment)
+    env.update(GOROOT=str(sdk), GOCACHE=str(compiler / "cache"), GOTMPDIR=str(compiler / "temp"),
+               GOMODCACHE=str(compiler / "module-cache"), GOPATH=str(stage / "home"),
+               HOME=str(stage / "home"), USERPROFILE=str(stage / "home"),
+               PATH=str(stage / "isolated-path"), TEMP=str(compiler / "temp"), TMP=str(compiler / "temp"),
+               TMPDIR=str(compiler / "temp"))
+    return env, selected_environment
+
+
+def capture_command_domains(project, sdk, target, build_bytes, analyzer_sha256, owner, run_command):
+    """Analyze an already staged build only under a separate trusted executable selection."""
+    build = strict_json(build_bytes, maximum=1 << 20)
+    stage = owner.staging / "native-go"
+    env, selected = _compiler_environment(sdk, target, stage, owner.target / "native-go")
+    executable = sdk / ("bin/go.exe" if target == "windows-x64" else "bin/go")
+    analyzer = stage / GO_WORKSPACE_EDITION / Path(native_go_filesystem_path(target)).name
+    tool = inspect_sdk(sdk, target, project)
+    groups = build["groups"]
+    if (set(groups) != set(WORKER_EDITIONS) or build["target"] != target
+            or build["environment"] != selected or build["tools_archive"] != GO_TOOLS_SHA256
+            or build["flags"] != GO_WORKER_BUILD_FLAGS or build["toolchain"] != tool["version"]
+            or (build["sdk"], build["compiler"]) != GO_FILESYSTEM_PINS[target][:2]
+            or build["sdk"] != tool["digest"] or build["compiler"] != tool["go_executable_digest"]
+            or groups[GO_WORKSPACE_EDITION]["binary_sha256"] != analyzer_sha256):
+        raise PackageError("command domain build or analyzer mismatch")
+    observations = {}
+    for edition, group in sorted(groups.items()):
+        work = stage / edition
+        library = edition in (GO_FILESYSTEM_EDITION, GO_WORKSPACE_EDITION)
+        names = (GO_WORKSPACE_SSA_SOURCES if edition == GO_WORKSPACE_EDITION else
+                 GO_FILESYSTEM_SOURCES if edition == GO_FILESYSTEM_EDITION else GO_WORKERS[edition][0])
+        if ([item["path"] for item in group["sources"]] != [GO_WORKER_SOURCE_ROOT + name for name in names]
+                or library != ("library" in group)):
+            raise PackageError("unexpected compiler input recipe")
+        files = {Path(item["path"]).name: "sha256:" + item["sha256"] for item in group["sources"]}
+        if len(files) != len(group["sources"]):
+            raise PackageError("overlapping command input names")
+        if "library" in group:
+            files["go_fs_assets.go"] = group["library"]["generated_asset_ref"]
+        output = work / "command_domains.json"
+
+        def verify_inputs():
+            if (hash_file(analyzer, GO_WORKER_BYTES_LIMIT)[1] != analyzer_sha256
+                    or any("sha256:" + hash_file(work / name, _SOURCE_LIMIT)[1] != ref
+                           for name, ref in files.items())):
+                raise PackageError("command analyzer or input drift")
+
+        verify_inputs()
+        if output.exists():
+            raise PackageError("command domain output already present")
+        run_command(work, [str(executable), "vet", "-p=1", "-vettool=" + str(analyzer), *files],
+                    dict(env, FORTRESS_GO_COMMAND_DOMAINS=str(output)), workspace=owner, timeout_seconds=_TIMEOUT)
+        verify_inputs()
+        with open_file(output) as stream:
+            report = strict_json(stream.read((1 << 20) + 1), maximum=1 << 20)
+        if report["schema_version"] != 1 or report["files"] != files:
+            raise PackageError("command domain selection mismatch")
+        observations[edition] = report
+        owner.check_budget()
+    if inspect_sdk(sdk, target, project) != tool:
+        raise PackageError("command analyzer SDK changed")
+    return canonical({
+        "$schema": "urn:fortress:evidence:v1:go-command-domains",
+        "schema_version": 1, "build": "sha256:" + digest(build_bytes),
+        "analyzer": "sha256:" + analyzer_sha256, "groups": observations,
+    })
+
+
 def capture_command_evidence(project, sdk, expected, target, subject, owner, run_command):
     """Capture the reviewed Fortress command recipes without selecting or launching an analyzer."""
     if not isinstance(subject, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", subject):
@@ -424,14 +496,7 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
     if workspace:
         tools = stage_ssa(stage / "home")
         stage_manifest_reader(stage / "home", sdk, target)
-    env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
-    selected_environment = native_go_environment(target)
-    env.update(selected_environment)
-    env.update(GOROOT=str(sdk), GOCACHE=str(compiler / "cache"), GOTMPDIR=str(compiler / "temp"),
-               GOMODCACHE=str(compiler / "module-cache"), GOPATH=str(stage / "home"),
-               HOME=str(stage / "home"), USERPROFILE=str(stage / "home"),
-               PATH=str(stage / "isolated-path"), TEMP=str(compiler / "temp"), TMP=str(compiler / "temp"),
-               TMPDIR=str(compiler / "temp"))
+    env, selected_environment = _compiler_environment(sdk, target, stage, compiler)
     observed = run_command(stage, [str(executable), "version"], env, capture=True, workspace=owner,
                            timeout_seconds=15).decode("ascii").strip()
     if observed != f"go version {tool['version']} {selected_environment['GOOS']}/amd64":

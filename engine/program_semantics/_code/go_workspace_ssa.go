@@ -18,6 +18,7 @@ import (
 	"golang.org/x/mod/module"
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/buildssa"
+	"golang.org/x/tools/go/analysis/passes/nilness"
 	"golang.org/x/tools/go/analysis/unitchecker"
 	"golang.org/x/tools/go/ssa"
 )
@@ -347,12 +348,16 @@ func testSSAOperations(pass *analysis.Pass, fn *ssa.Function, file *token.File, 
 }
 
 func writeTestSSA(directory string, row testSSAFile) error {
+	key := sha([]byte(row.Package + "\x00" + row.File))[7:]
+	return writeSSAObservation(filepath.Join(directory, key+".json"), row)
+}
+
+func writeSSAObservation(path string, row any) error {
 	wire, err := json.Marshal(row)
 	if err != nil || len(wire) > maxWireBytes {
-		return errors.New("test observation exceeds byte bound")
+		return errors.New("SSA observation exceeds byte bound")
 	}
-	key := sha([]byte(row.Package + "\x00" + row.File))[7:]
-	f, err := os.OpenFile(filepath.Join(directory, key+".json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -607,12 +612,109 @@ func testSSAVersion() error {
 	return err
 }
 
+// Named commands use the same compiler-driven unitchecker as native test
+// discovery. A source location describes an operation, never its reachability.
+type commandDomainSite struct {
+	File      string `json:"file"`
+	Offset    int    `json:"offset"`
+	Operation string `json:"operation"`
+	Pointer   string `json:"pointer"`
+}
+
+type commandDomainObservation struct {
+	Version   int                 `json:"schema_version"`
+	Files     map[string]string   `json:"files"`
+	Functions int                 `json:"functions"`
+	Unlocated int                 `json:"unlocated"`
+	Sites     []commandDomainSite `json:"sites"`
+}
+
+func observeCommandDomains(pass *analysis.Pass) (any, error) {
+	if pass.Pkg.Path() != "command-line-arguments" {
+		return nil, nil
+	}
+	if pass.Pkg.Name() != "main" || len(pass.Files) == 0 || len(pass.Files) > maxFiles {
+		return nil, errors.New("unexpected command package")
+	}
+	functions := pass.ResultOf[buildssa.Analyzer].(*buildssa.SSA).SrcFuncs
+	if len(functions) == 0 || len(functions) > maxRecords {
+		return nil, errors.New("command function population")
+	}
+	row := commandDomainObservation{1, make(map[string]string), len(functions), 0, []commandDomainSite{}}
+	for _, node := range pass.Files {
+		file := pass.Fset.File(node.Pos())
+		name := filepath.Base(file.Name())
+		if file.Size() > maxFileBytes || row.Files[name] != "" {
+			return nil, errors.New("command file size or collision")
+		}
+		data, err := os.ReadFile(file.Name())
+		if err != nil || len(data) != file.Size() {
+			return nil, errors.New("command source changed")
+		}
+		row.Files[name] = sha(data)
+	}
+	for _, fn := range functions {
+		for _, block := range fn.Blocks {
+			for _, instruction := range block.Instrs {
+				var pointer ssa.Value
+				var operation string
+				switch x := instruction.(type) {
+				case *ssa.FieldAddr:
+					pointer, operation = x.X, "FIELD_ADDRESS"
+				case *ssa.UnOp:
+					if x.Op == token.MUL {
+						pointer, operation = x.X, "LOAD"
+					}
+				case *ssa.Store:
+					pointer, operation = x.Addr, "STORE"
+				}
+				if pointer == nil {
+					continue
+				}
+				if len(row.Sites)+row.Unlocated >= maxRecords*4 {
+					return nil, errors.New("command domain population")
+				}
+				at := pass.Fset.PositionFor(instruction.Pos(), false)
+				if !at.IsValid() {
+					row.Unlocated++
+					continue
+				}
+				name := filepath.Base(at.Filename)
+				if row.Files[name] == "" {
+					return nil, errors.New("unbound command operation")
+				}
+				status := "UNKNOWN"
+				switch value := pointer.(type) {
+				case *ssa.Alloc:
+					status = "ALLOCATED"
+				case *ssa.Const:
+					if value.IsNil() {
+						status = "NIL"
+					}
+				}
+				row.Sites = append(row.Sites, commandDomainSite{name, at.Offset, operation, status})
+			}
+		}
+	}
+	return nil, writeSSAObservation(os.Getenv("FORTRESS_GO_COMMAND_DOMAINS"), row)
+}
+
 func runTestSSA() {
 	if len(os.Args) == 2 && os.Args[1] == "-V=full" {
 		if testSSAVersion() != nil {
 			os.Exit(2)
 		}
 		os.Exit(0)
+	}
+	if os.Getenv("FORTRESS_GO_COMMAND_DOMAINS") != "" {
+		if os.Getenv("FORTRESS_GO_TEST_SSA_DIR") != "" {
+			os.Exit(2)
+		}
+		unitchecker.Main(nilness.Analyzer, &analysis.Analyzer{
+			Name: "fortresscommanddomains", Doc: "record source-bound command pointer operations",
+			Requires: []*analysis.Analyzer{buildssa.Analyzer}, Run: observeCommandDomains,
+		})
+		return
 	}
 	unitchecker.Main(&analysis.Analyzer{
 		Name: "fortresstestssa", Doc: "collect source-bound Go test call targets",
