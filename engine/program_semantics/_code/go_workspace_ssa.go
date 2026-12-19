@@ -1247,6 +1247,63 @@ func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []boo
 	}
 }
 
+// A direct SSA use at a normal return is a possible explicit flow, never
+// a proof of the whole function's value. Limit control to a straight line
+// or a single branch with terminal arms. Ignore implicit control inputs.
+func (out goSSAObservations) observeReturnFlow(fn *ssa.Function, reachable []bool) {
+	if fn.Synthetic != "" || fn.Recover != nil || !nullaryBool(fn.Signature) || len(fn.Blocks) == 0 {
+		return
+	}
+	entry := fn.Blocks[0]
+	if len(fn.Blocks) != 1 && (len(fn.Blocks) != 3 || len(entry.Succs) != 2) {
+		return
+	}
+	for _, block := range fn.Blocks {
+		if block != entry && (len(block.Succs) != 0 || len(block.Preds) != 1 || block.Preds[0] != entry) {
+			return
+		}
+		for _, inst := range block.Instrs {
+			switch inst.(type) {
+			case *ssa.RunDefers, *ssa.Defer:
+				return
+			}
+		}
+	}
+	for _, block := range fn.Blocks {
+		if !reachable[block.Index] || len(block.Instrs) == 0 {
+			continue
+		}
+		ret, ok := block.Instrs[len(block.Instrs)-1].(*ssa.Return)
+		if !ok || len(ret.Results) != 1 {
+			continue
+		}
+		result := ret.Results[0]
+		inverted := false
+		for {
+			neg, ok := result.(*ssa.UnOp)
+			if !ok || neg.Op != token.NOT {
+				break
+			}
+			inverted = !inverted
+			result = neg.X
+		}
+		call, ok := result.(*ssa.Call)
+		if !ok || call.Common().IsInvoke() {
+			continue
+		}
+		pos := call.Common().Pos()
+		if _, complete := out.returnNegated[pos]; complete || !pos.IsValid() {
+			continue
+		}
+		if target := mergedFunction(call.Common().Value); target != nil && nullaryBool(target.Type().(*types.Signature)) {
+			out.returnFlow[pos] = "DIRECT"
+			if inverted {
+				out.returnFlow[pos] = "NEGATED"
+			}
+		}
+	}
+}
+
 // The sole call supplies the sole normal return through zero or more Boolean negations. Before
 // it allow only scalar control flow and function copies or joins. The SSA
 // resolver must agree on a concrete target across every incoming value.
@@ -1599,6 +1656,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	calls := make(map[token.Pos]*types.Func)
 	out := goSSAObservations{calls: calls, fields: make(map[token.Pos]goFieldAccess), unreachable: make(map[token.Pos]bool)}
 	out.literals = make(map[token.Pos]*ast.FuncLit)
+	out.returnFlow = make(map[token.Pos]string)
 	out.returnNegated = make(map[token.Pos]bool)
 	out.returns = make(map[*types.Func]*bool)
 	out.effectFree = make(map[*types.Func]bool)
@@ -1609,6 +1667,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 		}
 		reachable := reachableBlocks(fn)
 		out.observeForward(fn, reachable)
+		out.observeReturnFlow(fn, reachable)
 		out.observeBoolReturn(fn, reachable)
 		for _, block := range fn.Blocks {
 			for _, instruction := range block.Instrs {

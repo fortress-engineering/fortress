@@ -3301,6 +3301,15 @@
         "site"
       ],
       "not": { "required": ["forwards_result", "negates_result"] },
+      "if": { "required": ["partial_return_flow"] },
+      "then": {
+        "properties": {
+          "forwards_result": false, "negates_result": false, "constant_unreachable": false,
+          "activation": { "const": "ORDINARY" },
+          "resolution": { "enum": ["DIRECT_FUNCTION", "STATIC_FUNCTION_VALUE"] },
+          "callee": { "type": "string" }
+        }
+      },
       "properties": {
         "id": {
           "$ref": "#/$defs/digest"
@@ -3320,6 +3329,7 @@
         },
         "forwards_result": { "const": true },
         "negates_result": { "const": true },
+        "partial_return_flow": { "enum": ["DIRECT", "NEGATED"] },
         "constant_unreachable": { "const": true },
         "standard_function": {
           "type": "object",

@@ -164,8 +164,20 @@ impl GoNativeWorkspaceObservation {
         let callbacks = graph.symbols.iter().any(|s| s.kind == "TEST_CALLBACK");
         let parallel = graph.limitations.iter().any(|s| s == PARALLEL_LIMIT);
         let negated = graph.calls.iter().any(|call| call.negates_result);
-        let semantic_version = if negated { "10.9.0" } else { semantic_version };
-        let analyzer_version = if negated {
+        let partial = graph
+            .calls
+            .iter()
+            .any(|call| call.partial_return_flow.is_some());
+        let semantic_version = if partial {
+            "10.10.0"
+        } else if negated {
+            "10.9.0"
+        } else {
+            semantic_version
+        };
+        let analyzer_version = if partial {
+            "5.12.0"
+        } else if negated {
             "5.11.0"
         } else if parallel {
             "5.10.0"
@@ -510,6 +522,7 @@ impl GoNativeWorkspaceObservation {
         Ok(NativeGraphCall {
             forwards_result: call.forwards_result,
             negates_result: call.negates_result,
+            partial_return_flow: call.partial_return_flow,
             constant_unreachable: call.constant_unreachable,
             standard_function,
             id,
@@ -592,6 +605,7 @@ impl GoNativeWorkspaceObservation {
             activation: "TEST_CALLBACK".into(),
             forwards_result: false,
             negates_result: false,
+            partial_return_flow: None,
             constant_unreachable: false,
             standard_function: None,
             site: child.declaration.clone(),
@@ -681,6 +695,7 @@ impl GoNativeWorkspaceObservation {
                         .into(),
                         forwards_result: false,
                         negates_result: false,
+                        partial_return_flow: None,
                         constant_unreachable: false,
                         standard_function: None,
                         site: NativeGraphSpan {

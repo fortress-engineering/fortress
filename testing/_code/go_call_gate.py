@@ -291,6 +291,10 @@ func NarrowByte() bool { var n uint16=256; if alpha.Choice {n=512}; return uint8
 func NegativeByte() bool { var n int8=-1; return uint8(n)==0 }
 func SignedByte() bool { var n uint16=255; return 0>int8(n) }
 func MixedByte() bool { var n uint16=256; if alpha.Choice {n=257}; return uint8(n)==1 }
+func Passed() bool { v:=alpha.Flag(); if alpha.Choice { return v }; return false }
+func Discarded() bool { _=alpha.Flag(); return false }
+func DeadReturn() bool { if false { return alpha.Flag() }; return false }
+func IndirectReturn() bool { f:=alpha.Flag; if alpha.Choice { return !f() }; return true }
 """,
 }
 
@@ -329,6 +333,7 @@ func TestWitnesses(t *testing.T) {
     t.Fatal("return pair", b, other)
    }
   }
+  if Passed()!=b || Discarded() || DeadReturn() || IndirectReturn()==b { t.Fatal("explicit flow", b) }
   if !NarrowByte() || NegativeByte() || !SignedByte() || MixedByte()!=b {
    t.Fatal("integer conversion", b)
   }
@@ -787,7 +792,7 @@ def check_ssa(go, worker, digest, environment, directory):
                 "Changed": False, "Both": False, "Either": True, "Reversed": False, "Selected": False,
                 "PairedLoop": True, "Paired": False, "PairedComplement": True, "PairedNested": False,
                 "UpperBound": False, "WideBound": False, "SignedWrap": True, "UnsignedWrap": False,
-                "NarrowByte": True, "NegativeByte": False, "SignedByte": True}
+                "NarrowByte": True, "NegativeByte": False, "SignedByte": True, "DeadReturn": False}
     sites = [c for c in beta["calls"] if c["span"]["start_line"] >= 63]
     literals = [c for c in sites if c["resolution"] == "STATIC_FUNCTION_LITERAL"]
     assert [(c["span"]["start_line"], c["activation"]) for c in literals] == [
@@ -800,6 +805,9 @@ def check_ssa(go, worker, digest, environment, directory):
         assert child["caller_kind"] == "FUNCTION_LITERAL" and child["caller_body"] == target["body"]
     unknown, = [c for c in sites if c["span"]["start_line"] == 67]
     assert unknown["resolution"] == "UNRESOLVED_FUNCTION_VALUE" and "literal_target" not in unknown
+    witnesses = sorted(sites, key=lambda c: c["span"]["start_line"])[-4:]
+    assert [c.get("partial_return_flow") for c in witnesses] == ["DIRECT", None, None, "NEGATED"], witnesses
+    assert not any(c.get("negates_result") or c.get("forwards_result") for c in witnesses)
     prior = [c for c in beta["calls"] if c["span"]["start_line"] < 63]
     rows = {row["caller_declaration"]["start_line"]: row for row in prior}
     assert set(rows) == {3, 4, 5, 6, 7, 8, 13, 18, 27, 29, 34, 39, 44, 48, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62}, rows.keys()

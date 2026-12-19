@@ -160,6 +160,8 @@ struct ModuleCall {
     forwards_result: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     negates_result: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial_return_flow: Option<crate::program_semantics::native_graph::ReturnUse>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     constant_unreachable: bool,
     name: Option<String>,
@@ -1422,6 +1424,7 @@ impl GoModuleRequest<'_> {
             || call.constant_unreachable
             || call.forwards_result
             || call.negates_result
+            || call.partial_return_flow.is_some()
             || call.declaration.is_some()
             || call.declaration_package.is_some()
             || call.local_function.is_some()
@@ -1474,10 +1477,12 @@ impl GoModuleRequest<'_> {
             {
                 return Err(GoObservationError::InvalidResponse);
             }
-            if (call.forwards_result || call.negates_result)
+            if (call.forwards_result || call.negates_result || call.partial_return_flow.is_some())
                 && (!allow_standard_library
                     || !call.eligible_forwarder()
-                    || (call.forwards_result && call.negates_result))
+                    || (call.forwards_result && call.negates_result)
+                    || (call.partial_return_flow.is_some()
+                        && (call.forwards_result || call.negates_result)))
             {
                 return Err(GoObservationError::InvalidResponse);
             }

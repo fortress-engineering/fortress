@@ -71,6 +71,7 @@ type goSSAObservations struct {
 	effectFree    map[*types.Func]bool
 	returns       map[*types.Func]*bool
 	literals      map[token.Pos]*ast.FuncLit
+	returnFlow    map[token.Pos]string
 	returnNegated map[token.Pos]bool // Presence proves the complete transfer, value records polarity.
 	unreachable   map[token.Pos]bool
 	calls         map[token.Pos]*types.Func
@@ -99,6 +100,7 @@ type goLiteralTarget struct {
 
 type goModuleCall struct {
 	LiteralTarget       *goLiteralTarget     `json:"literal_target,omitempty"`
+	PartialReturnFlow   string               `json:"partial_return_flow,omitempty"`
 	NegatesResult       bool                 `json:"negates_result,omitempty"`
 	ForwardsResult      bool                 `json:"forwards_result,omitempty"`
 	ConstantUnreachable bool                 `json:"constant_unreachable,omitempty"`
@@ -841,6 +843,11 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 								(observed.Resolution == "DIRECT_FUNCTION" || observed.Resolution == "STATIC_FUNCTION_VALUE") {
 								observed.ForwardsResult = !negated
 								observed.NegatesResult = negated
+							}
+							if callerKind == "FUNCTION" &&
+								activation == "ORDINARY" && observed.Declaration != nil && !observed.ConstantUnreachable &&
+								(observed.Resolution == "DIRECT_FUNCTION" || observed.Resolution == "STATIC_FUNCTION_VALUE") {
+								observed.PartialReturnFlow = observations.returnFlow[current.Lparen]
 							}
 							observed.CallerDeclaration = callerDeclaration
 							observed.CallerBody = callerBody

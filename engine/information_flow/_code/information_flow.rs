@@ -54,6 +54,7 @@ pub const INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the information-flow analyzer.
 pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.1";
 const NATIVE_FLOW_VERSION: &str = "2.3.0";
+const PARTIAL_RETURN_VERSION: &str = "2.5.0";
 const MIXED_FLOW_VERSION: &str = "2.4.1";
 /// Stable analyzer identity.
 pub const INFORMATION_FLOW_ANALYZER_ID: &str = "fortress-information-flow";
@@ -304,7 +305,7 @@ impl InformationFlowAnalysisModel {
         self.psm_digest == psm_digest
             && matches!(
                 self.semantic_version.as_str(),
-                NATIVE_FLOW_VERSION | MIXED_FLOW_VERSION
+                NATIVE_FLOW_VERSION | MIXED_FLOW_VERSION | PARTIAL_RETURN_VERSION
             )
             && self.coverage.source_classification == InformationFlowCoverage::Proven
             && self.coverage.sink_verification == InformationFlowCoverage::Proven
@@ -609,6 +610,18 @@ pub fn analyze_information_flow_with_selection(
         }
     };
 
+    let possible_returns = psm
+        .native_graphs()
+        .into_iter()
+        .flatten()
+        .flat_map(|graph| {
+            graph
+                .effect_calls()
+                .filter(|call| call.partial_return_flow.is_some())
+                .map(|call| call.caller.as_str())
+        })
+        .collect::<BTreeSet<_>>();
+    unresolved.extend(possible_returns.iter().map(|id| (*id).to_owned()));
     let uncertain_returns = unresolved_returns(psm, state_effect, unresolved);
     let mut incomplete = BTreeSet::new();
     let (mut violations, sink_checks, unknown_sinks, declared_sinks) = check_sinks(
@@ -704,6 +717,7 @@ pub fn analyze_information_flow_with_selection(
     violations.extend(operation_violations);
     violations.sort();
     violations.dedup();
+    let partial_returns = !possible_returns.is_empty();
     let findings = violations
         .iter()
         .map(|violation| {
@@ -712,7 +726,17 @@ pub fn analyze_information_flow_with_selection(
                 standard_edition,
                 contracts
                     .get(&violation.symbol)
-                    .and_then(|c| c.native_subject.as_ref()),
+                    .and_then(|c| c.native_subject.as_ref())
+                    .map(|subject| {
+                        (
+                            subject,
+                            if partial_returns {
+                                PARTIAL_RETURN_VERSION
+                            } else {
+                                NATIVE_FLOW_VERSION
+                            },
+                        )
+                    }),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -732,7 +756,7 @@ pub fn analyze_information_flow_with_selection(
         &violations,
         field_edge_count,
         native_sinks_proven,
-        &incomplete,
+        (&incomplete, &possible_returns),
     );
     let interprocedural_flow_facts = edges
         .iter()
@@ -799,7 +823,9 @@ pub fn analyze_information_flow_with_selection(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: INFORMATION_FLOW_ANALYSIS_SCHEMA.into(),
         schema_version: INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: if native_count > 0 && !psm.symbols().is_empty() {
+        semantic_version: if partial_returns {
+            PARTIAL_RETURN_VERSION
+        } else if native_count > 0 && !psm.symbols().is_empty() {
             MIXED_FLOW_VERSION
         } else if native_count > 0 {
             NATIVE_FLOW_VERSION
@@ -1062,7 +1088,10 @@ fn flow_edges(
         nodes.insert(edge.consumer.clone());
     }
     for graph in psm.native_graphs().into_iter().flatten() {
-        for call in graph.effect_calls().filter(|call| call.transfers_boolean()) {
+        for call in graph
+            .effect_calls()
+            .filter(|call| call.transfers_boolean() || call.partial_return_flow.is_some())
+        {
             let Some(target) = call.callee.as_deref() else {
                 continue;
             };
@@ -1070,7 +1099,12 @@ fn flow_edges(
             edges.push(FlowEdge {
                 producer: FlowNode::new(target, "return", "return"),
                 consumer: FlowNode::new(&call.caller, "return", "return"),
-                kind: "psm:returntoconsumer".into(),
+                kind: if call.partial_return_flow.is_some() {
+                    "psm:possible_return"
+                } else {
+                    "psm:returntoconsumer"
+                }
+                .into(),
                 path: path.into(),
                 line,
                 column,
@@ -1604,6 +1638,13 @@ fn unresolved_returns(
             callers.entry(callee).or_default().push(call.caller());
         }
     }
+    for graph in psm.native_graphs().into_iter().flatten() {
+        for call in graph.effect_calls().filter(|call| call.transfers_boolean()) {
+            if let Some(target) = call.callee.as_deref() {
+                callers.entry(target).or_default().push(&call.caller);
+            }
+        }
+    }
     while let Some(id) = pending.pop() {
         if !reached.contains(&id) {
             if let Some(sites) = callers.get(id.as_str()) {
@@ -1915,6 +1956,30 @@ fn native_return_sinks_closed(
     !covered.is_empty() && covered.len() == symbols.len()
 }
 
+fn flow_uncertainty(
+    native: Option<bool>,
+    incomplete: bool,
+    has_unknown_calls: bool,
+) -> Vec<String> {
+    if let Some(possible) = native {
+        if possible {
+            vec!["native_possible_return_flow".into()]
+        } else {
+            vec!["native_flow_only_exact_return_transfers".into()]
+        }
+    } else if incomplete {
+        let mut reasons = vec!["incomplete_sink_flow".into()];
+        if has_unknown_calls {
+            reasons.push("opaque_or_unresolved_call_flow".into());
+        }
+        reasons
+    } else if has_unknown_calls {
+        vec!["opaque_or_unresolved_call_flow".into()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn summaries(
     psm: &ProgramSemanticModel,
     contracts: &ResolvedFunctionContracts,
@@ -1922,7 +1987,7 @@ fn summaries(
     violations: &[InformationFlowViolation],
     field_edge_count: usize,
     native_sinks_proven: bool,
-    incomplete: &BTreeSet<String>,
+    (incomplete, possible_returns): (&BTreeSet<String>, &BTreeSet<&str>),
 ) -> Vec<InformationFlowSummary> {
     let mut result = psm
         .symbols()
@@ -1990,19 +2055,11 @@ fn summaries(
                     .map(|s| symbol_field_flows(psm, s, field_edge_count))
                     .unwrap_or_default(),
                 trusted_transitions,
-                uncertainty: if symbol.is_none() {
-                    vec!["native_flow_only_exact_return_transfers".into()]
-                } else if incomplete.contains(id) {
-                    let mut reasons = vec!["incomplete_sink_flow".into()];
-                    if has_unknown_calls {
-                        reasons.push("opaque_or_unresolved_call_flow".into());
-                    }
-                    reasons
-                } else if has_unknown_calls {
-                    vec!["opaque_or_unresolved_call_flow".into()]
-                } else {
-                    Vec::new()
-                },
+                uncertainty: flow_uncertainty(
+                    symbol.is_none().then(|| possible_returns.contains(id)),
+                    incomplete.contains(id),
+                    has_unknown_calls,
+                ),
                 explicit_value_propagation: if symbol.is_some() && !incomplete.contains(id) {
                     InformationFlowCoverage::Proven
                 } else {
@@ -2087,7 +2144,7 @@ fn trusted_transition_diagnostic(
 fn finding(
     violation: &InformationFlowViolation,
     edition: &str,
-    native: Option<&(String, String)>,
+    native: Option<(&(String, String), &str)>,
 ) -> Result<CanonicalFinding, FindingError> {
     let definition = RuleFindingDefinition::new(
         PROGRAM_INFOFLOW_RULE_ID,
@@ -2103,7 +2160,7 @@ fn finding(
             violation.column.max(1),
         )?)
         .with_symbol(&violation.symbol)?;
-    let occurrence = if let Some((owner, reference)) = native {
+    let occurrence = if let Some(((owner, reference), _)) = native {
         let material = serde_json::to_vec(&(
             reference,
             &violation.facet,
@@ -2125,11 +2182,7 @@ fn finding(
         occurrence,
         EvaluatorProvenance::new(
             INFORMATION_FLOW_ANALYZER_ID,
-            if native.is_some() {
-                NATIVE_FLOW_VERSION
-            } else {
-                INFORMATION_FLOW_ANALYSIS_VERSION
-            },
+            native.map_or(INFORMATION_FLOW_ANALYSIS_VERSION, |(_, version)| version),
         )?,
         edition,
     )?;

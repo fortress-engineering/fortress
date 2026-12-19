@@ -111,6 +111,16 @@ pub struct NativeStandardFunction {
     pub export_set_ref: String,
 }
 
+/// How a Boolean value reaches one normal return, without a whole-result guarantee.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReturnUse {
+    /// The value is returned unchanged.
+    Direct,
+    /// The value is complemented.
+    Negated,
+}
+
 /// One exact native call site with explicit resolution state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NativeGraphCall {
@@ -120,6 +130,9 @@ pub struct NativeGraphCall {
     /// The sole result is the Boolean complement of this invocation.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub negates_result: bool,
+    /// Explicit use at a return without a whole-result guarantee.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partial_return_flow: Option<ReturnUse>,
     /// All observed SSA instances are excluded by constant branches.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub constant_unreachable: bool,

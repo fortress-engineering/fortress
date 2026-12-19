@@ -7166,6 +7166,9 @@ func Isolated() (string, bool) { return beta.Shadow() }
             )
             .is_err()
         );
+        let mut partial = forged.clone();
+        partial["observed_packages"][2]["calls"][2]["partial_return_flow"] = json!("DIRECT");
+        assert!(rejected(&encode_workspace_reply(&partial)));
         forged["observed_packages"][2]["calls"][2]["negates_result"] = json!(true);
         assert!(rejected(&encode_workspace_reply(&forged)));
         let mut conflicting = receipt;
