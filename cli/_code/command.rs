@@ -157,7 +157,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "projections",
         aliases: &[],
         description: "Materialize canonical static projections without executing project code or issuing certification.",
-        usage: "fortress projections [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]] --output-dir new-external-directory [--format human|json]",
+        usage: "fortress projections [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory [--generated-source path generator output]...]] --output-dir new-external-directory [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-SNAPSHOT-AUDIT",
@@ -311,7 +311,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "source-artifacts",
         aliases: &[],
         description: "Compile and render the language-neutral Source Artifact Model.",
-        usage: "fortress source-artifacts [path] [--format human|json] [--output path] | fortress source-artifacts --observe-native-go-workspace PROJECT HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--source-model SOURCE_PATH | --dependencies] | fortress source-artifacts --observe-go-workspace PROJECT GO_WORK_PATH GO_EXECUTABLE GO_SHA256 TRUSTED_SCRATCH_DIRECTORY | fortress source-artifacts --observe-python-project PROJECT PYPROJECT_PATH | fortress source-artifacts --observe-python-scalar project host-registration [--flow | --return-sensitivity | --call-return | --call-topology | --call-sensitivity | --call-module-boundaries | --contract module root-scope root-scope-sha256 | --contract-call-return module root-scope root-scope-sha256]",
+        usage: "fortress source-artifacts [path] [--generated-source path generator output]... [--format human|json] [--output path] | fortress source-artifacts --observe-native-go-workspace PROJECT HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--source-model SOURCE_PATH | --dependencies] | fortress source-artifacts --observe-go-workspace PROJECT GO_WORK_PATH GO_EXECUTABLE GO_SHA256 TRUSTED_SCRATCH_DIRECTORY | fortress source-artifacts --observe-python-project PROJECT PYPROJECT_PATH | fortress source-artifacts --observe-python-scalar project host-registration [--flow | --return-sensitivity | --call-return | --call-topology | --call-sensitivity | --call-module-boundaries | --contract module root-scope root-scope-sha256 | --contract-call-return module root-scope root-scope-sha256]",
     },
     CommandDescriptor {
         id: "CMD-CERTIFICATION-FULL-SNAPSHOT",

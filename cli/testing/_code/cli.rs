@@ -3222,3 +3222,52 @@ fn certification_rejects_same_name_from_a_different_cargo_target() {
         "{diagnostics}"
     );
 }
+
+/// `T-GENERATED-SOURCE-HOST-001`
+/// Fortress classification: infrastructure
+#[test]
+fn source_artifacts_bind_external_output_without_reusing_ordinary_projection() {
+    let project = ObservationFixture::new();
+    let host = ObservationFixture::new();
+    let path = "src/runtime/mod.rs";
+    let generator = host.root.join("generator");
+    fs::write(&generator, b"fixture producer").unwrap();
+    let output = host.root.join(path);
+    let ordinary = || run_owned(&["source-artifacts".into(), project.argument()]);
+    let select = |file: &Path| {
+        run_owned(&[
+            "source-artifacts".into(),
+            project.argument(),
+            "--generated-source".into(),
+            path.into(),
+            generator.to_string_lossy().into_owned(),
+            file.to_string_lossy().into_owned(),
+        ])
+    };
+    let before = ordinary();
+    assert!(before.status.success());
+    let chosen = select(&output);
+    let model: serde_json::Value = serde_json::from_slice(&chosen.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&chosen.stderr)));
+    let row = model["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["path"] == path)
+        .unwrap();
+    assert_eq!(row["provenance"]["kind"], "GENERATED");
+    assert_eq!(
+        row["provenance"]["generator"],
+        format!(
+            "host-selected:{}",
+            fortress_core::portable::digest(b"fixture producer")
+        )
+    );
+    assert_eq!(ordinary().stdout, before.stdout);
+    fs::write(&output, b"other source").unwrap();
+    for invalid in [output, project.root.join(path)] {
+        let rejected = select(&invalid);
+        assert_eq!(rejected.status.code(), Some(i32::from(EXIT_USAGE)));
+        assert!(rejected.stdout.is_empty());
+    }
+}

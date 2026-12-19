@@ -11,24 +11,30 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-const USAGE: &str = "usage: fortress projections [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory]] --output-dir new-external-directory [--format human|json]";
+const USAGE: &str = "usage: fortress projections [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory [--generated-source path generator output]...]] --output-dir new-external-directory [--format human|json]";
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_MEMBER_BYTES: usize = 512 * 1024 * 1024;
 
-struct Options {
+struct Options<'a> {
+    generated: Vec<(&'a str, &'a str, &'a str)>,
     root: PathBuf,
     destination: PathBuf,
     human: bool,
     host: Option<PathBuf>,
     tests: Option<super::GoCertificationHost>,
 }
-fn parse(arguments: &[String]) -> Result<Options, String> {
+fn parse(arguments: &[String]) -> Result<Options<'_>, String> {
+    let mut generated = Vec::new();
     let mut host = None;
     let (mut registration, mut tool, mut sha, mut scratch) = (None, None, None, None);
     let (mut root, mut destination, mut human) = (None, None, true);
     let mut arguments = arguments.iter();
     while let Some(value) = arguments.next() {
         match value.as_str() {
+            "--generated-source" if generated.len() < 64 => {
+                let mut next = || arguments.next().map(String::as_str).ok_or(USAGE);
+                generated.push((next()?, next()?, next()?));
+            }
             "--go-host" if host.is_none() => {
                 host = Some(PathBuf::from(
                     arguments
@@ -68,10 +74,11 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
     }
     let tests =
         super::certification_host(registration, None, tool, sha, scratch).map_err(|()| USAGE)?;
-    if tests.is_some() && host.is_none() {
+    if (tests.is_some() && host.is_none()) || (!generated.is_empty() && tests.is_none()) {
         return Err(USAGE.into());
     }
     Ok(Options {
+        generated,
         tests,
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         destination: destination.ok_or(USAGE)?,
@@ -206,13 +213,18 @@ fn capture_projections(
     root: &Path,
     host: Option<&Path>,
     tests: Option<&super::GoCertificationHost>,
+    generated: &[fortress_core::audit::GeneratedArtifactInput<'_>],
 ) -> Result<fortress_core::audit::RepositoryProjectionBundle, String> {
     if let (Some(host), Some(tests)) = (host, tests) {
         static_workspace(
             root,
             host,
             tests,
-            fortress_core::audit::compile_repository_go_projection_bundle_with_workspace_version,
+            |root, ccg, toolchain, inventory, workspace, launch, version| {
+                fortress_core::audit::compile_repository_go_projections_with_generated(
+                    root, ccg, toolchain, inventory, workspace, launch, version, generated,
+                )
+            },
         )
     } else if let Some(host) = host {
         super::go_observation_command::collect_workspace_projection(
@@ -230,6 +242,7 @@ fn materialize(
     destination: &Path,
     host: Option<&Path>,
     tests: Option<&super::GoCertificationHost>,
+    generated: &[fortress_core::audit::GeneratedArtifactInput<'_>],
 ) -> io::Result<Value> {
     let (destination, parent) = admit_destination(root, destination)?;
     // A Rust-only CCG cannot resolve selected Go Test references. Guard the
@@ -240,14 +253,14 @@ fn materialize(
                 .map_err(io::Error::other)?;
         let digest =
             fortress_core::certification::certification_source_digest(source.source_files());
-        let bundle = capture_projections(root, host, tests).map_err(io::Error::other)?;
+        let bundle = capture_projections(root, host, tests, generated).map_err(io::Error::other)?;
         return publish(&destination, &parent, &bundle, || {
             source.revalidate().map_err(io::Error::other)?;
             Ok(digest == bundle.source_ref)
         });
     }
     let before = prepare_repository_certification_source(root).map_err(io::Error::other)?;
-    let bundle = capture_projections(root, host, tests).map_err(io::Error::other)?;
+    let bundle = capture_projections(root, host, tests, generated).map_err(io::Error::other)?;
     publish(&destination, &parent, &bundle, || {
         Ok(bundle.source_ref == before.digest
             && prepare_repository_certification_source(root).map_err(io::Error::other)? == before)
@@ -349,6 +362,7 @@ pub(super) fn run(
     error: &mut impl Write,
 ) -> io::Result<u8> {
     let Options {
+        generated,
         root,
         destination,
         human,
@@ -361,7 +375,20 @@ pub(super) fn run(
             return Ok(super::EXIT_USAGE);
         }
     };
-    match materialize(&root, &destination, host.as_deref(), tests.as_ref()) {
+    let generated = match super::generated_inputs(&root, &generated) {
+        Ok(records) => records,
+        Err(message) => {
+            writeln!(error, "{message}")?;
+            return Ok(super::EXIT_USAGE);
+        }
+    };
+    match materialize(
+        &root,
+        &destination,
+        host.as_deref(),
+        tests.as_ref(),
+        &generated,
+    ) {
         Ok(result) => {
             if human {
                 writeln!(

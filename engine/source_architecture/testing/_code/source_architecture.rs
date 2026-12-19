@@ -1293,7 +1293,31 @@ fn check_registered_generated_profiles() {
         );
         assert!(incomplete.provenance().generator().is_none());
         assert!(kinds(&marked).contains(&SourceFindingKind::SourceGeneratedProvenanceMissing));
-        let result = check(&[GeneratedSource::new(path, Some("GEN-FIXTURE-0001".into()))]);
+        let record = |id: &str| GeneratedSource::new(path.clone(), Some(id.into()));
+        let one = record("GEN-FIXTURE-0001");
+        let two = record("GEN-FIXTURE-0002");
+        let unattributed = GeneratedSource::new(path.clone(), None);
+        for records in [
+            vec![one.clone(), two.clone(), one.clone()],
+            vec![two, one.clone(), unattributed.clone()],
+            vec![record("  ")],
+        ] {
+            let ambiguous = check(&records);
+            assert!(
+                ambiguous.model().artifacts()[0]
+                    .provenance()
+                    .generator()
+                    .is_none()
+            );
+            assert!(
+                kinds(&ambiguous).contains(&SourceFindingKind::SourceGeneratedProvenanceMissing)
+            );
+        }
+        let result = check(std::slice::from_ref(&one));
+        assert_eq!(
+            result.model(),
+            check(&[one.clone(), unattributed, one]).model()
+        );
         let artifact = &result.model().artifacts()[0];
         assert_eq!(
             artifact.provenance().kind(),

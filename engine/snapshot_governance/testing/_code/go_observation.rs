@@ -2284,6 +2284,29 @@ fn assert_go_regions_compose_into_source_model() {
     };
     let new_artifact = find_source(&selected);
     let original = find_source(&ordinary);
+    let generated = fortress_core::audit::GeneratedArtifactInput::from_output(
+        input.path,
+        b"fixture generator",
+        API.as_bytes(),
+    )
+    .unwrap();
+    let combined = fortress_core::audit::compile_repository_source_artifact_model_with_inputs(
+        &fixture.root,
+        &[input],
+        &[generated],
+    )
+    .unwrap();
+    let mut attributed = find_source(&serde_json::to_value(combined).unwrap());
+    assert_eq!(attributed["provenance"]["kind"], "GENERATED");
+    assert_eq!(
+        attributed["provenance"]["generator"],
+        format!(
+            "host-selected:{}",
+            fortress_core::portable::digest(b"fixture generator")
+        )
+    );
+    attributed["provenance"] = new_artifact["provenance"].clone();
+    assert_eq!(attributed, new_artifact);
     assert_eq!(new_artifact["content_digest"], scoped["source_ref"]);
     let expected = scoped["regions"]
         .as_array()

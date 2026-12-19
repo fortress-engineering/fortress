@@ -115,7 +115,7 @@ impl CodeFileResponsibility {
     }
 }
 /// Semantic implementation version of Source Architecture.
-pub const SOURCE_ARCHITECTURE_SEMANTIC_VERSION: &str = "1.6.0";
+pub const SOURCE_ARCHITECTURE_SEMANTIC_VERSION: &str = "1.6.1";
 
 const PROFILE_REMEDIATION: &str = "Correct the registered language profile so its identity, adapter, extensions, semantic-region mapping, archetypes, composition constraints, and coverage limitations conform to Source Profile v1.";
 const ARTIFACT_REMEDIATION: &str = "Document the file's single architectural responsibility in canonical code_docs.md, register or correct the applicable language profile, and align observed composition with exactly one permitted archetype without suppressing unsupported coverage.";
@@ -1272,11 +1272,19 @@ pub fn evaluate_source_architecture(
         .iter()
         .map(|entry| (entry.source_path(), entry))
         .collect::<BTreeMap<_, _>>();
-    let generated = input
-        .generated_sources
-        .iter()
-        .map(|entry| (entry.path.as_str(), entry))
-        .collect::<BTreeMap<_, _>>();
+    // A compiler marker can accompany a generator record. Multiple distinct
+    // attributions have no unique authority, regardless of arrival order.
+    let mut generated = BTreeMap::<&str, BTreeSet<&str>>::new();
+    for record in input.generated_sources {
+        let identities = generated.entry(&record.path).or_default();
+        if let Some(id) = record
+            .generator
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+        {
+            identities.insert(id);
+        }
+    }
     let observations = group_observations(input.observations);
     let archetype_observations = group_archetype_observations(input.archetype_observations);
     let verifications = group_verification(input.verification_relationships);
@@ -1340,9 +1348,12 @@ pub fn evaluate_source_architecture(
                 kind: SourceProvenanceKind::Human,
                 generator: None,
             },
-            |record| SourceProvenance {
+            |identities| SourceProvenance {
                 kind: SourceProvenanceKind::Generated,
-                generator: record.generator.clone(),
+                generator: identities
+                    .first()
+                    .filter(|_| identities.len() == 1)
+                    .map(|id| (*id).to_owned()),
             },
         );
         if source_provenance.kind == SourceProvenanceKind::Generated

@@ -18,6 +18,10 @@ V1 accepts exact root entries and a single marker per profile. Globs, nested dec
 
 To compare with Git, capture the exact binary output of `git ls-files --cached -z` at the repository root outside the source tree. Insert `--tracked-paths file sha256:<digest>` before the first profile. Report v2 adds `index_digest`, per-path `indexed` membership and `index_only_paths` for selected paths absent from observation. A pin identifies the supplied list. It cannot establish its freshness, prove clean contents or authorize exclusions. Omitting the option preserves report v1.
 
+## Generated source
+
+For a generator and output already paired by a trusted host, add `--generated-source relative/path absolute-generator-file absolute-output-file` to `fortress source-artifacts`. Each pair must come from outside the project. The command hashes the generator and checks the output against the observed source. It accepts up to 64 pairs totaling 128 MiB. Conflicting generator identities leave provenance unresolved. The `host-selected` attribution records the caller's selection. It does not prove generator execution, publish evidence or change certification. The command bypasses the ordinary projection cache for these selections. For a mixed project with Go test bindings, supply the same selections to `fortress projections` with both the Go analysis and test hosts. The resulting static graph retains the selected test authority.
+
 ## Evidence adapter
 
 Start with `sdk/provider/evidence_adapter_example_v1.json`. Describe the claimed tool identity and exact version. Protocol v1 accepts JUNIT_XML with TEST_REPORTS or SARIF210 with ANALYSIS_REPORTS. Native Cargo execution retains its existing built-in boundary. Keep the original report bytes and exact companion manifest. Use

@@ -2038,6 +2038,7 @@ pub fn compile_affected_snapshot_with_workspace_tests(
         workspace,
         launch,
         version,
+        &[],
         |stack, _| {
             build_affected_snapshot(
                 &analysis,
@@ -2939,7 +2940,55 @@ pub fn compile_repository_source_artifact_model_with_native(
     root: &Path,
     selected: &[NativeSourceArtifactInput<'_>],
 ) -> Result<SourceArtifactModel, NativeRegionError> {
-    if selected.len() > 64 {
+    compile_repository_source_artifact_model_with_inputs(root, selected, &[])
+}
+
+/// Generator attribution explicitly supplied by a trusted host. The host
+/// establishes the pairing. Fortress checks the output against captured bytes.
+pub struct GeneratedArtifactInput<'a> {
+    /// Exact repository-relative output path.
+    path: &'a str,
+    /// SHA-256 identity of the selected generator artifact.
+    generator_digest: String,
+    /// SHA-256 identity of its independently supplied generated output.
+    output_digest: String,
+}
+
+impl<'a> GeneratedArtifactInput<'a> {
+    /// Binds a trusted generator and its independently captured output to a path.
+    ///
+    /// # Errors
+    /// Rejects empty generator artifacts and non-portable output paths.
+    pub fn from_output(
+        path: &'a str,
+        generator: &[u8],
+        output: &[u8],
+    ) -> Result<Self, NativeRegionError> {
+        if generator.is_empty() || !crate::filing::is_portable_repository_path(path) {
+            return Err(NativeRegionError::SourceUnavailable(
+                "invalid generated source selection".into(),
+            ));
+        }
+        Ok(Self {
+            path,
+            generator_digest: crate::affected_analysis::sha256(generator),
+            output_digest: crate::affected_analysis::sha256(output),
+        })
+    }
+}
+
+/// Joins caller-selected generator records and native observations in one actual
+/// snapshot. This does not run the generator or authorize any contract.
+///
+/// # Errors
+/// Rejects unmatched output, invalid generator identities, missing ownership
+/// and any source or original-authority mismatch in native observations.
+pub fn compile_repository_source_artifact_model_with_inputs(
+    root: &Path,
+    selected: &[NativeSourceArtifactInput<'_>],
+    generated: &[GeneratedArtifactInput<'_>],
+) -> Result<SourceArtifactModel, NativeRegionError> {
+    if selected.len().saturating_add(generated.len()) > 64 {
         return Err(NativeRegionError::SourceUnavailable(
             "native source model exceeds the selected artifact limit".into(),
         ));
@@ -2956,19 +3005,32 @@ pub fn compile_repository_source_artifact_model_with_native(
         manifest_ref: prepared.source_manifest.entries_digest(),
         authority_ref: &authority,
     };
-    let native = selected_native_source_observations(&binding, selected)?;
+    let mut native = selected_native_source_observations(&binding, selected)?;
+    native.bind_generated(&prepared.observed_files, generated)?;
     let result = compile_analysis_source_architecture(&prepared, None, &native)?;
-    if selected.iter().any(|entry| {
-        !result
-            .model()
-            .artifacts()
+    if !all_artifacts_present(
+        result.model(),
+        selected
             .iter()
-            .any(|artifact| artifact.path() == entry.path)
-    }) {
+            .map(|entry| entry.path)
+            .chain(generated.iter().map(|entry| entry.path)),
+    ) {
         return Err(NativeRegionError::ArtifactMembershipUnavailable);
     }
     revalidate_native_source(root, &directory, &view)?;
     Ok(result.model().clone())
+}
+
+fn all_artifacts_present<'a>(
+    model: &SourceArtifactModel,
+    mut paths: impl Iterator<Item = &'a str>,
+) -> bool {
+    paths.all(|path| {
+        model
+            .artifacts()
+            .iter()
+            .any(|artifact| artifact.path() == path)
+    })
 }
 
 #[derive(Default)]
@@ -2978,6 +3040,35 @@ struct NativeArtifactProjection {
     archetypes: Vec<SourceArchetypeObservation>,
     facts: BTreeMap<String, Vec<SourceProfileFact>>,
     adapters_by_path: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl NativeArtifactProjection {
+    fn bind_generated(
+        &mut self,
+        files: &SourceView,
+        generated: &[GeneratedArtifactInput<'_>],
+    ) -> Result<(), AuditError> {
+        if generated.len() > 64 {
+            return Err(AuditError::InputMismatch(
+                "generated source selection exceeds limit".into(),
+            ));
+        }
+        for record in generated {
+            if files
+                .get(record.path)
+                .is_none_or(|bytes| crate::affected_analysis::sha256(bytes) != record.output_digest)
+            {
+                return Err(AuditError::InputMismatch(
+                    format!("generated source identity mismatch for {}", record.path).into(),
+                ));
+            }
+            self.generated.push(GeneratedSource::new(
+                record.path,
+                Some(format!("host-selected:{}", record.generator_digest)),
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn selected_native_source_observations(
@@ -4492,6 +4583,34 @@ pub fn compile_repository_go_projection_bundle_with_workspace_version(
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
 ) -> Result<RepositoryProjectionBundle, AuditError> {
+    compile_repository_go_projections_with_generated(
+        root,
+        go_ccg,
+        toolchain,
+        test_inventories,
+        workspace,
+        launch,
+        version,
+        &[],
+    )
+}
+
+/// Computes the selected static stack with host-attributed generated outputs.
+/// This selection does not participate in certification or execution evidence.
+///
+/// # Errors
+/// Refuses stale generated outputs, non-artifacts or invalid native selections.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_repository_go_projections_with_generated(
+    root: &Path,
+    go_ccg: &RepositoryGoCcgPreparation,
+    toolchain: &str,
+    test_inventories: &[GoSelectedTestInventory],
+    workspace: GoCertificationWorkspace<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+    generated: &[GeneratedArtifactInput<'_>],
+) -> Result<RepositoryProjectionBundle, AuditError> {
     with_selected_test_stack(
         go_ccg.analysis(root)?,
         root,
@@ -4501,6 +4620,7 @@ pub fn compile_repository_go_projection_bundle_with_workspace_version(
         workspace,
         launch,
         version,
+        generated,
         projection_bundle,
     )
 }
@@ -4563,6 +4683,7 @@ pub(crate) fn with_workspace_test_view<T>(
         workspace,
         launch,
         version,
+        &[],
         |stack, _| {
             let view = empty_state_view(certification_source_digest(&stack.observed_files), None);
             finish_state_view(root, view, stack, selection, None).map(use_view)
@@ -4580,6 +4701,7 @@ fn with_selected_test_stack<T>(
     workspace: GoCertificationWorkspace<'_>,
     launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     version: u16,
+    generated: &[GeneratedArtifactInput<'_>],
     produce: impl FnOnce(&CertificationSemanticStack, EvaluationPhaseRecorder) -> Result<T, AuditError>,
 ) -> Result<T, AuditError> {
     let mut measurements = EvaluationPhaseRecorder::new();
@@ -4598,7 +4720,16 @@ fn with_selected_test_stack<T>(
         go_ccg,
         &mut measurements,
         Some((&evidence, test_inventories)),
+        generated,
     )?;
+    if !all_artifacts_present(
+        stack.source_architecture.model(),
+        generated.iter().map(|entry| entry.path),
+    ) {
+        return Err(AuditError::InputMismatch(
+            "generated output lacks source artifact membership".into(),
+        ));
+    }
     let bundle = produce(&stack, measurements)?;
     physical.revalidate()?;
     evidence
@@ -4931,6 +5062,7 @@ fn compile_repository_go_certification_bundle_selected(
         go_ccg,
         &mut measurements,
         observation,
+        &[],
     )?;
     let mut bundle = certification_bundle_from_stack_go(
         &stack,
@@ -4951,7 +5083,14 @@ fn compile_source_bound_go_stack<'a>(
     go_ccg: &RepositoryGoCcgPreparation,
     measurements: &mut EvaluationPhaseRecorder,
 ) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
-    compile_source_bound_go_stack_selected(go_ccg.analysis(root)?, root, go_ccg, measurements, None)
+    compile_source_bound_go_stack_selected(
+        go_ccg.analysis(root)?,
+        root,
+        go_ccg,
+        measurements,
+        None,
+        &[],
+    )
 }
 
 fn compile_source_bound_go_stack_selected<'a>(
@@ -4960,6 +5099,7 @@ fn compile_source_bound_go_stack_selected<'a>(
     go_ccg: &RepositoryGoCcgPreparation,
     measurements: &mut EvaluationPhaseRecorder,
     observation: Option<(&GoWorkspaceSnapshotEvidence<'_>, &[GoSelectedTestInventory])>,
+    generated: &[GeneratedArtifactInput<'_>],
 ) -> Result<(CertificationSemanticStack, GoWorkspaceAuthoredSource<'a>), AuditError> {
     let physical = GoWorkspaceAuthoredSource::capture_for_test_discovery(root)?;
     if physical.source_view_digest() != go_ccg.source_view_digest()
@@ -5038,7 +5178,8 @@ fn compile_source_bound_go_stack_selected<'a>(
             manifest_ref: &source_manifest_digest,
             authority_ref: physical.authority_digest(),
         };
-        let native = workspace_artifacts(&binding, &evidence.receipt, inventories)?;
+        let mut native = workspace_artifacts(&binding, &evidence.receipt, inventories)?;
+        native.bind_generated(&prepared.observed_files, generated)?;
         compile_transient_certification_stack_selected(
             prepared,
             measurements,
@@ -10607,6 +10748,7 @@ pub fn capture_workspace_comparison(
             workspace,
             launch,
             version,
+            &[],
             capture,
         )
     } else {

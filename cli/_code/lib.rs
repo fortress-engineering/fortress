@@ -869,24 +869,46 @@ fn run_source_artifacts<O: Write, E: Write>(
     {
         return python_scalar_command::run(&arguments[1..], output, error);
     }
-    let (root, destination, format) = match parse_source_artifact_arguments(arguments) {
+    render_source_artifacts(arguments, output, error)
+}
+
+fn render_source_artifacts<O: Write, E: Write>(
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
+    let SourceArguments {
+        root,
+        destination,
+        format,
+        generated,
+    } = match parse_source_artifact_arguments(arguments) {
         Ok(value) => value,
         Err(message) => {
             writeln!(error, "{message}")?;
             return Ok(EXIT_USAGE);
         }
     };
-    let cache = (format == "json")
+    // An independent generator selection is not part of the ordinary cache key.
+    let cache = (generated.is_empty() && format == "json")
         .then(|| projection_cache(&root, ProjectionKind::SourceArtifacts))
         .flatten();
     if let Some((bytes, exit_code)) = cached_projection(cache.as_ref()) {
         write_projection(destination, output, &bytes)?;
         return Ok(exit_code);
     }
-    let model = match cache.as_ref().map_or_else(
-        || compile_repository_source_artifact_model(&root),
-        RepositoryProjectionCache::compile_source_artifacts,
-    ) {
+    let result = if generated.is_empty() {
+        cache
+            .as_ref()
+            .map_or_else(
+                || compile_repository_source_artifact_model(&root),
+                RepositoryProjectionCache::compile_source_artifacts,
+            )
+            .map_err(|error| error.to_string())
+    } else {
+        generated_source_model(&root, &generated)
+    };
+    let model = match result {
         Ok(value) => value,
         Err(model_error) => {
             writeln!(error, "source artifact compilation failed: {model_error}")?;
@@ -908,18 +930,69 @@ fn run_source_artifacts<O: Write, E: Write>(
     Ok(exit_code)
 }
 
+struct SourceArguments<'a> {
+    root: PathBuf,
+    destination: Option<PathBuf>,
+    format: &'static str,
+    generated: Vec<(&'a str, &'a str, &'a str)>,
+}
+
+fn generated_source_model(
+    root: &std::path::Path,
+    selections: &[(&str, &str, &str)],
+) -> Result<fortress_core::source_architecture::SourceArtifactModel, String> {
+    let records = generated_inputs(root, selections)?;
+    fortress_core::audit::compile_repository_source_artifact_model_with_inputs(root, &[], &records)
+        .map_err(|error| error.to_string())
+}
+
+fn generated_inputs<'a>(
+    root: &std::path::Path,
+    selections: &[(&'a str, &str, &str)],
+) -> Result<Vec<fortress_core::audit::GeneratedArtifactInput<'a>>, String> {
+    use fortress_core::audit::GeneratedArtifactInput;
+    let project = root.canonicalize().map_err(|error| error.to_string())?;
+    let mut remaining = 128 * 1024 * 1024;
+    let mut read = |value: &str| {
+        let path = std::path::Path::new(value);
+        verifier_process::require_external_asset(path, &project)?;
+        let bytes = provider_command::read_bounded(path, remaining)?;
+        remaining -= bytes.len();
+        Ok::<_, String>(bytes)
+    };
+    let mut records = Vec::new();
+    for &(path, generator, output) in selections {
+        let generator = read(generator)?;
+        let output = read(output)?;
+        records.push(
+            GeneratedArtifactInput::from_output(path, &generator, &output)
+                .map_err(|error| error.to_string())?,
+        );
+    }
+    Ok(records)
+}
+
 fn parse_source_artifact_arguments(
     arguments: &[String],
-) -> Result<(PathBuf, Option<PathBuf>, &'static str), &'static str> {
-    const USAGE: &str =
-        "usage: fortress source-artifacts [path] [--format human|json] [--output path]";
+) -> Result<SourceArguments<'_>, &'static str> {
+    const USAGE: &str = "usage: fortress source-artifacts [path] [--generated-source path generator output]... [--format human|json] [--output path]";
+    let mut generated = Vec::new();
     let mut root = None;
     let mut destination = None;
     let mut format = "json";
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
-        if argument == "--format" {
+        if argument == "--generated-source" {
+            let [path, generator, output, ..] = &arguments[index + 1..] else {
+                return Err(USAGE);
+            };
+            if generated.len() >= 64 {
+                return Err(USAGE);
+            }
+            generated.push((path.as_str(), generator.as_str(), output.as_str()));
+            index += 3;
+        } else if argument == "--format" {
             index += 1;
             format = match arguments.get(index).map(String::as_str) {
                 Some("human") => "human",
@@ -947,11 +1020,12 @@ fn parse_source_artifact_arguments(
         }
         index += 1;
     }
-    Ok((
-        root.unwrap_or_else(|| PathBuf::from(".")),
+    Ok(SourceArguments {
+        root: root.unwrap_or_else(|| PathBuf::from(".")),
         destination,
         format,
-    ))
+        generated,
+    })
 }
 
 struct ReferenceArguments {
