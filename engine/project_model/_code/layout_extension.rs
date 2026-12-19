@@ -309,3 +309,54 @@ pub fn inspect_layout_extensions(
         "profiles": profiles, "entries": rows
     }))
 }
+
+/// Maximum raw path inventory accepted alongside a layout observation.
+pub const TRACKED_PATH_BYTES: usize = 32 * 1024 * 1024;
+
+/// Compare an explicit pinned Git ls-files --cached -z selection with all observed paths.
+/// Membership is independent of file contents, availability, role and authority.
+///
+/// # Errors
+/// Rejects malformed, conflicting or oversized selections and invalid layout profiles.
+pub fn inspect_indexed_layout(
+    observation: &[ObservedLayoutPath<'_>],
+    observation_digest: &str,
+    profiles: &[LayoutExtension],
+    bytes: &[u8],
+    expected: &str,
+) -> Result<Value, String> {
+    if bytes.len() > TRACKED_PATH_BYTES {
+        return Err("INDEX_PATH_LIMIT".into());
+    }
+    let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+    if expected != digest {
+        return Err("INDEX_DIGEST_MISMATCH".into());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "INVALID_INDEX_ENCODING")?;
+    if !text.is_empty() && !text.ends_with('\0') {
+        return Err("INCOMPLETE_INDEX_RECORD".into());
+    }
+    let mut indexed = BTreeSet::new();
+    let mut folded = BTreeSet::new();
+    for path in text.split_terminator('\0') {
+        if indexed.len() == 100_000 || path.len() > 32768 {
+            return Err("INDEX_PATH_LIMIT".into());
+        }
+        if !is_portable_repository_path(path) || !folded.insert(path.to_lowercase()) {
+            return Err("INVALID_OR_CONFLICTING_INDEX_PATH".into());
+        }
+        indexed.insert(path);
+    }
+    let mut report = inspect_layout_extensions(observation, observation_digest, profiles)?;
+    let rows = report["entries"]
+        .as_array_mut()
+        .ok_or("MISSING_LAYOUT_ENTRIES")?;
+    for (entry, row) in observation.iter().zip(rows) {
+        row["indexed"] = json!(indexed.remove(entry.path));
+    }
+    report["$schema"] = json!("urn:fortress:schema:v2:layout-extension-report");
+    report["schema_version"] = json!(2);
+    report["index_digest"] = json!(digest);
+    report["index_only_paths"] = json!(indexed);
+    Ok(report)
+}

@@ -16,6 +16,7 @@ use fortress_core::state_effect_analysis::{
 use serde_json::Value;
 
 const NATIVE_SCHEMAS: &[&str] = &[
+    "engine/project_model/_data/layout_report_schema_v2.json",
     "engine/state_effect_analysis/_data/state_contract_schema_v2.json",
     "engine/semantic_analysis/_data/function_contract_schema_v6.json",
     "engine/snapshot_governance/_data/python_fs_policy_v1.json",

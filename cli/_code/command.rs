@@ -8,6 +8,7 @@ use std::fmt::{self, Display, Formatter};
 
 use fortress_core::identity::{StableId, StableIdError};
 
+pub(super) const LAYOUT_USAGE: &str = "fortress layout inspect path [--tracked-paths file sha256:digest] (--profile file sha256:digest | --profile-at directory file sha256:digest)...";
 pub(super) const CERTIFICATION_USAGE: &str = "fortress certify [path] [--evidence-inputs selection [--provider-policy host-policy]] [--format human|json] [--bundle-output directory --predicate-type uri] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory [--go-analysis-host v8-or-v9-registration [--with-rust-suite]]]";
 
 const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
@@ -107,7 +108,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "layout",
         aliases: &[],
         description: "Inspect explicitly selected native layout annotations without changing canonical filing or ownership.",
-        usage: "fortress layout inspect path (--profile file sha256:digest | --profile-at directory file sha256:digest)...",
+        usage: LAYOUT_USAGE,
     },
     CommandDescriptor {
         id: "CMD-PROVIDER-EVIDENCE",

@@ -30,6 +30,10 @@ Defines the explicitly chosen native layout role description and exact filing mo
 
 Defines the analysis-only observation projection with applicability and barriers.
 
+### [`layout_report_schema_v2.json`](../_data/layout_report_schema_v2.json)
+
+Adds membership in a pinned Git path selection and paths absent from physical observation.
+
 ### [`change_schema_v1.json`](../_data/change_schema_v1.json)
 
 Defines the version-one machine representation and validation boundary for change records owned by this Module.

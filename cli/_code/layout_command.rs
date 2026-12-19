@@ -3,10 +3,13 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use fortress_core::filing::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
+use fortress_core::filing::{
+    LayoutExtension, ObservedLayoutPath, TRACKED_PATH_BYTES, inspect_indexed_layout,
+    inspect_layout_extensions,
+};
 use fortress_core::observation::{ObservationPolicy, observe_source_manifest};
 
-const USAGE: &str = "fortress layout inspect path (--profile file sha256:digest | --profile-at directory file sha256:digest)...";
+use super::command::LAYOUT_USAGE as USAGE;
 
 pub(super) fn run<O: Write, E: Write>(
     arguments: &[String],
@@ -34,11 +37,17 @@ fn inspect(arguments: &[String]) -> Result<Vec<u8>, String> {
     let [verb, root, flags @ ..] = arguments else {
         return Err("layout requires an explicit repository and selection".into());
     };
-    if verb != "inspect" || flags.is_empty() || flags.len() > 64 {
+    if verb != "inspect" || flags.is_empty() || flags.len() > 67 {
         return Err("unsupported layout operation or selection count".into());
     }
     let mut profiles = Vec::new();
-    let mut remaining = flags;
+    let (index, mut remaining) = match flags {
+        [flag, file, pin, rest @ ..] if flag == "--tracked-paths" => {
+            let bytes = super::provider_command::read_bounded(Path::new(file), TRACKED_PATH_BYTES)?;
+            (Some((bytes, pin)), rest)
+        }
+        _ => (None, flags),
+    };
     while !remaining.is_empty() {
         let (directory, file, pin, rest) = match remaining {
             [flag, file, pin, rest @ ..] if flag == "--profile" => (None, file, pin, rest),
@@ -68,6 +77,10 @@ fn inspect(arguments: &[String]) -> Result<Vec<u8>, String> {
             limitation: entry.limitation_ref(),
         })
         .collect::<Vec<_>>();
-    let report = inspect_layout_extensions(&paths, observed.entries_digest(), &profiles)?;
+    let report = if let Some((bytes, pin)) = index {
+        inspect_indexed_layout(&paths, observed.entries_digest(), &profiles, &bytes, pin)?
+    } else {
+        inspect_layout_extensions(&paths, observed.entries_digest(), &profiles)?
+    };
     fortress_core::portable::canonical(&report).map_err(|error| error.to_string())
 }

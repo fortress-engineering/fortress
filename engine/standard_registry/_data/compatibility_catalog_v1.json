@@ -2005,6 +2005,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:schema:v2:layout-extension-report",
+      "schema_path": "engine/project_model/_data/layout_report_schema_v2.json",
+      "version": 2,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/project_model/_code/layout_extension.rs"
+      },
+      "reader": {
+        "status": "SCHEMA_ONLY",
+        "source": null
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-exact-file-bytes-v1",
+        "source": null
+      }
+    },
+    {
       "schema_id": "urn:fortress:schema:v1:evidence-adapter",
       "schema_path": "engine/certification/_data/evidence_adapter_schema_v1.json",
       "version": 1,

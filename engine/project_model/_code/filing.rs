@@ -16,7 +16,10 @@ use crate::module_index::{CanonicalModuleIndex, RESERVED_STRUCTURAL_DIRECTORIES,
 
 #[path = "layout_extension.rs"]
 mod layout_extension;
-pub use layout_extension::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
+pub use layout_extension::{
+    LayoutExtension, ObservedLayoutPath, TRACKED_PATH_BYTES, inspect_indexed_layout,
+    inspect_layout_extensions,
+};
 
 /// Current filing profile schema identity.
 pub const FILING_PROFILE_SCHEMA: &str = "urn:fortress:schema:v2:filing-system-profiles";

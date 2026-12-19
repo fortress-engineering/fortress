@@ -110,6 +110,29 @@ def layout(kit, fixtures, example):
     kit.check("independent-layout", classified == expected["classified"] and remainder == expected["unclassified"]
               and original["authority"] == expected["authority"] and original["profiles"][0]["digest"] == pin)
     kit.check("deterministic-layout", original == kit.accepts(*args))
+    selected = b"README.md\0removed.rs\0tests/test_weight.py\0"
+    index = kit.put("tracked.paths", selected)
+    indexed = (*args[:3], "--tracked-paths", index, digest(selected), *args[3:])
+    report = kit.accepts(*indexed)
+    kit.check("indexed-layout", report["schema_version"] == 2 and report["index_digest"] == digest(selected)
+              and report["index_only_paths"] == ["removed.rs"]
+              and [row["path"] for row in report["entries"] if row["indexed"]] == ["README.md", "tests/test_weight.py"]
+              and [{k: v for k, v in row.items() if k != "indexed"} for row in report["entries"]] == original["entries"]
+              and report["observation_digest"] == original["observation_digest"])
+    index.write_bytes(b"")
+    kit.refuses("stale-index", "INDEX_DIGEST_MISMATCH", *indexed)
+    empty = kit.accepts(*indexed[:5], digest(b""), *args[3:])
+    kit.check("empty-index", not any(row["indexed"] for row in empty["entries"]) and not empty["index_only_paths"])
+    for label, invalid, reason in [
+        ("truncated", b"README.md", "INCOMPLETE_INDEX_RECORD"),
+        ("duplicate", b"a\0a\0", "INVALID_OR_CONFLICTING_INDEX_PATH"),
+        ("case", b"A\0a\0", "INVALID_OR_CONFLICTING_INDEX_PATH"),
+        ("traversal", b"../outside\0", "INVALID_OR_CONFLICTING_INDEX_PATH"),
+        ("encoding", b"\xff\0", "INVALID_INDEX_ENCODING"),
+        ("oversize", b"x" * 32769 + b"\0", "INDEX_PATH_LIMIT"),
+    ]:
+        index.write_bytes(invalid)
+        kit.refuses("index-" + label, reason, *indexed[:5], digest(invalid), *args[3:])
     kit.check("read-only-layout", {file.relative_to(project).as_posix(): file.read_bytes()
               for file in project.rglob("*") if file.is_file()} ==
               {name: text.encode() for name, text in cases["fixture"].items()})

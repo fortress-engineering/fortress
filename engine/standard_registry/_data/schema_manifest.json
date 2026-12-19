@@ -94,6 +94,7 @@
     "engine/program_semantics/_data/go_body_schema_v2.json",
     "engine/project_model/_data/layout_extension_schema_v1.json",
     "engine/project_model/_data/layout_report_schema_v1.json",
+    "engine/project_model/_data/layout_report_schema_v2.json",
     "engine/certification/_data/evidence_adapter_schema_v1.json",
     "engine/certification/_data/adapter_exchange_schema_v1.json",
     "cli/_data/collector_registration_schema_v1.json",

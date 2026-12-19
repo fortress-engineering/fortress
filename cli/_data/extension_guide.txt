@@ -4,7 +4,7 @@ The candidate kit exposes two versioned data seams. It uses the installed Fortre
 
 ## Native layout profile
 
-Start with `sdk/layout/layout_extension_example_v1.json` and the registered `layout-extension` schema. Choose a distinct ID, exact version and ecosystem label. Select exactly filing model 2.0.0 and mode `NATIVE_ANALYSIS`. A profile names an ordinary root marker file and declares exact root files or opaque root-directory roles. Supported roles are SOURCE, CONFIGURATION, DOCUMENTATION, TEST and ASSET. Opacity stops interpretation of additional structure inside a directory by the profile. Physical observation still accounts for its files and unsupported objects.
+Start with `sdk/layout/layout_extension_example_v1.json` and the registered `layout-extension` schema. Choose a distinct ID, exact version and ecosystem label. Select exactly filing model 2.0.0 and mode `NATIVE_ANALYSIS`. A profile names an ordinary root marker file and declares exact root files or opaque root-directory roles. Supported roles are SOURCE, CONFIGURATION, DOCUMENTATION, TEST, ASSET and VENDORED. Opacity stops interpretation of additional structure inside a directory by the profile. Physical observation still accounts for its files and unsupported objects.
 
 Pin the SHA-256 of the exact definition bytes independently, then run
 
@@ -15,6 +15,8 @@ fortress layout inspect /path/to/project --profile /path/to/layout.json sha256:<
 Use repeated `--profile file sha256:digest` flags to compose disjoint profiles. The projection is sorted by profile ID and physical path. Duplicate IDs, conflicting case-folded root paths, canonical names, Standard-owned entries and canonical Module shadows fail explicitly. Missing ecosystem markers and wrong entry kinds remain visible. Profiles cannot claim an authored Module, change its ID, add source exclusions, change the Standard or establish certification. Project contracts and Project Configuration still determine authoritative ownership. No files are implicitly discovered or registered. Replacing the selection means explicitly choosing a new file, version and digest. Removal means dropping its flag. Existing records retain their old pins.
 
 V1 accepts exact root entries and a single marker per profile. Globs, nested declarations, new filing grammars, profiles selectable for canonical conformance, arbitrary dependencies, and language semantics are outside this interface. Unknown keys and versions fail closed.
+
+To compare with Git, capture the exact binary output of `git ls-files --cached -z` at the repository root outside the source tree. Insert `--tracked-paths file sha256:<digest>` before the first profile. Report v2 adds `index_digest`, per-path `indexed` membership and `index_only_paths` for selected paths absent from observation. A pin identifies the supplied list. It cannot establish its freshness, prove clean contents or authorize exclusions. Omitting the option preserves report v1.
 
 ## Evidence adapter
 
