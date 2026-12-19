@@ -36,3 +36,10 @@ frozen original byte inventory digest, per-file sizes and SHA-256 identities,
 expected exact manifest and immutable view identities, and a same-size
 source change for each ecosystem. CLI artifact modeling and semantic analysis
 have separate qualification evidence.
+
+### [`rust_inventory.json`](../_data/rust_inventory.json)
+
+Records a Cargo workspace, lockfile, member manifest, library, integration
+test and empty asset. Offline Cargo metadata confirmed both targets. The
+test accepts the original answer 42 and rejects the same-size edit to 43.
+Expected file, manifest and view identities come from the frozen bytes.

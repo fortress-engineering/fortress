@@ -1,11 +1,12 @@
-//! Exact physical Go and Python inventories independent of language semantics.
+//! Exact physical Rust, Go and Python inventories independent of language semantics.
 
 use std::fs;
 use std::path::Path;
 
 use fortress_core::observation::{
-    ObservationError, ObservationLimits, ObservationPolicy, RepositoryObservation, SourceManifest,
-    SourceView, observe_repository, observe_repository_bounded, observe_source_manifest,
+    CandidateChangeSet, ChangeOperation, ObservationError, ObservationLimits, ObservationPolicy,
+    RepositoryObservation, SourceManifest, SourceView, SourceViewError, observe_repository,
+    observe_repository_bounded, observe_source_manifest,
 };
 use serde::Deserialize;
 
@@ -58,7 +59,12 @@ fn native_inventories() -> Vec<NativeInventory> {
         cases.provenance_sha256,
         "sha256:bdee296951ef9011f6c9143a18cefd4059550773aab38bd908c4574d5a3c0da1"
     );
-    cases.inventories
+    let mut inventories = cases.inventories;
+    let rust: NativeInventory = serde_json::from_str(include_str!("../_data/rust_inventory.json"))
+        .expect("frozen Cargo workspace inventory parses");
+    assert_eq!(rust.language, "rust");
+    inventories.push(rust);
+    inventories
 }
 
 fn materialize(inventory: &NativeInventory) -> Fixture {
@@ -212,6 +218,25 @@ fn native_same_size_drift_and_restore_bind_exact_source_views() {
         assert_eq!(current.digest(), inventory.drift.view_ref);
         assert_eq!(current.bytes(&inventory.drift.path), Some(after));
         assert_ne!(retained, current);
+        let path = inventory.drift.path.as_str();
+        let collision = SourceView::from_bytes([(path, before.to_vec()), (path, after.to_vec())]);
+        assert_eq!(
+            collision.unwrap_err(),
+            SourceViewError::DuplicatePath(path.into())
+        );
+        let edit = ChangeOperation::Replace {
+            path: path.into(),
+            base_bytes: before.to_vec(),
+            candidate_bytes: after.to_vec(),
+        };
+        let propose = |view: &SourceView| {
+            CandidateChangeSet::new(view, "sha256:context", "sha256:authority", [edit.clone()])
+        };
+        assert_eq!(propose(&retained).unwrap().view(), &current);
+        assert_eq!(
+            propose(&current).unwrap_err(),
+            SourceViewError::StalePreimage(path.into())
+        );
         assert_ne!(original_manifest, changed_manifest);
         assert_eq!(retained.digest(), inventory.view_ref);
 
