@@ -55,6 +55,7 @@ fn unknown_context_is_not_empty_context() {
 /// Fortress requirement: AF-PROGRAM-SEMANTICS-0001-R08
 #[test]
 fn feature_target_keys_do_not_alias() {
+    selected_cargo_context_requires_a_unique_manifest_target();
     let base = one_package("pub fn start() {}");
     let default_model = compile_program_semantic_model(&base).expect("default context compiles");
     let changed = base.with_selected_context(
@@ -1520,5 +1521,74 @@ fn contains_kind(value: &serde_json::Value, kind: &str) -> bool {
                 || values.values().any(|value| contains_kind(value, kind))
         }
         _ => false,
+    }
+}
+
+fn selected_cargo_context_requires_a_unique_manifest_target() {
+    let manifest = "[package]\nname='app'\nversion='0.1.0'\nedition='2021'\n";
+    let base = input(
+        &[
+            ("one/Cargo.toml", manifest),
+            ("one/src/lib.rs", "pub fn first() {}"),
+            ("two/Cargo.toml", manifest),
+            ("two/src/lib.rs", "pub fn second() {}"),
+        ],
+        &[
+            ("PF-PSM-FIXTURE", ""),
+            ("AF-ONE-0001", "one"),
+            ("AF-TWO-0001", "two"),
+        ],
+        &[],
+        &[],
+    );
+    let target = "app/library:app";
+    let ambiguous =
+        base.clone()
+            .with_selected_context(target, ["extra"], ["unix"], "x86_64-unknown-linux-gnu");
+    assert!(matches!(
+        compile_program_semantic_model(&ambiguous),
+        Err(ProgramSemanticError::AmbiguousTargetContext(_))
+    ));
+    let select = |path: &str, tool: &str| {
+        let context = base.clone().with_cargo_target_context(
+            path,
+            target,
+            ["extra"],
+            ["unix"],
+            "x86_64-unknown-linux-gnu",
+            tool,
+        )?;
+        compile_program_semantic_model(&context)
+    };
+    assert!(matches!(
+        select("absent/Cargo.toml", "compiler"),
+        Err(ProgramSemanticError::UnknownTargetContext(_))
+    ));
+    assert!(matches!(
+        select("one/Cargo.toml", ""),
+        Err(ProgramSemanticError::InvalidTargetContext(_))
+    ));
+    let first = select("one/Cargo.toml", "compiler").unwrap();
+    let context = first.program_context();
+    assert!(!context.configuration_known());
+    let json: serde_json::Value = serde_json::from_str(&context.to_canonical_json()).unwrap();
+    assert_eq!(json["toolchain_identity"]["value"], "compiler");
+    let entries = json["packages"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        let state = if entry["package_identity"] == "app@one/Cargo.toml" {
+            "KNOWN"
+        } else {
+            "UNKNOWN"
+        };
+        assert_eq!(entry["features"]["state"], state);
+        assert_eq!(entry["cfg"]["state"], state);
+    }
+    for other in [
+        select("two/Cargo.toml", "compiler").unwrap(),
+        select("one/Cargo.toml", "changed").unwrap(),
+    ] {
+        assert_ne!(first.source_identity(), other.source_identity());
+        assert_ne!(context.digest(), other.program_context().digest());
     }
 }

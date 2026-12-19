@@ -509,21 +509,7 @@ fn analyze_internal(
     let source_inputs = semantic_source_inputs(&files);
     let mut packages = parse_packages(&files)?;
     resolve_dependencies(&mut packages);
-    if let Some(selected) = input.selected_context()
-        && !packages
-            .iter()
-            .flat_map(|package| {
-                package.targets.iter().map(move |target| {
-                    format!("{}/{}:{}", package.name, target.kind, target.crate_name)
-                })
-            })
-            .any(|identity| identity == selected.target_identity)
-    {
-        return Err(ProgramSemanticError::UnknownTargetContext(
-            selected.target_identity.clone(),
-        ));
-    }
-    let program_context = derive_program_context(&packages, &files, input);
+    let program_context = derive_program_context(&packages, &files, input)?;
     let source_identity = semantic_source_identity(
         &source_inputs,
         &program_context,
@@ -1945,12 +1931,43 @@ fn resolve_dependencies(packages: &mut [CargoPackage]) {
     }
 }
 
+fn cargo_target_identity(package: &CargoPackage, target: &CargoTarget) -> String {
+    format!("{}/{}:{}", package.name, target.kind, target.crate_name)
+}
+
 fn derive_program_context(
     packages: &[CargoPackage],
     files: &BTreeMap<String, &[u8]>,
     input: &ProgramSemanticInput,
-) -> ProgramContext {
+) -> Result<ProgramContext, ProgramSemanticError> {
     let selected = input.selected_context();
+    // Resolve once before assigning any configuration. Independent Cargo
+    // manifests may use the same package, target kind and crate name.
+    let chosen = if let Some(selection) = selected {
+        let mut matches = packages
+            .iter()
+            .filter(|package| {
+                selection
+                    .manifest
+                    .as_ref()
+                    .is_none_or(|path| path == &package.manifest_path)
+            })
+            .flat_map(|package| package.targets.iter().map(move |target| (package, target)))
+            .filter(|(package, target)| {
+                cargo_target_identity(package, target) == selection.target_identity
+            });
+        let first = matches.next().ok_or_else(|| {
+            ProgramSemanticError::UnknownTargetContext(selection.target_identity.clone())
+        })?;
+        if matches.next().is_some() {
+            return Err(ProgramSemanticError::AmbiguousTargetContext(
+                selection.target_identity.clone(),
+            ));
+        }
+        Some(first.0.manifest_path.as_str())
+    } else {
+        None
+    };
     let lock_inputs = files
         .iter()
         .filter(|(path, _)| path.rsplit('/').next() == Some("Cargo.lock"))
@@ -1979,10 +1996,10 @@ fn derive_program_context(
                     .expect("dependency facts serialize");
             let dependency_digest = format!("sha256:{:x}", Sha256::digest(dependency_bytes));
             package.targets.iter().map(move |target| {
-                let target_identity =
-                    format!("{}/{}:{}", package.name, target.kind, target.crate_name);
-                let target_selected =
-                    selected.is_some_and(|selection| selection.target_identity == target_identity);
+                let target_identity = cargo_target_identity(package, target);
+                let target_selected = chosen == Some(package.manifest_path.as_str())
+                    && selected
+                        .is_some_and(|selection| selection.target_identity == target_identity);
                 let features = if target_selected {
                     ContextKnowledge::Known(selected.expect("selection exists").features.clone())
                 } else {
@@ -2012,14 +2029,18 @@ fn derive_program_context(
         super::RUST_PROGRAM_ANALYZER_ID,
         super::RUST_PROGRAM_ANALYZER_VERSION,
         contexts,
-        ContextKnowledge::Unknown,
+        selected.map_or(ContextKnowledge::Unknown, |selection| {
+            selection.toolchain.clone()
+        }),
         input.generated_inputs().clone(),
         "repository",
         limitations,
     );
-    context.with_target_platform(selected.map_or(ContextKnowledge::Unknown, |selection| {
-        ContextKnowledge::Known(selection.target_platform.clone())
-    }))
+    Ok(
+        context.with_target_platform(selected.map_or(ContextKnowledge::Unknown, |selection| {
+            ContextKnowledge::Known(selection.target_platform.clone())
+        })),
+    )
 }
 
 fn package_facts(packages: &[CargoPackage]) -> Vec<ProgramPackage> {

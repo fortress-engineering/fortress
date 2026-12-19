@@ -87,6 +87,8 @@ pub struct ProgramSemanticInput {
 
 #[derive(Clone, Debug)]
 pub(crate) struct SelectedProgramContext {
+    pub(crate) manifest: Option<String>,
+    pub(crate) toolchain: ContextKnowledge<String>,
     pub(crate) target_identity: String,
     pub(crate) features: Vec<String>,
     pub(crate) cfg: Vec<String>,
@@ -129,7 +131,8 @@ impl ProgramSemanticInput {
         }
     }
 
-    /// Supplies an explicit target/feature/cfg selection from a trusted caller.
+    /// Supplies a trusted selection for a target unique across all manifests.
+    /// Use `with_cargo_target_context` when target names overlap.
     #[must_use]
     pub fn with_selected_context(
         mut self,
@@ -139,12 +142,45 @@ impl ProgramSemanticInput {
         target_platform: impl Into<String>,
     ) -> Self {
         self.selected_context = Some(SelectedProgramContext {
+            manifest: None,
+            toolchain: ContextKnowledge::Unknown,
             target_identity: target_identity.into(),
             features: features.into_iter().map(Into::into).collect(),
             cfg: cfg.into_iter().map(Into::into).collect(),
             target_platform: target_platform.into(),
         });
         self
+    }
+
+    /// Binds a trusted host's compiler and Cargo selection to one manifest and target.
+    /// Selection records configuration facts only. It does not filter the structural AST.
+    ///
+    /// # Errors
+    /// Rejects an empty toolchain identity or platform and nonportable manifest paths.
+    /// Compilation checks that exactly one observed target matches this selection.
+    pub fn with_cargo_target_context(
+        self,
+        manifest: &str,
+        target_identity: &str,
+        features: impl IntoIterator<Item = impl Into<String>>,
+        cfg: impl IntoIterator<Item = impl Into<String>>,
+        target_platform: &str,
+        toolchain_identity: &str,
+    ) -> Result<Self, ProgramSemanticError> {
+        if !crate::observation::is_canonical_relative_path(manifest)
+            || toolchain_identity.trim().is_empty()
+            || target_platform.trim().is_empty()
+        {
+            return Err(ProgramSemanticError::InvalidTargetContext(
+                target_identity.into(),
+            ));
+        }
+        let mut input = self.with_selected_context(target_identity, features, cfg, target_platform);
+        if let Some(selection) = &mut input.selected_context {
+            selection.manifest = Some(manifest.into());
+            selection.toolchain = ContextKnowledge::Known(toolchain_identity.into());
+        }
+        Ok(input)
     }
 
     /// Supplies exact generated inputs established by a trusted external observation.
@@ -3470,6 +3506,10 @@ pub enum ProgramSemanticError {
     MissingTargetSource(String),
     /// A requested target does not occur in the observed Cargo package graph.
     UnknownTargetContext(String),
+    /// A target selection lacks a portable manifest or exact toolchain context.
+    InvalidTargetContext(String),
+    /// Multiple observed Cargo targets match the caller's selection.
+    AmbiguousTargetContext(String),
     /// Application source selection attempted to cross into the reserved control namespace.
     ControlNamespaceApplicationSource(String),
     /// PSM cross-Module calls lacked the broader observation edge they imply.
@@ -3501,6 +3541,13 @@ impl Display for ProgramSemanticError {
                     "Cargo target source `{path}` is absent from the snapshot"
                 )
             }
+            Self::InvalidTargetContext(target) => {
+                write!(formatter, "invalid Cargo context for '{target}'")
+            }
+            Self::AmbiguousTargetContext(target) => write!(
+                formatter,
+                "ambiguous Cargo target '{target}' across observed inputs"
+            ),
             Self::UnknownTargetContext(target) => {
                 write!(
                     formatter,
@@ -3533,6 +3580,8 @@ impl Error for ProgramSemanticError {
             | Self::MissingSourceOwner(_)
             | Self::MissingTargetSource(_)
             | Self::UnknownTargetContext(_)
+            | Self::InvalidTargetContext(_)
+            | Self::AmbiguousTargetContext(_)
             | Self::ControlNamespaceApplicationSource(_)
             | Self::AnalyzerDisagreement(_)
             | Self::NativeGraph(_) => None,
