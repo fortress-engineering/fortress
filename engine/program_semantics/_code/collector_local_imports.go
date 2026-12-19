@@ -68,6 +68,7 @@ type goFieldAccess struct {
 }
 
 type goSSAObservations struct {
+	linearReturn  map[*types.Func]bool
 	effectFree    map[*types.Func]bool
 	returns       map[*types.Func]*bool
 	literals      map[token.Pos]*ast.FuncLit
@@ -711,6 +712,7 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 				fact := goModuleDeclaration(decl, function, graph.positions, graph.receiverIdentity)
 				fact.ConstantBoolReturn = observations.returns[function]
 				fact.EffectFreeBody = observations.effectFree[function]
+				fact.LinearReturn = observations.linearReturn[function]
 				total++
 				if total > maxRecords || len(fact.Signature) > maxTypeBytes {
 					return nil, refuseGoModule("GO_OBSERVATION_LIMIT", "RESOURCE_LIMIT", nil)
@@ -905,17 +907,28 @@ func (graph *goModuleImporter) facts() ([]goModuleFacts, *goModuleRefusal) {
 // individual witnesses without claiming a complete body in either case.
 func (facts *goModuleFacts) reconcileBodyBounds() {
 	counts := make(map[sourceSpan]int)
+	forwarding := make(map[sourceSpan]bool)
 	for _, access := range facts.StateAccesses {
 		counts[access.Caller]++
+		forwarding[access.Caller] = false
 	}
 	for _, call := range facts.Calls {
 		if call.CallerDeclaration != nil {
-			counts[*call.CallerDeclaration] = -1
+			span := *call.CallerDeclaration
+			if !call.ConstantUnreachable {
+				_, occupied := forwarding[span]
+				forwarding[span] = !occupied && call.Declaration != nil && (call.ForwardsResult || call.PartialReturnFlow == "DIRECT")
+			}
+			counts[span] = -1
 		}
 	}
 	for i, decl := range facts.Declarations {
 		if counts[decl.Span] != 0 {
 			facts.Declarations[i].EffectFreeBody = false
+		}
+		direct, occupied := forwarding[decl.Span]
+		if (decl.ConstantBoolReturn != nil && occupied) || (decl.ConstantBoolReturn == nil && !direct) {
+			facts.Declarations[i].LinearReturn = false
 		}
 	}
 	for i, access := range facts.StateAccesses {

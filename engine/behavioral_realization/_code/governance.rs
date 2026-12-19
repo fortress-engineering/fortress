@@ -196,6 +196,11 @@ pub fn compile_bounded_behavior(
         .collect::<BTreeMap<_, _>>();
     let mut total_steps = 0usize;
     let mut result_bytes = 0usize;
+    let unlinked = if selected_any && graph_within_limits {
+        super::unlinked_features(psm, contracts)
+    } else {
+        BTreeSet::new()
+    };
     let mut claims = vec![];
     let mut findings = vec![];
     for intended_flow in intended.flows() {
@@ -233,10 +238,12 @@ pub fn compile_bounded_behavior(
             }
             for anchor in checkpoint.anchors() {
                 if anchor.symbol().is_some_and(|id| {
-                    psm.symbols()
-                        .iter()
-                        .find(|s| s.id() == id)
-                        .is_none_or(|s| s.qualifiers().is_async())
+                    !by_event.contains_key(event_id("symbol_entry", id).as_str())
+                        || psm
+                            .symbols()
+                            .iter()
+                            .find(|s| s.id() == id)
+                            .is_some_and(|s| s.qualifiers().is_async())
                 }) {
                     unsupported_anchors.insert(checkpoint.checkpoint().to_owned());
                 }
@@ -287,6 +294,9 @@ pub fn compile_bounded_behavior(
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
+        if selected && unlinked.contains(feature) {
+            reasons.insert("UNRESOLVED_CROSS_LANGUAGE_CONTROL".into());
+        }
         if selected && roots.len() != 1 {
             reasons.insert("UNIQUE_SYMBOL_ENTRY_TRIGGER_REQUIRED".into());
         }
@@ -638,7 +648,19 @@ pub fn compile_bounded_behavior(
             }
         }
         defeaters.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-        let path=counterexample.iter().map(|node|{let e=by_event.get(node.as_str());let symbol=e.and_then(|e|e.responsible_symbol());let name=symbol.and_then(|s|psm.symbols().iter().find(|p|p.id()==s)).map(crate::program_semantics::ExecutableSymbol::qualified_name);json!({"event_ref":node,"kind":e.map(|e|e.kind()),"symbol_ref":symbol,"qualified_name":name})}).collect::<Vec<_>>();
+        let path = counterexample.iter().map(|node| {
+            let event=by_event.get(node.as_str());
+            let symbol=event.and_then(|e|e.responsible_symbol());
+            let name=symbol.and_then(|id| {
+                if let Some(s)=psm.symbols().iter().find(|s|s.id()==id){
+                    return Some(s.qualified_name().to_owned());
+                }
+                psm.native_graphs()?.iter().flat_map(|g|&g.symbols)
+                    .find(|s|s.id==id && s.linear_return)
+                    .map(|s| format!("{}.{}",s.package,s.name))
+            });
+            json!({"event_ref":node,"kind":event.map(|e|e.kind()),"symbol_ref":symbol,"qualified_name":name})
+        }).collect::<Vec<_>>();
         let (flow_claims, flow_assumptions) = flow.operation_provenance_for_module(module);
         claims.push(json!({"$schema":BEHAVIOR_CLAIM_SCHEMA,"schema_version":1,"id":id,"instance_ref":instance,"module_id":module,"feature":feature,"context_ref":context,"source_ref":psm.source_identity(),"inputs":inputs,"profile":BEHAVIOR_PROFILE_ID,"verdict":verdict,"proposition":"Bounded static checkpoint ordering, required transitions and terminal containment","rule_id":BEHAVIOR_REALIZATION_RULE_ID,"reason_codes":reasons,"assumptions":[],"coverage":{"complete":selected&&verdict!="NOT_EVALUABLE"&&violation.is_none(),"states":arena.len(),"steps":steps,"completed_paths":completed_paths,"reached_checkpoints":reached,"unsupported_anchors":unsupported_anchors,"max_states":MAX_STATES,"max_steps":MAX_STEPS,"max_frames":MAX_FRAMES,"state_bytes_limit":MAX_STATE_BYTES},"counterexample":path,"violation_scope":violation_scope,"flow_provenance":{"analysis_ref":inputs["information_flow"],"claim_refs":flow_claims,"assumptions":flow_assumptions,"interpretation":"CONDITIONAL_UPSTREAM_ONLY"},"findings":claim_findings,"defeaters":defeaters.iter().filter_map(|d|d["id"].as_str()).collect::<Vec<_>>(),"defeater_records":defeaters,"execution_evidence":"NOT_SUPPLIED","authorization":"NOT_ESTABLISHED","limitations":["Static source control paths only; no execution or authorization-implementation proof.","Unknown guards, loops, recursion, aliases, concurrency and unsupported language semantics prevent negative claims.","State/effect summaries, declared FLOW transformations and environmental outcomes require independently sufficient path evidence; declarations alone do not establish checkpoint execution.","Natural-language decision conditions are not interpreted."]}));
         result_bytes =
@@ -1074,10 +1096,16 @@ fn validate_claim_coverage(value: &Value) -> Result<(), BehavioralRealizationErr
 }
 
 fn event_input_within_limits(psm: &ProgramSemanticModel) -> bool {
-    if psm.symbols().len() > 10_000 || psm.calls().len() > 10_000 {
+    let mut symbols = psm.symbols().len();
+    let mut calls = psm.calls().len();
+    for graph in psm.native_graphs().into_iter().flatten() {
+        symbols = symbols.saturating_add(graph.symbols.len());
+        calls = calls.saturating_add(graph.calls.len());
+    }
+    if symbols > 10_000 || calls > 10_000 {
         return false;
     }
-    let mut bytes = psm.symbols().len().saturating_mul(2048);
+    let mut bytes = symbols.saturating_mul(2048);
     for call in psm.calls() {
         for evidence in call.evidence() {
             bytes = bytes.saturating_add(

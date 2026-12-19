@@ -1053,6 +1053,18 @@ fn verified_bfg_preserves_intended_realized_and_executed_dimensions() {
         1
     );
 
+    let mut incomplete = value.clone();
+    incomplete.verification_bindings[0]
+        .tests
+        .push("T-AF-CERTIFICATION-0001-R01-099".into());
+    let partial = compile_certification(&incomplete).unwrap();
+    let element = &partial.verified_bfg.features()[0].checkpoints[0];
+    assert_eq!(
+        element.verification,
+        VerifiedBehavioralState::RealizedStatic
+    );
+    assert!(element.evidence_refs.is_empty());
+
     let mut stale = value;
     stale.suite_execution.certification_source_digest = "sha256:prior-subject".into();
     let stale_products = compile_certification(&stale).unwrap();

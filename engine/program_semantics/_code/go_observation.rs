@@ -251,6 +251,12 @@ struct Declaration {
         deserialize_with = "module_observation::boolean_marker",
         skip_serializing_if = "Option::is_none"
     )]
+    linear_return: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "module_observation::boolean_marker",
+        skip_serializing_if = "Option::is_none"
+    )]
     effect_free_body: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     constant_bool_return: Option<bool>,
@@ -813,11 +819,11 @@ impl GoRequest<'_> {
     }
 
     fn verify_records(&self, answer: &Response) -> Result<(), GoObservationError> {
-        if answer
-            .declarations
-            .iter()
-            .any(|d| d.constant_bool_return.is_some() || d.effect_free_body.is_some())
-        {
+        if answer.declarations.iter().any(|d| {
+            d.linear_return.is_some()
+                || d.constant_bool_return.is_some()
+                || d.effect_free_body.is_some()
+        }) {
             return Err(GoObservationError::InvalidResponse);
         }
         self.verify_record_lists(&answer.declarations, &answer.calls)

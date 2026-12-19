@@ -6701,11 +6701,13 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         response: &Value,
     ) {
         let sites = &response["observed_packages"][0]["state_accesses"];
-        for (package, name, marker) in [
-            (0, "Save", true),
-            (1, "Top", true),
-            (0, "Set", true),
-            (0, "Twice", false),
+        for (package, name, marker, field) in [
+            (0, "Save", true, "linear_return"),
+            (0, "Twice", false, "linear_return"),
+            (0, "Save", true, "effect_free_body"),
+            (1, "Top", true, "effect_free_body"),
+            (0, "Set", true, "effect_free_body"),
+            (0, "Twice", false, "effect_free_body"),
         ] {
             let mut forged = response.clone();
             let declaration = forged["observed_packages"][package]["declarations"]
@@ -6714,7 +6716,7 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
                 .iter_mut()
                 .find(|row| row["name"] == name)
                 .unwrap();
-            declaration["effect_free_body"] = json!(marker);
+            declaration[field] = json!(marker);
             let mut bytes = serde_json::to_vec(&forged).unwrap();
             bytes.push(b'\n');
             assert!(

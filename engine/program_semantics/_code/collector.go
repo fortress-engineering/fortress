@@ -79,6 +79,7 @@ type diagnostic struct {
 }
 
 type declaration struct {
+	LinearReturn       bool       `json:"linear_return,omitempty"`
 	EffectFreeBody     bool       `json:"effect_free_body,omitempty"`
 	ConstantBoolReturn *bool      `json:"constant_bool_return,omitempty"`
 	Implementation     string     `json:"implementation"`

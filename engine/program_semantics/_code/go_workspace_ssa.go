@@ -814,6 +814,51 @@ func scalarStep(inst ssa.Instruction) bool {
 	return false
 }
 
+// A return value alone does not rule out nontermination, deferred work or
+// intervening effects. The reachable prefix must consist solely of jumps
+// or compiler-constant decisions. A single reachable exit rules out cycles
+// in this deterministic prefix. No other block may perform work.
+func linearBoolReturn(fn *ssa.Function, reachable []bool) bool {
+	if fn.Synthetic != "" || !nullaryBool(fn.Signature) || fn.Recover != nil || len(fn.FreeVars) != 0 {
+		return false
+	}
+	var instructions []ssa.Instruction
+	for _, block := range fn.Blocks {
+		if !reachable[block.Index] {
+			continue
+		}
+		if len(block.Instrs) == 1 {
+			switch op := block.Instrs[0].(type) {
+			case *ssa.Jump:
+				continue
+			case *ssa.If:
+				c, ok := op.Cond.(*ssa.Const)
+				if !ok || c.Value == nil || c.Value.Kind() != constant.Bool {
+					return false
+				}
+				continue
+			}
+		}
+		if instructions != nil {
+			return false
+		}
+		instructions = block.Instrs
+	}
+	if len(instructions) == 0 || len(instructions) > 2 {
+		return false
+	}
+	ret, ok := instructions[len(instructions)-1].(*ssa.Return)
+	if !ok || len(ret.Results) != 1 {
+		return false
+	}
+	if len(instructions) == 1 {
+		_, constantResult := ret.Results[0].(*ssa.Const)
+		return constantResult
+	}
+	call, ok := instructions[0].(*ssa.Call)
+	return ok && ret.Results[0] == call && call.Common().StaticCallee() != nil
+}
+
 func scalarLeaf(fn *ssa.Function) bool {
 	sig := fn.Signature
 	if fn.Synthetic != "" || sig.Recv() != nil || sig.TypeParams().Len() != 0 || fn.Recover != nil || len(fn.FreeVars) != 0 {
@@ -1814,12 +1859,16 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 	out.returnNegated = make(map[token.Pos]bool)
 	out.returns = make(map[*types.Func]*bool)
 	out.effectFree = make(map[*types.Func]bool)
+	out.linearReturn = make(map[*types.Func]bool)
 	var visit func(*ssa.Function, map[ssa.Value]*types.Var)
 	visit = func(fn *ssa.Function, captured map[ssa.Value]*types.Var) {
 		for _, nested := range fn.AnonFuncs {
 			visit(nested, captured)
 		}
 		reachable := reachableBlocks(fn)
+		if obj, ok := fn.Object().(*types.Func); ok && linearBoolReturn(fn, reachable) {
+			out.linearReturn[obj] = true
+		}
 		out.observeForward(fn, reachable)
 		out.observeReturnFlow(graph, fn, reachable)
 		out.observeBoolReturn(fn, reachable)

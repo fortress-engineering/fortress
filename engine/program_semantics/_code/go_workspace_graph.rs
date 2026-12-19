@@ -237,7 +237,10 @@ impl GoNativeWorkspaceObservation {
             .calls
             .iter()
             .any(NativeGraphCall::returns_through_storage);
-        let semantic_version = if storage {
+        let linear = graph.symbols.iter().any(|s| s.linear_return);
+        let semantic_version = if linear {
+            "10.12.0"
+        } else if storage {
             "10.11.0"
         } else if partial {
             "10.10.0"
@@ -246,7 +249,9 @@ impl GoNativeWorkspaceObservation {
         } else {
             semantic_version
         };
-        let analyzer_version = if storage {
+        let analyzer_version = if linear {
+            "5.14.0"
+        } else if storage {
             "5.13.0"
         } else if partial {
             "5.12.0"
@@ -414,6 +419,7 @@ impl GoNativeWorkspaceObservation {
                     kind,
                     signature: Some(declaration.declared_signature.clone()),
                     constant_bool_return: declaration.constant_bool_return,
+                    linear_return: declaration.linear_return == Some(true),
                     effect_free_body: declaration.effect_free_body == Some(true),
                     receiver_type: declaration.receiver_type.clone(),
                     declaration: graph_span(&declaration.span),
@@ -469,6 +475,7 @@ impl GoNativeWorkspaceObservation {
                         kind: kind.into(),
                         signature: None,
                         constant_bool_return: None,
+                        linear_return: false,
                         effect_free_body: false,
                         receiver_type: None,
                         declaration: graph_span(anchor),
@@ -985,6 +992,7 @@ impl GoNativeWorkspaceObservation {
                         declaration: graph_span(site),
                         has_body: declaration.has_body(),
                         constant_bool_return: None,
+                        linear_return: false,
                         effect_free_body: false,
                     });
                 }

@@ -6354,21 +6354,15 @@ type CertificationBehaviorInputs = (
 fn certification_behavior_inputs(
     stack: &CertificationSemanticStack,
 ) -> Result<CertificationBehaviorInputs, AuditError> {
-    let realized_value = serde_json::to_value(stack.realized.graph())
-        .map_err(CertificationError::Json)
-        .map_err(AuditError::Certification)?;
+    use crate::behavioral_realization::FeatureRealizationState;
+    let graph = stack.realized.graph();
     let mut generated = Vec::new();
-    for obligation in realized_value["verification_obligations"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let id = required_string(obligation, "id")?;
-        let feature = required_string(obligation, "feature")?;
+    for obligation in graph.verification_obligations() {
+        let feature = &obligation.feature;
         let owner = stack
             .ccg
             .features()
-            .get(&feature)
+            .get(feature)
             .ok_or_else(|| {
                 AuditError::ContractState(
                     format!("unknown verification Feature `{feature}`").into(),
@@ -6376,7 +6370,7 @@ fn certification_behavior_inputs(
             })?
             .owner();
         let testing_module = testing_module_for_owner(&stack.ccg, owner)?;
-        let checkpoints = string_array(&obligation["checkpoints"])?;
+        let checkpoints = &obligation.checkpoints;
         let mut targets = checkpoints.clone();
         if checkpoints.len() == 2 {
             targets.push(format!("{}->{}", checkpoints[0], checkpoints[1]));
@@ -6384,7 +6378,7 @@ fn certification_behavior_inputs(
         targets.sort();
         targets.dedup();
         generated.push(GeneratedVerificationInput {
-            id,
+            id: obligation.id.clone(),
             testing_module,
             kind: GeneratedVerificationKind::Behavioral,
             targets,
@@ -6415,44 +6409,39 @@ fn certification_behavior_inputs(
     }
     generated.sort_by(|left, right| left.id.cmp(&right.id));
 
-    let realized_flows: BTreeMap<String, &Value> = realized_value["flows"]
-        .as_array()
+    let realized_flows = graph
+        .flows()
+        .iter()
+        .map(|f| (f.feature(), f))
+        .collect::<BTreeMap<_, _>>();
+    let verdicts = graph
+        .bounded_analysis()
         .into_iter()
-        .flatten()
-        .filter_map(|flow| {
-            flow["feature"]
-                .as_str()
-                .map(|feature| (feature.to_owned(), flow))
-        })
-        .collect();
+        .flat_map(crate::behavioral_realization::BoundedBehaviorEvaluation::claims)
+        .filter_map(|c| Some((c["feature"].as_str()?, c["verdict"].as_str()?)))
+        .collect::<BTreeMap<_, _>>();
     let mut projection = Vec::new();
     let mut realizations = Vec::new();
     for intended in stack.intended_bfg.flows() {
         let realized = realized_flows.get(intended.feature()).copied();
+        let verdict = verdicts.get(intended.feature()).copied();
         let realized_checkpoints = realized
-            .and_then(|flow| flow["checkpoints"].as_array())
             .into_iter()
-            .flatten()
-            .filter_map(|checkpoint| checkpoint["checkpoint"].as_str().map(str::to_owned))
-            .collect::<Vec<_>>();
+            .flat_map(crate::behavioral_realization::RealizedFeatureFlow::established_checkpoints)
+            .map(str::to_owned)
+            .collect();
         let realized_edges = realized
-            .and_then(|flow| flow["transitions"].as_array())
             .into_iter()
-            .flatten()
-            .filter_map(|edge| {
-                Some((
-                    edge["source"].as_str()?.to_owned(),
-                    edge["target"].as_str()?.to_owned(),
-                ))
-            })
-            .collect::<Vec<_>>();
-        let contradicted = realized
-            .and_then(|flow| flow["state"].as_str())
-            .is_some_and(|state| state == "REALIZED_CONTRADICTED");
+            .flat_map(|f| f.established_edges(verdict == Some("NO_SUPPORTED_VIOLATION")))
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
+            .collect();
+        let contradicted = verdict == Some("SUPPORTED_VIOLATION")
+            || realized.is_some_and(|f| f.state() == FeatureRealizationState::RealizedContradicted);
         if let Some(flow) = realized {
             realizations.push(BehavioralRealizationEvidenceInput {
                 feature: intended.feature().to_owned(),
-                coherent: flow["state"] == "REALIZED_COHERENT",
+                coherent: !contradicted
+                    && flow.state() == FeatureRealizationState::RealizedCoherent,
                 evidence_ref: String::new(),
             });
         }
@@ -6680,23 +6669,6 @@ fn required_string(value: &Value, field: &str) -> Result<String, AuditError> {
             format!("certification semantic input lacks string `{field}`").into(),
         )
     })
-}
-
-fn string_array(value: &Value) -> Result<Vec<String>, AuditError> {
-    value
-        .as_array()
-        .ok_or_else(|| {
-            AuditError::ContractState("certification semantic input expected a string array".into())
-        })?
-        .iter()
-        .map(|item| {
-            item.as_str().map(str::to_owned).ok_or_else(|| {
-                AuditError::ContractState(
-                    "certification semantic input contains a non-string array member".into(),
-                )
-            })
-        })
-        .collect()
 }
 
 struct AnalysisModels {

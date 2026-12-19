@@ -784,6 +784,8 @@ def check_ssa(go, worker, digest, environment, directory):
     packages = {row["import_path"]: row for row in answer["observed_packages"]}
     alpha, beta = (packages["example.test/" + name] for name in ("alpha", "beta"))
     declarations = alpha["declarations"] + beta["declarations"]
+    linear = {d["name"] for d in declarations if d.get("linear_return")}
+    assert {"Flag", "Relay", "DeadReturn"} <= linear and not linear.intersection({"LoopJoined", "Invert", "Inline", "PairedLoop"}), linear
     assert {d["name"] for d in declarations if d.get("effect_free_body")} == {"Calc", "Flag", "Unused", "InRange", "Neither", "SignedWrap", "UnsignedWrap"}
     assert {d["name"]: d["constant_bool_return"] for d in declarations
             if "constant_bool_return" in d} == {

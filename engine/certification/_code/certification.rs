@@ -2390,17 +2390,17 @@ fn build_verified_bfg<S>(
         .iter()
         .map(|binding| (binding.obligation.as_str(), binding))
         .collect();
-    let stale_verification = obligations
+    let verification_status = obligations
         .iter()
         .filter(|obligation| {
             matches!(
                 obligation.kind,
                 CertificationObligationKind::BehavioralVerification
                     | CertificationObligationKind::EnvironmentalVerification
-            ) && obligation.status == CertificationStatus::Stale
+            )
         })
-        .map(|obligation| obligation.subject.as_str())
-        .collect::<BTreeSet<_>>();
+        .map(|obligation| (obligation.subject.as_str(), obligation.status))
+        .collect::<BTreeMap<_, _>>();
     let opted_features = input
         .behavioral_realizations
         .iter()
@@ -2430,7 +2430,7 @@ fn build_verified_bfg<S>(
                     generated_by_target.get(id.as_str()),
                     &bindings,
                     test_refs,
-                    &stale_verification,
+                    &verification_status,
                     opted_in,
                 )
             })
@@ -2448,7 +2448,7 @@ fn build_verified_bfg<S>(
                     generated_by_target.get(id.as_str()),
                     &bindings,
                     test_refs,
-                    &stale_verification,
+                    &verification_status,
                     opted_in,
                 )
             })
@@ -2513,7 +2513,7 @@ fn verified_element(
     generated: Option<&Vec<&GeneratedVerificationInput>>,
     bindings: &BTreeMap<&str, &VerificationBinding>,
     test_refs: &BTreeMap<String, String>,
-    stale_verification: &BTreeSet<&str>,
+    verification_status: &BTreeMap<&str, CertificationStatus>,
     opted_in: bool,
 ) -> VerifiedBehavioralElement {
     let mut refs = Vec::new();
@@ -2521,7 +2521,11 @@ fn verified_element(
     let mut stale = false;
     if let Some(generated) = generated {
         for obligation in generated {
-            stale |= stale_verification.contains(obligation.id.as_str());
+            match verification_status.get(obligation.id.as_str()) {
+                Some(CertificationStatus::Pass) => (),
+                Some(CertificationStatus::Stale) => stale = true,
+                _ => continue,
+            }
             if let Some(binding) = bindings.get(obligation.id.as_str()) {
                 for test in &binding.tests {
                     if let Some(reference) = test_refs.get(test) {

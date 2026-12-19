@@ -315,10 +315,10 @@ pub struct BehavioralBypass {
 /// One deterministic later verification obligation; it is not evidence.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct BehavioralVerificationObligation {
-    id: String,
-    feature: String,
+    pub(crate) id: String,
+    pub(crate) feature: String,
     proposition: String,
-    checkpoints: Vec<String>,
+    pub(crate) checkpoints: Vec<String>,
     evidence_status: String,
 }
 
@@ -336,6 +336,29 @@ pub struct RealizedFeatureFlow {
 }
 
 impl RealizedFeatureFlow {
+    pub(crate) fn established_checkpoints(&self) -> impl Iterator<Item = &str> {
+        self.checkpoints
+            .iter()
+            .filter(|c| {
+                c.state == CheckpointRealizationState::Realized
+                    && c.coverage == RealizationCoverage::Proven
+            })
+            .map(|c| c.checkpoint.as_str())
+    }
+
+    pub(crate) fn established_edges(
+        &self,
+        bounded_complete: bool,
+    ) -> impl Iterator<Item = (&str, &str)> {
+        self.transitions
+            .iter()
+            .filter(move |edge| {
+                edge.state == EdgeReconciliationState::IntendedAndRealized
+                    && (bounded_complete || edge.coverage == RealizationCoverage::Proven)
+            })
+            .map(|edge| (edge.source(), edge.target()))
+    }
+
     /// Returns the Feature identity.
     #[must_use]
     pub fn feature(&self) -> &str {
@@ -657,6 +680,25 @@ impl EventBuilder {
         self.edges.insert(edge);
     }
 
+    fn connect_call(&mut self, site: String, target: &str, after: &str, resolved: bool) {
+        if self.strict && resolved {
+            self.frames
+                .insert(site.clone(), (target.to_owned(), after.to_owned()));
+        }
+        self.add_edge(
+            site,
+            event_id("symbol_entry", target),
+            RealizationCoverage::Proven,
+            "resolved_static_call",
+        );
+        self.add_edge(
+            event_id("symbol_return", target),
+            after,
+            RealizationCoverage::Partial,
+            "context_insensitive_static_return",
+        );
+    }
+
     fn consume_call(&mut self, caller: &str, reference: &str) -> Option<CallSite> {
         let sites = self.call_sites.get(caller)?;
         if self.strict {
@@ -874,6 +916,7 @@ fn derive_event_model(
             },
         );
     }
+    derive_native_returns(&mut builder, psm);
     for summary in semantic.summaries() {
         if let SemanticDomain::Boolean { values, .. } = summary.inferred_output_domain() {
             for value in values {
@@ -1535,22 +1578,11 @@ fn lower_call(
         .callee
         .filter(|value| symbols.contains_key(value.as_str()))
     {
-        if builder.strict && call.state == CallResolutionState::ResolvedStatic {
-            builder
-                .frames
-                .insert(before.clone(), (callee.clone(), after.clone()));
-        }
-        builder.add_edge(
+        builder.connect_call(
             before,
-            event_id("symbol_entry", &callee),
-            RealizationCoverage::Proven,
-            "resolved_static_call",
-        );
-        builder.add_edge(
-            event_id("symbol_return", &callee),
-            after.clone(),
-            RealizationCoverage::Partial,
-            "context_insensitive_static_return",
+            &callee,
+            &after,
+            call.state == CallResolutionState::ResolvedStatic,
         );
     } else {
         builder.add_edge(
@@ -1561,6 +1593,130 @@ fn lower_call(
         );
     }
     vec![after]
+}
+
+// A compiler-bound linear body has exactly one exit and at most one call.
+// Preserve the shared call-frame discipline even for a tail return. A value
+// transfer alone is insufficient to admit either endpoint.
+fn derive_native_returns(builder: &mut EventBuilder, psm: &ProgramSemanticModel) {
+    use crate::program_semantics::ExecutionProvenance;
+    for graph in psm.native_graphs().into_iter().flatten() {
+        let admitted = graph
+            .symbols
+            .iter()
+            .filter(|s| {
+                s.linear_return
+                    && graph.execution_provenance(s) == ExecutionProvenance::ProductionCapable
+            })
+            .map(|s| (s.id.as_str(), s))
+            .collect::<BTreeMap<_, _>>();
+        if admitted.is_empty() {
+            continue;
+        }
+        let calls = graph
+            .calls
+            .iter()
+            .filter(|c| {
+                c.forwards_result
+                    || c.partial_return_flow
+                        == Some(crate::program_semantics::native_graph::ReturnUse::Direct)
+            })
+            .map(|c| (c.caller.as_str(), c))
+            .collect::<BTreeMap<_, _>>();
+        for (&id, symbol) in &admitted {
+            if builder.resource_limited {
+                return;
+            }
+            let span = &symbol.declaration;
+            let mut event = |kind: &str, key: &str| {
+                builder.add_event(
+                    kind,
+                    key,
+                    Some(id),
+                    &symbol.fortress_module,
+                    EventAuthority::ProgramSemanticModel,
+                    vec![format!(
+                        "{}:{}:{}",
+                        span.path, span.start_line, span.start_byte_column
+                    )],
+                    RealizationCoverage::Proven,
+                )
+            };
+            let entry = event("symbol_entry", id);
+            let returned = event("symbol_return", id);
+            if symbol.constant_bool_return.is_some() {
+                builder.add_edge(
+                    entry,
+                    returned,
+                    RealizationCoverage::Proven,
+                    "normal_return",
+                );
+                continue;
+            }
+            let Some((call, target)) = calls
+                .get(id)
+                .and_then(|call| Some((call, call.callee.as_deref()?)))
+                .filter(|(_, target)| admitted.contains_key(target))
+            else {
+                builder.add_edge(
+                    entry,
+                    returned,
+                    RealizationCoverage::Partial,
+                    "opaque_call_continuation",
+                );
+                continue;
+            };
+            let site = builder.add_event(
+                "call_site",
+                &call.id,
+                Some(id),
+                &symbol.fortress_module,
+                EventAuthority::ProgramSemanticModel,
+                vec![format!(
+                    "{}:{}:{}",
+                    call.site.path, call.site.start_line, call.site.start_byte_column
+                )],
+                RealizationCoverage::Proven,
+            );
+            builder.add_edge(
+                entry,
+                site.clone(),
+                RealizationCoverage::Proven,
+                "expression_order",
+            );
+            builder.connect_call(site, target, &returned, true);
+        }
+    }
+}
+
+// A contract can refer to several frontends without proving a path between them.
+fn unlinked_features<'a>(
+    psm: &ProgramSemanticModel,
+    contracts: &'a ResolvedBehaviorRealizationContracts,
+) -> BTreeSet<&'a str> {
+    let Some(graphs) = psm.native_graphs() else {
+        return BTreeSet::new();
+    };
+    let owners = graphs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, g)| g.symbols.iter().map(move |s| (s.id.as_str(), index)))
+        .collect::<BTreeMap<_, _>>();
+    let mut first = BTreeMap::new();
+    let mut unlinked = BTreeSet::new();
+    for checkpoint in contracts.checkpoints() {
+        for id in checkpoint
+            .anchors()
+            .iter()
+            .filter_map(BehaviorAnchor::symbol)
+        {
+            let owner = owners.get(id);
+            if *first.entry(checkpoint.feature()).or_insert(owner) != owner {
+                unlinked.insert(checkpoint.feature());
+            }
+        }
+    }
+    unlinked
 }
 
 fn derive_state_effect_events(
@@ -1765,6 +1921,7 @@ pub fn compile_realized_bfg(
             ));
         }
     }
+    let unlinked = unlinked_features(psm, contracts);
     for intended_flow in intended.flows() {
         if !contracts
             .features()
@@ -1779,6 +1936,7 @@ pub fn compile_realized_bfg(
             &event_model,
             &graph,
             &summaries,
+            !unlinked.contains(intended_flow.feature()),
         );
         feature_states.push((intended_flow.feature().into(), flow.state));
         obligations.append(&mut feature_obligations);
@@ -1947,6 +2105,7 @@ fn realize_feature(
     event_model: &ImplementationEventModel,
     graph: &EventGraph<'_>,
     summaries: &BTreeMap<&str, &SemanticDomain>,
+    linked: bool,
 ) -> (RealizedFeatureFlow, Vec<BehavioralVerificationObligation>) {
     let event_ids = event_model
         .events()
@@ -2061,7 +2220,8 @@ fn realize_feature(
         }
     }
     for ((source, target), (path, coverage)) in &realized_pairs {
-        if !intended_edges.contains(&(source.as_str(), target.as_str()))
+        if linked
+            && !intended_edges.contains(&(source.as_str(), target.as_str()))
             && *coverage == RealizationCoverage::Proven
         {
             transitions.push(RealizedTransition {
@@ -2075,8 +2235,11 @@ fn realize_feature(
     }
     transitions.sort();
     transitions.dedup();
-    let (bypasses, dominator_checks, bypass_freedom) =
-        derive_bypasses(intended, &checkpoint_events, graph, contracts);
+    let (bypasses, dominator_checks, bypass_freedom) = if linked {
+        derive_bypasses(intended, &checkpoint_events, graph, contracts)
+    } else {
+        (Vec::new(), 0, RealizationCoverage::Unknown)
+    };
     let contradicted = transitions.iter().any(|transition| {
         matches!(
             transition.state,
@@ -2084,9 +2247,10 @@ fn realize_feature(
                 | EdgeReconciliationState::IntendedProvenImpossible
         )
     }) || !bypasses.is_empty();
-    let partial = checkpoints
-        .iter()
-        .any(|checkpoint| checkpoint.state != CheckpointRealizationState::Realized)
+    let partial = !linked
+        || checkpoints
+            .iter()
+            .any(|checkpoint| checkpoint.state != CheckpointRealizationState::Realized)
         || transitions
             .iter()
             .any(|transition| transition.state == EdgeReconciliationState::IntendedUnproven);

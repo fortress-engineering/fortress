@@ -3253,6 +3253,7 @@
           ]
         },
         "constant_bool_return": { "type": "boolean" },
+        "linear_return": { "const": true },
         "effect_free_body": { "const": true },
         "test_body_ref": { "$ref": "#/$defs/digest" },
         "test_predicate": { "$ref": "#/$defs/digest" },

@@ -323,6 +323,7 @@
           "maxLength": 2048
         },
         "constant_bool_return": { "type": "boolean" },
+        "linear_return": { "const": true },
         "effect_free_body": { "const": true },
         "receiver_type": {
           "type": "string",

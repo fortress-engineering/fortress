@@ -1579,17 +1579,37 @@ impl GoModuleRequest<'_> {
             selected.contains(span.path.as_str())
                 && self.owners[span.path.as_str()] == package.import_path
         };
-        let occupied = package
-            .calls
+        let mut active = package
+            .state_accesses
             .iter()
-            .filter_map(|call| call.caller_declaration.as_ref())
-            .chain(package.state_accesses.iter().map(|access| &access.caller))
-            .collect::<BTreeSet<_>>();
+            .map(|access| (&access.caller, false))
+            .collect::<BTreeMap<_, _>>();
+        let mut occupied = active.keys().copied().collect::<BTreeSet<_>>();
+        for c in &package.calls {
+            if let Some(span) = &c.caller_declaration {
+                occupied.insert(span);
+                if !c.constant_unreachable {
+                    active.entry(span).and_modify(|ok| *ok = false).or_insert(
+                        c.forwards_result
+                            || c.partial_return_flow
+                                == Some(crate::program_semantics::native_graph::ReturnUse::Direct),
+                    );
+                }
+            }
+        }
         if !display_name(&package.package_name)
             || package.package_name == "main"
             || package.declarations.iter().any(|d| {
                 !owns(&d.span)
-                    || ((d.constant_bool_return.is_some() || d.effect_free_body.is_some())
+                    || (d.linear_return.is_some()
+                        && (d.declared_signature != "func() bool"
+                            || match d.constant_bool_return {
+                                Some(_) => active.contains_key(&d.span),
+                                None => active.get(&d.span) != Some(&true),
+                            }))
+                    || ((d.linear_return.is_some()
+                        || d.constant_bool_return.is_some()
+                        || d.effect_free_body.is_some())
                         && (!allow_standard_library
                             || d.kind != DeclarationKind::Function
                             || d.implementation != Implementation::SourceBody
