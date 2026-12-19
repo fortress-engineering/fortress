@@ -1265,17 +1265,35 @@ fn check_registered_generated_profiles() {
             RegionCoverage::Observed,
             "generated:Gate",
         );
-        let result = evaluate(
-            &files,
-            &profiles,
-            language,
-            extension,
-            &[declaration],
-            &[GeneratedSource::new(path, Some("GEN-FIXTURE-0001".into()))],
-            &[],
-            true,
-            &[&adapter],
+        // A comment alone is not a trusted generator record. The native
+        // adapter may supply a marker with no authenticated generator.
+        let check = |records: &[GeneratedSource]| {
+            evaluate(
+                &files,
+                &profiles,
+                language,
+                extension,
+                std::slice::from_ref(&declaration),
+                records,
+                &[],
+                true,
+                &[&adapter],
+            )
+        };
+        let unmarked = check(&[]);
+        assert_ne!(
+            unmarked.model().artifacts()[0].provenance().kind(),
+            SourceProvenanceKind::Generated
         );
+        let marked = check(&[GeneratedSource::new(path.clone(), None)]);
+        let incomplete = &marked.model().artifacts()[0];
+        assert_eq!(
+            incomplete.provenance().kind(),
+            SourceProvenanceKind::Generated
+        );
+        assert!(incomplete.provenance().generator().is_none());
+        assert!(kinds(&marked).contains(&SourceFindingKind::SourceGeneratedProvenanceMissing));
+        let result = check(&[GeneratedSource::new(path, Some("GEN-FIXTURE-0001".into()))]);
         let artifact = &result.model().artifacts()[0];
         assert_eq!(
             artifact.provenance().kind(),
