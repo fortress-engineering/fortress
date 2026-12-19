@@ -3504,6 +3504,8 @@ pub enum ProgramSemanticError {
     MissingSourceOwner(String),
     /// A Cargo target referenced a source artifact absent from the snapshot.
     MissingTargetSource(String),
+    /// A module source is ambiguous or needs compiler selection.
+    UnresolvedModule(String),
     /// A requested target does not occur in the observed Cargo package graph.
     UnknownTargetContext(String),
     /// A target selection lacks a portable manifest or exact toolchain context.
@@ -3535,6 +3537,7 @@ impl Display for ProgramSemanticError {
                     "Rust source `{path}` has no physical Module owner"
                 )
             }
+            Self::UnresolvedModule(detail) => write!(formatter, "unresolved Rust module: {detail}"),
             Self::MissingTargetSource(path) => {
                 write!(
                     formatter,
@@ -3578,6 +3581,7 @@ impl Error for ProgramSemanticError {
             Self::InvalidRustSource { source, .. } => Some(source),
             Self::NonUtf8Rust(_)
             | Self::MissingSourceOwner(_)
+            | Self::UnresolvedModule(_)
             | Self::MissingTargetSource(_)
             | Self::UnknownTargetContext(_)
             | Self::InvalidTargetContext(_)

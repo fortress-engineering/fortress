@@ -21,7 +21,10 @@ use syn::{
 };
 
 use crate::control_layout::{ControlLayout, ControlRole, ControlSourceBinding};
-use crate::implementation_observation::SourceOwnership;
+use crate::implementation_observation::{
+    ModuleSourceError, SourceOwnership, join_path, parent_path, resolve_module_file,
+    resolve_observed_path, rust_module_path,
+};
 
 use super::semantic_identity::{RustSymbolIdentityInput, rust_symbol_ids};
 use super::{
@@ -2188,7 +2191,7 @@ fn discover_module_tree(
         namespace,
         execution_provenance,
         &mut queue,
-    );
+    )?;
     while let Some(module) = queue.pop_front() {
         match module {
             DiscoveredModule::Inline {
@@ -2204,16 +2207,26 @@ fn discover_module_tree(
                     &namespace,
                     execution_provenance,
                     &mut queue,
-                );
+                )?;
             }
             DiscoveredModule::External {
                 namespace,
                 declared_path,
+                explicit_path,
                 source_path,
                 execution_provenance,
             } => {
-                let target_path = resolve_module_file(&source_path, &declared_path, files)
-                    .ok_or(ProgramSemanticError::MissingTargetSource(declared_path))?;
+                let target_path =
+                    resolve_module_file(&source_path, &declared_path, explicit_path, files)
+                        .map_err(|reason| {
+                            if matches!(reason, ModuleSourceError::Missing) {
+                                ProgramSemanticError::MissingTargetSource(declared_path.clone())
+                            } else {
+                                ProgramSemanticError::UnresolvedModule(format!(
+                                    "{source_path}: {declared_path} {reason}"
+                                ))
+                            }
+                        })?;
                 discover_module_tree(
                     &target_path,
                     &namespace,
@@ -2240,6 +2253,7 @@ enum DiscoveredModule {
     External {
         namespace: Vec<String>,
         declared_path: String,
+        explicit_path: bool,
         source_path: String,
         execution_provenance: ExecutionProvenance,
     },
@@ -2252,11 +2266,18 @@ fn collect_modules(
     namespace: &[String],
     inherited_execution_provenance: ExecutionProvenance,
     queue: &mut VecDeque<DiscoveredModule>,
-) {
+) -> Result<(), ProgramSemanticError> {
     for item in items {
         let Item::Mod(module) = item else {
             continue;
         };
+        let (declared_path, explicit_path) = rust_module_path(module, source_path, crate_root)
+            .map_err(|()| {
+                ProgramSemanticError::UnresolvedModule(format!(
+                    "{source_path}: {} requires compiler path selection",
+                    module.ident
+                ))
+            })?;
         let mut child = namespace.to_vec();
         child.push(module.ident.to_string());
         let execution_provenance =
@@ -2267,16 +2288,7 @@ fn collect_modules(
                 items: items.clone(),
                 source_path: join_path(
                     &parent_path(source_path),
-                    &format!(
-                        "{}/mod.rs",
-                        module_path_attribute(&module.attrs).unwrap_or_else(
-                            || default_module_path(
-                                source_path,
-                                &module.ident.to_string(),
-                                crate_root
-                            )
-                        )
-                    ),
+                    &format!("{declared_path}/mod.rs"),
                 ),
                 execution_provenance,
             });
@@ -2284,102 +2296,13 @@ fn collect_modules(
             queue.push_back(DiscoveredModule::External {
                 namespace: child,
                 source_path: source_path.into(),
-                declared_path: module_path_attribute(&module.attrs).unwrap_or_else(|| {
-                    default_module_path(source_path, &module.ident.to_string(), crate_root)
-                }),
+                declared_path,
+                explicit_path,
                 execution_provenance,
             });
         }
     }
-}
-
-fn module_path_attribute(attributes: &[Attribute]) -> Option<String> {
-    attributes.iter().find_map(|attribute| {
-        if attribute.path().is_ident("cfg_attr") {
-            let mut configured_path = None;
-            let parsed = attribute.parse_nested_meta(|meta| {
-                if meta.path.is_ident("path") {
-                    configured_path = Some(meta.value()?.parse::<syn::LitStr>()?.value());
-                }
-                Ok(())
-            });
-            if parsed.is_ok() && configured_path.is_some() {
-                return configured_path;
-            }
-        } else if !attribute.path().is_ident("path") {
-            return None;
-        }
-        let syn::Meta::NameValue(value) = &attribute.meta else {
-            return None;
-        };
-        let Expr::Lit(literal) = &value.value else {
-            return None;
-        };
-        let syn::Lit::Str(path) = &literal.lit else {
-            return None;
-        };
-        Some(path.value())
-    })
-}
-
-fn default_module_path(source_path: &str, module: &str, crate_root: bool) -> String {
-    let filename = source_path.rsplit('/').next().unwrap_or(source_path);
-    if crate_root || matches!(filename, "lib.rs" | "main.rs" | "mod.rs") {
-        module.into()
-    } else {
-        let stem = filename.strip_suffix(".rs").unwrap_or(filename);
-        format!("{stem}/{module}")
-    }
-}
-
-fn resolve_module_file(
-    source_path: &str,
-    declared_path: &str,
-    files: &BTreeMap<String, &[u8]>,
-) -> Option<String> {
-    if files.contains_key(declared_path) {
-        return Some(declared_path.into());
-    }
-    let direct = join_path(&parent_path(source_path), declared_path);
-    [
-        direct.clone(),
-        format!("{direct}.rs"),
-        format!("{direct}/mod.rs"),
-    ]
-    .into_iter()
-    .find_map(|candidate| resolve_observed_path(&candidate, files))
-}
-
-fn resolve_observed_path(candidate: &str, files: &BTreeMap<String, &[u8]>) -> Option<String> {
-    if files.contains_key(candidate) {
-        return Some(candidate.into());
-    }
-    let segments = candidate.split('/').collect::<Vec<_>>();
-    for boundary in (1..segments.len()).rev() {
-        let prefix = segments[..boundary].join("/");
-        let Some(bytes) = files.get(&prefix) else {
-            continue;
-        };
-        let Ok(target) = std::str::from_utf8(bytes) else {
-            continue;
-        };
-        let target = target.trim();
-        let drive_path = target.as_bytes().get(1) == Some(&b':');
-        if target.is_empty()
-            || target.contains(char::is_whitespace)
-            || target.starts_with('/')
-            || target.contains('\\')
-            || drive_path
-        {
-            continue;
-        }
-        let alias_root = join_path(&parent_path(&prefix), target);
-        let resolved = join_path(&alias_root, &segments[boundary..].join("/"));
-        if files.contains_key(&resolved) {
-            return Some(resolved);
-        }
-    }
-    None
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3453,29 +3376,6 @@ fn expand_use_tree(prefix: Vec<String>, tree: &UseTree, output: &mut Vec<(Vec<St
 
 fn rust_crate_name(value: &str) -> String {
     value.replace('-', "_")
-}
-
-fn parent_path(path: &str) -> String {
-    path.rsplit_once('/')
-        .map_or_else(String::new, |(parent, _)| parent.into())
-}
-
-fn join_path(base: &str, value: &str) -> String {
-    let mut segments = base
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    for segment in value.replace('\\', "/").split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                segments.pop();
-            }
-            _ => segments.push(segment.into()),
-        }
-    }
-    segments.join("/")
 }
 
 #[derive(Clone)]

@@ -12,7 +12,7 @@ use super::{
     Conditionality, ImplementationObservation, ImplementationObservationError,
     ImplementationObservationInput, ObservationIssue, ObservationIssueKind, ObservationProvenance,
     ObservedImplementation, RUST_LANGUAGE_ID, ResolutionStatus, SourceLocation, SourceOwnership,
-    SourceOwnershipAuthority, TargetClassification, cargo_analysis_territory_identity,
+    SourceOwnershipAuthority, TargetClassification, cargo_analysis_territory_identity, parent_path,
 };
 
 #[derive(Deserialize)]
@@ -200,6 +200,7 @@ struct PackageNamespaces {
 
 #[derive(Clone)]
 struct SourceContext {
+    guarded: bool,
     package_manifest: String,
     target_root: String,
     namespace: Vec<String>,
@@ -245,24 +246,7 @@ pub fn observe_rust_implementation(
         let Some(owner) = source_owners.get(&path) else {
             continue;
         };
-        let source = std::str::from_utf8(files[&path])
-            .map_err(|_| ImplementationObservationError::NonUtf8Rust(path.clone().into()))?;
-        crate::observation::admit_rust(source)
-            .map_err(str::to_owned)
-            .and_then(|()| {
-                crate::observation::input_retention::preflight_input(source.len())
-                    .map_err(|error| error.to_string())
-            })
-            .map_err(|error| ImplementationObservationError::InvalidRustSource {
-                path: path.clone().into(),
-                source: syn::Error::new(Span::call_site(), error),
-            })?;
-        let syntax = syn::parse_file(source).map_err(|source| {
-            ImplementationObservationError::InvalidRustSource {
-                path: path.clone().into(),
-                source,
-            }
-        })?;
+        let syntax = parse_source(&path, files[&path])?;
         let mut collector = ReferenceCollector::default();
         collector.visit_file(&syntax);
         issues.extend(collector.issues.into_iter().map(|detail| {
@@ -284,6 +268,7 @@ pub fn observe_rust_implementation(
                     &path,
                     owner,
                     reference,
+                    context.guarded,
                     resolved,
                     &analysis_owners,
                 ));
@@ -647,6 +632,7 @@ fn build_namespaces(
             discover_module_tree(
                 &target.root,
                 &[],
+                false,
                 files,
                 owners,
                 &mut namespace,
@@ -670,20 +656,42 @@ fn build_namespaces(
                 .cmp(&right.package_manifest)
                 .then_with(|| left.target_root.cmp(&right.target_root))
                 .then_with(|| left.namespace.cmp(&right.namespace))
+                .then_with(|| left.guarded.cmp(&right.guarded))
         });
         values.dedup_by(|left, right| {
             left.package_manifest == right.package_manifest
                 && left.target_root == right.target_root
                 && left.namespace == right.namespace
+                && left.guarded == right.guarded
         });
     }
     Ok((all_namespaces, contexts))
+}
+
+fn parse_source(path: &str, bytes: &[u8]) -> Result<syn::File, ImplementationObservationError> {
+    let source = std::str::from_utf8(bytes)
+        .map_err(|_| ImplementationObservationError::NonUtf8Rust(path.into()))?;
+    crate::observation::admit_rust(source)
+        .map_err(str::to_owned)
+        .and_then(|()| {
+            crate::observation::input_retention::preflight_input(source.len())
+                .map_err(|error| error.to_string())
+        })
+        .map_err(|error| ImplementationObservationError::InvalidRustSource {
+            path: path.into(),
+            source: syn::Error::new(Span::call_site(), error),
+        })?;
+    syn::parse_file(source).map_err(|source| ImplementationObservationError::InvalidRustSource {
+        path: path.into(),
+        source,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn discover_module_tree(
     path: &str,
     namespace: &[String],
+    guarded: bool,
     files: &BTreeMap<String, &[u8]>,
     owners: &BTreeMap<String, String>,
     index: &mut BTreeMap<Vec<String>, NamespaceNode>,
@@ -706,41 +714,32 @@ fn discover_module_tree(
         .entry(path.into())
         .or_default()
         .push(SourceContext {
+            guarded,
             package_manifest: package.manifest_path.clone(),
             target_root: target.root.clone(),
             namespace: namespace.to_vec(),
         });
-    let source = std::str::from_utf8(files[path])
-        .map_err(|_| ImplementationObservationError::NonUtf8Rust(path.into()))?;
-    crate::observation::admit_rust(source)
-        .map_err(str::to_owned)
-        .and_then(|()| {
-            crate::observation::input_retention::preflight_input(source.len())
-                .map_err(|error| error.to_string())
-        })
-        .map_err(|error| ImplementationObservationError::InvalidRustSource {
-            path: path.into(),
-            source: syn::Error::new(Span::call_site(), error),
-        })?;
-    let syntax = syn::parse_file(source).map_err(|source| {
-        ImplementationObservationError::InvalidRustSource {
-            path: path.into(),
-            source,
-        }
-    })?;
+    let syntax = parse_source(path, files[path])?;
     let mut queue = VecDeque::new();
     collect_modules(
         &syntax.items,
         path,
         path == target.root,
         namespace,
+        guarded,
         &mut queue,
     );
     while let Some(module) = queue.pop_front() {
         match module {
+            DiscoveredModule::Unsupported(detail) => issues.push(ObservationIssue::new(
+                ObservationIssueKind::Unsupported,
+                path,
+                detail,
+            )),
             DiscoveredModule::Inline {
                 namespace,
                 items,
+                guarded,
                 source_path,
             } => {
                 index.insert(
@@ -750,18 +749,20 @@ fn discover_module_tree(
                         owner: owner.clone(),
                     },
                 );
-                collect_modules(&items, &source_path, false, &namespace, &mut queue);
+                collect_modules(&items, &source_path, false, &namespace, guarded, &mut queue);
             }
             DiscoveredModule::External {
                 namespace,
                 declared_path,
                 explicit_path,
+                guarded,
                 source_path,
                 location,
             } => match resolve_module_file(&source_path, &declared_path, explicit_path, files) {
                 Ok(target_path) => discover_module_tree(
                     &target_path,
                     &namespace,
+                    guarded,
                     files,
                     owners,
                     index,
@@ -786,12 +787,15 @@ fn discover_module_tree(
 }
 
 enum DiscoveredModule {
+    Unsupported(String),
     Inline {
+        guarded: bool,
         namespace: Vec<String>,
         items: Vec<syn::Item>,
         source_path: String,
     },
     External {
+        guarded: bool,
         namespace: Vec<String>,
         declared_path: String,
         explicit_path: bool,
@@ -805,10 +809,20 @@ fn collect_modules(
     source_path: &str,
     crate_root: bool,
     namespace: &[String],
+    inherited_guard: bool,
     queue: &mut VecDeque<DiscoveredModule>,
 ) {
     for item in items {
         let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        let guarded = inherited_guard || has_cfg(&module.attrs);
+        let Ok((declared_path, explicit_path)) = rust_module_path(module, source_path, crate_root)
+        else {
+            queue.push_back(DiscoveredModule::Unsupported(format!(
+                "module {} requires compiler path selection",
+                module.ident
+            )));
             continue;
         };
         let mut child = namespace.to_vec();
@@ -817,30 +831,18 @@ fn collect_modules(
             queue.push_back(DiscoveredModule::Inline {
                 namespace: child,
                 items: items.clone(),
+                guarded,
                 source_path: join_path(
                     &parent_path(source_path),
-                    &format!(
-                        "{}/mod.rs",
-                        module_path_attribute(&module.attrs).unwrap_or_else(
-                            || default_module_path(
-                                source_path,
-                                &module.ident.to_string(),
-                                crate_root
-                            )
-                        )
-                    ),
+                    &format!("{declared_path}/mod.rs"),
                 ),
             });
         } else {
-            let explicit = module_path_attribute(&module.attrs);
-            let explicit_path = explicit.is_some();
-            let declared_path = explicit.unwrap_or_else(|| {
-                default_module_path(source_path, &module.ident.to_string(), crate_root)
-            });
             queue.push_back(DiscoveredModule::External {
                 namespace: child,
                 declared_path,
                 explicit_path,
+                guarded,
                 source_path: source_path.into(),
                 location: source_location(module.ident.span()),
             });
@@ -848,32 +850,50 @@ fn collect_modules(
     }
 }
 
-fn module_path_attribute(attributes: &[Attribute]) -> Option<String> {
-    attributes.iter().find_map(|attribute| {
-        if attribute.path().is_ident("cfg_attr") {
-            let mut configured_path = None;
-            let parsed = attribute.parse_nested_meta(|meta| {
-                if meta.path.is_ident("path") {
-                    configured_path = Some(meta.value()?.parse::<syn::LitStr>()?.value());
-                }
-                Ok(())
-            });
-            if parsed.is_ok() && configured_path.is_some() {
-                return configured_path;
+// Both Rust consumers must select the same snapshot file. A cfg_attr
+// predicate is a compiler decision, never an unconditional path override.
+pub(crate) fn rust_module_path(
+    module: &syn::ItemMod,
+    source: &str,
+    root: bool,
+) -> Result<(String, bool), ()> {
+    let mut explicit = None;
+    for attr in &module.attrs {
+        if attr.path().is_ident("cfg_attr") {
+            let args = attr
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .map_err(|_| ())?;
+            if args
+                .iter()
+                .skip(1)
+                .any(|meta| meta.path().is_ident("path") || meta.path().is_ident("cfg_attr"))
+            {
+                return Err(());
             }
-        } else if !attribute.path().is_ident("path") {
-            return None;
         }
-        let syn::Meta::NameValue(value) = &attribute.meta else {
-            return None;
-        };
-        let syn::Expr::Lit(literal) = &value.value else {
-            return None;
-        };
-        let syn::Lit::Str(path) = &literal.lit else {
-            return None;
-        };
-        Some(path.value())
+        if attr.path().is_ident("path") {
+            let syn::Meta::NameValue(value) = &attr.meta else {
+                return Err(());
+            };
+            let syn::Expr::Lit(literal) = &value.value else {
+                return Err(());
+            };
+            let syn::Lit::Str(path) = &literal.lit else {
+                return Err(());
+            };
+            if explicit.replace(path.value()).is_some() {
+                return Err(());
+            }
+        }
+    }
+    Ok(match explicit {
+        Some(path) => (path, true),
+        None => (
+            default_module_path(source, &module.ident.to_string(), root),
+            false,
+        ),
     })
 }
 
@@ -887,15 +907,29 @@ fn default_module_path(source_path: &str, module: &str, crate_root: bool) -> Str
     }
 }
 
-fn resolve_module_file(
+pub(crate) enum ModuleSourceError {
+    Missing,
+    Ambiguous,
+}
+
+impl std::fmt::Display for ModuleSourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "has no snapshot source",
+            Self::Ambiguous => "has ambiguous snapshot sources",
+        })
+    }
+}
+
+pub(crate) fn resolve_module_file(
     source_path: &str,
     declared_path: &str,
     explicit_path: bool,
     files: &BTreeMap<String, &[u8]>,
-) -> Result<String, &'static str> {
+) -> Result<String, ModuleSourceError> {
     let direct = join_path(&parent_path(source_path), declared_path);
     if explicit_path {
-        return resolve_observed_path(&direct, files).ok_or("has no snapshot source");
+        return resolve_observed_path(&direct, files).ok_or(ModuleSourceError::Missing);
     }
     // Rust rejects competing implicit paths (E0761). A path attribute
     // instead names one exact file, even if its name has no extension.
@@ -904,12 +938,15 @@ fn resolve_module_file(
         resolve_observed_path(&format!("{direct}/mod.rs"), files),
     ) {
         (Some(path), None) | (None, Some(path)) => Ok(path),
-        (Some(_), Some(_)) => Err("has ambiguous snapshot sources"),
-        (None, None) => Err("has no snapshot source"),
+        (Some(_), Some(_)) => Err(ModuleSourceError::Ambiguous),
+        (None, None) => Err(ModuleSourceError::Missing),
     }
 }
 
-fn resolve_observed_path(candidate: &str, files: &BTreeMap<String, &[u8]>) -> Option<String> {
+pub(crate) fn resolve_observed_path(
+    candidate: &str,
+    files: &BTreeMap<String, &[u8]>,
+) -> Option<String> {
     if files.contains_key(candidate) {
         return Some(candidate.into());
     }
@@ -1212,6 +1249,7 @@ fn observation_from_resolution(
     source_path: &str,
     source_owner: &str,
     reference: &CollectedReference,
+    guarded: bool,
     resolved: ResolvedReference,
     analysis_owners: &std::collections::BTreeSet<String>,
 ) -> ImplementationObservation {
@@ -1248,7 +1286,11 @@ fn observation_from_resolution(
         classification,
         target_module,
         external_target,
-        reference.conditionality,
+        if guarded {
+            Conditionality::Conditional
+        } else {
+            reference.conditionality
+        },
         ObservationProvenance::new(
             source_path,
             source_owner,
@@ -1278,13 +1320,7 @@ fn rust_crate_name(name: &str) -> String {
     name.replace('-', "_")
 }
 
-fn parent_path(path: &str) -> String {
-    path.rsplit_once('/')
-        .map_or("", |(parent, _)| parent)
-        .into()
-}
-
-fn join_path(base: &str, relative: &str) -> String {
+pub(crate) fn join_path(base: &str, relative: &str) -> String {
     let mut parts: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
     let normalized = relative.replace('\\', "/");
     for part in normalized.split('/') {

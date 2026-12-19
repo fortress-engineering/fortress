@@ -22,6 +22,9 @@ pub use rust::{
     CargoAnalysisTerritoryObservation, CargoSourceRole, CargoTargetObservation,
     observe_cargo_analysis_territories,
 };
+pub(crate) use rust::{
+    ModuleSourceError, join_path, resolve_module_file, resolve_observed_path, rust_module_path,
+};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +40,7 @@ use crate::project::{LogicalModuleDeclaration, SourcePathBindingKind};
 pub const RUST_LANGUAGE_ID: &str = "rust";
 
 /// Semantic version of Rust implementation observation behavior.
-pub const RUST_ANALYZER_VERSION: &str = "1.1.2";
+pub const RUST_ANALYZER_VERSION: &str = "1.1.3";
 
 /// One exact source file whose bytes are bound to a stabilized snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -598,7 +601,7 @@ pub enum TargetClassification {
     Unresolved,
 }
 
-fn parent_path(path: &str) -> String {
+pub(crate) fn parent_path(path: &str) -> String {
     path.rsplit_once('/')
         .map_or("", |(parent, _)| parent)
         .into()

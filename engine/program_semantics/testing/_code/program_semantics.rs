@@ -57,6 +57,7 @@ fn unknown_context_is_not_empty_context() {
 fn feature_target_keys_do_not_alias() {
     selected_cargo_context_requires_a_unique_manifest_target();
     same_name_dependencies_keep_distinct_callees();
+    module_source_requires_one_static_path();
     let base = one_package("pub fn start() {}");
     let default_model = compile_program_semantic_model(&base).expect("default context compiles");
     let changed = base.with_selected_context(
@@ -1646,5 +1647,30 @@ fn same_name_dependencies_keep_distinct_callees() {
             .find(|s| Some(s.id()) == call.callee())
             .unwrap();
         assert_eq!(symbol.source_path(), path);
+    }
+}
+
+fn module_source_requires_one_static_path() {
+    for source in [
+        "mod item;",
+        r#"#[cfg_attr(feature="via",path="alternate.rs")] mod item;"#,
+        r#"#[cfg_attr(unix,path="alternate.rs")] mod item;"#,
+    ] {
+        let base = input(
+            &[
+                ("Cargo.toml", "[package]\nname='client'\nversion='0.1.0'\n"),
+                ("src/lib.rs", source),
+                ("src/item.rs", "pub fn first(){}"),
+                ("src/item/mod.rs", "pub fn second(){}"),
+                ("src/alternate.rs", "pub fn alternate(){}"),
+            ],
+            &[("PF-PSM-FIXTURE", "")],
+            &[],
+            &[],
+        );
+        assert!(matches!(
+            compile_program_semantic_model(&base),
+            Err(ProgramSemanticError::UnresolvedModule(_))
+        ));
     }
 }

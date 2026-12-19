@@ -220,7 +220,7 @@ fn repeated_snapshot_analysis_is_byte_fact_deterministic() {
     let second = observe_rust_implementation(&input).expect("fixture repeats");
     assert_eq!(first, second);
     assert_eq!(first.snapshot_fingerprint(), "sha256:fixture");
-    assert_eq!(first.analyzer_version(), "1.1.2");
+    assert_eq!(first.analyzer_version(), "1.1.3");
     assert_eq!(first.module_dependencies().len(), 1);
     let edge = &first.module_dependencies()[0];
     assert_eq!(edge.source_module(), "AF-CONSUMER-0001");
@@ -303,6 +303,16 @@ fn check_rust_module_choices() {
     for (source, expected, problem) in [
         ("pub mod item;", None, Some("ambiguous snapshot sources")),
         (
+            r#"#[cfg_attr(feature="via",path="item.rs")] pub mod item;"#,
+            None,
+            Some("requires compiler path selection"),
+        ),
+        (
+            r#"#[cfg_attr(unix,path="item.rs")] pub mod item;"#,
+            None,
+            Some("requires compiler path selection"),
+        ),
+        (
             "#[path=\"item.rs\"] pub mod item;",
             Some("src/item.rs"),
             None,
@@ -370,8 +380,15 @@ fn check_guarded_rust_routes() {
                 #[cfg(feature="via")]
                 fn call() -> u8 { bridge::answer() }
             }
+            #[cfg(feature="via")]
+            mod guarded;
             pub fn always() { std::thread::yield_now(); }
         "#,
+            ),
+            ("src/guarded.rs", "pub mod nested;"),
+            (
+                "src/guarded/nested.rs",
+                "pub fn read()->u8 { bridge::answer() }",
             ),
         ],
         [("PF-FIXTURE", "")],
@@ -393,7 +410,7 @@ fn check_guarded_rust_routes() {
             _ => {}
         }
     }
-    assert_eq!((guarded, plain), (3, 1));
+    assert_eq!((guarded, plain), (4, 1));
 }
 
 /// `T-AF-IMPLEMENTATION-OBSERVATION-0001-R02-001`
