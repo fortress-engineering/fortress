@@ -22,6 +22,10 @@ Maintainers update Data through reviewed semantic changes; schema versions chang
 
 ## Files
 
+### [`go_command_host_v1.json`](../_data/go_command_host_v1.json)
+
+Registers an external Go command analyzer and independently pinned compiler, SDK, build inventory and exact evidence for audit or certification.
+
 ### [`go_test_registration_v1.json`](../_data/go_test_registration_v1.json)
 
 Defines the independent, externally pinned Go test declaration worker and its

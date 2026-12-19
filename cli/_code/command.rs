@@ -9,7 +9,7 @@ use std::fmt::{self, Display, Formatter};
 use fortress_core::identity::{StableId, StableIdError};
 
 pub(super) const LAYOUT_USAGE: &str = "fortress layout inspect path [--tracked-paths file sha256:digest] (--profile file sha256:digest | --profile-at directory file sha256:digest)...";
-pub(super) const CERTIFICATION_USAGE: &str = "fortress certify [path] [--evidence-inputs selection [--provider-policy host-policy]] [--format human|json] [--bundle-output directory --predicate-type uri] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory [--go-analysis-host v8-or-v9-registration [--with-rust-suite]]]";
+pub(super) const CERTIFICATION_USAGE: &str = "fortress certify [path] [--evidence-inputs selection [--provider-policy host-policy]] [--format human|json] [--bundle-output directory --predicate-type uri] [--evidence-output path] [--certification-output path] [--verified-bfg-output path] [--projection-output-dir path] [--audit-output path] [--go-command-host registration | --go-host registration --go-tool executable --go-tool-sha sha256 --go-scratch directory [--go-analysis-host v8-or-v9-registration [--with-rust-suite]]]";
 
 const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
@@ -164,7 +164,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "audit",
         aliases: &[],
         description: "Build and evaluate a stabilized repository snapshot.",
-        usage: "fortress audit [path] [--format human|json] | fortress audit PROJECT --go-host HOST_REGISTRATION [--format human|json] | fortress audit PROJECT --go-workspace-v8 HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]; fortress audit PROJECT --go-workspace-v7 HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]; fortress audit PROJECT --go-workspace-v6 HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]; fortress audit PROJECT --go-workspace HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
+        usage: "fortress audit [path] [--format human|json] | fortress audit PROJECT (--go-host | --go-command-host) HOST_REGISTRATION [--format human|json] | fortress audit PROJECT --go-workspace-v8 HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]; fortress audit PROJECT --go-workspace-v7 HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]; fortress audit PROJECT --go-workspace-v6 HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]; fortress audit PROJECT --go-workspace HOST_REGISTRATION go.work ENTRY_PACKAGE TARGET_OS TARGET_ARCH [--format human|json]",
     },
     CommandDescriptor {
         id: "CMD-FINDING-CHECK",

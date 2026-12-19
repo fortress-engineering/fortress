@@ -2258,7 +2258,31 @@ fn certification_command_is_registered_with_exact_profile_surface() {
     assert!(descriptor.usage().contains("--with-rust-suite"));
     assert!(descriptor.usage().contains("--evidence-inputs"));
     assert!(descriptor.usage().contains("--provider-policy"));
+    assert!(descriptor.usage().contains("--go-command-host"));
     for args in [
+        vec!["certify", "--go-command-host"],
+        vec!["certify", "--go-command-host", "--format"],
+        vec![
+            "certify",
+            "--go-command-host",
+            "a",
+            "--go-command-host",
+            "b",
+        ],
+        vec!["certify", "--go-command-host", "a", "--with-rust-suite"],
+        vec![
+            "certify",
+            "--go-command-host",
+            "a",
+            "--go-host",
+            "tests",
+            "--go-tool",
+            "go",
+            "--go-tool-sha",
+            "sha256",
+            "--go-scratch",
+            "tmp",
+        ],
         vec!["certify", "--with-rust-suite"],
         vec!["certify", "--provider-policy", "policy"],
         vec![

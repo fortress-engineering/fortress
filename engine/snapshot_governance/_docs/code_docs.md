@@ -582,6 +582,10 @@ Evaluates a proposed policy or profile change on exact immutable bytes through S
 
 Observes exact governed endpoints and composes existing migration, Standard and optional admission services. A second physical observation checks current source before exposing a proposal. The adapter produces no authority, application receipt, or certificate.
 
+### [`go_commands.rs`](../_code/go_commands.rs)
+
+Checks host-selected compiler groups against the exact Snapshot and a separately pinned command syntax collector. Direct external imports and source regions feed shared architecture evaluation. Command analysis provides no native test execution credit.
+
 ### [`go_observation.rs`](../_code/go_observation.rs)
 
 Captures the existing bounded physical source inventory and original selected authority before passing a closed Go request to an explicit trusted host. The host selects and supervises the pinned executable. Snapshot Governance reobserves physical source and checks the native directory identity before exposing the observation. The explicitly selected ordinary Go workspace audit invokes this helper; discovery, query, and candidate evaluation do not. The result remains separate from application assessment, governance decisions, and native certification.

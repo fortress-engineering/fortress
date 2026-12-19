@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:evidence:v1:go-named-commands",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "subject",
+    "target",
+    "compiler",
+    "toolchain",
+    "sdk",
+    "tools_archive",
+    "environment",
+    "flags",
+    "groups"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:evidence:v1:go-named-commands"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "subject": {
+      "$ref": "#/$defs/pin"
+    },
+    "target": {
+      "type": "string"
+    },
+    "compiler": {
+      "$ref": "#/$defs/digest"
+    },
+    "toolchain": {
+      "type": "string"
+    },
+    "sdk": {
+      "$ref": "#/$defs/digest"
+    },
+    "tools_archive": {
+      "$ref": "#/$defs/digest"
+    },
+    "environment": {
+      "type": "object"
+    },
+    "flags": {
+      "const": [
+        "-trimpath",
+        "-buildvcs=false",
+        "-p=1",
+        "-ldflags=-buildid="
+      ]
+    },
+    "groups": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/group"
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "target": {
+          "const": "windows-x64"
+        },
+        "toolchain": {
+          "const": "go1.22.12"
+        },
+        "environment": {
+          "const": {
+            "CGO_ENABLED": "0",
+            "GO111MODULE": "off",
+            "GOAMD64": "v1",
+            "GOARCH": "amd64",
+            "GODEBUG": "gotypesalias=0",
+            "GOENV": "off",
+            "GOEXPERIMENT": "",
+            "GOFLAGS": "",
+            "GOMAXPROCS": "2",
+            "GOPROXY": "off",
+            "GOSUMDB": "off",
+            "GOTOOLCHAIN": "local",
+            "GOVCS": "*:off",
+            "GOWORK": "off",
+            "GOOS": "windows"
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "target": {
+          "const": "linux-x64"
+        },
+        "toolchain": {
+          "const": "go1.22.2"
+        },
+        "environment": {
+          "const": {
+            "CGO_ENABLED": "0",
+            "GO111MODULE": "off",
+            "GOAMD64": "v1",
+            "GOARCH": "amd64",
+            "GODEBUG": "gotypesalias=0",
+            "GOENV": "off",
+            "GOEXPERIMENT": "",
+            "GOFLAGS": "",
+            "GOMAXPROCS": "2",
+            "GOPROXY": "off",
+            "GOSUMDB": "off",
+            "GOTOOLCHAIN": "local",
+            "GOVCS": "*:off",
+            "GOWORK": "off",
+            "GOOS": "linux"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "pin": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources",
+        "binary_sha256",
+        "imports",
+        "dependencies"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "$ref": "#/$defs/digest"
+              }
+            }
+          }
+        },
+        "binary_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "imports": {
+          "type": "array",
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          }
+        },
+        "dependencies": {
+          "type": "object",
+          "maxProperties": 256,
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "additionalProperties": {
+            "enum": [
+              "sdk",
+              "tools",
+              "mod"
+            ]
+          }
+        },
+        "library": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "preparation",
+            "package_source_ref",
+            "generated_asset_ref",
+            "export_set_ref",
+            "export_count",
+            "export_bytes"
+          ],
+          "properties": {
+            "preparation": {
+              "enum": [
+                "INSTALLED_STDLIB_GC_NO_CGO_V1",
+                "INSTALLED_STDLIB_GC_NO_CGO_PKGDEF_V2"
+              ]
+            },
+            "package_source_ref": {
+              "$ref": "#/$defs/pin"
+            },
+            "generated_asset_ref": {
+              "$ref": "#/$defs/pin"
+            },
+            "export_set_ref": {
+              "$ref": "#/$defs/pin"
+            },
+            "export_count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 160
+            },
+            "export_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 33554432
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1156,6 +1156,7 @@ struct CertificationArguments {
     projection_output_dir: Option<PathBuf>,
     audit_output: Option<PathBuf>,
     go_host: Option<GoCertificationHost>,
+    command_host: Option<PathBuf>,
     with_rust_suite: bool,
     selection: Option<PathBuf>,
     host_policy: Option<PathBuf>,
@@ -1185,6 +1186,18 @@ fn run_certify<O: Write, E: Write>(
             return Ok(EXIT_USAGE);
         }
     };
+    let command_host = match request
+        .command_host
+        .as_deref()
+        .map(|path| go_observation_command::SelectedCommandHost::read(&request.root, path))
+        .transpose()
+    {
+        Ok(host) => host,
+        Err(message) => {
+            writeln!(error, "command host admission failed: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
+    };
     let selected = selection.as_ref().map(|inputs| (inputs, &mut policy));
     let (bundle, go_review) = if let Some(host) = request.go_host.as_ref() {
         match compile_go_certification_request(&request, host, selected, error) {
@@ -1210,6 +1223,13 @@ fn run_certify<O: Write, E: Write>(
                 return Ok(EXIT_USAGE);
             }
         };
+        if let Some(command) = &command_host
+            && let Err(message) =
+                command.run(&request.root, |host, _| host.preflight(&before.digest))
+        {
+            writeln!(error, "command host admission failed: {message}")?;
+            return Ok(EXIT_USAGE);
+        }
         let execution = match controlled_cargo(&request.root, &before, &tests, None, error) {
             Ok(Some(execution)) => execution,
             Ok(None) => return Ok(EXIT_USAGE),
@@ -1235,11 +1255,25 @@ fn run_certify<O: Write, E: Write>(
             )?;
             return Ok(EXIT_USAGE);
         }
-        match compile_repository_certification_bundle_with_evidence(
-            &request.root,
-            execution,
-            selected,
-        ) {
+        let compilation = if let Some(command) = command_host {
+            command.run(&request.root, |host, launch| {
+                fortress_core::audit::go_commands::certify(
+                    &request.root,
+                    host,
+                    launch,
+                    execution,
+                    selected,
+                )
+            })
+        } else {
+            compile_repository_certification_bundle_with_evidence(
+                &request.root,
+                execution,
+                selected,
+            )
+            .map_err(|e| e.to_string())
+        };
+        match compilation {
             Ok(value) => (value, Vec::new()),
             Err(certification_error) => {
                 writeln!(
@@ -2050,6 +2084,7 @@ const HOST_FLAGS: &[&str] = &[
     "--go-tool-sha",
     "--go-scratch",
     "--go-analysis-host",
+    "--go-command-host",
 ];
 
 fn parse_certification_arguments(
@@ -2063,8 +2098,7 @@ fn parse_certification_arguments(
     let mut format = CertificationOutputFormat::Human;
     let (mut evidence_output, mut certification_output) = (None, None);
     let (mut verified_bfg_output, mut projection_output_dir, mut audit_output) = (None, None, None);
-    let (mut go_registration, mut go_analysis_registration) = (None, None);
-    let (mut go_tool, mut go_tool_sha, mut go_scratch) = (None, None, None);
+    let mut hosts = std::collections::BTreeMap::new();
     let mut args = arguments.iter();
     while let Some(argument) = args.next() {
         if argument == "--predicate-type" && predicate.is_none() {
@@ -2107,17 +2141,11 @@ fn parse_certification_arguments(
                 return Err(USAGE);
             }
         } else if HOST_FLAGS.contains(&argument.as_str()) {
-            let value = args.next().ok_or(USAGE)?;
-            let inserted = match argument.as_str() {
-                "--go-host" => go_registration.replace(PathBuf::from(value)).is_none(),
-                "--go-tool" => go_tool.replace(PathBuf::from(value)).is_none(),
-                "--go-tool-sha" => go_tool_sha.replace(value.clone()).is_none(),
-                "--go-analysis-host" => go_analysis_registration
-                    .replace(PathBuf::from(value))
-                    .is_none(),
-                _ => go_scratch.replace(PathBuf::from(value)).is_none(),
-            };
-            if !inserted {
+            let value = args
+                .next()
+                .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                .ok_or(USAGE)?;
+            if hosts.insert(argument.as_str(), value.as_str()).is_some() {
                 return Err(USAGE);
             }
         } else if argument.starts_with('-') || root.is_some() {
@@ -2128,19 +2156,25 @@ fn parse_certification_arguments(
     }
     if destination.is_some() != predicate.is_some()
         || (host_policy.is_some() && selection.is_none())
-        || (with_rust_suite && go_analysis_registration.is_none())
+        || (with_rust_suite && !hosts.contains_key("--go-analysis-host"))
     {
         return Err(USAGE);
     }
+    let path = |key: &str| hosts.get(key).map(PathBuf::from);
     let go_host = certification_host(
-        go_registration,
-        go_analysis_registration,
-        go_tool,
-        go_tool_sha,
-        go_scratch,
+        path("--go-host"),
+        path("--go-analysis-host"),
+        path("--go-tool"),
+        hosts.get("--go-tool-sha").map(|value| (*value).to_owned()),
+        path("--go-scratch"),
     )
     .map_err(|()| USAGE)?;
+    let command_host = path("--go-command-host");
+    if command_host.is_some() && go_host.is_some() {
+        return Err(USAGE);
+    }
     Ok(CertificationArguments {
+        command_host,
         selection,
         host_policy,
         portable: destination.zip(predicate),
@@ -3058,7 +3092,10 @@ fn run_audit<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    if arguments.iter().any(|argument| argument == "--go-host") {
+    if arguments
+        .iter()
+        .any(|argument| matches!(argument.as_str(), "--go-host" | "--go-command-host"))
+    {
         return go_observation_command::run_workspace_audit_auto(arguments, output, error);
     }
     if arguments

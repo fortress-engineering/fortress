@@ -22,6 +22,10 @@ Maintainers update Data through reviewed semantic changes; schema versions chang
 
 ## Files
 
+### [`go_command_build_v1.json`](../_data/go_command_build_v1.json)
+
+Records linked named-file command groups, exact compiler inputs, dependency origins and generated exports. The build record supplies no test execution evidence.
+
 ### [`python_fs_policy_v1.json`](../_data/python_fs_policy_v1.json)
 
 Defines the optional original Module policy view over the existing closed Python hypothesis. The original contract digest and exact underlying receipt remain visible. No conformance verdict or execution claim is added.

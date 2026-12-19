@@ -89,6 +89,8 @@
     "cli/_data/go_collector_schema_v7.json",
     "cli/_data/go_collector_schema_v8.json",
     "cli/_data/go_collector_schema_v9.json",
+    "cli/_data/go_command_host_v1.json",
+    "engine/snapshot_governance/_data/go_command_build_v1.json",
     "cli/_data/go_body_registration_v1.json",
     "engine/program_semantics/_data/go_body_schema_v1.json",
     "engine/program_semantics/_data/go_body_schema_v2.json",

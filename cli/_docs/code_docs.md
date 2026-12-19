@@ -107,6 +107,18 @@ Use that registration with `--go-host` for audit, affected analysis and baseline
 capture, or `--go-analysis-host` alongside the separate Test host for certify.
 Only public packages in the pinned export set are available for type checking.
 
+`audit PROJECT --go-command-host REGISTRATION` admits independently selected
+draft.3 named-file commands without running tests. The same selection on
+`certify` retains the full Rust suite. The command profile refuses Go test
+files and simultaneous workspace selection. Use the workspace hosts for
+governed Go test execution. A command observation supplies no test result.
+
+The external host pins the analyzer, compiler, SDK and exact build record.
+Its independent inventory pin covers the compact, recursively key-sorted UTF-8
+JSON object containing `groups` and `tools_archive`. The host must establish
+the complete recipe set independently before selecting evidence. Receipt
+integrity alone cannot establish who produced it.
+
 For a governed Rust and Go workspace, add `--with-rust-suite` to `certify`
 with both Go hosts. This also executes Cargo against `_data/Cargo.toml`.
 Each suite contributes its own Test evidence to the same snapshot. Follow a

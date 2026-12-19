@@ -208,6 +208,38 @@ impl SnapshotEvaluation {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SnapshotRuleEngine;
 
+#[derive(Debug)]
+pub(crate) struct CommandScope<'a> {
+    binding: &'a str,
+    separate_rules: std::collections::BTreeSet<&'static str>,
+}
+
+impl CommandScope<'_> {
+    fn separate(&self, rule: &str) -> bool {
+        self.separate_rules.contains(rule)
+    }
+
+    fn scope_detail(&self, rule: &str) -> Option<&'static str> {
+        if !self.separate(rule) {
+            return None;
+        }
+        Some(match rule {
+            ARCH_SEMANTIC_RULE_ID => {
+                "Command owners have no effective semantic policy. Command effects remain unassessed."
+            }
+            PROGRAM_ENVIRONMENT_RULE_ID | PROGRAM_RETRY_RULE_ID | PROGRAM_RECOVERY_RULE_ID => {
+                "Declared operations and terminal continuations resolve to separate Rust boundaries. Command environment behavior remains unassessed."
+            }
+            BEHAVIOR_REALIZATION_RULE_ID | BEHAVIOR_BYPASS_RULE_ID => {
+                "All opted-in checkpoint anchors resolve to separate Rust bodies. Command behavior remains unassessed."
+            }
+            _ => {
+                "Declared constraints resolve to separate Rust definitions. Command state and effects remain unassessed."
+            }
+        })
+    }
+}
+
 /// Complete snapshot-bound evidence supplied to all implemented rule families.
 #[derive(Clone, Copy, Debug)]
 pub struct CompleteEvaluationInputs<'a> {
@@ -224,6 +256,7 @@ pub struct CompleteEvaluationInputs<'a> {
     environmental_analysis: Option<&'a EnvironmentalAnalysisEvaluation>,
     reference_resolution: &'a ReferenceResolutionEvaluation,
     source_architecture: &'a SourceArchitectureEvaluation,
+    command_binding: Option<&'a CommandScope<'a>>,
     go_workspace_receipt_v8: bool,
     go_graph: Option<&'a NativeLanguageGraph>,
 }
@@ -315,6 +348,7 @@ impl<'a> CompleteEvaluationInputs<'a> {
             environmental_analysis: program_analysis.environmental,
             reference_resolution: repository.reference_resolution,
             source_architecture: repository.source_architecture,
+            command_binding: None,
             go_workspace_receipt_v8: false,
             go_graph: None,
         }
@@ -341,6 +375,7 @@ impl<'a> CompleteEvaluationInputs<'a> {
             environmental_analysis: program_analysis.environmental,
             reference_resolution: repository.reference_resolution,
             source_architecture: repository.source_architecture,
+            command_binding: None,
             go_workspace_receipt_v8: false,
             go_graph: None,
         }
@@ -359,6 +394,146 @@ impl<'a> CompleteEvaluationInputs<'a> {
             });
         }
         self
+    }
+
+    pub(crate) const fn with_command_binding(
+        mut self,
+        scope: Option<&'a CommandScope<'a>>,
+    ) -> Self {
+        self.command_binding = scope;
+        self
+    }
+
+    pub(crate) fn command_scope(
+        &self,
+        binding: Option<&'a str>,
+        sources: &[crate::implementation_observation::SourceOwnership],
+        program: &crate::program_semantics::ProgramSemanticModel,
+        contracts: &crate::semantic_analysis::ResolvedFunctionContracts,
+        states: &crate::state_effect_analysis::ResolvedStateContracts,
+        behavior: &crate::behavioral_realization::ResolvedBehaviorRealizationContracts,
+    ) -> Option<CommandScope<'a>> {
+        let binding = binding?;
+        let owners = sources
+            .iter()
+            .map(crate::implementation_observation::SourceOwnership::owner)
+            .collect::<std::collections::BTreeSet<_>>();
+        let index = program.symbol_reference_index();
+        let separate_body = |id: &str| {
+            let Ok(Some(reference)) = index.resolve(id) else {
+                return false;
+            };
+            let symbol = reference.symbol();
+            symbol.has_body()
+                && symbol.source_path().strip_suffix(".rs").is_some()
+                && !owners.contains(symbol.fortress_module())
+        };
+        let separate_functions = !owners.is_empty()
+            && contracts.contracts().next().is_some()
+            && contracts
+                .contracts()
+                .all(|function| separate_body(function.symbol()));
+        let outside_effect =
+            separate_functions && contracts.contracts().any(|f| f.effects().is_some());
+        let outside_state = separate_functions
+            && contracts
+                .contracts()
+                .any(|f| !f.state_requires().is_empty() || !f.state_ensures().is_empty())
+            && states.types().next().is_some()
+            && states.types().all(|state| {
+                program.nominal_types().iter().any(|ty| {
+                    ty.id() == state.nominal_type()
+                        && ty.provenance().path().strip_suffix(".rs").is_some()
+                        && !owners.contains(ty.fortress_module())
+                })
+            });
+        let outside_behavior = !owners.is_empty()
+            && !behavior.features().is_empty()
+            && self.behavioral_realization.is_some_and(|result| {
+                let graph = result.graph();
+                graph.bounded_analysis().is_none()
+                    && behavior.features().iter().all(|feature| {
+                        graph.flows().iter().any(|flow| flow.feature() == feature)
+                            && behavior
+                                .checkpoints()
+                                .iter()
+                                .any(|c| c.feature() == feature)
+                    })
+            })
+            && behavior.checkpoints().iter().all(|checkpoint| {
+                !checkpoint.anchors().is_empty()
+                    && checkpoint
+                        .anchors()
+                        .iter()
+                        .all(|anchor| anchor.symbol().is_some_and(separate_body))
+            });
+        let outside_policy = !owners.is_empty()
+            && self.semantic_conformance.is_some_and(|evaluation| {
+                let model = evaluation.model();
+                let summary = model.summary();
+                summary.deny_claims_passed() > 0
+                    && summary.deny_claims_passed() == summary.evaluative_deny_claims()
+                    && owners.iter().all(|id| {
+                        model.module(id).is_some_and(|module| {
+                            module.policy_state() == "UNDECLARED"
+                                && module.effective_policy().is_none()
+                                && module.conclusions().is_empty()
+                        })
+                    })
+            });
+        let outside_environment = self.separate_environment(&owners, &index);
+        Some(CommandScope {
+            binding,
+            separate_rules: [
+                outside_policy.then_some(ARCH_SEMANTIC_RULE_ID),
+                outside_environment.then_some(PROGRAM_ENVIRONMENT_RULE_ID),
+                outside_environment.then_some(PROGRAM_RETRY_RULE_ID),
+                outside_environment.then_some(PROGRAM_RECOVERY_RULE_ID),
+                outside_effect.then_some(PROGRAM_EFFECT_RULE_ID),
+                outside_state.then_some(PROGRAM_STATE_RULE_ID),
+                outside_behavior.then_some(BEHAVIOR_REALIZATION_RULE_ID),
+                outside_behavior.then_some(BEHAVIOR_BYPASS_RULE_ID),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        })
+    }
+
+    fn separate_environment(
+        &self,
+        owners: &std::collections::BTreeSet<&str>,
+        index: &crate::program_semantics::SymbolReferenceIndex<'_>,
+    ) -> bool {
+        !owners.is_empty()
+            && self.environmental_analysis.is_some_and(|analysis| {
+                let model = analysis.model();
+                let operations = model.operations();
+                if operations.is_empty()
+                    || self
+                        .semantic_analysis
+                        .is_none_or(|semantic| semantic.model().psm_digest() != model.psm_digest())
+                {
+                    return false;
+                }
+                operations.iter().all(|operation| {
+                    let Ok(Some(boundary)) = index.resolve(operation.boundary()) else {
+                        return false;
+                    };
+                    let symbol = boundary.symbol();
+                    symbol.has_body()
+                        && symbol.source_path().strip_suffix(".rs").is_some()
+                        && symbol.fortress_module() == operation.boundary_module()
+                        && !owners.contains(symbol.fortress_module())
+                        && !operation.outcomes().is_empty()
+                        && operation.outcomes().iter().all(|outcome| {
+                            outcome.terminal()
+                                && outcome.handling()
+                                    == crate::environmental_semantics::HandlingStatus::Handled
+                                && outcome.continuation() == Some(symbol.id())
+                        })
+                })
+            })
     }
 
     /// Adds verified Go v8 workspace authority for rule-specific coverage.
@@ -394,6 +569,7 @@ struct EvaluationInputs<'a> {
     environmental_analysis: Option<&'a EnvironmentalAnalysisEvaluation>,
     reference_resolution: Option<&'a ReferenceResolutionEvaluation>,
     source_architecture: Option<&'a SourceArchitectureEvaluation>,
+    command_binding: Option<&'a CommandScope<'a>>,
     go_workspace_receipt_v8: bool,
     go_graph: Option<&'a NativeLanguageGraph>,
 }
@@ -414,6 +590,7 @@ impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
             environmental_analysis: inputs.environmental_analysis,
             reference_resolution: Some(inputs.reference_resolution),
             source_architecture: Some(inputs.source_architecture),
+            command_binding: inputs.command_binding,
             go_workspace_receipt_v8: inputs.go_workspace_receipt_v8,
             go_graph: inputs.go_graph,
         }
@@ -547,6 +724,21 @@ impl SnapshotRuleEngine {
                     execution.detail
                 );
             }
+            if let Some(binding) = inputs.command_binding
+                && requires_go_coverage(rule.id(), go_test_present)
+            {
+                use std::fmt::Write as _;
+                let _ = write!(
+                    execution.detail,
+                    " Named command observation {}.",
+                    binding.binding
+                );
+                if execution.state == RuleExecutionState::Passed
+                    && let Some(detail) = binding.scope_detail(rule.id())
+                {
+                    let _ = write!(execution.detail, " {detail}");
+                }
+            }
             rules.push(execution);
             findings.append(&mut rule_findings);
         }
@@ -567,9 +759,15 @@ fn go_rule_covered(
     inputs: EvaluationInputs<'_>,
     rule_id: &str,
 ) -> bool {
+    if inputs
+        .command_binding
+        .is_some_and(|scope| scope.separate(rule_id))
+    {
+        return go_source_coverage_admitted(snapshot, inputs, SOURCE_ARTIFACT_RULE_ID);
+    }
     match rule_id {
         SOURCE_PROFILE_RULE_ID | SOURCE_ARTIFACT_RULE_ID | ARCH_REALIZATION_RULE_ID => {
-            return go_v8_source_coverage_admitted(snapshot, inputs, rule_id);
+            return go_source_coverage_admitted(snapshot, inputs, rule_id);
         }
         PROGRAM_DOMAIN_RULE_ID
         | PROGRAM_EFFECT_RULE_ID
@@ -612,7 +810,7 @@ fn go_rule_covered(
         || snapshot.files().iter().any(|file| {
             file.path().strip_suffix(".go").is_some() && !selected.contains(file.path())
         })
-        || !go_v8_source_coverage_admitted(snapshot, inputs, rule_id)
+        || !go_source_coverage_admitted(snapshot, inputs, rule_id)
         || semantic.model().psm_digest() != effects.model().psm_digest()
     {
         return false;
@@ -646,14 +844,18 @@ fn go_rule_covered(
     }
 }
 
-fn go_v8_source_coverage_admitted(
+fn go_source_coverage_admitted(
     snapshot: &RepositorySnapshot,
     inputs: EvaluationInputs<'_>,
     rule_id: &str,
 ) -> bool {
-    if !inputs.go_workspace_receipt_v8 {
-        return false;
-    }
+    let (version, archetype) = match (inputs.go_workspace_receipt_v8, inputs.command_binding) {
+        (true, None) => (QUALIFIED_GO_SOURCE_PROFILE_VERSION, "GO_PACKAGE_SOURCE"),
+        (false, Some(_)) if snapshot.standard_edition() == "1.0.0-draft.3" => {
+            ("0.3.0", "GO_COMMAND_SOURCE")
+        }
+        _ => return false,
+    };
     let Some(source) = inputs.source_architecture else {
         return false;
     };
@@ -665,12 +867,11 @@ fn go_v8_source_coverage_admitted(
             source.model().artifacts().iter().any(|artifact| {
                 artifact.path() == file.path()
                     && artifact.profile().profile_id() == Some(GO_SOURCE_PROFILE_ID)
-                    && artifact.profile().profile_version()
-                        == Some(QUALIFIED_GO_SOURCE_PROFILE_VERSION)
+                    && artifact.profile().profile_version() == Some(version)
                     && artifact.profile().status() == ArchetypeResolution::Resolved
                     && (rule_id != SOURCE_ARTIFACT_RULE_ID
                         || (artifact.has_authored_responsibility()
-                            && artifact.profile().archetype_id() == Some("GO_PACKAGE_SOURCE")
+                            && artifact.profile().archetype_id() == Some(archetype)
                             && artifact.profile().structural_facts().iter().any(|fact| {
                                 fact.kind() == "PACKAGE_CLAUSE"
                                     && fact.coverage() == RegionCoverage::Observed

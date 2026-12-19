@@ -1,5 +1,8 @@
 //! End-to-end provider-independent Snapshot Governance repository audit.
 
+#[path = "go_commands.rs"]
+pub mod go_commands;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::Write as _;
@@ -3035,6 +3038,7 @@ fn all_artifacts_present<'a>(
 
 #[derive(Default)]
 struct NativeArtifactProjection {
+    command_binding: Option<String>,
     generated: Vec<GeneratedSource>,
     observations: Vec<SourceObservation>,
     archetypes: Vec<SourceArchetypeObservation>,
@@ -5705,7 +5709,7 @@ fn compile_certification_stack_from_prepared(
     let behavioral_semantics =
         evaluate_behavioral_semantics(&ccg, prepared.standard.bundle.edition())
             .map_err(AuditError::BehavioralSemantics)?;
-    let realized = compile_certification_realization(
+    let (realized, behavior_contracts) = compile_certification_realization(
         &ccg,
         behavioral_semantics.graph(),
         &models.psm,
@@ -5726,12 +5730,24 @@ fn compile_certification_stack_from_prepared(
     let source_architecture =
         compile_source_architecture_from_native(&prepared, &ccg, Some(&models.psm), native)?;
     measurements.record("source_architecture");
+    let mut governed = conformance_ownerships(&prepared.ownerships, go_program);
+    let command_sources = prepared
+        .native_source_ownerships
+        .iter()
+        .filter(|owner| {
+            native.command_binding.is_some() && owner.source_path().strip_suffix(".go").is_some()
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if !command_sources.is_empty() {
+        governed.to_mut().extend_from_slice(&command_sources);
+    }
     let semantic_conformance = evaluate_semantic_conformance(
         &ccg,
         &models.psm,
         models.state_effect.model(),
         &architecture_realization,
-        &conformance_ownerships(&prepared.ownerships, go_program),
+        &governed,
         prepared.standard.bundle.edition(),
     )
     .map_err(AuditError::SemanticConformance)?;
@@ -5756,6 +5772,15 @@ fn compile_certification_stack_from_prepared(
     )
     .with_rust_test_observations(&prepared.rust_test_observations)
     .with_go_workspace(go_program.map(|go| go.receipt), Some(&models.psm));
+    let scope = evaluation_inputs.command_scope(
+        native.command_binding.as_deref(),
+        &command_sources,
+        &models.psm,
+        &prepared_models.contracts,
+        &prepared_models.state_contracts,
+        &behavior_contracts,
+    );
+    let evaluation_inputs = evaluation_inputs.with_command_binding(scope.as_ref());
     let evaluation = evaluate_certification_rules(
         &prepared.standard.bundle,
         &prepared.snapshot,
@@ -5799,7 +5824,7 @@ fn compile_certification_stack_from_prepared(
     measurements.record("governance_composition");
     let lifecycle_authority = prepared.finding_governance.clone();
     let mut ownerships = prepared.ownerships;
-    if go_program.is_some() {
+    if go_program.is_some() || native.command_binding.is_some() {
         ownerships.extend(prepared.native_source_ownerships);
     }
     let mut completed = PreparedCertificationStack {
@@ -6080,7 +6105,13 @@ fn compile_certification_realization(
     observed_files: &BTreeMap<String, Vec<u8>>,
     edition: &str,
     profiles: &ResolvedProfiles,
-) -> Result<BehavioralRealizationEvaluation, AuditError> {
+) -> Result<
+    (
+        BehavioralRealizationEvaluation,
+        crate::behavioral_realization::ResolvedBehaviorRealizationContracts,
+    ),
+    AuditError,
+> {
     let sources = behavior_realization_contract_sources(ccg, observed_files)?;
     let contracts = load_behavior_realization_contracts(
         ccg,
@@ -6092,7 +6123,7 @@ fn compile_certification_realization(
         sources,
     )
     .map_err(AuditError::BehaviorRealizationContracts)?;
-    evaluate_behavioral_realization_with_selection(
+    let evaluation = evaluate_behavioral_realization_with_selection(
         ccg,
         intended,
         psm,
@@ -6104,7 +6135,8 @@ fn compile_certification_realization(
         edition,
         &selected_behavior_scope(profiles),
     )
-    .map_err(AuditError::BehavioralRealization)
+    .map_err(AuditError::BehavioralRealization)?;
+    Ok((evaluation, contracts))
 }
 
 fn evaluate_certification_rules(
@@ -6952,6 +6984,8 @@ enum PreparationRequest<'a> {
 }
 
 struct PreparedAnalysisModels {
+    contracts: ResolvedFunctionContracts,
+    state_contracts: crate::state_effect_analysis::ResolvedStateContracts,
     models: AnalysisModels,
     preparation: ResidentPreparation,
     work: ResidentWork,
@@ -7138,6 +7172,8 @@ fn compile_analysis_models_prepared_from_observed(
     ];
     measurements.record("preparation_accounting");
     Ok(PreparedAnalysisModels {
+        contracts,
+        state_contracts,
         models: AnalysisModels {
             psm,
             semantic,

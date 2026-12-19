@@ -627,6 +627,99 @@ pub(super) fn collect_test_workspace<T>(
     Ok(bundle)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandRegistration {
+    #[serde(rename = "$schema")]
+    schema: String,
+    schema_version: u16,
+    analyzer: Registration,
+    compiler_sha256: String,
+    sdk_sha256: String,
+    inventory_sha256: String,
+    evidence: PathBuf,
+    evidence_sha256: String,
+}
+
+pub(super) struct SelectedCommandHost {
+    registration: CommandRegistration,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    evidence: Vec<u8>,
+}
+
+impl SelectedCommandHost {
+    pub(super) fn read(root: &Path, path: &Path) -> Result<Self, String> {
+        super::verifier_process::require_external_asset(path, root)?;
+        let bytes = super::provider_command::read_bounded(path, REGISTRATION_LIMIT)?;
+        let registration: CommandRegistration =
+            parse_public_json(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        let r = &registration;
+        if r.schema != "urn:fortress:host:v1:go-named-commands"
+            || r.schema_version != 1
+            || r.analyzer.schema != SCHEMA
+            || r.analyzer.schema_version != 1
+        {
+            return Err("UNSUPPORTED_GO_COMMAND_REGISTRATION".into());
+        }
+        super::verifier_process::require_external_asset(&r.analyzer.executable, root)?;
+        super::verifier_process::require_external_asset(&r.evidence, root)?;
+        let evidence = super::provider_command::read_bounded(&r.evidence, 1 << 20)?;
+        if digest(&evidence) != r.evidence_sha256 {
+            return Err("GO_COMMAND_EVIDENCE_MISMATCH".into());
+        }
+        Ok(Self {
+            registration,
+            path: path.to_owned(),
+            bytes,
+            evidence,
+        })
+    }
+
+    pub(super) fn run<T>(
+        &self,
+        root: &Path,
+        apply: impl FnOnce(
+            &fortress_core::audit::go_commands::CommandHost<'_>,
+            &mut dyn FnMut(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+        ) -> Result<T, fortress_core::audit::AuditError>,
+    ) -> Result<T, String> {
+        let r = &self.registration;
+        let (_, context) = prepare_command(Mode::Legacy, &r.analyzer, &self.path, &self.bytes)?;
+        let host = fortress_core::audit::go_commands::CommandHost {
+            evidence: &self.evidence,
+            evidence_sha256: &r.evidence_sha256,
+            compiler_sha256: &r.compiler_sha256,
+            sdk_sha256: &r.sdk_sha256,
+            inventory_sha256: &r.inventory_sha256,
+            pin: GoCollectorPin {
+                executable_sha256: &r.analyzer.executable_sha256,
+                supervisor_context_sha256: &context,
+                go_toolchain: &r.analyzer.toolchain,
+            },
+        };
+        let output = apply(&host, &mut |wire| {
+            super::verifier_process::require_external_asset(&r.analyzer.executable, root)
+                .map_err(GoObservationError::Execution)?;
+            let (mut command, current) =
+                prepare_command(Mode::Legacy, &r.analyzer, &self.path, &self.bytes)
+                    .map_err(GoObservationError::Execution)?;
+            if current != context {
+                return Err(GoObservationError::UnsupportedContext);
+            }
+            command.arg("--observe-go-command-source-v1");
+            run_collector(command, wire, &r.analyzer.executable_sha256)
+        })
+        .map_err(|e| e.to_string())?;
+        let current = Self::read(root, &self.path)?;
+        if self.bytes != current.bytes || self.evidence != current.evidence {
+            return Err("GO_COMMAND_HOST_CHANGED".into());
+        }
+        Ok(output)
+    }
+}
+
 /// Uses an explicitly authorized host while selecting the complete root workspace.
 pub(super) fn run_workspace_audit_auto<O: Write, E: Write>(
     arguments: &[String],
@@ -636,26 +729,36 @@ pub(super) fn run_workspace_audit_auto<O: Write, E: Write>(
     let [root, flag, registration, options @ ..] = arguments else {
         writeln!(
             error,
-            "usage: fortress audit PROJECT --go-host HOST_REGISTRATION [--format human|json]"
+            "usage: fortress audit PROJECT (--go-host|--go-command-host) HOST_REGISTRATION [--format human|json]"
         )?;
         return Ok(super::EXIT_USAGE);
     };
-    if flag != "--go-host" || !matches!(options, [] | [_, _]) {
+    if !matches!(flag.as_str(), "--go-host" | "--go-command-host")
+        || !matches!(options, [] | [_, _])
+    {
         writeln!(
             error,
-            "usage: fortress audit PROJECT --go-host HOST_REGISTRATION [--format human|json]"
+            "usage: fortress audit PROJECT (--go-host|--go-command-host) HOST_REGISTRATION [--format human|json]"
         )?;
         return Ok(super::EXIT_USAGE);
     }
-    let result = (|| {
+    let result: Result<_, String> = (|| {
         let format = match options {
             [] => super::AuditFormat::Human,
             [flag, value] if flag == "--format" => {
                 super::parse_audit_format(value).map_err(str::to_owned)?
             }
-            _ => return Err("Unsupported Go workspace audit arguments.".into()),
+            _ => return Err("Unsupported Go audit arguments.".into()),
         };
         let registration = Path::new(registration);
+        if flag == "--go-command-host" {
+            let root = Path::new(root);
+            let selected = SelectedCommandHost::read(root, registration)?;
+            let audit = selected.run(root, |host, launch| {
+                fortress_core::audit::go_commands::audit(root, host, launch)
+            })?;
+            return Ok((audit, format));
+        }
         let mode = match workspace_host_mode(registration)? {
             9 => Mode::WorkspaceV9,
             8 => Mode::WorkspaceV8,
@@ -680,6 +783,12 @@ pub(super) fn run_workspace_audit_auto<O: Write, E: Write>(
         )?;
         Ok((audit, format))
     })();
+    if flag == "--go-command-host"
+        && let Err(failure) = &result
+    {
+        writeln!(error, "Go command audit failed: {}", readable_text(failure))?;
+        return Ok(super::EXIT_USAGE);
+    }
     write_workspace_audit(result, output, error)
 }
 
@@ -759,7 +868,7 @@ fn collect_workspace_audit(
         [flag, value] if flag == "--format" => {
             super::parse_audit_format(value).map_err(str::to_owned)?
         }
-        _ => return Err("Unsupported Go workspace audit arguments.".into()),
+        _ => return Err("Unsupported Go audit arguments.".into()),
     };
     let root = Path::new(root)
         .canonicalize()
