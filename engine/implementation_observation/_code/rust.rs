@@ -668,6 +668,55 @@ fn build_namespaces(
     Ok((all_namespaces, contexts))
 }
 
+/// Intersects one rustc unit's verified input inventory with its structural
+/// module tree. A dep-info entry alone may be data read by an include macro.
+/// Missing and unsupported paths confer no module evidence. The caller must
+/// separately verify harness outcomes and the build that supplied the files.
+///
+/// # Errors
+/// Returns a source admission or parse error for a reachable Rust module.
+pub fn compiled_rust_module_sources(
+    root: &str,
+    files: &BTreeMap<String, &[u8]>,
+) -> Result<std::collections::BTreeSet<String>, ImplementationObservationError> {
+    let mut reached = std::collections::BTreeSet::new();
+    let mut pending = vec![root.to_owned()];
+    let mut queue = VecDeque::new();
+    while let Some(path) = pending.pop() {
+        let Some(bytes) = files.get(&path) else {
+            continue;
+        };
+        if !reached.insert(path.clone()) {
+            continue;
+        }
+        let syntax = parse_source(&path, bytes)?;
+        collect_modules(&syntax.items, &path, path == root, &[], false, &mut queue);
+        while let Some(module) = queue.pop_front() {
+            match module {
+                DiscoveredModule::Inline {
+                    items, source_path, ..
+                } => {
+                    collect_modules(&items, &source_path, false, &[], false, &mut queue);
+                }
+                DiscoveredModule::External {
+                    source_path,
+                    declared_path,
+                    explicit_path,
+                    ..
+                } => {
+                    if let Ok(child) =
+                        resolve_module_file(&source_path, &declared_path, explicit_path, files)
+                    {
+                        pending.push(child);
+                    }
+                }
+                DiscoveredModule::Unsupported(_) => {}
+            }
+        }
+    }
+    Ok(reached)
+}
+
 fn parse_source(path: &str, bytes: &[u8]) -> Result<syn::File, ImplementationObservationError> {
     let source = std::str::from_utf8(bytes)
         .map_err(|_| ImplementationObservationError::NonUtf8Rust(path.into()))?;

@@ -1916,11 +1916,36 @@ fn collect_rust_test_sources(
             "rustc dependency record differs from Cargo test target",
         ));
     }
-    compiled.extend(
-        inputs
-            .iter()
-            .filter_map(|p| p.strip_prefix(root).ok().map(PathBuf::from)),
-    );
+    let relative = |path: &std::path::Path| {
+        path.strip_prefix(root)
+            .ok()?
+            .to_str()
+            .map(|p| p.replace('\\', "/"))
+    };
+    let Some(entry) = relative(&source) else {
+        return Ok(());
+    };
+    // A .rs file can be a data dependency. Only count sources reachable
+    // through module declarations in this exact compiler artifact.
+    let mut sources = std::collections::BTreeMap::new();
+    for path in inputs {
+        if let Some(name) = relative(&path) {
+            let bytes = provider_command::read_bounded(
+                &path,
+                fortress_core::observation::MAX_SOURCE_UNIT_BYTES,
+            )
+            .map_err(io::Error::other)?;
+            sources.insert(name, bytes);
+        }
+    }
+    let files = sources
+        .iter()
+        .map(|(name, bytes)| (name.clone(), bytes.as_slice()))
+        .collect();
+    let modules =
+        fortress_core::implementation_observation::compiled_rust_module_sources(&entry, &files)
+            .map_err(io::Error::other)?;
+    compiled.extend(modules.into_iter().map(PathBuf::from));
     Ok(())
 }
 

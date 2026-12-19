@@ -17,7 +17,6 @@ pub use native_dependency::{
 #[path = "rust.rs"]
 mod rust;
 
-pub use rust::observe_rust_implementation;
 pub use rust::{
     CargoAnalysisTerritoryObservation, CargoSourceRole, CargoTargetObservation,
     observe_cargo_analysis_territories,
@@ -25,6 +24,7 @@ pub use rust::{
 pub(crate) use rust::{
     ModuleSourceError, join_path, resolve_module_file, resolve_observed_path, rust_module_path,
 };
+pub use rust::{compiled_rust_module_sources, observe_rust_implementation};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};

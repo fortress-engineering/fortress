@@ -3207,7 +3207,20 @@ fn certification_rejects_same_name_from_a_different_cargo_target() {
     fs::write(&declared, original).unwrap();
     let restored = certify("suite");
     assert_eq!(selected.stdout, restored.stdout);
-    let replaced = certify("shadow");
+    assert_shadow_rejected(&certify("shadow"));
+    let shadow = root.join("engine/_code/shadow.rs");
+    let body = fs::read_to_string(&shadow).unwrap();
+    // rustc lists include_str! inputs in dep-info even though the declared
+    // test has never been compiled or run by this target.
+    fs::write(
+        shadow,
+        format!("{body}\nconst _: &str = include_str!(\"declared.rs\");\n"),
+    )
+    .unwrap();
+    assert_shadow_rejected(&certify("shadow"));
+}
+
+fn assert_shadow_rejected(replaced: &Output) {
     let diagnostics = String::from_utf8_lossy(&replaced.stderr);
     assert_eq!(
         replaced.status.code(),
