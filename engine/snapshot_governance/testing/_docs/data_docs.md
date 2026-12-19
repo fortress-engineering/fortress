@@ -334,3 +334,7 @@ Replays compiler-bound package and receiver field accesses, a local shadow and a
 ### [`go_constant_response_v9.json`](../_data/go_constant_response_v9.json)
 
 Replays a Go constant comparison for the owned Boolean postcondition test.
+
+### [Go workspace resources](../_data/go_resources_response_v9.json)
+
+Replays the expanded Windows compiler export set with nested address calls, a deferred removal and context cancellation. Substituting the older export set cannot establish these imports.

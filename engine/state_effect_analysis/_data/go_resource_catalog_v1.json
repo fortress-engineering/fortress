@@ -1,0 +1,200 @@
+{
+  "$schema": "urn:fortress:schema:v1:operation-summary-catalog",
+  "schema_version": 1,
+  "id": "fortress-scoped-go-resource-operation-summaries",
+  "producer_version": "native-resource-v1.0",
+  "summaries": [
+    {
+      "id": "operation:go_stdlib::net::Dial:linux-amd64",
+      "operation_selector": "go_stdlib::net::Dial",
+      "toolchain_or_package_source_digest": "sha256:db2cb142b50bcb4fb30ce15400570db41a19ccdb8f7d5a8a060db2b3d21d8bb4",
+      "supported_versions": [
+        "go1.22.2"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "linux/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "network.connect"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:13be3731c5900e1d08bdb62c07ee936ce0462c3aa3a42c1e263e1e6f1f303abc",
+        "source-inventory:sha256:db2cb142b50bcb4fb30ce15400570db41a19ccdb8f7d5a8a060db2b3d21d8bb4"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::net::Dial:windows-amd64",
+      "operation_selector": "go_stdlib::net::Dial",
+      "toolchain_or_package_source_digest": "sha256:7baf99faf7ad3a440a1ac8a8b7b7b453c1d1b63bfaceebb8ff2183b86ac5e782",
+      "supported_versions": [
+        "go1.22.12"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "windows/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "network.connect"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:5499ace6e269074a37568731eea29760834dc2bd70a10d8afc56f7744d43cc6c",
+        "source-inventory:sha256:7baf99faf7ad3a440a1ac8a8b7b7b453c1d1b63bfaceebb8ff2183b86ac5e782"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::net::Listen:linux-amd64",
+      "operation_selector": "go_stdlib::net::Listen",
+      "toolchain_or_package_source_digest": "sha256:db2cb142b50bcb4fb30ce15400570db41a19ccdb8f7d5a8a060db2b3d21d8bb4",
+      "supported_versions": [
+        "go1.22.2"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "linux/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "network.listen"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:13be3731c5900e1d08bdb62c07ee936ce0462c3aa3a42c1e263e1e6f1f303abc",
+        "source-inventory:sha256:db2cb142b50bcb4fb30ce15400570db41a19ccdb8f7d5a8a060db2b3d21d8bb4"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::net::Listen:windows-amd64",
+      "operation_selector": "go_stdlib::net::Listen",
+      "toolchain_or_package_source_digest": "sha256:7baf99faf7ad3a440a1ac8a8b7b7b453c1d1b63bfaceebb8ff2183b86ac5e782",
+      "supported_versions": [
+        "go1.22.12"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "windows/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "network.listen"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:5499ace6e269074a37568731eea29760834dc2bd70a10d8afc56f7744d43cc6c",
+        "source-inventory:sha256:7baf99faf7ad3a440a1ac8a8b7b7b453c1d1b63bfaceebb8ff2183b86ac5e782"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::os::Remove:linux-amd64",
+      "operation_selector": "go_stdlib::os::Remove",
+      "toolchain_or_package_source_digest": "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f",
+      "supported_versions": [
+        "go1.22.2"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "linux/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "filesystem.write"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:13be3731c5900e1d08bdb62c07ee936ce0462c3aa3a42c1e263e1e6f1f303abc",
+        "source-inventory:sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f"
+      ]
+    },
+    {
+      "id": "operation:go_stdlib::os::Remove:windows-amd64",
+      "operation_selector": "go_stdlib::os::Remove",
+      "toolchain_or_package_source_digest": "sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226",
+      "supported_versions": [
+        "go1.22.12"
+      ],
+      "target_features_constraints": {
+        "targets": [
+          "windows/amd64"
+        ],
+        "features": [
+          "cgo-disabled",
+          "local-stdlib"
+        ]
+      },
+      "type_constraints": [],
+      "observed_effects": [
+        "filesystem.write"
+      ],
+      "effect_upper_bound": {
+        "state": "UNKNOWN"
+      },
+      "callback_dependencies": [],
+      "destructor_dependencies": [],
+      "completeness": "PARTIAL",
+      "authority_class": "OBSERVED",
+      "qualification_refs": [
+        "native-reference:sha256:5499ace6e269074a37568731eea29760834dc2bd70a10d8afc56f7744d43cc6c",
+        "source-inventory:sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226"
+      ]
+    }
+  ]
+}

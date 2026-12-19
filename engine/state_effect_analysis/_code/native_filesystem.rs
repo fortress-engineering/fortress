@@ -16,6 +16,7 @@ use crate::program_semantics::ContextKnowledge;
 use crate::semantic_analysis::FunctionEffect;
 
 const CATALOG: &str = include_str!("../_data/native_filesystem_catalog_v1.json");
+const RESOURCE_CATALOG: &str = include_str!("../_data/go_resource_catalog_v1.json");
 const ENVIRONMENT_CATALOG: &str = include_str!("../_data/go_environment_catalog_v1.json");
 const PYTHON_ENVIRONMENT_CATALOG: &str = include_str!("../_data/python_env_catalog_v1.json");
 const MAX_SOURCE: usize = 64 << 10;
@@ -79,6 +80,12 @@ pub enum NativeFilesystemOperation {
     GoOsReadDir,
     /// Native compiler resolved the actual standard Go os.WriteFile function.
     GoOsWriteFile,
+    /// The selected Go compiler resolved the standard os.Remove declaration.
+    GoOsRemove,
+    /// The selected Go compiler resolved the standard net.Dial declaration.
+    GoNetDial,
+    /// The selected Go compiler resolved the standard net.Listen declaration.
+    GoNetListen,
     /// The selected Go compiler resolved the standard os.LookupEnv declaration.
     GoOsLookupEnv,
     /// Compiler-resolved Go standard library `os.Getenv`.
@@ -103,6 +110,9 @@ impl NativeFilesystemOperation {
             Self::GoOsReadFile
             | Self::GoOsReadDir
             | Self::GoOsWriteFile
+            | Self::GoOsRemove
+            | Self::GoNetDial
+            | Self::GoNetListen
             | Self::GoOsLookupEnv
             | Self::GoOsGetenv
             | Self::GoOsEnviron
@@ -118,6 +128,9 @@ impl NativeFilesystemOperation {
             Self::GoOsReadFile => "go_stdlib::os::ReadFile",
             Self::GoOsReadDir => "go_stdlib::os::ReadDir",
             Self::GoOsWriteFile => "go_stdlib::os::WriteFile",
+            Self::GoOsRemove => "go_stdlib::os::Remove",
+            Self::GoNetDial => "go_stdlib::net::Dial",
+            Self::GoNetListen => "go_stdlib::net::Listen",
             Self::GoOsLookupEnv => "go_stdlib::os::LookupEnv",
             Self::GoOsGetenv => "go_stdlib::os::Getenv",
             Self::GoOsEnviron => "go_stdlib::os::Environ",
@@ -134,7 +147,11 @@ impl NativeFilesystemOperation {
     const fn expected_effect(self) -> FunctionEffect {
         match self {
             Self::GoOsReadFile | Self::GoOsReadDir => FunctionEffect::FilesystemRead,
-            Self::GoOsWriteFile | Self::PythonPathWriteBytes => FunctionEffect::FilesystemWrite,
+            Self::GoOsWriteFile | Self::GoOsRemove | Self::PythonPathWriteBytes => {
+                FunctionEffect::FilesystemWrite
+            }
+            Self::GoNetDial => FunctionEffect::NetworkConnect,
+            Self::GoNetListen => FunctionEffect::NetworkListen,
             Self::GoOsLookupEnv | Self::GoOsGetenv | Self::GoOsEnviron | Self::PythonOsGetenv => {
                 FunctionEffect::EnvironmentRead
             }
@@ -174,13 +191,16 @@ pub(super) struct NativeOperationEffect {
 
 fn go_operation(package: &str, name: &str) -> Option<NativeFilesystemOperation> {
     use NativeFilesystemOperation::{
-        GoOsClearenv, GoOsEnviron, GoOsGetenv, GoOsLookupEnv, GoOsReadDir, GoOsReadFile,
-        GoOsSetenv, GoOsUnsetenv, GoOsWriteFile,
+        GoNetDial, GoNetListen, GoOsClearenv, GoOsEnviron, GoOsGetenv, GoOsLookupEnv, GoOsReadDir,
+        GoOsReadFile, GoOsRemove, GoOsSetenv, GoOsUnsetenv, GoOsWriteFile,
     };
     match (package, name) {
         ("os", "ReadFile") => Some(GoOsReadFile),
         ("os", "ReadDir") => Some(GoOsReadDir),
         ("os", "WriteFile") => Some(GoOsWriteFile),
+        ("os", "Remove") => Some(GoOsRemove),
+        ("net", "Dial") => Some(GoNetDial),
+        ("net", "Listen") => Some(GoNetListen),
         ("os", "LookupEnv") => Some(GoOsLookupEnv),
         ("os", "Getenv") => Some(GoOsGetenv),
         ("os", "Environ") => Some(GoOsEnviron),
@@ -200,12 +220,17 @@ fn standard_context(
     let Some((os, arch)) = target.target.split_once('/') else {
         return Ok(None);
     };
-    let Some(sdk) = GoFilesystemLibraryPin::workspace(os, arch, toolchain, &target.export_set_ref)
-    else {
+    let Some(sdk) = GoFilesystemLibraryPin::workspace_package(
+        os,
+        arch,
+        toolchain,
+        &target.export_set_ref,
+        &target.package,
+    ) else {
         return Ok(None);
     };
     let declaration_sha256 = sdk
-        .declaration_digest(&target.name, toolchain, os, arch)
+        .package_declaration_digest(&target.package, &target.name, toolchain, os, arch)
         .map_err(|error| Error::InvalidSummaryContext(error.to_string()))?;
     let context = SummaryContext::go_standard(sdk.package_source_ref, toolchain, &target.target);
     Ok(Some((declaration_sha256, context)))
@@ -215,10 +240,12 @@ pub(super) fn native_operation_effects(
     psm: &crate::program_semantics::ProgramSemanticModel,
 ) -> Result<Vec<NativeOperationEffect>, super::StateEffectAnalysisError> {
     use super::StateEffectAnalysisError as Error;
+    use NativeFilesystemOperation as Op;
 
     let mut rows = Vec::new();
     let mut filesystem = None;
     let mut environment = None;
+    let mut resources = None;
     for graph in psm
         .native_graphs()
         .into_iter()
@@ -240,26 +267,28 @@ pub(super) fn native_operation_effects(
             let Some(operation) = go_operation(&target.package, &target.name) else {
                 continue;
             };
-            let (slot, source) = if matches!(
-                operation.expected_effect(),
-                FunctionEffect::EnvironmentRead | FunctionEffect::EnvironmentWrite
-            ) {
-                (&mut environment, ENVIRONMENT_CATALOG)
-            } else {
-                (&mut filesystem, CATALOG)
+            let (slot, source) = match operation {
+                Op::GoNetDial | Op::GoNetListen | Op::GoOsRemove => {
+                    (&mut resources, RESOURCE_CATALOG)
+                }
+                Op::GoOsLookupEnv
+                | Op::GoOsGetenv
+                | Op::GoOsEnviron
+                | Op::GoOsSetenv
+                | Op::GoOsUnsetenv
+                | Op::GoOsClearenv => (&mut environment, ENVIRONMENT_CATALOG),
+                _ => (&mut filesystem, CATALOG),
             };
             let Some((declaration_sha256, context)) = standard_context(target, &graph.toolchain)?
             else {
                 continue;
             };
-            if slot.is_none() {
-                *slot = Some(
+            let catalog = match slot {
+                Some(catalog) => catalog,
+                None => slot.insert(
                     OperationSummaryCatalog::from_json_str(source)
                         .map_err(Error::OperationSummary)?,
-                );
-            }
-            let Some(catalog) = slot.as_ref() else {
-                return Err(Error::UnacceptedSummaryAuthority);
+                ),
             };
             let disposition = classify_standard(
                 NativeFilesystemLanguage::Go,

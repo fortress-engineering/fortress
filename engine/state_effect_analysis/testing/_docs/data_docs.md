@@ -37,3 +37,7 @@ Retains a standalone native Go program and its two target results for file and d
 ### [`native_filesystem_reference_v1.json`](../_data/native_filesystem_reference_v1.json)
 
 Binds the independently frozen Go and Python source occurrences to the exact reviewed library contexts, declaration receipts, and expected dispositions on Windows and Linux amd64. These test inputs distinguish structural binding checks from actual controlled native execution.
+
+### [Go resource reference](../_data/go_resource_reference_v1.json)
+
+Retains the loopback and temporary-file control source with its Windows and Linux execution records. Each resource summary references the digest of the compact, sorted target record, which includes the source digest.

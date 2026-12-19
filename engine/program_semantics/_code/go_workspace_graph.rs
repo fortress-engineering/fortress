@@ -17,6 +17,10 @@ use super::{
 };
 type Declarations = BTreeMap<(String, Span), String>;
 
+fn nested_call_id(start_id: &str, end: usize) -> String {
+    fact_id(&["go-exact-snapshot-call-v2", start_id, &end.to_string()])
+}
+
 fn declared_owners(
     ownerships: &[SourceOwnership],
 ) -> Result<BTreeMap<&str, &str>, GoObservationError> {
@@ -389,6 +393,12 @@ impl GoNativeWorkspaceObservation {
                     Ok(id)
                 }
             };
+            let shared = NativeGraphCall::shared_starts(
+                package
+                    .calls
+                    .iter()
+                    .map(|c| (c.span.path.as_str(), c.span.start_byte)),
+            );
             for call in &package.calls {
                 let caller_kind = call
                     .caller_kind
@@ -413,6 +423,9 @@ impl GoNativeWorkspaceObservation {
                     CallerKind::PackageInitializer => scope(&call.span, false)?,
                 };
                 let mut edge = self.graph_call(&package.import_path, call, caller, declarations)?;
+                if shared.contains(&(call.span.path.as_str(), call.span.start_byte)) {
+                    edge.id = nested_call_id(&edge.id, call.span.end_byte);
+                }
                 if let Some(target) = &call.literal_target {
                     edge.callee = Some(scope(&target.declaration, true)?);
                 }

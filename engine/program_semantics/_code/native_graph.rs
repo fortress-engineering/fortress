@@ -141,6 +141,15 @@ pub struct NativeGraphCall {
 }
 
 impl NativeGraphCall {
+    // In f().g(), two calls start at f. Both graph and affected identities
+    // must distinguish the spans without rekeying ordinary historical sites.
+    pub(crate) fn shared_starts<'a>(
+        sites: impl Iterator<Item = (&'a str, usize)>,
+    ) -> BTreeSet<(&'a str, usize)> {
+        let mut seen = BTreeSet::new();
+        sites.filter(|&site| !seen.insert(site)).collect()
+    }
+
     pub(crate) const fn transfers_boolean(&self) -> bool {
         self.forwards_result || self.negates_result
     }

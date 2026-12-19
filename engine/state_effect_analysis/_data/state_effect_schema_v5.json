@@ -74,7 +74,7 @@
           "declaration_sha256": { "$ref": "#/$defs/digest" },
           "catalog_digest": { "$ref": "#/$defs/digest" },
           "summary_id": { "type": "string", "minLength": 1 },
-          "effects": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "enum": ["filesystem.write", "environment.read"] } },
+          "effects": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "enum": ["filesystem.read", "filesystem.write", "environment.read", "environment.write", "network.connect", "network.listen"] } },
           "upper_bound": { "const": { "state": "UNKNOWN" } },
           "qualification_refs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
           "context": { "$ref": "#/$defs/summary_context" }

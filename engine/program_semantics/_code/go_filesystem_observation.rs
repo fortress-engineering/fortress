@@ -19,6 +19,32 @@ pub(crate) enum GoStandardOperation {
 }
 
 impl GoFilesystemLibraryPin<'static> {
+    pub(crate) fn workspace_package(
+        os: &str,
+        arch: &str,
+        toolchain: &str,
+        actual: &str,
+        package: &str,
+    ) -> Option<Self> {
+        let mut sdk = Self::workspace(os, arch, toolchain, actual)?;
+        match package {
+            "os" => Some(sdk),
+            "net" if actual != Self::qualified(os, arch, toolchain)?.export_set_ref => {
+                sdk.package_source_ref = match os {
+                    "linux" => {
+                        "sha256:db2cb142b50bcb4fb30ce15400570db41a19ccdb8f7d5a8a060db2b3d21d8bb4"
+                    }
+                    "windows" => {
+                        "sha256:7baf99faf7ad3a440a1ac8a8b7b7b453c1d1b63bfaceebb8ff2183b86ac5e782"
+                    }
+                    _ => return None,
+                };
+                Some(sdk)
+            }
+            _ => None,
+        }
+    }
+
     // The workspace worker embeds additional gc definitions. An os operation
     // still requires the exact target SDK, with the actual workspace set bound
     // into its declaration identity. Historical workers retain their old set.
@@ -69,8 +95,19 @@ impl GoFilesystemLibraryPin<'_> {
         os: &str,
         arch: &str,
     ) -> Result<String, GoObservationError> {
+        self.package_declaration_digest("os", symbol, toolchain, os, arch)
+    }
+
+    pub(crate) fn package_declaration_digest(
+        self,
+        package: &str,
+        symbol: &str,
+        toolchain: &str,
+        os: &str,
+        arch: &str,
+    ) -> Result<String, GoObservationError> {
         let declaration = [
-            "os",
+            package,
             symbol,
             self.package_source_ref,
             self.export_set_ref,

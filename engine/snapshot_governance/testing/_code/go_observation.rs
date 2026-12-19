@@ -6782,6 +6782,78 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         check_ssa_operation_binding(&response, analyze);
         verify_operation_contract(&fixture, selection, &pin, &response, wire);
         verify_alias_dispatch(&fixture, selection, &pin);
+        verify_resource_operations(selection, &pin);
+    }
+
+    fn verify_resource_operations(
+        selection: impl Fn() -> GoWorkspaceSelection<'static>,
+        base: &GoCollectorPin<'_>,
+    ) {
+        let fixture = profile_workspace("workspace-v9-resources");
+        fs::write(
+            fixture.root.join("beta/beta.go"),
+            r#"package beta
+import ("context";"net";"os")
+func Network() {
+    ctx,cancel:=context.WithCancel(context.Background())
+    defer cancel()
+    defer os.Remove("temporary")
+    l,err:=net.Listen("tcp4","127.0.0.1:0")
+    if err!=nil{return}
+    defer l.Close()
+    _,_=net.Dial("tcp4",l.Addr().String())
+    _=ctx.Err()
+}
+"#,
+        )
+        .unwrap();
+        let pin = GoCollectorPin {
+            executable_sha256: "sha256:5815ab9fa633b5ad5183c92ea7e4d8db98640d88de773d9d67587afa9684cee6",
+            ..*base
+        };
+        let wire = include_bytes!("../_data/go_resources_response_v9.json");
+        let mut response: Value = serde_json::from_slice(wire).unwrap();
+        let digest = response["request_sha256"].clone();
+        let analyze = |bytes: &[u8]| {
+            fortress_core::audit::compile_repository_state_effect_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                &pin,
+                |request| {
+                    assert_eq!(digest, fortress_core::portable::digest(request));
+                    Ok(bytes.to_vec())
+                },
+                9,
+            )
+        };
+        let model = serde_json::to_value(analyze(wire).unwrap().model()).unwrap();
+        let schema = registered_schema_path(
+            "engine/state_effect_analysis/_data/state_effect_schema_v5.json",
+        );
+        jsonschema::draft202012::validate(&schema, &model).unwrap();
+        let mut effects = model["native_operation_effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|op| {
+                assert_eq!(op["upper_bound"]["state"], "UNKNOWN");
+                op["effects"][0].as_str().unwrap()
+            })
+            .collect::<Vec<_>>();
+        effects.sort_unstable();
+        assert_eq!(
+            effects,
+            ["filesystem.write", "network.connect", "network.listen"]
+        );
+        let mut invalid = model.clone();
+        invalid["native_operation_effects"][0]["effects"][0] = json!("unknown.effect");
+        assert!(jsonschema::draft202012::validate(&schema, &invalid).is_err());
+        response["standard_export_set_ref"] =
+            json!("sha256:4ff2871ac521be941d7da0eaef51d1a90a6e30a504774a8b043a03943e1798bc");
+        let mut stale = serde_json::to_vec(&response).unwrap();
+        stale.push(b'\n');
+        assert!(analyze(&stale).is_err());
     }
 
     fn operation_fixture() -> Fixture {

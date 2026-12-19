@@ -1,0 +1,41 @@
+{
+  "source": "package resource\nimport (\"net\"; \"os\"; \"testing\"; \"context\"; \"time\")\nfunc Transfer() bool {\n l,e:=net.Listen(\"tcp4\",\"127.0.0.1:0\")\n if e!=nil{return false}\n defer l.Close()\n done:=make(chan bool,1)\n go func(){\n  c,e:=l.Accept()\n  if e!=nil{done<-false;return}\n  defer c.Close()\n  n,e:=c.Write([]byte(\"x\"))\n  done<-n==1&&e==nil\n }()\n c,e:=net.Dial(\"tcp4\",l.Addr().String())\n if e!=nil{return false}\n defer c.Close()\n var b [1]byte\n n,e:=c.Read(b[:])\n return n==1&&b[0]==120&&e==nil&&<-done\n}\nfunc RemoveLater(){defer os.Remove(\"temporary\")}\nfunc TestWitness(t *testing.T){\n if !Transfer(){t.Fatal(\"transfer\")}\n t.Log(\"tcp4 loopback Listen Dial one byte\")\n if e:=os.WriteFile(\"temporary\",[]byte(\"t\"),0600);e!=nil{t.Fatal(e)}\n RemoveLater()\n if _,e:=os.Stat(\"temporary\");!os.IsNotExist(e){t.Fatal(e)}\n t.Log(\"deferred Remove absent\")\n ctx,cancel:=context.WithCancel(context.Background());cancel()\n select{case <-ctx.Done():case <-time.After(time.Second):t.Fatal(\"timeout\")}\n if ctx.Err()!=context.Canceled{t.Fatal(ctx.Err())}\n t.Log(\"context cancellation observed\")\n}\n",
+  "results": [
+    {
+      "go": "sha256:38379bebce720e1abb72fa3232d3c7b07a4e71dd1e98fa5fcc6f9a56dd084a06",
+      "observations": [
+        "net.Listen",
+        "net.Dial",
+        "os.Remove",
+        "context.WithCancel"
+      ],
+      "outcome": "PASS",
+      "sdk": "d19703cbb634db3ca64f038771db5a5425a98360119c1c546cba7d1ca3b8acdd",
+      "sources": {
+        "context": "sha256:371eefca79db85ded1d0f8148769a7cae759dbeef89e69fb749011428c5136a9",
+        "net": "sha256:db2cb142b50bcb4fb30ce15400570db41a19ccdb8f7d5a8a060db2b3d21d8bb4",
+        "os": "sha256:f303ff6f8d3d1c289200cd4ec875383db41fa256582cf573e9e24cd02043523f"
+      },
+      "target": "linux-x64",
+      "test": "sha256:e970b0c9a3d5caa99ec751e0ad12be1cffb0bf4c5676931338bba4f212d9d3e8"
+    },
+    {
+      "go": "sha256:08cfbe81f1bf519874ce8e6670ea98768d18cc0d16b9ff9d67eb785ec9a15cf9",
+      "observations": [
+        "net.Listen",
+        "net.Dial",
+        "os.Remove",
+        "context.WithCancel"
+      ],
+      "outcome": "PASS",
+      "sdk": "17e7091ad29bb254d5017044cb586f076eba384ba7432127d97494de361b62a3",
+      "sources": {
+        "context": "sha256:371eefca79db85ded1d0f8148769a7cae759dbeef89e69fb749011428c5136a9",
+        "net": "sha256:7baf99faf7ad3a440a1ac8a8b7b7b453c1d1b63bfaceebb8ff2183b86ac5e782",
+        "os": "sha256:8f61ebb242bc4c60ebcaf6a96015ff67d0ac84d3441da63bd6c185eda13fc226"
+      },
+      "target": "windows-x64",
+      "test": "sha256:e970b0c9a3d5caa99ec751e0ad12be1cffb0bf4c5676931338bba4f212d9d3e8"
+    }
+  ]
+}

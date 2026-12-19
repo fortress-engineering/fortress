@@ -7840,6 +7840,12 @@ fn build_affected_snapshot(
                         .push(format!("source:{}", access.root.path));
                 }
             }
+            let shared = crate::program_semantics::native_graph::NativeGraphCall::shared_starts(
+                graph
+                    .calls
+                    .iter()
+                    .map(|c| (c.site.path.as_str(), c.site.start_byte)),
+            );
             for call in &graph.calls {
                 let Some(caller_key) = stable_symbols.get(call.caller.as_str()) else {
                     continue;
@@ -7852,11 +7858,17 @@ fn build_affected_snapshot(
                 if let Some(callee) = target_key {
                     dependencies.push(callee.clone());
                 }
-                let identity = serialized_digest(&(
-                    graph.language.as_str(),
-                    call.site.path.as_str(),
-                    call.site.start_byte,
-                ))?;
+                let start = (call.site.path.as_str(), call.site.start_byte);
+                let identity = if shared.contains(&start) {
+                    serialized_digest(&(
+                        graph.language.as_str(),
+                        start.0,
+                        start.1,
+                        call.site.end_byte,
+                    ))?
+                } else {
+                    serialized_digest(&(graph.language.as_str(), start.0, start.1))?
+                };
                 let links = native_effect_dependencies
                     .entry(call.caller.as_str())
                     .or_default();

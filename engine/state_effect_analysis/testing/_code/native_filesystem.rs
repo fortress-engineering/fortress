@@ -353,6 +353,7 @@ fn go_reads_require_the_observed_target_and_bind_native_results() {
 #[test]
 fn go_environment_operations_bind_isolated_native_results() {
     use fortress_core::state_effect_analysis::OperationSummaryCatalog;
+    resource_operations_bind_independent_go_results();
     let record: Value =
         serde_json::from_str(include_str!("../_data/go_env_reference_v1.json")).unwrap();
     let catalog = OperationSummaryCatalog::go_environment().unwrap();
@@ -573,4 +574,57 @@ fn native_effects_have_no_stale_or_malformed_positive_paths() {
         ),
         "sha256:8514ed89dc16d4be9df0b16848cea83926ec498dacf990baf8d49e492001b8bf",
     );
+}
+
+fn resource_operations_bind_independent_go_results() {
+    use fortress_core::state_effect_analysis::OperationSummaryCatalog;
+    let catalog = OperationSummaryCatalog::from_json_str(include_str!(
+        "../../_data/go_resource_catalog_v1.json"
+    ))
+    .unwrap();
+    let witness: Value =
+        serde_json::from_str(include_str!("../_data/go_resource_reference_v1.json")).unwrap();
+    let source = witness["source"].as_str().unwrap();
+    assert_eq!(catalog.summaries().len(), 6);
+    for result in witness["results"].as_array().unwrap() {
+        assert_eq!(
+            result["test"],
+            format!("sha256:{:x}", Sha256::digest(source.as_bytes()))
+        );
+        assert_eq!(result["outcome"], "PASS");
+        let reference = format!(
+            "native-reference:sha256:{:x}",
+            Sha256::digest(result.to_string().as_bytes())
+        );
+        let (_, contexts) = fixture();
+        let target = result["target"].as_str().unwrap().replace("-x64", "/amd64");
+        let known = contexts
+            .iter()
+            .find(|row| row.language == "go" && row.target == target)
+            .unwrap();
+        for (package, name, effect) in [
+            ("net", "Dial", FunctionEffect::NetworkConnect),
+            ("net", "Listen", FunctionEffect::NetworkListen),
+            ("os", "Remove", FunctionEffect::FilesystemWrite),
+        ] {
+            let mut context = matches_context(known);
+            context.source_digest =
+                ContextKnowledge::Known(result["sources"][package].as_str().unwrap().into());
+            let selector = format!("go_stdlib::{package}::{name}");
+            let premises = std::collections::BTreeMap::new();
+            let selection = catalog.resolve(&selector, &context, &premises, None);
+            let id = selection.selected_summary_id.unwrap();
+            let row = catalog.summaries().iter().find(|r| r.id == id).unwrap();
+            assert!(row.qualification_refs.contains(&reference));
+            assert_eq!(row.observed_effects, [effect]);
+            assert_eq!(selection.upper_bound, SummaryEffectBound::Unknown);
+            context.source_digest = ContextKnowledge::Known(OTHER.into());
+            assert!(
+                catalog
+                    .resolve(&selector, &context, &premises, None)
+                    .selected_summary_id
+                    .is_none()
+            );
+        }
+    }
 }

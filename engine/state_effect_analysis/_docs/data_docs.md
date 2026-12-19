@@ -73,3 +73,7 @@ Uses the existing Operation Summary v1 schema and exact selector semantics. It b
 ### [`python_env_catalog_v1.json`](../_data/python_env_catalog_v1.json)
 
 Selects two reviewed isolated CPython profiles for conditional `os.getenv` lookup. Each entry binds the installed definition, concrete receiver and target, and references an independent control of the stock operation on synthetic inputs. Both entries retain an unknown whole-operation upper bound.
+
+### [Go resource operations](../_data/go_resource_catalog_v1.json)
+
+The workspace consumer binds Go's standard `net.Dial`, `net.Listen` and `os.Remove` to the selected compiler, target, package source and export set. The [native controls](../testing/_data/go_resource_reference_v1.json) exercise a loopback transfer and deferred removal on Windows and Linux. These partial summaries identify an operation when reached. Success, ordering, resource lifetime and the upper bound remain unresolved.
