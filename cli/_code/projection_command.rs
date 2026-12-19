@@ -232,11 +232,35 @@ fn materialize(
     tests: Option<&super::GoCertificationHost>,
 ) -> io::Result<Value> {
     let (destination, parent) = admit_destination(root, destination)?;
+    // A Rust-only CCG cannot resolve selected Go Test references. Guard the
+    // original physical workspace while static_workspace resolves both suites.
+    if tests.is_some() {
+        let source =
+            fortress_core::audit::GoWorkspaceAuthoredSource::capture_for_test_discovery(root)
+                .map_err(io::Error::other)?;
+        let digest =
+            fortress_core::certification::certification_source_digest(source.source_files());
+        let bundle = capture_projections(root, host, tests).map_err(io::Error::other)?;
+        return publish(&destination, &parent, &bundle, || {
+            source.revalidate().map_err(io::Error::other)?;
+            Ok(digest == bundle.source_ref)
+        });
+    }
     let before = prepare_repository_certification_source(root).map_err(io::Error::other)?;
     let bundle = capture_projections(root, host, tests).map_err(io::Error::other)?;
-    if bundle.source_ref != before.digest
-        || prepare_repository_certification_source(root).map_err(io::Error::other)? != before
-    {
+    publish(&destination, &parent, &bundle, || {
+        Ok(bundle.source_ref == before.digest
+            && prepare_repository_certification_source(root).map_err(io::Error::other)? == before)
+    })
+}
+
+fn publish(
+    destination: &Path,
+    parent: &DirectoryIdentity,
+    bundle: &fortress_core::audit::RepositoryProjectionBundle,
+    unchanged: impl Fn() -> io::Result<bool>,
+) -> io::Result<Value> {
+    if !unchanged()? {
         return Err(io::Error::other(
             "SOURCE_DRIFT: projection inputs changed during construction",
         ));
@@ -268,12 +292,12 @@ fn materialize(
     if !parent.matches(parent_path)? {
         return Err(io::Error::other("SOURCE_DRIFT: output parent changed"));
     }
-    fs::create_dir(&destination)?;
-    let owned = DirectoryIdentity::capture(&destination)?;
+    fs::create_dir(destination)?;
+    let owned = DirectoryIdentity::capture(destination)?;
     let mut files = Vec::new();
     let mut retained = Vec::new();
     for (logical, bytes) in &bundle.projections {
-        if !parent.matches(parent_path)? || !owned.matches(&destination)? {
+        if !parent.matches(parent_path)? || !owned.matches(destination)? {
             return Err(io::Error::other("SOURCE_DRIFT: output directory changed"));
         }
         let name = Path::new(logical)
@@ -291,13 +315,13 @@ fn materialize(
         files.push(json!({"logical_path":logical,"file_name":name.to_str(),"bytes":bytes.len(),"digest":digest(bytes.as_bytes())}));
     }
     let result = json!({"$schema":"urn:fortress:diagnostic:v1:projection-materialization","schema_version":1,"claim":"STATIC_PROJECTIONS_ONLY","source_domain":"CERTIFICATION_SOURCE_IDENTITY","source_ref":bundle.source_ref,"execution":"NOT_RUN","certification":"NOT_ISSUED","authenticity":"UNVERIFIED","complete":true,"files":files,"phase_measurements":bundle.phase_measurements});
-    if !parent.matches(parent_path)? || !owned.matches(&destination)? {
+    if !parent.matches(parent_path)? || !owned.matches(destination)? {
         return Err(io::Error::other("SOURCE_DRIFT: output directory changed"));
     }
     for (path, handle, metadata) in &retained {
         physical::verify_regular(path, handle, metadata)?;
     }
-    if prepare_repository_certification_source(root).map_err(io::Error::other)? != before {
+    if !unchanged()? {
         return Err(io::Error::other(
             "SOURCE_DRIFT: projection inputs changed before completion",
         ));
@@ -310,7 +334,7 @@ fn materialize(
     serde_json::to_writer_pretty(&mut marker, &result).map_err(io::Error::other)?;
     marker.write_all(b"\n")?;
     marker.sync_all()?;
-    if !parent.matches(parent_path)? || !owned.matches(&destination)? {
+    if !parent.matches(parent_path)? || !owned.matches(destination)? {
         return Err(io::Error::other("SOURCE_DRIFT: output directory changed"));
     }
     for (path, handle, metadata) in &retained {

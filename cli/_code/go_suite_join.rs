@@ -1181,6 +1181,28 @@ fn check_mixed_impact(mut args: Vec<String>) {
     }
 }
 
+fn check_static_projection(mut args: Vec<String>, source: &serde_json::Value) {
+    let scratch = args.iter().position(|arg| arg == "--go-scratch").unwrap();
+    let dir = std::path::Path::new(&args[scratch + 1]).join("static-projections");
+    args[0] = "projections".into();
+    args.extend(["--output-dir".into(), dir.to_string_lossy().into_owned()]);
+    let mut output = Vec::new();
+    let mut diagnostics = Vec::new();
+    let status = crate::run(args, &mut output, &mut diagnostics).unwrap();
+    assert_eq!(
+        status,
+        crate::EXIT_SUCCESS,
+        "{}",
+        String::from_utf8_lossy(&diagnostics)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(&report["source_ref"], source);
+    assert_eq!(report["execution"], "NOT_RUN");
+    assert_eq!(report["certification"], "NOT_ISSUED");
+    assert!(dir.join("source_artifact_model.json").is_file());
+    assert!(!String::from_utf8_lossy(&diagnostics).contains("canonical_unfiltered"));
+}
+
 fn check_static_cli(cli_args: &[String]) {
     let mut state_args = cli_args.to_vec();
     state_args[0] = "state-view".into();
@@ -1208,6 +1230,7 @@ fn check_static_cli(cli_args: &[String]) {
     let view: serde_json::Value = serde_json::from_slice(&state).unwrap();
     assert!(view["application"]["assessment"].is_object());
     assert!(!String::from_utf8_lossy(&diagnostics).contains("canonical_unfiltered"));
+    check_static_projection(state_args.clone(), &view["source_ref"]);
     check_mixed_impact(state_args.clone());
     state_args[0] = "transition".into();
     state_args.insert(1, "capture".into());
