@@ -866,7 +866,8 @@ fn collect_modules(
             continue;
         };
         let guarded = inherited_guard || has_cfg(&module.attrs);
-        let Ok((declared_path, explicit_path)) = rust_module_path(module, source_path, crate_root)
+        let Ok(Some((declared_path, explicit_path))) =
+            rust_module_path(module, source_path, crate_root, None)
         else {
             queue.push_back(DiscoveredModule::Unsupported(format!(
                 "module {} requires compiler path selection",
@@ -899,51 +900,78 @@ fn collect_modules(
     }
 }
 
-// Both Rust consumers must select the same snapshot file. A cfg_attr
-// predicate is a compiler decision, never an unconditional path override.
+fn string_value(meta: &syn::Meta) -> Result<String, ()> {
+    let syn::Meta::NameValue(value) = meta else {
+        return Err(());
+    };
+    let syn::Expr::Lit(literal) = &value.value else {
+        return Err(());
+    };
+    let syn::Lit::Str(value) = &literal.lit else {
+        return Err(());
+    };
+    Ok(value.value())
+}
+
+// Only a direct feature lookup in the host's compiler-confirmed selection.
+// Compound predicates and conditional attribute expansion need compiler evidence.
+fn feature_enabled(meta: &syn::Meta, features: Option<&[String]>) -> Result<bool, ()> {
+    if !meta.path().is_ident("feature") {
+        return Err(());
+    }
+    Ok(features.ok_or(())?.contains(&string_value(meta)?))
+}
+
 pub(crate) fn rust_module_path(
     module: &syn::ItemMod,
     source: &str,
     root: bool,
-) -> Result<(String, bool), ()> {
+    features: Option<&[String]>,
+) -> Result<Option<(String, bool)>, ()> {
     let mut explicit = None;
+    let features = features.filter(|_| module.content.is_none());
     for attr in &module.attrs {
-        if attr.path().is_ident("cfg_attr") {
-            let args = attr
+        if attr.path().is_ident("cfg") && features.is_some() {
+            let predicate = attr.parse_args::<syn::Meta>().map_err(|_| ())?;
+            if predicate.path().is_ident("feature") && !feature_enabled(&predicate, features)? {
+                return Ok(None);
+            }
+        }
+        let args;
+        let path = if attr.path().is_ident("cfg_attr") {
+            args = attr
                 .parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 )
                 .map_err(|_| ())?;
-            if args
-                .iter()
-                .skip(1)
-                .any(|meta| meta.path().is_ident("path") || meta.path().is_ident("cfg_attr"))
-            {
+            let mut attrs = args.iter();
+            let predicate = attrs.next().ok_or(())?;
+            let mut paths = attrs
+                .filter(|meta| meta.path().is_ident("path") || meta.path().is_ident("cfg_attr"));
+            let Some(path) = paths.next() else { continue };
+            if !path.path().is_ident("path") || paths.next().is_some() {
                 return Err(());
             }
-        }
-        if attr.path().is_ident("path") {
-            let syn::Meta::NameValue(value) = &attr.meta else {
-                return Err(());
-            };
-            let syn::Expr::Lit(literal) = &value.value else {
-                return Err(());
-            };
-            let syn::Lit::Str(path) = &literal.lit else {
-                return Err(());
-            };
-            if explicit.replace(path.value()).is_some() {
-                return Err(());
+            if !feature_enabled(predicate, features)? {
+                continue;
             }
+            path
+        } else if attr.path().is_ident("path") {
+            &attr.meta
+        } else {
+            continue;
+        };
+        if explicit.replace(string_value(path)?).is_some() {
+            return Err(());
         }
     }
-    Ok(match explicit {
+    Ok(Some(match explicit {
         Some(path) => (path, true),
         None => (
             default_module_path(source, &module.ident.to_string(), root),
             false,
         ),
-    })
+    }))
 }
 
 fn default_module_path(source_path: &str, module: &str, crate_root: bool) -> String {

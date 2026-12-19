@@ -2780,6 +2780,7 @@
         "ownership_authority": {
           "enum": [
             "ccg_physical_module_containment",
+            "declared_logical_bindings_and_observation_territories",
             "declared_modules_and_cargo_analysis_territories"
           ]
         },

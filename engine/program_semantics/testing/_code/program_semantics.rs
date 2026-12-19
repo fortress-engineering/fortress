@@ -58,6 +58,7 @@ fn feature_target_keys_do_not_alias() {
     selected_cargo_context_requires_a_unique_manifest_target();
     same_name_dependencies_keep_distinct_callees();
     module_source_requires_one_static_path();
+    compiler_features_select_only_the_bound_target();
     let base = one_package("pub fn start() {}");
     let default_model = compile_program_semantic_model(&base).expect("default context compiles");
     let changed = base.with_selected_context(
@@ -241,6 +242,53 @@ fn psm_writer_matches_registered_context_schema() {
     let schema: serde_json::Value =
         serde_json::from_slice(&std::fs::read(schema_path).unwrap()).unwrap();
     jsonschema::draft202012::validate(&schema, &instance).expect("PSM v6 validates");
+    check_logical_module_provenance(&schema);
+}
+
+fn check_logical_module_provenance(schema: &serde_json::Value) {
+    use fortress_core::implementation_observation::resolve_source_ownership_with_logical_modules;
+    use fortress_core::project::ProjectConfiguration;
+    let project = ProjectConfiguration::from_json_str(
+        r#"{
+        "$schema":"urn:fortress:schema:v3:project-configuration","schema_version":3,
+        "observation_exclusions":[],"logical_modules":[{
+            "module":"AF-CLIENT-0001","contract":"_data/logical/client/contract.json",
+            "parent":"PF-FIXTURE","bindings":[{"kind":"directory","path":"client/src"}]
+        }]}
+    "#,
+    )
+    .unwrap();
+    let files = vec![
+        SnapshotBoundFile::from_bytes(
+            "client/Cargo.toml",
+            b"[package]\nname='client'\nversion='1.0.0'\n".as_slice(),
+        ),
+        SnapshotBoundFile::from_bytes("client/src/lib.rs", b"pub fn run() {}".as_slice()),
+    ];
+    let owners = resolve_source_ownership_with_logical_modules(
+        files.iter().map(SnapshotBoundFile::path),
+        &[],
+        project.logical_modules(),
+        &["AF-CLIENT-0001".to_owned()].into_iter().collect(),
+    );
+    assert!(owners.diagnostics().is_empty());
+    let observation = ImplementationObservationInput::new_with_ownership(
+        "sha256:fixture",
+        files,
+        owners.ownerships().to_vec(),
+    );
+    let model =
+        compile_program_semantic_model(&ProgramSemanticInput::observed(observation, [], []))
+            .unwrap();
+    let mut instance: serde_json::Value =
+        serde_json::from_str(&model.to_canonical_json().unwrap()).unwrap();
+    assert_eq!(
+        instance["provenance"]["ownership_authority"],
+        "declared_logical_bindings_and_observation_territories"
+    );
+    jsonschema::draft202012::validate(schema, &instance).expect("logical ownership validates");
+    instance["provenance"]["ownership_authority"] = "invented".into();
+    assert!(jsonschema::draft202012::validate(schema, &instance).is_err());
 }
 
 /// `T-AF-PROGRAM-SEMANTICS-0001-R08-009`
@@ -1556,7 +1604,7 @@ fn selected_cargo_context_requires_a_unique_manifest_target() {
             path,
             target,
             ["extra"],
-            ["unix"],
+            ["unix", r#"feature="extra""#],
             "x86_64-unknown-linux-gnu",
             tool,
         )?;
@@ -1672,5 +1720,69 @@ fn module_source_requires_one_static_path() {
             compile_program_semantic_model(&base),
             Err(ProgramSemanticError::UnresolvedModule(_))
         ));
+    }
+}
+
+fn compiler_features_select_only_the_bound_target() {
+    let base = input(
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname='client'\nversion='0.1.0'\n[features]\nvia=[]\n",
+            ),
+            (
+                "src/lib.rs",
+                r#"#[cfg_attr(feature="via", path="alternate.rs")] mod choice;
+            #[cfg(feature="via")] mod guarded;
+            const _: &str = include_str!("alternate.rs");"#,
+            ),
+            ("src/main.rs", "fn main(){}"),
+            ("src/choice.rs", "pub fn value()->u8{0}"),
+            ("src/alternate.rs", "pub fn value()->u8{7}"),
+            ("src/guarded.rs", "pub fn enabled(){}"),
+        ],
+        &[("PF-PSM-FIXTURE", "")],
+        &[],
+        &[],
+    );
+    let target = "client/library:client";
+    let select = |name: &str, features: Vec<&str>, cfg: Vec<&str>| {
+        base.clone().with_cargo_target_context(
+            "Cargo.toml",
+            name,
+            features,
+            cfg,
+            "x86_64-unknown-linux-gnu",
+            "compiler",
+        )
+    };
+    let via = r#"feature="via""#;
+    for bad in [
+        select(target, vec!["via"], vec!["unix"]),
+        select(target, vec![], vec![via]),
+        select(target, vec![], vec![]),
+    ] {
+        assert!(matches!(
+            bad,
+            Err(ProgramSemanticError::InvalidTargetContext(_))
+        ));
+    }
+    let other = select("client/binary:client", vec!["via"], vec![via]).unwrap();
+    assert!(matches!(
+        compile_program_semantic_model(&other),
+        Err(ProgramSemanticError::UnresolvedModule(_))
+    ));
+    let off =
+        compile_program_semantic_model(&select(target, vec![], vec!["unix"]).unwrap()).unwrap();
+    let on =
+        compile_program_semantic_model(&select(target, vec!["via"], vec!["unix", via]).unwrap())
+            .unwrap();
+    assert_ne!(off.source_identity(), on.source_identity());
+    for (model, enabled) in [(&off, false), (&on, true)] {
+        assert!(!model.program_context().configuration_known());
+        let has = |path: &str| model.symbols().iter().any(|s| s.source_path() == path);
+        assert_eq!(has("src/alternate.rs"), enabled);
+        assert_eq!(has("src/choice.rs"), !enabled);
+        assert_eq!(has("src/guarded.rs"), enabled);
     }
 }

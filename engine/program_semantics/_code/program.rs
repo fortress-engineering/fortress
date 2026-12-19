@@ -153,10 +153,13 @@ impl ProgramSemanticInput {
     }
 
     /// Binds a trusted host's compiler and Cargo selection to one manifest and target.
-    /// Selection records configuration facts only. It does not filter the structural AST.
+    /// Supply the complete Cargo feature set and rustc --print cfg output for this unit.
+    /// Only direct feature guards on external modules select source files.
+    /// The contents of each selected file remain structural.
     ///
     /// # Errors
-    /// Rejects an empty toolchain identity or platform and nonportable manifest paths.
+    /// Rejects missing compiler facts, inconsistent Cargo and rustc features,
+    /// empty toolchain or platform identities and nonportable manifest paths.
     /// Compilation checks that exactly one observed target matches this selection.
     pub fn with_cargo_target_context(
         self,
@@ -177,6 +180,11 @@ impl ProgramSemanticInput {
         }
         let mut input = self.with_selected_context(target_identity, features, cfg, target_platform);
         if let Some(selection) = &mut input.selected_context {
+            if !rust::compiler_features_agree(&selection.features, &selection.cfg) {
+                return Err(ProgramSemanticError::InvalidTargetContext(
+                    target_identity.into(),
+                ));
+            }
             selection.manifest = Some(manifest.into());
             selection.toolchain = ContextKnowledge::Known(toolchain_identity.into());
         }

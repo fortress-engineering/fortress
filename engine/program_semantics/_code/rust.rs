@@ -527,7 +527,8 @@ fn analyze_internal(
         parsed_files: 0,
         reused_files: 0,
     };
-    let source_contexts = build_source_contexts(&packages, &files, &mut parsing)?;
+    let source_contexts =
+        build_source_contexts(&packages, &files, &mut parsing, input.selected_context())?;
     let context_digest = program_context.digest();
     let ownership_digest = canonical_fact_id(
         "preparation_ownership",
@@ -1957,6 +1958,31 @@ fn cargo_target_identity(package: &CargoPackage, target: &CargoTarget) -> String
     )
 }
 
+pub(super) fn compiler_features_agree(features: &[String], cfg: &[String]) -> bool {
+    if cfg.is_empty() {
+        return false;
+    }
+    let mut actual = BTreeSet::new();
+    for line in cfg {
+        let Ok(meta) = syn::parse_str::<syn::Meta>(line) else {
+            return false;
+        };
+        if meta.path().is_ident("feature") {
+            let syn::Meta::NameValue(entry) = meta else {
+                return false;
+            };
+            let Expr::Lit(value) = entry.value else {
+                return false;
+            };
+            let syn::Lit::Str(feature) = value.lit else {
+                return false;
+            };
+            actual.insert(feature.value());
+        }
+    }
+    actual == features.iter().cloned().collect()
+}
+
 fn selected_manifest<'a>(
     packages: &'a [CargoPackage],
     input: &ProgramSemanticInput,
@@ -2055,7 +2081,12 @@ fn derive_program_context(
             })
         })
         .collect::<Vec<_>>();
-    let limitations = if selected.is_some() {
+    let limitations = if selected.is_some_and(|s| s.manifest.is_some()) {
+        vec![
+            "direct_external_module_features_only".to_owned(),
+            "cfg_and_feature_selection_not_applied_to_ast".to_owned(),
+        ]
+    } else if selected.is_some() {
         vec!["cfg_and_feature_selection_not_applied_to_ast".to_owned()]
     } else {
         vec!["target_features_cfg_and_platform_unresolved".to_owned()]
@@ -2128,6 +2159,7 @@ fn build_source_contexts(
     packages: &[CargoPackage],
     files: &BTreeMap<String, &[u8]>,
     parsing: &mut ParsePreparation<'_>,
+    selected: Option<&super::SelectedProgramContext>,
 ) -> Result<BTreeMap<String, Vec<SourceContext>>, ProgramSemanticError> {
     let mut contexts = BTreeMap::<String, Vec<SourceContext>>::new();
     for package in packages {
@@ -2145,6 +2177,12 @@ fn build_source_contexts(
                 &mut contexts,
                 package,
                 target,
+                selected
+                    .filter(|s| {
+                        s.manifest.as_ref() == Some(&package.manifest_path)
+                            && s.target_identity == cargo_target_identity(package, target)
+                    })
+                    .map(|s| s.features.as_slice()),
                 if target.kind == "test" {
                     ExecutionProvenance::TestOnly
                 } else {
@@ -2169,6 +2207,7 @@ fn discover_module_tree(
     contexts: &mut BTreeMap<String, Vec<SourceContext>>,
     package: &CargoPackage,
     target: &CargoTarget,
+    features: Option<&[String]>,
     execution_provenance: ExecutionProvenance,
 ) -> Result<(), ProgramSemanticError> {
     contexts
@@ -2190,6 +2229,7 @@ fn discover_module_tree(
         path == target.root,
         namespace,
         execution_provenance,
+        features,
         &mut queue,
     )?;
     while let Some(module) = queue.pop_front() {
@@ -2206,6 +2246,7 @@ fn discover_module_tree(
                     false,
                     &namespace,
                     execution_provenance,
+                    features,
                     &mut queue,
                 )?;
             }
@@ -2235,6 +2276,7 @@ fn discover_module_tree(
                     contexts,
                     package,
                     target,
+                    features,
                     execution_provenance,
                 )?;
             }
@@ -2265,19 +2307,23 @@ fn collect_modules(
     crate_root: bool,
     namespace: &[String],
     inherited_execution_provenance: ExecutionProvenance,
+    features: Option<&[String]>,
     queue: &mut VecDeque<DiscoveredModule>,
 ) -> Result<(), ProgramSemanticError> {
     for item in items {
         let Item::Mod(module) = item else {
             continue;
         };
-        let (declared_path, explicit_path) = rust_module_path(module, source_path, crate_root)
-            .map_err(|()| {
+        let Some((declared_path, explicit_path)) =
+            rust_module_path(module, source_path, crate_root, features).map_err(|()| {
                 ProgramSemanticError::UnresolvedModule(format!(
                     "{source_path}: {} requires compiler path selection",
                     module.ident
                 ))
-            })?;
+            })?
+        else {
+            continue;
+        };
         let mut child = namespace.to_vec();
         child.push(module.ident.to_string());
         let execution_provenance =
