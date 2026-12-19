@@ -22,7 +22,8 @@ pub use rust::{
     observe_cargo_analysis_territories,
 };
 pub(crate) use rust::{
-    ModuleSourceError, join_path, resolve_module_file, resolve_observed_path, rust_module_path,
+    CargoModuleSelection, ModuleSourceError, join_path, observe_rust_context, resolve_module_file,
+    resolve_observed_path, rust_module_path,
 };
 pub use rust::{compiled_rust_module_sources, observe_rust_implementation};
 
@@ -974,6 +975,8 @@ pub enum ObservationIssueKind {
 /// Deterministic observed implementation derived from one exact snapshot.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ObservedImplementation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cargo_context_digest: Option<String>,
     snapshot_fingerprint: String,
     analyzer_id: String,
     analyzer_version: String,
@@ -1039,6 +1042,7 @@ impl ObservedImplementation {
             .collect();
         Self {
             snapshot_fingerprint: snapshot_fingerprint.into(),
+            cargo_context_digest: None,
             analyzer_id: analyzer_id.into(),
             analyzer_version: analyzer_version.into(),
             observations,
@@ -1051,6 +1055,13 @@ impl ObservedImplementation {
     #[must_use]
     pub fn snapshot_fingerprint(&self) -> &str {
         &self.snapshot_fingerprint
+    }
+
+    /// Exact program context for a compiler-selected Rust module observation.
+    /// Structural observations retain their original unscoped encoding.
+    #[must_use]
+    pub fn cargo_context_digest(&self) -> Option<&str> {
+        self.cargo_context_digest.as_deref()
     }
 
     /// Returns the stable analyzer identity.
@@ -1087,6 +1098,8 @@ impl ObservedImplementation {
 /// Explains why snapshot-bound implementation observation could not complete.
 #[derive(Debug)]
 pub enum ImplementationObservationError {
+    /// The admitted Cargo target does not identify exactly one source root.
+    NonUniqueCargoRoot(Box<str>),
     /// Supplied source bytes differ from their stabilized snapshot identity.
     SnapshotIdentityMismatch(Box<str>),
     /// A Cargo manifest is not valid UTF-8.
@@ -1116,6 +1129,10 @@ impl Display for ImplementationObservationError {
                 formatter,
                 "implementation source `{path}` differs from its stabilized snapshot identity"
             ),
+            Self::NonUniqueCargoRoot(path) => write!(
+                formatter,
+                "Cargo selection does not uniquely identify target source `{path}`"
+            ),
             Self::NonUtf8Manifest(path) => {
                 write!(formatter, "Cargo manifest `{path}` is not UTF-8")
             }
@@ -1135,9 +1152,10 @@ impl Error for ImplementationObservationError {
         match self {
             Self::InvalidCargoManifest { source, .. } => Some(source),
             Self::InvalidRustSource { source, .. } => Some(source),
-            Self::SnapshotIdentityMismatch(_) | Self::NonUtf8Manifest(_) | Self::NonUtf8Rust(_) => {
-                None
-            }
+            Self::NonUniqueCargoRoot(_)
+            | Self::SnapshotIdentityMismatch(_)
+            | Self::NonUtf8Manifest(_)
+            | Self::NonUtf8Rust(_) => None,
         }
     }
 }

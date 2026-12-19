@@ -191,6 +191,66 @@ impl ProgramSemanticInput {
         Ok(input)
     }
 
+    /// Compiles the selected Rust model and its independently collected source edges.
+    /// The compiler selection affects only external modules of the bound target.
+    /// All other targets remain structural. No required or allowed edge is inferred.
+    ///
+    /// # Errors
+    /// Requires a manifest-qualified selection and a uniquely identifiable crate root.
+    /// Rejects disagreement with any previously supplied dependency set.
+    pub fn compile_with_cargo_observation(
+        mut self,
+    ) -> Result<
+        (
+            ProgramSemanticModel,
+            crate::implementation_observation::ObservedImplementation,
+        ),
+        ProgramSemanticError,
+    > {
+        use crate::implementation_observation::{CargoModuleSelection, observe_rust_context};
+        let selection = self.selected_context.as_ref().ok_or_else(|| {
+            ProgramSemanticError::InvalidTargetContext(
+                "missing manifest-qualified selection".into(),
+            )
+        })?;
+        let facts = rust::analyze_cold(&self)?;
+        let root = facts.selected_root.as_deref().ok_or_else(|| {
+            ProgramSemanticError::UnknownTargetContext(selection.target_identity.clone())
+        })?;
+        let manifest = selection.manifest.as_deref().ok_or_else(|| {
+            ProgramSemanticError::InvalidTargetContext(selection.target_identity.clone())
+        })?;
+        let context_digest = facts.program_context.digest();
+        let observed = observe_rust_context(
+            &self.observation,
+            Some(CargoModuleSelection {
+                manifest,
+                root,
+                features: &selection.features,
+                digest: &context_digest,
+            }),
+        )?;
+        let edges = observed
+            .module_dependencies()
+            .iter()
+            .map(|edge| {
+                (
+                    edge.source_module().to_owned(),
+                    edge.target_module().to_owned(),
+                )
+            })
+            .collect();
+        if !self.observed_module_dependencies.is_empty()
+            && self.observed_module_dependencies != edges
+        {
+            return Err(ProgramSemanticError::AnalyzerDisagreement(vec![
+                "selected Cargo observation differs from supplied dependencies".into(),
+            ]));
+        }
+        self.observed_module_dependencies = edges;
+        Ok((assemble_cold_model(&self, facts)?, observed))
+    }
+
     /// Supplies exact generated inputs established by a trusted external observation.
     #[must_use]
     pub fn with_generated_inputs(
@@ -2779,6 +2839,7 @@ impl ProgramSemanticModel {
 
 /// Facts and attribution supplied together by the in-process producer.
 struct ProgramProducerFacts {
+    selected_root: Option<String>,
     analyzer: AnalyzerDescriptor,
     unsupported_semantics: &'static [&'static str],
     source_identity: String,
@@ -3179,7 +3240,13 @@ pub fn prepare_program_semantics(
 pub fn compile_program_semantic_model(
     input: &ProgramSemanticInput,
 ) -> Result<ProgramSemanticModel, ProgramSemanticError> {
-    let mut facts = rust::analyze_cold(input)?;
+    assemble_cold_model(input, rust::analyze_cold(input)?)
+}
+
+fn assemble_cold_model(
+    input: &ProgramSemanticInput,
+    mut facts: ProgramProducerFacts,
+) -> Result<ProgramSemanticModel, ProgramSemanticError> {
     sort_facts(&mut facts);
     let topology = graph::compile_call_topology(&facts.symbols, &facts.calls);
     assemble_program_semantic_model(input, facts, topology)

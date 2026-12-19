@@ -59,6 +59,7 @@ fn feature_target_keys_do_not_alias() {
     same_name_dependencies_keep_distinct_callees();
     module_source_requires_one_static_path();
     compiler_features_select_only_the_bound_target();
+    selected_observations_share_module_paths();
     let base = one_package("pub fn start() {}");
     let default_model = compile_program_semantic_model(&base).expect("default context compiles");
     let changed = base.with_selected_context(
@@ -1848,4 +1849,72 @@ fn renamed_provider_preserves_the_facade() {
         2
     );
     assert!(conflict.calls()[0].callee().is_none());
+}
+
+fn selected_observations_share_module_paths() {
+    let base = input(
+        &[
+            (
+                "app/_data/Cargo.toml",
+                "[package]\nname='app'\nversion='1.0.0'\n[lib]\npath='../_code/lib.rs'\n[dependencies]\nbridge={path='../../bridge/_data',optional=true}\n[features]\nvia=['dep:bridge']\n",
+            ),
+            (
+                "app/_code/lib.rs",
+                r#"#[cfg_attr(feature="via",path="selected.rs")] mod choice;
+            #[cfg(feature="via")] mod guarded;"#,
+            ),
+            ("app/_code/choice.rs", "pub fn read()->u8{0}"),
+            (
+                "app/_code/selected.rs",
+                "pub fn read()->u8{crate::guarded::read()}",
+            ),
+            ("app/_code/guarded.rs", "pub fn read()->u8{bridge::value()}"),
+            (
+                "bridge/_data/Cargo.toml",
+                "[package]\nname='bridge'\nversion='1.0.0'\n[lib]\npath='../_code/lib.rs'\n",
+            ),
+            ("bridge/_code/lib.rs", "pub fn value()->u8{7}"),
+        ],
+        &[
+            ("PF-PSM-FIXTURE", ""),
+            ("AF-APP-0001", "app"),
+            ("AF-BRIDGE-0001", "bridge"),
+        ],
+        &[],
+        &[],
+    );
+    assert!(base.clone().compile_with_cargo_observation().is_err());
+    for enabled in [false, true] {
+        let (features, cfg) = if enabled {
+            (vec!["via"], vec!["unix", r#"feature="via""#])
+        } else {
+            (vec![], vec!["unix"])
+        };
+        let selected = base
+            .clone()
+            .with_cargo_target_context(
+                "app/_data/Cargo.toml",
+                "app/library:app",
+                features,
+                cfg,
+                "x86_64-unknown-linux-gnu",
+                "compiler",
+            )
+            .unwrap();
+        let (model, observed) = selected.compile_with_cargo_observation().unwrap();
+        assert!(observed.issues().is_empty(), "{:?}", observed.issues());
+        assert_eq!(
+            observed.cargo_context_digest(),
+            Some(model.program_context().digest().as_str())
+        );
+        assert_eq!(model.module_boundaries().len(), usize::from(enabled));
+        assert_eq!(observed.module_dependencies().len(), usize::from(enabled));
+        assert_eq!(
+            observed
+                .observations()
+                .iter()
+                .any(|o| o.source_artifact() == "app/_code/guarded.rs"),
+            enabled
+        );
+    }
 }

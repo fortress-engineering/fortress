@@ -514,7 +514,13 @@ fn analyze_internal(
     let source_inputs = semantic_source_inputs(&files);
     let mut packages = parse_packages(&files)?;
     resolve_dependencies(&mut packages);
-    let program_context = derive_program_context(&packages, &files, input)?;
+    let selection = selected_target(&packages, input)?;
+    let program_context = derive_program_context(
+        &packages,
+        &files,
+        input,
+        selection.map(|(manifest, _)| manifest),
+    );
     let source_identity = semantic_source_identity(
         &source_inputs,
         &program_context,
@@ -764,6 +770,7 @@ fn analyze_internal(
         fixed_point_iterations,
     };
     let facts = ProgramProducerFacts {
+        selected_root: selection.map(|(_, root)| root.to_owned()),
         analyzer: AnalyzerDescriptor {
             id: RUST_PROGRAM_ANALYZER_ID.into(),
             semantic_version: super::RUST_PROGRAM_ANALYZER_VERSION.into(),
@@ -1984,10 +1991,10 @@ pub(super) fn compiler_features_agree(features: &[String], cfg: &[String]) -> bo
     actual == features.iter().cloned().collect()
 }
 
-fn selected_manifest<'a>(
+fn selected_target<'a>(
     packages: &'a [CargoPackage],
     input: &ProgramSemanticInput,
-) -> Result<Option<&'a str>, ProgramSemanticError> {
+) -> Result<Option<(&'a str, &'a str)>, ProgramSemanticError> {
     let selected = input.selected_context();
     // Resolve once before assigning any configuration. Independent Cargo
     // manifests may use the same package, target kind and crate name.
@@ -2012,7 +2019,7 @@ fn selected_manifest<'a>(
                 selection.target_identity.clone(),
             ));
         }
-        Some(first.0.manifest_path.as_str())
+        Some((first.0.manifest_path.as_str(), first.1.root.as_str()))
     } else {
         None
     })
@@ -2022,9 +2029,9 @@ fn derive_program_context(
     packages: &[CargoPackage],
     files: &BTreeMap<String, &[u8]>,
     input: &ProgramSemanticInput,
-) -> Result<ProgramContext, ProgramSemanticError> {
+    chosen: Option<&str>,
+) -> ProgramContext {
     let selected = input.selected_context();
-    let chosen = selected_manifest(packages, input)?;
     let lock_inputs = files
         .iter()
         .filter(|(path, _)| path.rsplit('/').next() == Some("Cargo.lock"))
@@ -2103,11 +2110,9 @@ fn derive_program_context(
         "repository",
         limitations,
     );
-    Ok(
-        context.with_target_platform(selected.map_or(ContextKnowledge::Unknown, |selection| {
-            ContextKnowledge::Known(selection.target_platform.clone())
-        })),
-    )
+    context.with_target_platform(selected.map_or(ContextKnowledge::Unknown, |selection| {
+        ContextKnowledge::Known(selection.target_platform.clone())
+    }))
 }
 
 fn package_facts(packages: &[CargoPackage]) -> Vec<ProgramPackage> {

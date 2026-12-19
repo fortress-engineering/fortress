@@ -223,9 +223,47 @@ struct CollectedReference {
 pub fn observe_rust_implementation(
     input: &ImplementationObservationInput,
 ) -> Result<ObservedImplementation, ImplementationObservationError> {
+    observe_rust_context(input, None)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CargoModuleSelection<'a> {
+    pub(crate) manifest: &'a str,
+    pub(crate) root: &'a str,
+    pub(crate) features: &'a [String],
+    pub(crate) digest: &'a str,
+}
+
+fn selected_features<'a>(
+    selection: Option<CargoModuleSelection<'a>>,
+    manifest: &str,
+    root: &str,
+) -> Option<&'a [String]> {
+    selection
+        .filter(|s| s.manifest == manifest && s.root == root)
+        .map(|s| s.features)
+}
+
+pub(crate) fn observe_rust_context(
+    input: &ImplementationObservationInput,
+    selection: Option<CargoModuleSelection<'_>>,
+) -> Result<ObservedImplementation, ImplementationObservationError> {
     let files = verified_files(input)?;
     let mut issues = Vec::new();
     let packages = parse_packages(&files)?;
+    if let Some(bound) = selection
+        && packages
+            .iter()
+            .filter(|p| p.manifest_path == bound.manifest)
+            .flat_map(|p| &p.targets)
+            .filter(|t| t.root == bound.root)
+            .count()
+            != 1
+    {
+        return Err(ImplementationObservationError::NonUniqueCargoRoot(
+            bound.root.into(),
+        ));
+    }
     let source_owners = source_owners(input.ownerships());
     let analysis_owners = input
         .ownerships()
@@ -236,7 +274,7 @@ pub fn observe_rust_implementation(
         .map(|ownership| ownership.owner().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     let (namespaces, source_contexts) =
-        build_namespaces(&packages, &files, &source_owners, &mut issues)?;
+        build_namespaces(&packages, &files, &source_owners, &mut issues, selection)?;
     let package_by_manifest: BTreeMap<&str, &CargoPackage> = packages
         .iter()
         .map(|package| (package.manifest_path.as_str(), package))
@@ -247,12 +285,31 @@ pub fn observe_rust_implementation(
             continue;
         };
         let syntax = parse_source(&path, files[&path])?;
-        let mut collector = ReferenceCollector::default();
-        collector.visit_file(&syntax);
-        issues.extend(collector.issues.into_iter().map(|detail| {
-            ObservationIssue::new(ObservationIssueKind::Unsupported, path.clone(), detail)
-        }));
+        let collect = |features| {
+            let mut collector = ReferenceCollector {
+                features,
+                ..Default::default()
+            };
+            collector.visit_file(&syntax);
+            collector
+        };
+        let mut structural = None;
+        let mut selected = None;
         for context in contexts {
+            let features =
+                selected_features(selection, &context.package_manifest, &context.target_root);
+            let cache = if features.is_some() {
+                &mut selected
+            } else {
+                &mut structural
+            };
+            let collector = cache.get_or_insert_with(|| {
+                let mut collector = collect(features);
+                issues.extend(collector.issues.drain(..).map(|detail| {
+                    ObservationIssue::new(ObservationIssueKind::Unsupported, path.clone(), detail)
+                }));
+                collector
+            });
             let package = package_by_manifest[context.package_manifest.as_str()];
             let package_namespaces = &namespaces[context.package_manifest.as_str()];
             for reference in &collector.references {
@@ -275,11 +332,10 @@ pub fn observe_rust_implementation(
             }
         }
     }
-    Ok(ObservedImplementation::compile(
-        input.snapshot_fingerprint(),
-        observations,
-        issues,
-    ))
+    let mut result =
+        ObservedImplementation::compile(input.snapshot_fingerprint(), observations, issues);
+    result.cargo_context_digest = selection.map(|s| s.digest.to_owned());
+    Ok(result)
 }
 
 /// Observes Cargo package/target structure without assigning architectural intent.
@@ -611,6 +667,7 @@ fn build_namespaces(
     files: &BTreeMap<String, &[u8]>,
     owners: &BTreeMap<String, String>,
     issues: &mut Vec<ObservationIssue>,
+    selection: Option<CargoModuleSelection<'_>>,
 ) -> Result<NamespaceBuild, ImplementationObservationError> {
     let mut all_namespaces = BTreeMap::new();
     let mut contexts = BTreeMap::<String, Vec<SourceContext>>::new();
@@ -633,6 +690,7 @@ fn build_namespaces(
                 &target.root,
                 &[],
                 false,
+                selected_features(selection, &package.manifest_path, &target.root),
                 files,
                 owners,
                 &mut namespace,
@@ -690,13 +748,21 @@ pub fn compiled_rust_module_sources(
             continue;
         }
         let syntax = parse_source(&path, bytes)?;
-        collect_modules(&syntax.items, &path, path == root, &[], false, &mut queue);
+        collect_modules(
+            &syntax.items,
+            &path,
+            path == root,
+            &[],
+            false,
+            None,
+            &mut queue,
+        );
         while let Some(module) = queue.pop_front() {
             match module {
                 DiscoveredModule::Inline {
                     items, source_path, ..
                 } => {
-                    collect_modules(&items, &source_path, false, &[], false, &mut queue);
+                    collect_modules(&items, &source_path, false, &[], false, None, &mut queue);
                 }
                 DiscoveredModule::External {
                     source_path,
@@ -741,6 +807,7 @@ fn discover_module_tree(
     path: &str,
     namespace: &[String],
     guarded: bool,
+    features: Option<&[String]>,
     files: &BTreeMap<String, &[u8]>,
     owners: &BTreeMap<String, String>,
     index: &mut BTreeMap<Vec<String>, NamespaceNode>,
@@ -752,13 +819,11 @@ fn discover_module_tree(
     let Some(owner) = owners.get(path) else {
         return Ok(());
     };
-    index.insert(
-        namespace.to_vec(),
-        NamespaceNode {
-            source_path: path.into(),
-            owner: owner.clone(),
-        },
-    );
+    let node = NamespaceNode {
+        source_path: path.into(),
+        owner: owner.clone(),
+    };
+    index.insert(namespace.to_vec(), node.clone());
     contexts
         .entry(path.into())
         .or_default()
@@ -776,6 +841,7 @@ fn discover_module_tree(
         path == target.root,
         namespace,
         guarded,
+        features,
         &mut queue,
     );
     while let Some(module) = queue.pop_front() {
@@ -791,14 +857,16 @@ fn discover_module_tree(
                 guarded,
                 source_path,
             } => {
-                index.insert(
-                    namespace.clone(),
-                    NamespaceNode {
-                        source_path: path.into(),
-                        owner: owner.clone(),
-                    },
+                index.insert(namespace.clone(), node.clone());
+                collect_modules(
+                    &items,
+                    &source_path,
+                    false,
+                    &namespace,
+                    guarded,
+                    features,
+                    &mut queue,
                 );
-                collect_modules(&items, &source_path, false, &namespace, guarded, &mut queue);
             }
             DiscoveredModule::External {
                 namespace,
@@ -812,6 +880,7 @@ fn discover_module_tree(
                     &target_path,
                     &namespace,
                     guarded,
+                    features,
                     files,
                     owners,
                     index,
@@ -859,6 +928,7 @@ fn collect_modules(
     crate_root: bool,
     namespace: &[String],
     inherited_guard: bool,
+    features: Option<&[String]>,
     queue: &mut VecDeque<DiscoveredModule>,
 ) {
     for item in items {
@@ -866,15 +936,18 @@ fn collect_modules(
             continue;
         };
         let guarded = inherited_guard || has_cfg(&module.attrs);
-        let Ok(Some((declared_path, explicit_path))) =
-            rust_module_path(module, source_path, crate_root, None)
-        else {
-            queue.push_back(DiscoveredModule::Unsupported(format!(
-                "module {} requires compiler path selection",
-                module.ident
-            )));
-            continue;
-        };
+        let (declared_path, explicit_path) =
+            match rust_module_path(module, source_path, crate_root, features) {
+                Ok(Some(path)) => path,
+                Ok(None) => continue,
+                Err(()) => {
+                    queue.push_back(DiscoveredModule::Unsupported(format!(
+                        "module {} requires compiler path selection",
+                        module.ident
+                    )));
+                    continue;
+                }
+            };
         let mut child = namespace.to_vec();
         child.push(module.ident.to_string());
         if let Some((_, items)) = &module.content {
@@ -922,21 +995,36 @@ fn feature_enabled(meta: &syn::Meta, features: Option<&[String]>) -> Result<bool
     Ok(features.ok_or(())?.contains(&string_value(meta)?))
 }
 
+fn excluded_external_module(
+    module: &syn::ItemMod,
+    features: Option<&[String]>,
+) -> Result<bool, ()> {
+    if module.content.is_some() || features.is_none() {
+        return Ok(false);
+    }
+    for attr in &module.attrs {
+        if attr.path().is_ident("cfg") {
+            let predicate = attr.parse_args::<syn::Meta>().map_err(|_| ())?;
+            if predicate.path().is_ident("feature") && !feature_enabled(&predicate, features)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) fn rust_module_path(
     module: &syn::ItemMod,
     source: &str,
     root: bool,
     features: Option<&[String]>,
 ) -> Result<Option<(String, bool)>, ()> {
+    if excluded_external_module(module, features)? {
+        return Ok(None);
+    }
     let mut explicit = None;
     let features = features.filter(|_| module.content.is_none());
     for attr in &module.attrs {
-        if attr.path().is_ident("cfg") && features.is_some() {
-            let predicate = attr.parse_args::<syn::Meta>().map_err(|_| ())?;
-            if predicate.path().is_ident("feature") && !feature_enabled(&predicate, features)? {
-                return Ok(None);
-            }
-        }
         let args;
         let path = if attr.path().is_ident("cfg_attr") {
             args = attr
@@ -1056,16 +1144,23 @@ pub(crate) fn resolve_observed_path(
 }
 
 #[derive(Default)]
-struct ReferenceCollector {
+struct ReferenceCollector<'a> {
+    features: Option<&'a [String]>,
     guarded: bool,
     references: Vec<CollectedReference>,
     aliases: BTreeMap<String, Vec<String>>,
     issues: Vec<String>,
 }
 
-impl<'ast> Visit<'ast> for ReferenceCollector {
+impl<'ast> Visit<'ast> for ReferenceCollector<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        // Preserve a syntactic guard without evaluating a build configuration.
+        // Omit only compiler-excluded external module declarations. The
+        // contents of selected files still carry their structural guards.
+        if let syn::Item::Mod(module) = item
+            && excluded_external_module(module, self.features) == Ok(true)
+        {
+            return;
+        }
         let outer = self.guarded;
         self.guarded |= match item {
             syn::Item::Fn(node) => has_cfg(&node.attrs),
