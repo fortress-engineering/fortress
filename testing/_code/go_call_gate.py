@@ -660,6 +660,26 @@ def check_generated_selection(worker, environment):
     assert answer["status"] == "UNSUPPORTED" and answer["diagnostic"]["code"] == "NO_TARGET_PACKAGE_SOURCE"
 
 
+def check_nested_member(worker, environment, request):
+    """The child remains its own module and cannot also be a parent package."""
+    candidate = json.loads(json.dumps(request))
+    workspace = candidate["workspace"]
+    _, beta, gamma = workspace["modules"]
+    entry = workspace["definition"]
+    raw = base64.b64decode(entry["source_base64"]).replace(b"./gamma", b"./beta/units/gamma")
+    entry["source_base64"] = base64.b64encode(raw).decode()
+    entry["sha256"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+    gamma["root_directory"] = "beta/units/gamma"
+    for file in [gamma["definition"], *candidate["files"]]:
+        if file["path"].startswith("gamma/"):
+            file["path"] = "beta/units/" + file["path"]
+    result = observe(worker, json.dumps(candidate).encode(), environment, version=9)
+    assert result["status"] == "OBSERVED", result.get("diagnostic")
+    beta["packages"].append({"directory": "units/gamma", "import_path": beta["path"] + "/units/gamma"})
+    result = observe(worker, json.dumps(candidate).encode(), environment, version=9)
+    assert result["diagnostic"]["code"] == "INVALID_WORKSPACE_PACKAGE_MAPPING"
+
+
 def check_member_dependencies(worker, environment, request, observed):
     """A manifest constraint never supplies a new module or an import edge."""
     for requirement, replacement, accepted in [
@@ -845,6 +865,7 @@ def check_ssa(go, worker, digest, environment, directory):
         (48, True, False, True),
     ], captured
     assert not any("exit_bool" in a or "receiver_stores" in a for a in captured)
+    check_nested_member(worker, environment, request)
     check_member_dependencies(worker, environment, request, answer["observed_packages"])
     check_local_replacements(worker, environment, request, answer["observed_packages"])
     check_generated_selection(worker, environment)

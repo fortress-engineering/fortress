@@ -805,7 +805,7 @@ fn verify_closed_vendor_index(source: &SourceView) -> Result<(), GoObservationEr
 /// workspace observer apply. This does not execute Go or infer package source.
 ///
 /// # Errors
-/// Refuses unsupported syntax, missing definitions, duplicate or nested member
+/// Refuses unsupported syntax, missing definitions, duplicate member
 /// roots, invalid module identities and resource excess.
 pub(crate) fn authored_workspace_modules(
     source: &SourceView,
@@ -854,14 +854,6 @@ fn workspace_layout(source: &SourceView) -> Result<WorkspaceLayout, GoObservatio
             directory: directory.into(),
             module_path: module_path.into(),
         });
-    }
-    if modules.iter().any(|left| {
-        modules.iter().any(|right| {
-            left.directory != right.directory
-                && right.directory.starts_with(&format!("{}/", left.directory))
-        })
-    }) {
-        return Err(GoObservationError::UnsupportedContext);
     }
     let replacements = local_dependencies(source, replacements, &modules, required)?;
     modules.sort_by(|left, right| left.module_path.cmp(&right.module_path));
@@ -937,6 +929,17 @@ fn workspace_modules(
 ) -> Result<(Vec<ModuleIdentity>, Vec<String>), GoObservationError> {
     let layout = workspace_layout(closed.source)?;
     let authored = layout.members;
+    if version != 9
+        && authored.iter().any(|left| {
+            authored.iter().any(|right| {
+                left.directory != right.directory
+                    && right.directory.starts_with(&format!("{}/", left.directory))
+            })
+        })
+    {
+        return Err(GoObservationError::UnsupportedContext);
+    }
+
     if version != 9 && !layout.replacements.is_empty() {
         return Err(GoObservationError::UnsupportedContext);
     }
@@ -1112,6 +1115,21 @@ fn production_directories(source: &SourceView) -> BTreeSet<&str> {
         .collect()
 }
 
+// Explicit members own their subtrees, independently of go.work order.
+// Unselected nested manifests are still excluded during file collection.
+fn selected_member<'a>(modules: &[ModuleIdentity], path: &'a str) -> Option<(usize, &'a str)> {
+    modules
+        .iter()
+        .enumerate()
+        .filter_map(|(index, member)| {
+            let relative = path
+                .strip_prefix(member.root_directory.as_str())?
+                .strip_prefix('/')?;
+            Some((index, relative))
+        })
+        .min_by_key(|(_, relative)| relative.len())
+}
+
 fn collect_workspace_files<'a>(
     closed: ExactClosedPackage<'a>,
     member_count: usize,
@@ -1125,11 +1143,7 @@ fn collect_workspace_files<'a>(
     let mut folded = BTreeSet::new();
     let production_directories = production_directories(closed.source);
     for (path, bytes) in closed.source.files() {
-        let located = modules.iter().enumerate().find_map(|(index, member)| {
-            path.strip_prefix(&format!("{}/", member.root_directory))
-                .map(|relative| (index, relative))
-        });
-        let Some((index, relative)) = located else {
+        let Some((index, relative)) = selected_member(modules, path) else {
             continue;
         };
         if path == &modules[index].definition.path || relative == "go.sum" {

@@ -262,11 +262,26 @@ func validateGoWorkspace(req *goWorkspaceRequest, version int) *goModuleRefusal 
 			return refuseGoModule("MODULE_DEFINITION_CONTEXT_UNSUPPORTED", "UNSUPPORTED", nil)
 		}
 	}
-	for _, left := range all {
-		for _, right := range all {
-			if left.RootDirectory != right.RootDirectory &&
-				strings.HasPrefix(right.RootDirectory, left.RootDirectory+"/") {
+	return validateWorkspaceRoots(all, len(workspace.Modules), version)
+}
+
+// A selected child is a separate package authority. Never let a parent
+// claim packages beneath it, even if the request omits the child's files.
+func validateWorkspaceRoots(all []goModuleInput, members, version int) *goModuleRefusal {
+	for i, parent := range all {
+		for j, child := range all {
+			if i == j || !strings.HasPrefix(strings.ToLower(child.RootDirectory), strings.ToLower(parent.RootDirectory)+"/") {
+				continue
+			}
+			if version != 9 || i >= members || j >= members || !strings.HasPrefix(child.RootDirectory, parent.RootDirectory+"/") {
 				return refuseGoModule("NESTED_WORKSPACE_MODULE_UNSUPPORTED", "UNSUPPORTED", nil)
+			}
+			for _, pkg := range parent.Packages {
+				dir := strings.ToLower(path.Join(parent.RootDirectory, pkg.Directory))
+				root := strings.ToLower(child.RootDirectory)
+				if dir == root || strings.HasPrefix(dir, root+"/") {
+					return refuseGoModule("INVALID_WORKSPACE_PACKAGE_MAPPING", "INVALID_REQUEST", nil)
+				}
 			}
 		}
 	}
