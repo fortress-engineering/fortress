@@ -4925,7 +4925,44 @@ mod workspace_v4 {
             config.logical_modules(),
             &[alpha.clone(), beta.clone()].into(),
         );
+        let swapped = fortress_core::project::ProjectConfiguration::from_json_str(
+            &json!({
+                "$schema": "urn:fortress:schema:v3:project-configuration",
+                "schema_version": 3, "observation_exclusions": [],
+                "logical_modules": [{
+                    "module": alpha, "contract": "_data/logical_modules/alpha/contract.json",
+                    "parent": "PF-GO-WORKSPACE",
+                    "bindings": [{"path": "beta/beta.go", "kind": "file"}]
+                }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let other = fortress_core::implementation_observation::resolve_inventory_ownership_with_logical_modules(
+            ["beta/beta.go"], &[], swapped.logical_modules(), &[alpha.clone(), beta.clone()].into(),
+        );
         let edges = [(beta, alpha)].into();
+        let partial = owners
+            .ownerships()
+            .iter()
+            .filter(|o| o.source_path() != "beta/beta.go")
+            .cloned()
+            .collect::<Vec<_>>();
+        for input in [
+            partial,
+            [owners.ownerships(), other.ownerships()].concat(),
+            [other.ownerships(), owners.ownerships()].concat(),
+        ] {
+            let error = psm
+                .clone()
+                .with_go_workspace_graph(&receipt, &input, &edges)
+                .unwrap_err();
+            assert!(
+                matches!(error, fortress_core::program_semantics::ProgramSemanticError::NativeGraph(ref detail) if detail.contains("beta/beta.go") && detail.contains("declared Fortress Module owner")),
+                "{error}"
+            );
+        }
+
         let digest = psm.digest().unwrap();
         let repeated = psm
             .clone()

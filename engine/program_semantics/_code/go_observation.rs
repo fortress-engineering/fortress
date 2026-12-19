@@ -66,6 +66,8 @@ const LIMITATIONS: [&str; 5] = [
 pub enum GoObservationError {
     /// The selected package directory or language context is unsupported.
     UnsupportedContext,
+    /// A selected source has no unique declared Fortress Module owner.
+    UnresolvedOwnership(String),
     /// Required host identity information is missing or malformed.
     InvalidTrustedBinding,
     /// An input, response or admitted record exceeded its resource limit.
@@ -87,6 +89,12 @@ pub enum GoObservationError {
 impl std::fmt::Display for GoObservationError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
+            Self::UnresolvedOwnership(path) => {
+                return write!(
+                    output,
+                    "Go source {path:?} requires one declared Fortress Module owner"
+                );
+            }
             Self::UnsupportedContext => {
                 "Go observation needs one supported closed source directory and exact target context"
             }

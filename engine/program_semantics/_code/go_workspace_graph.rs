@@ -17,6 +17,25 @@ use super::{
 };
 type Declarations = BTreeMap<(String, Span), String>;
 
+fn declared_owners(
+    ownerships: &[SourceOwnership],
+) -> Result<BTreeMap<&str, &str>, GoObservationError> {
+    let mut owners = BTreeMap::new();
+    for binding in ownerships
+        .iter()
+        .filter(|entry| entry.authority() == SourceOwnershipAuthority::DeclaredModule)
+    {
+        if let Some(previous) = owners.insert(binding.source_path(), binding.owner())
+            && previous != binding.owner()
+        {
+            return Err(GoObservationError::UnresolvedOwnership(
+                binding.source_path().to_owned(),
+            ));
+        }
+    }
+    Ok(owners)
+}
+
 fn graph_state_access(symbol: &str, access: &super::StateAccess) -> NativeStateAccess {
     NativeStateAccess {
         boolean_field: access.boolean_field,
@@ -224,9 +243,9 @@ impl GoNativeWorkspaceObservation {
                     .as_ref()
                     .ok_or(GoObservationError::InvalidResponse)?;
                 for fact in facts {
-                    let owner = owners
-                        .get(fact.span.path.as_str())
-                        .ok_or(GoObservationError::UnsupportedContext)?;
+                    let owner = owners.get(fact.span.path.as_str()).ok_or_else(|| {
+                        GoObservationError::UnresolvedOwnership(fact.span.path.clone())
+                    })?;
                     source_declarations.push(NativeGraphDeclaration {
                         id: fact_id(&[
                             "go-exact-snapshot-source-declaration-v1",
@@ -273,9 +292,9 @@ impl GoNativeWorkspaceObservation {
         let mut declarations = BTreeMap::<(String, Span), String>::new();
         for package in &self.observation.observed_packages {
             for declaration in &package.declarations {
-                let owner = owners
-                    .get(declaration.span.path.as_str())
-                    .ok_or(GoObservationError::UnsupportedContext)?;
+                let owner = owners.get(declaration.span.path.as_str()).ok_or_else(|| {
+                    GoObservationError::UnresolvedOwnership(declaration.span.path.clone())
+                })?;
                 let kind = label(&declaration.kind)?;
                 let id = fact_id(&[
                     "go-exact-snapshot-symbol-v1",
@@ -339,9 +358,9 @@ impl GoNativeWorkspaceObservation {
                 if let Some(id) = synthetic.get(&key) {
                     Ok(id.clone())
                 } else {
-                    let owner = owners
-                        .get(anchor.path.as_str())
-                        .ok_or(GoObservationError::UnsupportedContext)?;
+                    let owner = owners.get(anchor.path.as_str()).ok_or_else(|| {
+                        GoObservationError::UnresolvedOwnership(anchor.path.clone())
+                    })?;
                     let id = fact_id(&[
                         "go-exact-snapshot-scope-v1",
                         &self.binding_sha256,
@@ -822,7 +841,7 @@ impl GoNativeWorkspaceObservation {
                 }
                 let owner = owners
                     .get(file.path.as_str())
-                    .ok_or(GoObservationError::UnsupportedContext)?;
+                    .ok_or_else(|| GoObservationError::UnresolvedOwnership(file.path.clone()))?;
                 let package = file.import_path(inventory.package_path());
                 let callbacks = file
                     .bodies
@@ -914,11 +933,7 @@ impl GoNativeWorkspaceObservation {
         if !matches!(self.schema_version, 5..=9) || !self.is_observed() {
             return Err(GoObservationError::UnsupportedContext);
         }
-        let owners = ownerships
-            .iter()
-            .filter(|owner| owner.authority() == SourceOwnershipAuthority::DeclaredModule)
-            .map(|owner| (owner.source_path(), owner.owner()))
-            .collect::<BTreeMap<_, _>>();
+        let owners = declared_owners(ownerships)?;
         let packages = self.graph_packages()?;
         let source_declarations = self.graph_declarations(&owners)?;
         let (mut symbols, declarations) = self.graph_symbols(&owners)?;
