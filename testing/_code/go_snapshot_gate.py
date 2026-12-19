@@ -141,7 +141,7 @@ def check_mixed_return(run, exe, output, registration, negative, snapshot):
     assert graph["language"] == "go" and all(
         call["callee"] != rust["id"] for call in graph["calls"])
     flow = json.loads((dest / "information_flow_analysis.json").read_bytes())
-    assert flow["semantic_version"] == "2.4.0"
+    assert flow["semantic_version"] == "2.4.1"
     coverage = flow["coverage"]
     assert coverage["declared_sinks"] == coverage["sink_checks"] == 1
     assert coverage["sink_violations"] == len(flow["violations"]) == int(negative)

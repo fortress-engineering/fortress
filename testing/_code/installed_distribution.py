@@ -384,7 +384,11 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
     text = b'package specimen\nimport "os"\nfunc observe() (string, bool) { return ' + call + b' }\n'
     (project / "fixture.go").write_bytes(text)
     before = snapshot(project)
+    # The standalone os mode embeds the original archive map. Only workspace
+    # requests use the extra context and net compiler definitions.
     library = attachment["library"]
+    _, _, package, exports, generated, _, _ = distribution.GO_FILESYSTEM_PINS[attachment["target"]]
+    assert library["generated_asset_ref"] == generated and library["package_source_ref"] == package
     record = {
         "$schema": "urn:fortress:host:v1:go-environment-read-registration",
         "schema_version": 1,
@@ -392,8 +396,8 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
         "executable_sha256": "sha256:" + stamp,
         "toolchain": attachment["sdk"]["version"],
         "package_source_ref": library["package_source_ref"],
-        "export_set_ref": library["export_set_ref"],
-        "preparation": library["preparation"],
+        "export_set_ref": exports,
+        "preparation": distribution.GO_FILESYSTEM_RECIPE,
     }
     registration = results / "go-environment-registration.json"
     registration.write_text(json.dumps(record), encoding="utf-8")
@@ -416,6 +420,14 @@ def selected_go_environment_worker(run, exe, slot, manifest, results):
     stale = results / "stale-go-environment-registration.json"
     stale.write_text(json.dumps(record | {"export_set_ref": "sha256:" + "0" * 64}), encoding="utf-8")
     assert run(exe, *mode, stale, *args, success=(2,)) == b""
+    swapped = results / "swapped-go-environment-registration.json"
+    swapped.write_text(json.dumps(record | {"preparation": distribution.GO_WORKSPACE_LIBRARY_RECIPE}), encoding="utf-8")
+    assert run(exe, *mode, swapped, *args, success=(2,)) == b""
+    if library["preparation"] == distribution.GO_WORKSPACE_LIBRARY_RECIPE:
+        assert library["export_set_ref"] != exports
+        mixed = results / "workspace-exports-in-standalone-mode.json"
+        mixed.write_text(json.dumps(record | {"export_set_ref": library["export_set_ref"]}), encoding="utf-8")
+        assert run(exe, *mode, mixed, *args, success=(2,)) == b""
     assert snapshot(project) == before
     return {"status": "PASS", "worker": "sha256:" + stamp, "protocol": attachment["protocols"][1],
             "observation": "sha256:" + distribution.digest(observed), "source_unchanged": True,
@@ -484,6 +496,9 @@ func Relay() bool { var f Predicate = Ready; return f() }
         source.write_bytes(body.replace(b"return true", b"return false"))
         assert states() == ("FAILED", "PASSED")
         source.write_bytes(body.replace(b"return f()", b"return !f()"))
+        assert states() == ("FAILED", "PASSED")
+        source.write_bytes(body.replace(b"func Relay() bool { var f Predicate = Ready;",
+                                        b"var Callback Predicate = Ready\nfunc Relay() bool { f := Callback;"))
         assert states() == ("UNSUPPORTED", "UNSUPPORTED")
         source.write_bytes(body)
         functions[1]["effects"] = None
@@ -611,6 +626,8 @@ func Negated() bool { return !Agree() }
 type Predicate func() bool
 func TypedWrapper() bool { var f Predicate = Agree; return f() }
 func CopiedWrapper() bool { f := Lifted; return f() }
+var Callback Predicate = Agree
+func IndirectResult() bool { return Callback() }
 ''')
     functions = [
         dict(symbol=f"go_function:v1:example.test/sample#*{typ}#{name}", requires=[], ensures=[],
@@ -624,8 +641,9 @@ func CopiedWrapper() bool { f := Lifted; return f() }
         functions.append(dict(symbol="go_function:v1:example.test/sample##" + name,
                               requires=[], ensures=[], state_requires=[], state_ensures=[],
                               effects={"allowed": []}))
-    functions.append(dict(symbol="go_function:v1:example.test/sample##Negated", requires=[],
-                          ensures=[], state_requires=[], state_ensures=[], effects=None))
+    for name in ("Negated", "IndirectResult"):
+        functions.append(dict(symbol="go_function:v1:example.test/sample##" + name, requires=[],
+                              ensures=[], state_requires=[], state_ensures=[], effects=None))
     facet = "FLOW-CONFIDENTIALITY"
     policy_path = project / "__fortress/governance/information_flow_policy.json"
     policy_path.parent.mkdir(parents=True, exist_ok=True)
@@ -635,7 +653,7 @@ func CopiedWrapper() bool { f := Lifted; return f() }
     target = dict(target={"kind": "return"}, facet=facet)
     for function in functions:
         name = function["symbol"].split("#")[-1]
-        if name in ("Agree", "Wrapped", "TypedWrapper", "Negated"):
+        if name in ("Agree", "Wrapped", "TypedWrapper", "Negated", "IndirectResult"):
             function["information_flow"] = dict(
                 sources=[dict(target, level="SECRET")] if name == "Agree" else [],
                 requires=[] if name == "Agree" else [dict(target, maximum="PUBLIC")],
@@ -675,14 +693,16 @@ func CopiedWrapper() bool { f := Lifted; return f() }
     flow = json.loads(run(exe, "information-flow", project, "--go-host", registration,
                           "--format", "json", success=(1,)))
     assert sorted((row["line"], row["symbol"]) for row in flow["violations"]) == [
-        (7, results["Wrapped"]), (19, results["TypedWrapper"])]
+        (7, results["Wrapped"]), (17, results["Negated"]), (19, results["TypedWrapper"])]
     assert all(row["contradicting_levels"] == ["SECRET"] and row["path"] == "src/results.go"
                for row in flow["violations"])
     coverage = flow["coverage"]
-    assert coverage["declared_sinks"] == 3 and coverage["sink_checks"] == 2 and coverage["unknown_sinks"] == 1
+    assert coverage["declared_sinks"] == 4 and coverage["sink_checks"] == 3 and coverage["unknown_sinks"] == 1
     summaries = {row["symbol"]: row for row in flow["summaries"]}
-    assert summaries[results["Negated"]]["sink_verification"] == "UNKNOWN"
-    assert not summaries[results["Negated"]]["return_labels"]
+    [label] = summaries[results["Negated"]]["return_labels"]
+    assert label["level"] == "SECRET" and label["origin"].startswith(results["Agree"] + ":")
+    assert summaries[results["IndirectResult"]]["sink_verification"] == "UNKNOWN"
+    assert not summaries[results["IndirectResult"]]["return_labels"]
     options = (project, "--go-host", registration, "--format", "json")
     audit = json.loads(run(exe, "audit", *options, success=(1,)))
     assert "PROGRAM-INFOFLOW-001" in {item["rule_id"] for item in audit["findings"]}
