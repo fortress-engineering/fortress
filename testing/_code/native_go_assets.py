@@ -305,7 +305,100 @@ def build_workers(project, sdk, expected, editions, target, source, owner, run_c
     return members, attachments.get("native_go")
 
 
-def build_artifacts(project, sdk, expected, editions, target, source, owner, run_command):
+def _command_group(work, sources, library, binary_sha, exe, env, owner, run_command):
+    """Record only compiler-resolved dependencies of one successfully linked command."""
+    names = [Path(item["path"]).name for item in sources]
+    if library:
+        names.append("go_fs_assets.go")
+    fields = "ImportPath,Name,Dir,GoFiles,CompiledGoFiles,Imports,Deps,Standard,EmbedFiles,Error,Incomplete,DepsErrors"
+    raw = run_command(work, [str(exe), "list", "-trimpath", "-buildvcs=false", "-p=1", "-deps",
+                             "-export", "-compiled", "-json=" + fields, *names], env, capture=True,
+                      workspace=owner, timeout_seconds=_TIMEOUT)
+    if not 0 < len(raw) <= 4 << 20:
+        raise PackageError("command compiler listing outside byte limits")
+    rows = {}
+    decoder = json.JSONDecoder()
+    remaining = raw.decode("utf8").lstrip()
+    while remaining:
+        package, end = decoder.raw_decode(remaining)
+        remaining = remaining[end:].lstrip()
+        name = package["ImportPath"]
+        if (not name or name in rows or len(rows) >= 256
+                or any(package.get(key) for key in ("Error", "DepsErrors", "Incomplete"))):
+            raise PackageError("incomplete or duplicate command package")
+        rows[name] = package
+    command = rows.pop("command-line-arguments", {})
+    if (command.get("Name") != "main" or command.get("GoFiles") != names
+            or command.get("CompiledGoFiles") != names or set(command.get("Deps", [])) != set(rows)
+            or Path(command["Dir"]).resolve() != work.resolve()):
+        raise PackageError("compiler did not select the exact command files")
+    dependencies = {}
+    for name, row in sorted(rows.items()):
+        standard = row.get("Standard", False)
+        if not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}", part) for part in name.split("/")):
+            raise PackageError("unexpected command dependency path")
+        root = Path(env["GOROOT" if standard else "GOPATH"]) / "src"
+        if Path(row["Dir"]).resolve() != (root / name).resolve():
+            raise PackageError("command dependency outside selected inventory")
+        if standard:
+            dependencies[name] = "sdk"
+        elif name.startswith("golang.org/x/tools/"):
+            dependencies[name] = "tools"
+        elif name.startswith("golang.org/x/mod/"):
+            dependencies[name] = "mod"
+        else:
+            raise PackageError("unreviewed external command package")
+    embedded = command.get("EmbedFiles", [])
+    if library:
+        if "sha256:" + hash_file(work / names[-1], _SOURCE_LIMIT)[1] != library["generated_asset_ref"]:
+            raise PackageError("generated command source changed")
+        exports = []
+        for name in sorted(embedded, key=lambda item: item[8:-2]):
+            if not re.fullmatch(r"exports/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+\.a", name):
+                raise PackageError("unexpected embedded command path")
+            exports.append({"path": name[8:-2], "sha256": "sha256:" + hash_file(work / name, _GO_ARCHIVE_BYTES)[1]})
+        if (len(exports) != library["export_count"] or
+                "sha256:" + digest(canonical(exports)) != library["export_set_ref"]):
+            raise PackageError("compiler embedded exports differ from the command recipe")
+    elif embedded:
+        raise PackageError("undeclared embedded command inputs")
+    if any(hash_file(work / Path(item["path"]).name, _SOURCE_LIMIT)[1] != item["sha256"] for item in sources):
+        raise PackageError("command source changed during compilation")
+    result = {"sources": sources, "binary_sha256": binary_sha,
+              "imports": sorted(command.get("Imports", [])), "dependencies": dependencies}
+    if library:
+        result["library"] = library
+    return result
+
+
+def capture_command_evidence(project, sdk, expected, target, subject, owner, run_command):
+    """Capture the reviewed Fortress command recipes without selecting or launching an analyzer."""
+    if not isinstance(subject, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", subject):
+        raise PackageError("command evidence requires the exact certification source identity")
+    groups = {}
+    _, attachments = build_artifacts(
+        project, sdk, expected, WORKER_EDITIONS, target, (None, subject), owner, run_command,
+        command_groups=groups,
+    )
+    if set(groups) != set(WORKER_EDITIONS):
+        raise PackageError("incomplete native command recipe inventory")
+    build = attachments["native_go"]
+    return canonical({
+        "$schema": "urn:fortress:evidence:v1:go-named-commands",
+        "schema_version": 1,
+        "subject": subject,
+        "target": target,
+        "compiler": build["sdk"]["go_executable_digest"],
+        "toolchain": build["sdk"]["version"],
+        "sdk": build["sdk"]["digest"],
+        "environment": build["environment"],
+        "flags": build["build_flags"],
+        "tools_archive": GO_TOOLS_SHA256,
+        "groups": groups,
+    })
+
+
+def build_artifacts(project, sdk, expected, editions, target, source, owner, run_command, *, command_groups=None):
     """Stage exact binaries and provenance within the distribution's existing owner."""
     validate_selection(sdk, expected, editions)
     if not editions:
@@ -345,6 +438,7 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         raise PackageError("the trusted Go tool does not match the requested native host")
 
     members, workers = {}, []
+    groups = {}
     for edition in sorted(edition for edition in editions if edition in GO_WORKERS):
         ingredients, protocols = GO_WORKERS[edition]
         work = stage / edition
@@ -357,30 +451,45 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         size, sha = hash_file(binary, GO_WORKER_BYTES_LIMIT)
         with binary.open("rb") as stream:
             verify_machine(stream, target)
+        if command_groups is not None:
+            groups[edition] = _command_group(work, inputs, None, sha, executable, env, owner, run_command)
         members[path] = binary
         workers.append({"edition": edition, "path": path, "bytes": size, "sha256": sha,
                         "protocols": protocols, "sources": inputs})
         owner.check_budget()
 
     filesystem_worker = filesystem_library = filesystem_sources = None
-    if filesystem:
-        work = stage / GO_FILESYSTEM_EDITION
+    def compile_filesystem(workspace_mode, ingredients):
+        edition = GO_WORKSPACE_EDITION if workspace_mode else GO_FILESYSTEM_EDITION
+        work = stage / edition
         work.mkdir()
-        filesystem_sources = stage_sources(project, work, standard_sources)
+        filesystem_sources = stage_sources(project, work, ingredients)
         filesystem_library = stage_filesystem_library(
-            work, sdk, target, executable, env, compiler / "cache", owner, run_command, workspace=workspace,
+            work, sdk, target, executable, env, compiler / "cache", owner, run_command, workspace=workspace_mode,
         )
         path = native_go_filesystem_path(target)
         binary = work / Path(path).name
         run_command(work, [str(executable), "build", *GO_WORKER_BUILD_FLAGS, "-o", binary.name,
-                           *standard_sources, "go_fs_assets.go"],
+                           *ingredients, "go_fs_assets.go"],
                     env, workspace=owner, timeout_seconds=_TIMEOUT)
         size, sha = hash_file(binary, GO_WORKER_BYTES_LIMIT)
         with binary.open("rb") as stream:
             verify_machine(stream, target)
         filesystem_worker = {"path": path, "bytes": size, "sha256": sha}
-        members[path] = binary
+        if command_groups is not None:
+            groups[edition] = _command_group(
+                work, filesystem_sources, filesystem_library, sha, executable, env, owner, run_command,
+            )
         owner.check_budget()
+        return binary, filesystem_worker, filesystem_sources, filesystem_library
+
+    if command_groups is not None and workspace and GO_FILESYSTEM_EDITION in editions:
+        compile_filesystem(False, GO_FILESYSTEM_SOURCES)
+    if filesystem:
+        binary, filesystem_worker, filesystem_sources, filesystem_library = compile_filesystem(
+            workspace, standard_sources,
+        )
+        members[filesystem_worker["path"]] = binary
 
     notice_sources = ((Path("/usr/share/doc/golang-1.22-src/copyright"),)
                       if tool["layout"] == "debian-go-1.22-split"
@@ -432,4 +541,6 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         }
         if workspace:
             attachments["native_go_filesystem"]["tools_archive_sha256"] = GO_TOOLS_SHA256
+    if command_groups is not None:
+        command_groups.update(groups)
     return members, attachments
