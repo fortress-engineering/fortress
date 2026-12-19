@@ -220,7 +220,7 @@ fn repeated_snapshot_analysis_is_byte_fact_deterministic() {
     let second = observe_rust_implementation(&input).expect("fixture repeats");
     assert_eq!(first, second);
     assert_eq!(first.snapshot_fingerprint(), "sha256:fixture");
-    assert_eq!(first.analyzer_version(), "1.1.0");
+    assert_eq!(first.analyzer_version(), "1.1.1");
     assert_eq!(first.module_dependencies().len(), 1);
     let edge = &first.module_dependencies()[0];
     assert_eq!(edge.source_module(), "AF-CONSUMER-0001");
@@ -251,10 +251,109 @@ fn snapshot_byte_mutation_is_rejected_before_parsing() {
     ));
 }
 
+fn check_rust_module_choices() {
+    for (source, expected, problem) in [
+        ("pub mod item;", None, Some("ambiguous snapshot sources")),
+        (
+            "#[path=\"item.rs\"] pub mod item;",
+            Some("src/item.rs"),
+            None,
+        ),
+        (
+            "#[path=\"item/mod.rs\"] pub mod item;",
+            Some("src/item/mod.rs"),
+            None,
+        ),
+        (
+            "#[path=\"item\"] pub mod item;",
+            None,
+            Some("no snapshot source"),
+        ),
+    ] {
+        let input = snapshot_input(
+            [
+                (
+                    "Cargo.toml",
+                    "[package]\nname=\"consumer\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
+                ),
+                ("src/lib.rs", source),
+                ("src/item.rs", "pub use std::fmt::Debug;"),
+                ("src/item/mod.rs", "pub use std::fmt::Display;"),
+            ],
+            [("PF-FIXTURE", "")],
+        );
+        let result = observe_rust_implementation(&input).expect("structural observation");
+        if let Some(message) = problem {
+            assert!(
+                result
+                    .issues()
+                    .iter()
+                    .any(|issue| issue.detail().contains(message))
+            );
+        } else {
+            assert!(result.issues().is_empty());
+        }
+        let selected: Vec<_> = result
+            .observations()
+            .iter()
+            .filter(|row| row.external_target() == Some("std"))
+            .map(fortress_core::implementation_observation::ImplementationObservation::source_artifact)
+            .collect();
+        assert_eq!(selected, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
+fn check_guarded_rust_routes() {
+    let input = snapshot_input(
+        [
+            (
+                "Cargo.toml",
+                "[package]\nname=\"client\"\nversion=\"0.1.0\"\n[dependencies]\nbridge={version=\"1\",optional=true}\n[features]\nvia=[\"dep:bridge\"]\n",
+            ),
+            (
+                "src/lib.rs",
+                r#"
+            #[cfg(feature="via")]
+            pub fn read() -> u8 { bridge::answer() }
+            #[cfg(feature="via")]
+            mod nested { pub use bridge::value; }
+            struct Client;
+            impl Client {
+                #[cfg(feature="via")]
+                fn call() -> u8 { bridge::answer() }
+            }
+            pub fn always() { std::thread::yield_now(); }
+        "#,
+            ),
+        ],
+        [("PF-FIXTURE", "")],
+    );
+    let result = observe_rust_implementation(&input).expect("conditional imports");
+    let mut guarded = 0;
+    let mut plain = 0;
+    for row in result.observations() {
+        let fact = serde_json::to_value(row).unwrap();
+        match row.external_target() {
+            Some("bridge") => {
+                assert_eq!(fact["conditionality"], "conditional");
+                guarded += 1;
+            }
+            Some("std") => {
+                assert_eq!(fact["conditionality"], "unconditional");
+                plain += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((guarded, plain), (3, 1));
+}
+
 /// `T-AF-IMPLEMENTATION-OBSERVATION-0001-R02-001`
 /// Fortress requirement: AF-IMPLEMENTATION-OBSERVATION-0001-R02
 #[test]
 fn structural_rust_paths_resolve_same_crate_modules_and_external_targets() {
+    check_rust_module_choices();
+    check_guarded_rust_routes();
     let input = snapshot_input(
         [
             (

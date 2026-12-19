@@ -778,34 +778,31 @@ fn discover_module_tree(
             DiscoveredModule::External {
                 namespace,
                 declared_path,
+                explicit_path,
                 source_path,
                 location,
-            } => {
-                if let Some(target_path) = resolve_module_file(&source_path, &declared_path, files)
-                {
-                    discover_module_tree(
-                        &target_path,
-                        &namespace,
-                        files,
-                        owners,
-                        index,
-                        contexts,
-                        package,
-                        target,
-                        issues,
-                    )?;
-                } else {
-                    issues.push(ObservationIssue::new(
-                        ObservationIssueKind::Invalid,
-                        path,
-                        format!(
-                            "module declaration `{declared_path}` at {}:{} has no snapshot source",
-                            location.line(),
-                            location.column()
-                        ),
-                    ));
-                }
-            }
+            } => match resolve_module_file(&source_path, &declared_path, explicit_path, files) {
+                Ok(target_path) => discover_module_tree(
+                    &target_path,
+                    &namespace,
+                    files,
+                    owners,
+                    index,
+                    contexts,
+                    package,
+                    target,
+                    issues,
+                )?,
+                Err(reason) => issues.push(ObservationIssue::new(
+                    ObservationIssueKind::Invalid,
+                    path,
+                    format!(
+                        "module declaration `{declared_path}` at {}:{} {reason}",
+                        location.line(),
+                        location.column()
+                    ),
+                )),
+            },
         }
     }
     Ok(())
@@ -820,6 +817,7 @@ enum DiscoveredModule {
     External {
         namespace: Vec<String>,
         declared_path: String,
+        explicit_path: bool,
         source_path: String,
         location: SourceLocation,
     },
@@ -857,12 +855,15 @@ fn collect_modules(
                 ),
             });
         } else {
-            let declared_path = module_path_attribute(&module.attrs).unwrap_or_else(|| {
+            let explicit = module_path_attribute(&module.attrs);
+            let explicit_path = explicit.is_some();
+            let declared_path = explicit.unwrap_or_else(|| {
                 default_module_path(source_path, &module.ident.to_string(), crate_root)
             });
             queue.push_back(DiscoveredModule::External {
                 namespace: child,
                 declared_path,
+                explicit_path,
                 source_path: source_path.into(),
                 location: source_location(module.ident.span()),
             });
@@ -912,19 +913,23 @@ fn default_module_path(source_path: &str, module: &str, crate_root: bool) -> Str
 fn resolve_module_file(
     source_path: &str,
     declared_path: &str,
+    explicit_path: bool,
     files: &BTreeMap<String, &[u8]>,
-) -> Option<String> {
-    if files.contains_key(declared_path) {
-        return Some(declared_path.into());
-    }
+) -> Result<String, &'static str> {
     let direct = join_path(&parent_path(source_path), declared_path);
-    [
-        direct.clone(),
-        format!("{direct}.rs"),
-        format!("{direct}/mod.rs"),
-    ]
-    .into_iter()
-    .find_map(|candidate| resolve_observed_path(&candidate, files))
+    if explicit_path {
+        return resolve_observed_path(&direct, files).ok_or("has no snapshot source");
+    }
+    // Rust rejects competing implicit paths (E0761). A path attribute
+    // instead names one exact file, even if its name has no extension.
+    match (
+        resolve_observed_path(&format!("{direct}.rs"), files),
+        resolve_observed_path(&format!("{direct}/mod.rs"), files),
+    ) {
+        (Some(path), None) | (None, Some(path)) => Ok(path),
+        (Some(_), Some(_)) => Err("has ambiguous snapshot sources"),
+        (None, None) => Err("has no snapshot source"),
+    }
 }
 
 fn resolve_observed_path(candidate: &str, files: &BTreeMap<String, &[u8]>) -> Option<String> {
@@ -961,14 +966,36 @@ fn resolve_observed_path(candidate: &str, files: &BTreeMap<String, &[u8]>) -> Op
 
 #[derive(Default)]
 struct ReferenceCollector {
+    guarded: bool,
     references: Vec<CollectedReference>,
     aliases: BTreeMap<String, Vec<String>>,
     issues: Vec<String>,
 }
 
 impl<'ast> Visit<'ast> for ReferenceCollector {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        // Preserve a syntactic guard without evaluating a build configuration.
+        let outer = self.guarded;
+        self.guarded |= match item {
+            syn::Item::Fn(node) => has_cfg(&node.attrs),
+            syn::Item::Mod(node) => has_cfg(&node.attrs),
+            syn::Item::Impl(node) => has_cfg(&node.attrs),
+            syn::Item::Trait(node) => has_cfg(&node.attrs),
+            _ => false,
+        };
+        visit::visit_item(self, item);
+        self.guarded = outer;
+    }
+
+    fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
+        let outer = self.guarded;
+        self.guarded |= has_cfg(&method.attrs);
+        visit::visit_impl_item_fn(self, method);
+        self.guarded = outer;
+    }
+
     fn visit_item_use(&mut self, item: &'ast ItemUse) {
-        let conditionality = if has_cfg(&item.attrs) {
+        let conditionality = if self.guarded || has_cfg(&item.attrs) {
             Conditionality::Conditional
         } else {
             Conditionality::Unconditional
@@ -993,7 +1020,7 @@ impl<'ast> Visit<'ast> for ReferenceCollector {
             path: vec!["self".into(), item.ident.to_string()],
             display: format!("mod {}", item.ident),
             span: item.ident.span(),
-            conditionality: if has_cfg(&item.attrs) {
+            conditionality: if self.guarded || has_cfg(&item.attrs) {
                 Conditionality::Conditional
             } else {
                 Conditionality::Unconditional
@@ -1026,7 +1053,11 @@ impl<'ast> Visit<'ast> for ReferenceCollector {
                 display: expanded.join("::"),
                 path: expanded,
                 span: path.span(),
-                conditionality: Conditionality::Unconditional,
+                conditionality: if self.guarded {
+                    Conditionality::Conditional
+                } else {
+                    Conditionality::Unconditional
+                },
             });
         }
         visit::visit_path(self, path);
