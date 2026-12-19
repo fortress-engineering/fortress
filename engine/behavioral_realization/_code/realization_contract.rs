@@ -11,6 +11,7 @@ use crate::behavioral_semantics::IntendedBehavioralFlowGraph;
 use crate::contract_coherency::ContractCoherencyGraph;
 use crate::environmental_semantics::EnvironmentalAnalysisModel;
 use crate::information_flow::InformationFlowAnalysisModel;
+use crate::program_semantics::native_graph::{GO_FUNCTION_PREFIX, go_function_index};
 use crate::program_semantics::{
     LegacySymbolReferenceUse, ProgramSemanticModel, SymbolReferenceAuthority, SymbolReferenceIndex,
 };
@@ -213,6 +214,8 @@ pub struct ResolvedBehaviorRealizationContracts {
     #[serde(skip)]
     admitted_context: String,
     #[serde(skip)]
+    native_psm: Option<String>,
+    #[serde(skip)]
     admitted_ccg: String,
     features: Vec<String>,
     checkpoints: Vec<ResolvedCheckpointRealization>,
@@ -223,6 +226,12 @@ pub struct ResolvedBehaviorRealizationContracts {
 impl ResolvedBehaviorRealizationContracts {
     pub(super) fn matches_admission(&self, ccg_digest: &str, psm: &ProgramSemanticModel) -> bool {
         self.admitted_context == psm.program_context().digest() && self.admitted_ccg == ccg_digest
+    }
+
+    pub(super) fn matches_native_model(&self, digest: &str) -> bool {
+        self.native_psm
+            .as_deref()
+            .is_none_or(|bound| bound == digest)
     }
 
     /// Returns opted-in Features in stable order.
@@ -434,10 +443,10 @@ pub fn load_behavior_realization_contracts(
         .iter()
         .map(|flow| (flow.feature(), flow))
         .collect::<BTreeMap<_, _>>();
+    let mut native_functions = None;
     let symbols = psm
-        .symbols()
-        .iter()
-        .map(|symbol| (symbol.id(), symbol))
+        .executable_origins()
+        .map(|(id, owner, _)| (id, owner))
         .collect::<BTreeMap<_, _>>();
     let symbol_references = psm.symbol_reference_index();
     let nominal_types = psm
@@ -517,6 +526,33 @@ pub fn load_behavior_realization_contracts(
                     ));
                 }
                 for anchor in &mut checkpoint.anchors {
+                    // Only v3 admits readable names. Bind the declaration here,
+                    // never synthesize a corresponding implementation event.
+                    if readable
+                        && let BehaviorAnchor::SymbolEntry { symbol }
+                        | BehaviorAnchor::SymbolReturn {
+                            symbol,
+                            boolean: None,
+                        } = anchor
+                        && symbol.starts_with(GO_FUNCTION_PREFIX)
+                    {
+                        let index = native_functions.get_or_insert_with(|| go_function_index(psm));
+                        let native = index
+                            .get(symbol)
+                            .ok_or_else(|| {
+                                BehaviorRealizationContractError::UnknownSymbol(symbol.clone())
+                            })?
+                            .as_ref()
+                            .ok_or_else(|| {
+                                BehaviorRealizationContractError::AmbiguousSymbolReference {
+                                    path: source.path.clone(),
+                                    reference: symbol.clone(),
+                                    detail: "multiple compiler declarations".into(),
+                                }
+                            })?;
+                        symbol.clone_from(&native.id);
+                        continue;
+                    }
                     normalize_behavior_anchor_symbol(
                         anchor,
                         &source.path,
@@ -614,6 +650,11 @@ pub fn load_behavior_realization_contracts(
     legacy_symbol_references.dedup();
     Ok(ResolvedBehaviorRealizationContracts {
         admitted_context: psm.program_context().digest(),
+        native_psm: native_functions
+            .is_some()
+            .then(|| psm.digest())
+            .transpose()
+            .map_err(|e| BehaviorRealizationContractError::Serialization(e.to_string()))?,
         admitted_ccg: ccg
             .digest()
             .map_err(|e| BehaviorRealizationContractError::Serialization(e.to_string()))?,
@@ -670,17 +711,17 @@ fn validate_anchor(
     feature: &str,
     feature_owner: &str,
     ccg: &ContractCoherencyGraph,
-    symbols: &BTreeMap<&str, &crate::program_semantics::ExecutableSymbol>,
+    symbols: &BTreeMap<&str, &str>,
     nominal_types: &BTreeSet<&str>,
     state_effect: &StateEffectAnalysisModel,
     information_flow: &InformationFlowAnalysisModel,
     environmental: &EnvironmentalAnalysisModel,
 ) -> Result<(), BehaviorRealizationContractError> {
     if let Some(symbol_id) = anchor.symbol() {
-        let symbol = symbols
+        let owner = symbols
             .get(symbol_id)
             .ok_or_else(|| BehaviorRealizationContractError::UnknownSymbol(symbol_id.into()))?;
-        if !ccg.module_is_same_or_descendant(symbol.fortress_module(), feature_owner) {
+        if !ccg.module_is_same_or_descendant(owner, feature_owner) {
             return Err(BehaviorRealizationContractError::ForeignSymbol {
                 feature: feature.into(),
                 symbol: symbol_id.into(),

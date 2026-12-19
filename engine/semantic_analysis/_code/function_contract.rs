@@ -7,6 +7,7 @@ use std::fmt::{self, Display, Formatter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::program_semantics::native_graph::{GO_FUNCTION_PREFIX, go_function_index};
 use crate::program_semantics::{
     ExecutableSymbol, LegacySymbolReferenceUse, ProgramSemanticModel, ProgramType, SemanticType,
     SymbolReferenceAuthority,
@@ -19,7 +20,6 @@ pub const FUNCTION_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v6:function-cont
 /// Canonical Function Contract schema version.
 pub const FUNCTION_CONTRACT_SCHEMA_VERSION: u16 = 6;
 const RUST_FUNCTION_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v5:function-contracts";
-const GO_FUNCTION_PREFIX: &str = "go_function:v1:";
 /// Backward-compatible Function Contract v3 schema identity.
 pub const LEGACY_FUNCTION_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v3:function-contracts";
 /// Backward-compatible Function Contract schema version.
@@ -777,43 +777,6 @@ fn go_boolean_function(symbol: &crate::program_semantics::native_graph::NativeGr
     symbol.has_body
         && symbol.kind == "FUNCTION"
         && symbol.signature.as_deref() == Some("func() bool")
-}
-
-// Use compiler identities directly. Exact graph IDs include the source digest,
-// so authors cannot put those IDs into the same source view they identify.
-fn go_function_index(
-    psm: &ProgramSemanticModel,
-) -> BTreeMap<String, Option<&crate::program_semantics::native_graph::NativeGraphSymbol>> {
-    let mut index = BTreeMap::new();
-    for graph in psm
-        .native_graphs()
-        .into_iter()
-        .flatten()
-        .filter(|graph| graph.language == "go")
-    {
-        for symbol in &graph.symbols {
-            if !symbol.has_body
-                || !matches!(symbol.kind.as_str(), "FUNCTION" | "METHOD")
-                || symbol.name == "_"
-                || (symbol.receiver_type.is_none() && symbol.name == "init")
-            {
-                continue;
-            }
-            let receiver = symbol.receiver_type.as_deref().unwrap_or_default();
-            if symbol.package.contains('#') || receiver.contains('#') || symbol.name.contains('#') {
-                continue;
-            }
-            let reference = format!(
-                "{GO_FUNCTION_PREFIX}{}#{receiver}#{}",
-                symbol.package, symbol.name
-            );
-            index
-                .entry(reference)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(symbol));
-        }
-    }
-    index
 }
 
 fn bind_go_contract<'a>(

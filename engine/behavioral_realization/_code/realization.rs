@@ -1738,7 +1738,7 @@ fn derive_environment_events(
 ///
 /// # Errors
 ///
-/// Returns an error only when canonical upstream digests cannot serialize.
+/// Rejects serialization failures and native bindings from a different PSM.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn compile_realized_bfg(
     _ccg: &ContractCoherencyGraph,
@@ -1750,6 +1750,14 @@ pub fn compile_realized_bfg(
     environmental: &EnvironmentalAnalysisModel,
     contracts: &ResolvedBehaviorRealizationContracts,
 ) -> Result<RealizedBehavioralFlowGraph, BehavioralRealizationError> {
+    let psm_digest = psm
+        .digest()
+        .map_err(BehavioralRealizationError::Serialization)?;
+    if !contracts.matches_native_model(&psm_digest) {
+        return Err(BehavioralRealizationError::InvalidBinding(
+            "native behavior anchors require the admitted PSM".into(),
+        ));
+    }
     let event_model =
         derive_implementation_events(psm, semantic, state_effect, information_flow, environmental);
     let graph = EventGraph::new(&event_model);
@@ -1821,9 +1829,7 @@ pub fn compile_realized_bfg(
         intended_bfg_digest: intended
             .digest()
             .map_err(BehavioralRealizationError::Serialization)?,
-        psm_digest: psm
-            .digest()
-            .map_err(BehavioralRealizationError::Serialization)?,
+        psm_digest,
         semantic_analysis_digest: semantic
             .digest()
             .map_err(BehavioralRealizationError::Serialization)?,

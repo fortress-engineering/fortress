@@ -281,3 +281,42 @@ pub struct NativeLanguageGraph {
     /// Scope limits that the frontend cannot establish.
     pub limitations: Vec<String>,
 }
+
+pub(crate) const GO_FUNCTION_PREFIX: &str = "go_function:v1:";
+
+// Use compiler identities directly. Exact graph IDs include the source digest,
+// so authors cannot put those IDs into the same source view they identify.
+pub(crate) fn go_function_index(
+    psm: &super::ProgramSemanticModel,
+) -> BTreeMap<String, Option<&NativeGraphSymbol>> {
+    let mut index = BTreeMap::new();
+    for graph in psm
+        .native_graphs()
+        .into_iter()
+        .flatten()
+        .filter(|graph| graph.language == "go")
+    {
+        for symbol in &graph.symbols {
+            if !symbol.has_body
+                || !matches!(symbol.kind.as_str(), "FUNCTION" | "METHOD")
+                || symbol.name == "_"
+                || (symbol.receiver_type.is_none() && symbol.name == "init")
+            {
+                continue;
+            }
+            let receiver = symbol.receiver_type.as_deref().unwrap_or_default();
+            if symbol.package.contains('#') || receiver.contains('#') || symbol.name.contains('#') {
+                continue;
+            }
+            let reference = format!(
+                "{GO_FUNCTION_PREFIX}{}#{receiver}#{}",
+                symbol.package, symbol.name
+            );
+            index
+                .entry(reference)
+                .and_modify(|value| *value = None)
+                .or_insert(Some(symbol));
+        }
+    }
+    index
+}

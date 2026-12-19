@@ -146,6 +146,7 @@ pub fn compile_bounded_behavior(
         || environmental.information_flow_digest() != flow_digest
         || intended.source_ccg_digest() != ccg_digest
         || !contracts.matches_admission(&ccg_digest, psm)
+        || !contracts.matches_native_model(&psm_digest)
         || selection
             .modules
             .iter()
@@ -235,7 +236,7 @@ pub fn compile_bounded_behavior(
                     psm.symbols()
                         .iter()
                         .find(|s| s.id() == id)
-                        .is_some_and(|s| s.qualifiers().is_async())
+                        .is_none_or(|s| s.qualifiers().is_async())
                 }) {
                     unsupported_anchors.insert(checkpoint.checkpoint().to_owned());
                 }
