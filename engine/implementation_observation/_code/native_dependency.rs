@@ -629,7 +629,20 @@ pub fn adapt_native_dependencies<'a>(
             source_ownership: endpoint_ownership(input, &[endpoint.occurrence.file]),
             target: inventory.target(admitted.language, endpoint.target)?,
         };
-        if let Some(prior) = sites.get(&site.occurrence) {
+        // A Go import literal has exactly one spelling in this context.
+        // Python can resolve several names from a single statement span.
+        let occurrence = site.occurrence;
+        let lookup = match admitted.language {
+            NativeDependencyLanguage::Go => None,
+            NativeDependencyLanguage::Python => Some(occurrence.reference),
+        };
+        let key = (
+            occurrence.file,
+            occurrence.start_byte,
+            occurrence.end_byte,
+            lookup,
+        );
+        if let Some(prior) = sites.get(&key) {
             if prior != &site {
                 return Err(Failure::InvalidEndpoint);
             }
@@ -641,7 +654,7 @@ pub fn adapt_native_dependencies<'a>(
         if let Some(issue) = issue(&site) {
             issues.push(issue);
         }
-        sites.insert(site.occurrence, site);
+        sites.insert(key, site);
     }
     Ok(NativeDependencyProjection {
         adapter_version: VERSION,

@@ -739,6 +739,23 @@ mod native_dependency_controls {
             },
             target: NativeDependencyTarget::Unresolved(NativeDependencyUnresolved::NamespaceOnly),
         };
+        let shared_statement = [
+            selected,
+            NativeDependencyEndpoint {
+                occurrence: NativeDependencyOccurrence {
+                    reference: "pkg",
+                    ..base
+                },
+                ..unresolved
+            },
+        ];
+        assert_eq!(
+            adapt(&input, NativeDependencyLanguage::Python, &shared_statement)
+                .unwrap()
+                .sites()
+                .len(),
+            2
+        );
         let sites = [unresolved, selected];
         let report = adapt(&input, NativeDependencyLanguage::Python, &sites).unwrap();
         assert_eq!(report.sites().len(), 2);
@@ -817,6 +834,19 @@ mod native_dependency_controls {
             adapt(&input, NativeDependencyLanguage::Go, &conflicting).unwrap_err(),
             NativeDependencyAdapterError::InvalidEndpoint
         );
+        let renamed = NativeDependencyEndpoint {
+            occurrence: NativeDependencyOccurrence {
+                reference: "local.test/forged",
+                ..go_site(&app)
+            },
+            ..make(&one)
+        };
+        for pair in [[make(&one), renamed], [renamed, make(&one)]] {
+            assert_eq!(
+                adapt(&input, NativeDependencyLanguage::Go, &pair).unwrap_err(),
+                NativeDependencyAdapterError::InvalidEndpoint
+            );
+        }
         let selection = [make(&one)];
         assert_eq!(
             adapt(&input, NativeDependencyLanguage::Python, &selection).unwrap_err(),
