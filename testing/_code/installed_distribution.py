@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "cli/_code"))
 sys.path.insert(0, str(ROOT / "editor/testing/_code"))
 import package_install as distribution
 from host_runner import sample
-from go_snapshot_gate import qualify_go_snapshots
+from go_snapshot_gate import qualify_command_observations, qualify_go_snapshots
 
 
 def protocol(exe, root, cwd, environment, state=None, findings=None):
@@ -906,7 +906,7 @@ func EnvDead() { if false { os.Clearenv() } }
             "worker": "sha256:" + worker["sha256"], "invalid_call_refused": True}
 
 
-def execute(package, results, history=None, go_tool=None):
+def execute(package, results, history=None, go_tool=None, command_cases=None):
     results.mkdir()
     transfer = results / "received"
     transfer.mkdir()
@@ -1007,6 +1007,9 @@ def execute(package, results, history=None, go_tool=None):
             return protocol(exe, project, cwd, env, state, findings)
 
         go_workspace["snapshot"] = qualify_go_snapshots(run, exe, slot, m, results, go_tool, snapshot, inspect)
+    if command_cases is not None:
+        go_workspace["commands"] = qualify_command_observations(
+            run, exe, slot, m, results, command_cases, snapshot)
     native = results / "uninitialized project"
     (native/"src").mkdir(parents=True)
     (native/"src/lib.rs").write_bytes(b"pub fn original() -> u8 { 7 }\n")
@@ -1050,10 +1053,13 @@ if __name__ == "__main__":
     parser.add_argument("--remove", action="store_true")
     parser.add_argument("--history", type=Path)
     parser.add_argument("--go-tool", type=Path, help="verify Go snapshots with the build-pinned external Go executable")
+    parser.add_argument("--command-cases", type=Path,
+                        help="trusted external positive, negative and unknown compiler fixtures")
     args = parser.parse_args()
     if args.remove:
         retire(args.results.resolve(strict=True))
     else:
         slot = execute(args.package.resolve(strict=True), args.results.resolve(), args.history,
-                       args.go_tool.resolve(strict=True) if args.go_tool else None)
+                       args.go_tool.resolve(strict=True) if args.go_tool else None,
+                       args.command_cases.resolve(strict=True) if args.command_cases else None)
         print(json.dumps({"status": "PASS", "slot": str(slot)}))

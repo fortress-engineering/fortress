@@ -431,14 +431,17 @@ def artifact_member(identifier: str) -> str:
     raise CertificateError(f"artifact is not an included generation member: {identifier}")
 
 
-def semantic_projection_version(prefix: bytes) -> str:
+def semantic_projection_version(prefix: bytes, *, command_selected: bool = False) -> str:
     """Read the canonical versioned header of the registered semantic projection."""
     _, _, registered_version = ARTIFACT_METADATA["semantic"]
     series = registered_version.rsplit(".", 1)[0]
+    versions = re.escape(series.encode()) + rb'\.(?:0|[1-9][0-9]{0,8})'
+    if command_selected:
+        versions += rb'|2\.2\.0'
     header = b'{\n  "$schema": "urn:fortress:schema:v2:semantic-analysis",\n  "schema_version": 2,\n'
     match = re.match(
         re.escape(header)
-        + rb'  "semantic_version": "(' + re.escape(series.encode()) + rb'\.(?:0|[1-9][0-9]{0,8}))",\n',
+        + rb'  "semantic_version": "(' + versions + rb')",\n',
         prefix,
     )
     if match is None:
@@ -909,7 +912,12 @@ def semantic_qualification(
     return outputs[0], commands[0], workspace.staging / "semantic-qualification-first.json"
 
 
-def issue(root: Path) -> dict[str, Any]:
+def command_host_arguments(host: Path | None) -> list[str]:
+    """Keep host authority external and independent of the repository working directory."""
+    return [] if host is None else ["--go-command-host", str(host.absolute())]
+
+
+def issue(root: Path, *, command_host: Path | None = None) -> dict[str, Any]:
     """Run a bounded issuer without changing a prior certificate on failure."""
     root = root.resolve()
     validate_control_artifact_registry(root)
@@ -918,13 +926,13 @@ def issue(root: Path) -> dict[str, Any]:
     for item in recovered:
         print(f"[local-certificate] recovery {item['status']}: {item['journal']}")
     with RunWorkspace(root, storage_root, StoragePolicy.from_environment()) as workspace:
-        result = _issue(root, workspace)
+        result = _issue(root, workspace, command_host)
         timing_checkpoint("storage_exit_start")
     timing_checkpoint("storage_exit_finished")
     return result
 
 
-def _issue(root: Path, workspace: RunWorkspace) -> dict[str, Any]:
+def _issue(root: Path, workspace: RunWorkspace, command_host: Path | None = None) -> dict[str, Any]:
     timing_checkpoint("issuer_setup_start")
     root = root.resolve()
     if not (root / ".git").exists():
@@ -1115,6 +1123,7 @@ def _issue(root: Path, workspace: RunWorkspace) -> dict[str, Any]:
             str(projection_directory),
             "--audit-output",
             str(audit_output),
+            *command_host_arguments(command_host),
         ]
         run_command(root, certify, environment, capture=True, workspace=workspace)
         remove_transient_cargo_lock(root, preexisting_lock)
@@ -1130,7 +1139,9 @@ def _issue(root: Path, workspace: RunWorkspace) -> dict[str, Any]:
             if storage == LOCAL_MATERIALIZATION:
                 if command_name == "semantic":
                     byte_count, content_digest, prefix = hash_ordinary_with_prefix(projection, 256)
-                    semantic_producer = semantic_projection_version(prefix)
+                    semantic_producer = semantic_projection_version(
+                        prefix, command_selected=command_host is not None,
+                    )
                 else:
                     byte_count, content_digest = hash_ordinary(projection)
                 # Disposable projections may exist without a selected certificate.
@@ -1645,7 +1656,7 @@ def verify(root: Path) -> dict[str, Any]:
     return document
 
 
-def materialize(root: Path) -> None:
+def materialize(root: Path, *, command_host: Path | None = None) -> None:
     """Reconstruct exact certified bulk projections in the local subject cache."""
     root = root.resolve()
     validate_control_artifact_registry(root)
@@ -1657,7 +1668,7 @@ def materialize(root: Path) -> None:
     with RunWorkspace(
         root, execution_storage_root(), StoragePolicy.from_environment()
     ) as workspace:
-        _materialize(root, workspace)
+        _materialize(root, workspace, command_host)
 
 
 def selected_certification_subject(root: Path) -> str:
@@ -1714,7 +1725,7 @@ def load_projection_materialization(directory: Path, subject: str, paths: set[st
     return result
 
 
-def _materialize(root: Path, workspace: RunWorkspace) -> None:
+def _materialize(root: Path, workspace: RunWorkspace, command_host: Path | None = None) -> None:
     """Execute one leased materialization without changing declaration truth."""
     document = verify(root)
     workspace.track_projection_root(derived_cache_root(root))
@@ -1742,7 +1753,7 @@ def _materialize(root: Path, workspace: RunWorkspace) -> None:
     manifests = []
     for directory in directories:
         # Separate cold processes reconstruct all shared facts independently.
-        run_command(root, [str(executable), "projections", ".", "--format", "json", "--output-dir", str(directory)], environment, workspace=workspace)
+        run_command(root, [str(executable), "projections", ".", *command_host_arguments(command_host), "--format", "json", "--output-dir", str(directory)], environment, workspace=workspace)
         manifests.append(load_projection_materialization(directory, expected_subject, supported))
         if repository_fingerprint(root)[0] != source_fingerprint:
             raise CertificateError("source changed during independent projection reconstruction")
@@ -1840,18 +1851,24 @@ def parse_arguments() -> argparse.Namespace:
         choices=("issue", "verify", "materialize", "artifact-status", "clean"),
     )
     parser.add_argument("repository", nargs="?", default=".")
-    return parser.parse_args()
+    parser.add_argument("--go-command-host", type=Path, action="append", metavar="REGISTRATION")
+    arguments = parser.parse_args()
+    hosts = arguments.go_command_host or []
+    if hosts and (len(hosts) != 1 or arguments.operation not in ("issue", "materialize")):
+        parser.error("--go-command-host requires one registration for issue or materialize")
+    arguments.go_command_host = hosts[0] if hosts else None
+    return arguments
 
 
 def main() -> int:
     arguments = parse_arguments()
     try:
         if arguments.operation == "issue":
-            issue(Path(arguments.repository))
+            issue(Path(arguments.repository), command_host=arguments.go_command_host)
         elif arguments.operation == "verify":
             verify(Path(arguments.repository))
         elif arguments.operation == "materialize":
-            materialize(Path(arguments.repository))
+            materialize(Path(arguments.repository), command_host=arguments.go_command_host)
         elif arguments.operation == "artifact-status":
             return 0 if artifact_status(Path(arguments.repository)) else 2
         else:

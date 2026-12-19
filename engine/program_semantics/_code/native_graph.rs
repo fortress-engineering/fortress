@@ -368,3 +368,33 @@ pub(crate) fn go_function_index(
     }
     index
 }
+
+// A compiler command contributes operations independently of a workspace graph.
+// Unknown operands remain separate from explicit nil and allocated values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PointerOrigin {
+    Allocation,
+    Nil,
+    Unknown,
+}
+
+#[derive(Debug)]
+pub(crate) struct NativePointerOperation {
+    pub group: String,
+    pub ordinal: usize,
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    pub operation: String,
+    pub origin: PointerOrigin,
+}
+
+#[derive(Debug)]
+pub(crate) struct NativePointerObservations {
+    pub evidence: String,
+    pub binding: String,
+    pub groups: usize,
+    pub unlocated: usize,
+    pub generated: usize,
+    pub operations: Vec<NativePointerOperation>,
+}

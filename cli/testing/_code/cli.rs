@@ -2773,6 +2773,36 @@ fn go_semantic_projections_reject_invalid_registration_without_fallback() {
     let registration = host.root.join("invalid.json");
     fs::write(&registration, b"{}").unwrap();
     let path = registration.to_str().unwrap();
+    let destination = host.root.join("unpublished");
+    let project = fixture.argument();
+    for flags in [
+        vec!["--go-command-host", path],
+        vec!["--go-command-host", path, "--go-command-host", path],
+        vec!["--go-command-host", path, "--go-host", path],
+        vec!["--go-host", path, "--go-command-host", path],
+        vec!["--go-command-host", path, "--go-test-host", path],
+        vec![
+            "--go-command-host",
+            path,
+            "--generated-source",
+            "a",
+            "b",
+            "c",
+        ],
+    ] {
+        let mut args = vec![
+            "projections",
+            project.as_str(),
+            "--output-dir",
+            destination.to_str().unwrap(),
+        ];
+        args.extend(flags);
+        let result = run(&args);
+        assert!(!result.status.success());
+        assert!(!destination.exists());
+        assert!(result.stdout.is_empty());
+        assert!(!result.stderr.is_empty());
+    }
     for command in ["semantic", "state-effect", "semantic-conformance"] {
         for flags in [
             vec!["--go-host"],

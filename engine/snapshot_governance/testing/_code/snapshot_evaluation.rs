@@ -31,7 +31,88 @@ fn repository_root() -> PathBuf {
 // their own evaluations; this fixture does not substitute for those controls.
 fn self_audit() -> &'static fortress_core::audit::AuditResult {
     static AUDIT: OnceLock<fortress_core::audit::AuditResult> = OnceLock::new();
-    AUDIT.get_or_init(|| audit_repository(repository_root()).expect("self audit completes"))
+    AUDIT.get_or_init(|| {
+        match (
+            std::env::var_os("FORTRESS_TEST_COMMAND_OBSERVATIONS"),
+            std::env::var_os("FORTRESS_TEST_COMMAND_OBSERVATIONS_SHA256"),
+        ) {
+            (None, None) => audit_repository(repository_root()).expect("self audit completes"),
+            (Some(path), Some(expected)) => {
+                replay_commands(Path::new(&path), expected.to_str().expect("digest"))
+            }
+            _ => panic!("incomplete command observation fixture"),
+        }
+    })
+}
+
+// Only this test consumes the suite fixture. No execution authority is inherited.
+// Reconstruct each request against this checkout and apply ordinary admission.
+fn replay_commands(path: &Path, expected: &str) -> fortress_core::audit::AuditResult {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use fortress_core::audit::go_commands::{self, CommandHost, DomainEvidence};
+    use fortress_core::go_observation::{GoCollectorPin, GoObservationError};
+    use fortress_core::portable::digest;
+    use std::io::Read;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Fixture {
+        version: u8,
+        evidence: String,
+        evidence_sha256: String,
+        compiler: String,
+        sdk: String,
+        inventory: String,
+        analyzer: String,
+        context: String,
+        toolchain: String,
+        domains: Option<(String, String, String)>,
+        replies: std::collections::BTreeMap<String, String>,
+    }
+    let path = path.canonicalize().expect("fixture resolves");
+    assert!(!path.starts_with(repository_root().canonicalize().expect("root resolves")));
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path).expect("fixture available");
+    assert!(file.metadata().expect("metadata").is_file());
+    file.take((96 << 20) + 1)
+        .read_to_end(&mut bytes)
+        .expect("read fixture");
+    assert!(bytes.len() <= 96 << 20);
+    assert_eq!(digest(&bytes), expected);
+    let mut f: Fixture = serde_json::from_slice(&bytes).expect("fixture format");
+    assert_eq!(f.version, 1);
+    let evidence = STANDARD.decode(f.evidence).expect("build evidence");
+    let domains = f
+        .domains
+        .as_ref()
+        .map(|(data, _, _)| STANDARD.decode(data).expect("domain evidence"));
+    let host = CommandHost {
+        evidence: &evidence,
+        evidence_sha256: &f.evidence_sha256,
+        compiler_sha256: &f.compiler,
+        sdk_sha256: &f.sdk,
+        inventory_sha256: &f.inventory,
+        pin: GoCollectorPin {
+            executable_sha256: &f.analyzer,
+            supervisor_context_sha256: &f.context,
+            go_toolchain: &f.toolchain,
+        },
+        domains: domains.as_deref().zip(f.domains.as_ref()).map(
+            |(bytes, (_, sha256, analyzer_sha256))| DomainEvidence {
+                bytes,
+                sha256,
+                analyzer_sha256,
+            },
+        ),
+    };
+    let result = go_commands::audit(&repository_root(), &host, |request| {
+        f.replies
+            .remove(&digest(request))
+            .and_then(|response| STANDARD.decode(response).ok())
+            .ok_or(GoObservationError::UnsupportedContext)
+    })
+    .expect("source-bound command self audit completes");
+    assert!(f.replies.is_empty(), "unused observation");
+    result
 }
 
 fn no_policy_audit() -> &'static fortress_core::audit::AuditResult {

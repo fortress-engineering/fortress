@@ -226,3 +226,54 @@ def qualify_go_snapshots(run, exe, slot, manifest, results, go, snapshot, inspec
             check_mixed_return(run, exe, output, registration, negative, snapshot)
         evidence[kind] = cert["certification_digest"]
     return {"status": "PASS", "go_tool_sha256": tool_digest, "certificates": evidence}
+
+
+def qualify_command_observations(run, exe, slot, manifest, results, cases, snapshot):
+    """Replay independently compiled controls with the installed syntax worker."""
+    if not __debug__:
+        raise RuntimeError("command qualification requires active assertions")
+    native = manifest["build"]["native_go"]
+    syntax, = [worker for worker in native["workers"] if worker["edition"] == "v1"]
+    domain = manifest["build"]["native_go_filesystem"]["worker"]
+    for worker in (syntax, domain):
+        assert distribution.hash_file(slot / worker["path"]) == (worker["bytes"], worker["sha256"])
+    output = results / "command-observations"
+    output.mkdir()
+    def registration_bytes(record):
+        # Registration paths may contain Unicode outside the package manifest subset.
+        return json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf8")
+
+    observations = {}
+    for label, expected in (("positive", "PASSED"), ("negative", "FAILED"),
+                            ("unknown", "UNSUPPORTED"), ("legacy", "UNSUPPORTED")):
+        case = cases / ("positive" if label == "legacy" else label)
+        project = case / "subject"
+        before = snapshot(project)
+        host = json.loads((case / ("legacy.json" if label == "legacy" else "host.json")).read_bytes())
+        assert host["analyzer"]["executable_sha256"] == "sha256:" + syntax["sha256"]
+        assert host["compiler_sha256"] == "sha256:" + native["sdk"]["go_executable_digest"]
+        host["analyzer"]["executable"] = str(slot / syntax["path"])
+        if label != "legacy":
+            assert host["domains"]["analyzer_sha256"] == "sha256:" + domain["sha256"]
+        registration = output / (label + ".json")
+        registration.write_bytes(registration_bytes(host))
+        raw = run(exe, "audit", project, "--go-command-host", registration, "--format", "json",
+                  success=(0, 1))
+        (output / (label + "-audit.json")).write_bytes(raw)
+        audit = json.loads(raw)
+        rule, = [item for item in audit["rules"] if item["rule_id"] == "PROGRAM-DOMAIN-001"]
+        assert rule["state"] == expected, rule
+        assert rule["findings"] == int(label == "negative")
+        if label == "positive":
+            for key in ("compiler_sha256", "sdk_sha256", "inventory_sha256", "evidence_sha256"):
+                invalid = output / (key + ".json")
+                invalid.write_bytes(registration_bytes(dict(host, **{key: "sha256:" + "0" * 64})))
+                assert run(exe, "audit", project, "--go-command-host", invalid, "--format", "json",
+                           success=(2,)) == b""
+            unauthorized = output / "project-authority.json"
+            unauthorized.write_bytes(registration_bytes(dict(host, evidence=str(project / "contract.json"))))
+            assert run(exe, "audit", project, "--go-command-host", unauthorized, "--format", "json",
+                       success=(2,)) == b""
+        observations[label] = {"domain": expected, "audit": "sha256:" + distribution.digest(raw)}
+        assert before == snapshot(project)
+    return observations

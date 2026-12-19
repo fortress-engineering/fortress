@@ -3039,6 +3039,7 @@ fn all_artifacts_present<'a>(
 #[derive(Default)]
 struct NativeArtifactProjection {
     command_binding: Option<String>,
+    command_domains: Option<crate::program_semantics::native_graph::NativePointerObservations>,
     generated: Vec<GeneratedSource>,
     observations: Vec<SourceObservation>,
     archetypes: Vec<SourceArchetypeObservation>,
@@ -4289,7 +4290,15 @@ pub fn prepare_repository_rust_test_inventory(
     ),
     AuditError,
 > {
-    let prepared = prepare_audit(root.as_ref())?;
+    Ok(prepared_rust_test_inventory(prepare_audit(root.as_ref())?))
+}
+
+fn prepared_rust_test_inventory(
+    prepared: PreparedAudit,
+) -> (
+    CertificationSourceIdentity,
+    Vec<crate::rust_test_analyzer::RustTestFact>,
+) {
     let identity =
         certification_identity_from_tests(&prepared.observed_files, &prepared.rust_tests);
     let enabled = prepared
@@ -4297,7 +4306,7 @@ pub fn prepare_repository_rust_test_inventory(
         .into_iter()
         .filter(|test| test.eligibility() == RustTestEligibility::Enabled)
         .collect();
-    Ok((identity, enabled))
+    (identity, enabled)
 }
 
 fn certification_identity_from_tests(
@@ -5685,6 +5694,7 @@ fn compile_certification_stack_from_prepared(
         preparation,
         measurements,
         go_program,
+        native.command_domains.as_ref(),
     )?;
     let models = prepared_models.models;
     let documentation = evaluate_documentation_snapshot_files(
@@ -7022,11 +7032,12 @@ fn compile_analysis_models_from_observed(
         PreparationRequest::Transient,
         &mut measurements,
         go_program,
+        None,
     )
     .map(|result| result.models)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn compile_analysis_models_prepared_from_observed(
     prepared: &PreparedAudit,
     ccg: &ContractCoherencyGraph,
@@ -7035,7 +7046,15 @@ fn compile_analysis_models_prepared_from_observed(
     preparation: PreparationRequest<'_>,
     measurements: &mut EvaluationPhaseRecorder,
     go_program: Option<GoProgramSelection<'_>>,
+    domains: Option<&crate::program_semantics::native_graph::NativePointerObservations>,
 ) -> Result<PreparedAnalysisModels, AuditError> {
+    if domains.is_some()
+        && (go_program.is_some() || matches!(preparation, PreparationRequest::Resident(_)))
+    {
+        return Err(AuditError::InputMismatch(
+            "incompatible command observation context".into(),
+        ));
+    }
     let input = program_input_from_observed(prepared, ccg, observation_input, observed);
     let (psm, program_preparation, program_work, program_fallback, dependencies) = match preparation
     {
@@ -7080,8 +7099,13 @@ fn compile_analysis_models_prepared_from_observed(
     measurements.record("function_contracts");
     let (semantic, semantic_preparation, semantic_work) = match preparation {
         PreparationRequest::Transient => (
-            analyze_program_domains(&psm, &contracts, prepared.standard.bundle.edition())
-                .map_err(AuditError::SemanticAnalysis)?,
+            crate::semantic_analysis::analyze_with_command_domains(
+                &psm,
+                &contracts,
+                prepared.standard.bundle.edition(),
+                domains,
+            )
+            .map_err(AuditError::SemanticAnalysis)?,
             None,
             SemanticPreparationWork::default(),
         ),
@@ -10377,6 +10401,22 @@ pub(crate) fn migration_standard(source: &SourceView) -> Result<StandardBundle, 
     load_standard(source.files(), true).map(|standard| standard.bundle)
 }
 
+const COMMAND_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest_v3.json";
+const DEFAULT_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest.json";
+
+fn selects_command_edition(files: &BTreeMap<String, Vec<u8>>) -> bool {
+    files
+        .get("contract.json")
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .and_then(|text| crate::contract_coherency::ModuleContract::from_json_str(text).ok())
+        .is_some_and(|contract| {
+            contract.ecosystem().is_some_and(|ecosystem| {
+                let standard = ecosystem.standard();
+                standard.id() == "STD-FORTRESS-ENGINEERING" && standard.edition() == "1.0.0-draft.3"
+            })
+        })
+}
+
 fn load_standard(
     observed_files: &BTreeMap<String, Vec<u8>>,
     subject_authority_enabled: bool,
@@ -10385,22 +10425,43 @@ fn load_standard(
         .then(|| find_standard_manifest(observed_files))
         .transpose()?
         .flatten();
+    let command_edition = subject_authority_enabled && selects_command_edition(observed_files);
+    let manifest_path = match manifest_path.as_deref() {
+        None | Some(DEFAULT_MANIFEST)
+            if command_edition && observed_files.contains_key(COMMAND_MANIFEST) =>
+        {
+            Some(COMMAND_MANIFEST.to_owned())
+        }
+        _ => manifest_path,
+    };
     let Some(manifest_path) = manifest_path else {
-        let manifest_source = installed_standard_manifest();
+        let mut sources = INSTALLED_STANDARD_RULE_SOURCES.to_vec();
+        let (path, manifest_source) = if command_edition {
+            for rule in &mut sources {
+                if rule.0 == "engine/architecture_evaluation/_data/realization_rule.json" {
+                    *rule = (
+                        "engine/architecture_evaluation/_data/realization_rule_v2.json",
+                        crate::architecture_realization::COMMAND_REALIZATION_RULE_SOURCE,
+                    );
+                }
+            }
+            (COMMAND_MANIFEST, crate::standard::COMMAND_STANDARD_MANIFEST)
+        } else {
+            (DEFAULT_MANIFEST, installed_standard_manifest())
+        };
         let manifest = LoadedDocument {
-            path: "engine/standard_registry/_data/standard_manifest.json".into(),
+            path: path.into(),
             bytes: manifest_source.as_bytes().to_vec(),
         };
-        let rules = INSTALLED_STANDARD_RULE_SOURCES
+        let rules = sources
             .iter()
             .map(|(path, source)| LoadedDocument {
                 path: (*path).into(),
                 bytes: source.as_bytes().to_vec(),
             })
             .collect::<Vec<_>>();
-        let bundle =
-            StandardBundle::from_json_documents(manifest_source, INSTALLED_STANDARD_RULE_SOURCES)
-                .map_err(AuditError::Standard)?;
+        let bundle = StandardBundle::from_json_documents(manifest_source, &sources)
+            .map_err(AuditError::Standard)?;
         return Ok(LoadedStandard {
             manifest,
             rules,

@@ -1213,24 +1213,36 @@ fn run_certify<O: Write, E: Write>(
             }
         }
     } else {
-        let (before, tests) = match prepare_repository_rust_test_inventory(&request.root) {
+        let inventory = if let Some(command) = &command_host {
+            command
+                .run(&request.root, |host, launch| {
+                    fortress_core::audit::go_commands::prepare_rust_suite(
+                        &request.root,
+                        host,
+                        launch,
+                    )
+                })
+                .map(|(before, tests, bytes)| (before, tests, Some(bytes)))
+        } else {
+            prepare_repository_rust_test_inventory(&request.root)
+                .map(|(before, tests)| (before, tests, None))
+                .map_err(|e| e.to_string())
+        };
+        let (before, tests, fixture) = match inventory {
             Ok(value) => value,
-            Err(source_error) => {
-                writeln!(
-                    error,
-                    "certification source preparation failed: {source_error}"
-                )?;
+            Err(message) => {
+                writeln!(error, "certification source preparation failed: {message}")?;
                 return Ok(EXIT_USAGE);
             }
         };
-        if let Some(command) = &command_host
-            && let Err(message) =
-                command.run(&request.root, |host, _| host.preflight(&before.digest))
-        {
-            writeln!(error, "command host admission failed: {message}")?;
-            return Ok(EXIT_USAGE);
-        }
-        let execution = match controlled_cargo(&request.root, &before, &tests, None, error) {
+        let execution = match controlled_cargo(
+            &request.root,
+            &before,
+            &tests,
+            None,
+            fixture.as_deref(),
+            error,
+        ) {
             Ok(Some(execution)) => execution,
             Ok(None) => return Ok(EXIT_USAGE),
             Err(cause) => {
@@ -1534,7 +1546,7 @@ fn compile_go_certification_request<E: Write>(
             return Err("No enabled Rust Tests in the selected Snapshot".into());
         }
         Some(
-            controlled_cargo(&root, &inventory, &tests, Some(go), error)
+            controlled_cargo(&root, &inventory, &tests, Some(go), None, error)
                 .map_err(|e| e.to_string())?
                 .ok_or("Rust suite evidence incomplete")?,
         )
@@ -1576,10 +1588,12 @@ fn controlled_cargo(
     before: &fortress_core::certification::CertificationSourceIdentity,
     tests: &[fortress_core::rust_test_analyzer::RustTestFact],
     go: Option<go_native_suite::GoSuiteHost<'_>>,
+    fixture: Option<&[u8]>,
     error: &mut impl Write,
 ) -> io::Result<Option<RustSuiteExecution>> {
     let suite_started = std::time::Instant::now();
-    let Some(suite_passed) = execute_canonical_rust_suite(root, &before.digest, tests, go, error)?
+    let Some(suite_passed) =
+        execute_canonical_rust_suite(root, &before.digest, tests, go, fixture, error)?
     else {
         return Ok(None);
     };
@@ -1771,11 +1785,32 @@ fn cargo_suite_target(
     Ok((target, None))
 }
 
+fn configure_observation_fixture(
+    target: &std::path::Path,
+    fixture: Option<&[u8]>,
+    command: &mut Command,
+) -> io::Result<Option<SuiteScratch>> {
+    const PATH_KEY: &str = "FORTRESS_TEST_COMMAND_OBSERVATIONS";
+    const HASH_KEY: &str = "FORTRESS_TEST_COMMAND_OBSERVATIONS_SHA256";
+    command.env_remove(PATH_KEY).env_remove(HASH_KEY);
+    let Some(bytes) = fixture else {
+        return Ok(None);
+    };
+    let scratch = SuiteScratch::create(target, "observations").map_err(io::Error::other)?;
+    let path = scratch.path.join("observations.json");
+    fs::File::create_new(&path)?.write_all(bytes)?;
+    command
+        .env(PATH_KEY, &path)
+        .env(HASH_KEY, fortress_core::portable::digest(bytes));
+    Ok(Some(scratch))
+}
+
 fn execute_canonical_rust_suite<E: Write>(
     root: &PathBuf,
     source: &str,
     tests: &[fortress_core::rust_test_analyzer::RustTestFact],
     go: Option<go_native_suite::GoSuiteHost<'_>>,
+    fixture: Option<&[u8]>,
     error: &mut E,
 ) -> io::Result<Option<bool>> {
     let canonical_root = fs::canonicalize(root)?;
@@ -1798,6 +1833,7 @@ fn execute_canonical_rust_suite<E: Write>(
         "[fortress-certify] executing canonical local Rust suite with external build target"
     )?;
     let mut command = Command::new(&cargo);
+    let _fixture_scratch = configure_observation_fixture(&suite_target, fixture, &mut command)?;
     let _go_scratch = go
         .map(|host| go_native_suite::configure_mixed_cargo(host, &mut command))
         .transpose()

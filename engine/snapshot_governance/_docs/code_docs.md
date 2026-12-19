@@ -584,7 +584,7 @@ Observes exact governed endpoints and composes existing migration, Standard and 
 
 ### [`go_commands.rs`](../_code/go_commands.rs)
 
-Checks host-selected compiler groups against the exact Snapshot and a separately pinned command syntax collector. Direct external imports and source regions feed shared architecture evaluation. Command analysis provides no native test execution credit.
+Checks host-selected compiler groups against the exact Snapshot and a separately pinned command syntax collector. Direct external imports and source regions feed shared architecture evaluation. Command analysis provides no native test execution credit. For a draft.3 subject, `quality_certificate.py issue` and `materialize` accept the same explicit external `--go-command-host registration`. Version 2 also binds the independently selected pointer observations. The Rust self-audit replays exact replies against fresh requests without inheriting tool launch authority. Certification checks the host again after suite execution.
 
 ### [`go_observation.rs`](../_code/go_observation.rs)
 

@@ -94,6 +94,8 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "cli/_data/go_collector_schema_v9.json",
     "cli/_data/go_command_host_v1.json",
     "engine/snapshot_governance/_data/go_command_build_v1.json",
+    "cli/_data/go_command_host_v2.json",
+    "engine/snapshot_governance/_data/go_command_domains_v1.json",
     "cli/_data/python_lexical_schema_v1.json",
     "cli/_data/python_scalar_schema_v1.json",
     "cli/_data/python_scalar_schema_v2.json",

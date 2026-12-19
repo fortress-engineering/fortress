@@ -1,5 +1,7 @@
 //! Reconciliation of observed implementation dependencies with CCG intent.
 
+pub(crate) const COMMAND_REALIZATION_RULE_SOURCE: &str =
+    include_str!("../_data/realization_rule_v2.json");
 pub(crate) const REALIZATION_RULE_SOURCE: &str = include_str!("../_data/realization_rule.json");
 
 use std::collections::{BTreeMap, BTreeSet};

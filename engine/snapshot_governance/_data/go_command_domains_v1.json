@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:evidence:v1:go-command-domains",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "build",
+    "analyzer",
+    "groups"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:evidence:v1:go-command-domains"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "build": {
+      "$ref": "#/$defs/pin"
+    },
+    "analyzer": {
+      "$ref": "#/$defs/pin"
+    },
+    "groups": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/group"
+      }
+    }
+  },
+  "$defs": {
+    "pin": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "offset",
+        "operation",
+        "pointer"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "operation": {
+          "enum": [
+            "FIELD_ADDRESS",
+            "LOAD",
+            "STORE"
+          ]
+        },
+        "pointer": {
+          "enum": [
+            "ALLOCATED",
+            "NIL",
+            "UNKNOWN"
+          ]
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "files",
+        "functions",
+        "unlocated",
+        "sites"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "files": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "additionalProperties": {
+            "$ref": "#/$defs/pin"
+          }
+        },
+        "functions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "unlocated": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384
+        },
+        "sites": {
+          "type": "array",
+          "maxItems": 16384,
+          "items": {
+            "$ref": "#/$defs/site"
+          }
+        }
+      }
+    }
+  }
+}

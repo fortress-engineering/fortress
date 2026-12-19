@@ -164,7 +164,13 @@ class DerivedArtifactStorageTests(unittest.TestCase):
         self.assertEqual(quality.semantic_projection_version(header), "2.0.1")
         with self.assertRaisesRegex(quality.CertificateError, "compatible canonical producer"):
             quality.semantic_projection_version(header.replace(b"schema:v2", b"derived:v2"))
-        for other in (b"2.1.0", b"2.0.01", b"3.0.0"):
+        command = header.replace(b"2.0.1", b"2.2.0")
+        self.assertEqual(quality.semantic_projection_version(command, command_selected=True), "2.2.0")
+        with self.assertRaisesRegex(quality.CertificateError, "compatible canonical producer"):
+            quality.semantic_projection_version(command)
+        for other in (b"2.1.0", b"2.2.1", b"2.0.01", b"3.0.0"):
+            with self.assertRaisesRegex(quality.CertificateError, "compatible canonical producer"):
+                quality.semantic_projection_version(header.replace(b"2.0.1", other), command_selected=True)
             with self.assertRaisesRegex(quality.CertificateError, "compatible canonical producer"):
                 quality.semantic_projection_version(header.replace(b"2.0.1", other))
 

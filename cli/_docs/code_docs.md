@@ -119,6 +119,13 @@ JSON object containing `groups` and `tools_archive`. The host must establish
 the complete recipe set independently before selecting evidence. Receipt
 integrity alone cannot establish who produced it.
 
+The v2 command host also selects an external domain report bound to that
+exact build and the independently verified analysis executable. V1 retains
+compiler-only scope. Direct SSA allocations establish a non-nil operand,
+explicit nil contradicts the required domain, and indirect values remain
+unknown. Unlocated and generated operations supply no source proof. Every
+selected group needs positive source evidence for a scoped domain pass.
+
 For a governed Rust and Go workspace, add `--with-rust-suite` to `certify`
 with both Go hosts. This also executes Cargo against `_data/Cargo.toml`.
 Each suite contributes its own Test evidence to the same snapshot. Follow a
@@ -697,7 +704,7 @@ Project input and inspection requests do not select executable registrations.
 
 ### [`projection_command.rs`](../_code/projection_command.rs)
 
-`fortress projections [path] --output-dir new-external-directory --format json` explicitly constructs one complete canonical static stack. The destination parent must exist and be ordinary; the final directory must be new and outside source. Existing paths, traversal, unsafe ancestors and observable directory or member replacement are refused. Retained native handles validate completed files, and `manifest.json` is written last. Interrupted output is incomplete and may be discarded only by its established owner. The operation is not a transaction over repository authority and does not claim protection against an actively hostile operating system or filesystem-wide atomicity.
+`fortress projections [path] --output-dir new-external-directory --format json` explicitly constructs one complete canonical static stack. For named commands, supply `--go-command-host registration` with the independently selected evidence used during issuance. This excludes workspace and test options and produces no execution evidence. The destination parent must exist and be ordinary; the final directory must be new and outside source. Existing paths, traversal, unsafe ancestors and observable directory or member replacement are refused. Retained native handles validate completed files, and `manifest.json` is written last. Interrupted output is incomplete and may be discarded only by its established owner. The operation is not a transaction over repository authority and does not claim protection against an actively hostile operating system or filesystem-wide atomicity.
 
 The versioned diagnostic manifest identifies the certification-source domain, exact member hashes and sizes, completion and separate producer costs. `STATIC_PROJECTIONS_ONLY`, `NOT_RUN`, `NOT_ISSUED` and `UNVERIFIED` distinguish materialization from execution, certification and authenticity. The command never runs Cargo, build scripts or repository providers. Human rendering and JSON serialize the same result; machine errors remain explicit. Issuance prints separate unfiltered-suite and producer-phase diagnostics on stderr while leaving canonical stdout and certificate products unchanged.
 

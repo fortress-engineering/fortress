@@ -9,6 +9,9 @@ use crate::implementation_observation::{
     Conditionality, ImplementationObservation, ObservationProvenance, SourceLocation,
 };
 use crate::portable::digest;
+use crate::program_semantics::native_graph::{
+    NativePointerObservations, NativePointerOperation, PointerOrigin,
+};
 use crate::source_architecture::{
     GO_COMMAND_PROFILE_ADAPTER, GO_SOURCE_PROFILE_ID, RegionCoverage, SemanticRegion,
 };
@@ -111,6 +114,177 @@ fn reference(s: &str) -> bool {
     s.strip_prefix("sha256:").is_some_and(hex)
 }
 
+/// Optional, separately authorized command analysis. Neither the project nor
+/// the compiler receipt can select this analysis or establish its authenticity.
+#[derive(Clone, Copy)]
+pub struct DomainEvidence<'a> {
+    /// Original report bytes.
+    pub bytes: &'a [u8],
+    /// Independent exact report digest.
+    pub sha256: &'a str,
+    /// Host-pinned unitchecker executable identity.
+    pub analyzer_sha256: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Domains {
+    #[serde(rename = "$schema")]
+    schema: String,
+    schema_version: u16,
+    analyzer: String,
+    build: String,
+    groups: BTreeMap<String, DomainGroup>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DomainGroup {
+    schema_version: u16,
+    files: BTreeMap<String, String>,
+    functions: usize,
+    unlocated: usize,
+    sites: Vec<PointerSite>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointerSite {
+    file: String,
+    offset: usize,
+    operation: String,
+    pointer: String,
+}
+
+impl DomainEvidence<'_> {
+    fn read(self, build: &Build, expected: &str) -> Result<Domains, AuditError> {
+        if self.bytes.len() > 4 << 20
+            || digest(self.bytes) != self.sha256
+            || !reference(self.analyzer_sha256)
+        {
+            return Err(invalid("command domain digest"));
+        }
+        let report: Domains = crate::wire::parse_public_json(
+            std::str::from_utf8(self.bytes).map_err(|_| invalid("domain encoding"))?,
+        )
+        .map_err(|_| invalid("domain wire"))?;
+        if report.schema != "urn:fortress:evidence:v1:go-command-domains"
+            || report.schema_version != 1
+            || report.analyzer != self.analyzer_sha256
+            || report.build != expected
+            || !report.groups.keys().eq(build.groups.keys())
+        {
+            return Err(invalid("command domain context or population"));
+        }
+        for (name, group) in &report.groups {
+            let recipe = &build.groups[name];
+            let mut inputs = BTreeMap::new();
+            for input in &recipe.sources {
+                let filename = input.path.rsplit('/').next().unwrap_or_default();
+                if filename.is_empty()
+                    || inputs
+                        .insert(filename.to_owned(), format!("sha256:{}", input.sha256))
+                        .is_some()
+                {
+                    return Err(invalid("command domain input collision"));
+                }
+            }
+            if let Some(lib) = &recipe.library
+                && inputs
+                    .insert("go_fs_assets.go".into(), lib.generated_asset_ref.clone())
+                    .is_some()
+            {
+                return Err(invalid("generated command input collision"));
+            }
+            if group.schema_version != 1
+                || !(1..=4096).contains(&group.functions)
+                || group.unlocated.saturating_add(group.sites.len()) > 16384
+                || group.files != inputs
+            {
+                return Err(invalid("command domain inputs or limits"));
+            }
+        }
+        Ok(report)
+    }
+}
+
+impl Domains {
+    fn project(
+        self,
+        build: &Build,
+        prepared: &PreparedAudit,
+        binding: &str,
+        evidence: &str,
+    ) -> Result<NativePointerObservations, AuditError> {
+        let mut result = NativePointerObservations {
+            evidence: evidence.into(),
+            binding: binding.into(),
+            groups: self.groups.len(),
+            unlocated: 0,
+            generated: 0,
+            operations: Vec::new(),
+        };
+        for (name, group) in self.groups {
+            let recipe = &build.groups[&name];
+            let mut files = BTreeMap::new();
+            for input in &recipe.sources {
+                let bytes = prepared
+                    .observed_files
+                    .get(&input.path)
+                    .ok_or_else(|| invalid("unknown command source"))?;
+                let text =
+                    std::str::from_utf8(bytes).map_err(|_| invalid("command source encoding"))?;
+                let starts = std::iter::once(0)
+                    .chain(text.match_indices('\n').map(|(index, _)| index + 1))
+                    .collect::<Vec<_>>();
+                files.insert(
+                    input.path.rsplit('/').next().unwrap_or_default(),
+                    (&input.path, text, starts),
+                );
+            }
+            result.unlocated += group.unlocated;
+            for (ordinal, site) in group.sites.into_iter().enumerate() {
+                if !matches!(site.operation.as_str(), "LOAD" | "STORE" | "FIELD_ADDRESS")
+                    || site.offset >= 65536
+                {
+                    return Err(invalid("unknown pointer operation or position"));
+                }
+                let origin = match site.pointer.as_str() {
+                    "ALLOCATED" => PointerOrigin::Allocation,
+                    "NIL" => PointerOrigin::Nil,
+                    "UNKNOWN" => PointerOrigin::Unknown,
+                    _ => return Err(invalid("unsupported pointer origin")),
+                };
+                if site.file == "go_fs_assets.go" && recipe.library.is_some() {
+                    if origin == PointerOrigin::Nil {
+                        return Err(invalid("generated nil operand"));
+                    }
+                    result.generated += 1;
+                    continue;
+                }
+                let Some((path, text, starts)) = files.get(site.file.as_str()) else {
+                    return Err(invalid("unbound pointer site"));
+                };
+                if site.offset >= text.len() || !text.is_char_boundary(site.offset) {
+                    return Err(invalid("invalid pointer offset"));
+                }
+                let line = starts.partition_point(|&start| start <= site.offset);
+                result.operations.push(NativePointerOperation {
+                    group: name.clone(),
+                    ordinal,
+                    path: (*path).clone(),
+                    line: u32::try_from(line).map_err(|_| invalid("pointer line"))?,
+                    column: u32::try_from(site.offset - starts[line - 1] + 1)
+                        .map_err(|_| invalid("pointer column"))?,
+                    operation: site.operation,
+                    origin,
+                });
+            }
+        }
+        Ok(result)
+    }
+}
+
 /// Host-selected build evidence and independently pinned analyzer.
 pub struct CommandHost<'a> {
     /// Compiler output selected by the host, outside project authority.
@@ -123,6 +297,8 @@ pub struct CommandHost<'a> {
     pub sdk_sha256: &'a str,
     /// Independent host selection of the full group inventory and dependency archive.
     pub inventory_sha256: &'a str,
+    /// Independently selected SSA analysis, if available.
+    pub domains: Option<DomainEvidence<'a>>,
     /// Bound analyzer and supervisor identities.
     pub pin: GoCollectorPin<'a>,
 }
@@ -134,13 +310,13 @@ impl CommandHost<'_> {
     /// # Errors
     /// Refuses mismatched source, host pins, compiler context or command inventory.
     pub fn preflight(&self, subject: &str) -> Result<(), AuditError> {
-        if self.read_build()?.subject != subject {
+        if self.read_build()?.0.subject != subject {
             return Err(invalid("subject mismatch"));
         }
         Ok(())
     }
 
-    fn read_build(&self) -> Result<Build, AuditError> {
+    fn read_build(&self) -> Result<(Build, Option<Domains>), AuditError> {
         let host = self;
         if host.evidence.len() > 1 << 20 || digest(host.evidence) != host.evidence_sha256 {
             return Err(invalid("compiler evidence digest"));
@@ -158,7 +334,11 @@ impl CommandHost<'_> {
         if digest(inventory.to_string().as_bytes()) != host.inventory_sha256 {
             return Err(invalid("command inventory mismatch"));
         }
-        Ok(build)
+        let domains = host
+            .domains
+            .map(|d| d.read(&build, host.evidence_sha256))
+            .transpose()?;
+        Ok((build, domains))
     }
 }
 
@@ -503,6 +683,15 @@ fn admit(
         )
         .as_bytes(),
     );
+    let binding = host.domains.map_or(binding.clone(), |d| {
+        digest(
+            format!(
+                "go-command-domains-v1\n{binding}\n{}\n{}",
+                d.analyzer_sha256, d.sha256
+            )
+            .as_bytes(),
+        )
+    });
     for (path, file) in &files {
         project(path, file, owners[path], &binding, &mut native, &mut facts);
     }
@@ -519,20 +708,69 @@ fn admit(
     ))
 }
 
+/// Prepares the complete Rust inventory and a read-only test fixture. The fixture
+/// contains no executable paths, permissions, test verdicts or certification results.
+///
+/// # Errors
+/// Refuses source drift, inconsistent compiler evidence and invalid analyzer replies.
+pub fn prepare_rust_suite(
+    root: &std::path::Path,
+    host: &CommandHost<'_>,
+    mut launch: impl FnMut(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<
+    (
+        super::CertificationSourceIdentity,
+        Vec<crate::rust_test_analyzer::RustTestFact>,
+        Vec<u8>,
+    ),
+    AuditError,
+> {
+    let source =
+        super::NativeSource::capture(root, "Go").map_err(super::go_execution_source_error)?;
+    let prepared = super::prepare_audit(root)?;
+    let mut replies = BTreeMap::new();
+    command_inputs(&source, &prepared, host, |request| {
+        let reply = launch(request)?;
+        if reply.len() > 1 << 20
+            || replies
+                .insert(digest(request), STANDARD.encode(&reply))
+                .is_some()
+        {
+            return Err(GoObservationError::UnsupportedContext);
+        }
+        Ok(reply)
+    })?;
+    source
+        .revalidate()
+        .map_err(super::go_execution_source_error)?;
+    let fixture = serde_json::json!({
+        "version": 1,
+        "evidence": STANDARD.encode(host.evidence),
+        "evidence_sha256": host.evidence_sha256,
+        "compiler": host.compiler_sha256,
+        "sdk": host.sdk_sha256,
+        "inventory": host.inventory_sha256,
+        "analyzer": host.pin.executable_sha256,
+        "context": host.pin.supervisor_context_sha256,
+        "toolchain": host.pin.go_toolchain,
+        "domains": host.domains.map(|d| (STANDARD.encode(d.bytes), d.sha256, d.analyzer_sha256)),
+        "replies": replies,
+    });
+    let bytes = serde_json::to_vec(&fixture).map_err(|_| invalid("test fixture serialization"))?;
+    let (identity, tests) = super::prepared_rust_test_inventory(prepared);
+    Ok((identity, tests, bytes))
+}
+
 fn stack(
     root: &std::path::Path,
     host: &CommandHost<'_>,
     launch: impl FnMut(&[u8]) -> Result<Vec<u8>, GoObservationError>,
     measurements: &mut super::EvaluationPhaseRecorder,
 ) -> Result<super::CertificationSemanticStack, AuditError> {
-    let build = host.read_build()?;
     let source =
         super::NativeSource::capture(root, "Go").map_err(super::go_execution_source_error)?;
     let prepared = super::prepare_audit(root)?;
-    if prepared.observed_files.digest() != source.view.digest() {
-        return Err(invalid("source changed before analysis"));
-    }
-    let (native, observed) = admit(&prepared, &build, host, launch)?;
+    let (native, observed) = command_inputs(&source, &prepared, host, launch)?;
     measurements.record("command_observation");
     let result = super::compile_transient_certification_stack_selected(
         prepared,
@@ -545,6 +783,33 @@ fn stack(
         .revalidate()
         .map_err(super::go_execution_source_error)?;
     Ok(result)
+}
+
+fn command_inputs(
+    source: &super::NativeSource<'_>,
+    prepared: &PreparedAudit,
+    host: &CommandHost<'_>,
+    launch: impl FnMut(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<(NativeArtifactProjection, ObservedImplementation), AuditError> {
+    let (build, domains) = host.read_build()?;
+    if prepared.observed_files.digest() != source.view.digest() {
+        return Err(invalid("source changed before analysis"));
+    }
+    let (mut native, observed) = admit(prepared, &build, host, launch)?;
+    if let (Some(report), Some(evidence)) = (domains, host.domains) {
+        native.command_domains = Some(
+            report.project(
+                &build,
+                prepared,
+                native
+                    .command_binding
+                    .as_deref()
+                    .ok_or_else(|| invalid("missing command binding"))?,
+                evidence.sha256,
+            )?,
+        );
+    }
+    Ok((native, observed))
 }
 
 /// Audits explicit compiler observations without running any native test suite.
@@ -563,6 +828,20 @@ pub fn audit(
         &mut super::EvaluationPhaseRecorder::new(),
     )?
     .audit)
+}
+
+/// Rebuilds static projections using the same admission and stack as certification.
+///
+/// # Errors
+/// Rejects inconsistent command evidence or an incomplete projection bundle.
+pub fn projections(
+    root: &std::path::Path,
+    host: &CommandHost<'_>,
+    launch: impl FnMut(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+) -> Result<super::RepositoryProjectionBundle, AuditError> {
+    let mut measurements = super::EvaluationPhaseRecorder::new();
+    let stack = stack(root, host, launch, &mut measurements)?;
+    super::projection_bundle(&stack, measurements)
 }
 
 /// Admits independent command observations alongside the mandatory Rust suite.

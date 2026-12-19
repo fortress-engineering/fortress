@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:fortress:host:v2:go-named-commands",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schema_version",
+    "analyzer",
+    "compiler_sha256",
+    "sdk_sha256",
+    "inventory_sha256",
+    "evidence",
+    "evidence_sha256",
+    "domains"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "urn:fortress:host:v2:go-named-commands"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "analyzer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "$schema",
+        "schema_version",
+        "executable",
+        "executable_sha256",
+        "toolchain"
+      ],
+      "properties": {
+        "$schema": {
+          "const": "urn:fortress:host:v1:go-collector-registration"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "executable": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "executable_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "toolchain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "compiler_sha256": {
+      "$ref": "#/$defs/pin"
+    },
+    "sdk_sha256": {
+      "$ref": "#/$defs/pin"
+    },
+    "inventory_sha256": {
+      "$ref": "#/$defs/pin"
+    },
+    "evidence": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "evidence_sha256": {
+      "$ref": "#/$defs/pin"
+    },
+    "domains": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence",
+        "evidence_sha256",
+        "analyzer_sha256"
+      ],
+      "properties": {
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "evidence_sha256": {
+          "$ref": "#/$defs/pin"
+        },
+        "analyzer_sha256": {
+          "$ref": "#/$defs/pin"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pin": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

@@ -639,6 +639,22 @@ struct CommandRegistration {
     inventory_sha256: String,
     evidence: PathBuf,
     evidence_sha256: String,
+    #[serde(default, deserialize_with = "selected_domains")]
+    domains: Option<DomainRegistration>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DomainRegistration {
+    evidence: PathBuf,
+    evidence_sha256: String,
+    analyzer_sha256: String,
+}
+
+fn selected_domains<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<DomainRegistration>, D::Error> {
+    DomainRegistration::deserialize(input).map(Some)
 }
 
 pub(super) struct SelectedCommandHost {
@@ -646,6 +662,7 @@ pub(super) struct SelectedCommandHost {
     path: PathBuf,
     bytes: Vec<u8>,
     evidence: Vec<u8>,
+    domains: Option<Vec<u8>>,
 }
 
 impl SelectedCommandHost {
@@ -656,9 +673,11 @@ impl SelectedCommandHost {
             parse_public_json(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
         let r = &registration;
-        if r.schema != "urn:fortress:host:v1:go-named-commands"
-            || r.schema_version != 1
-            || r.analyzer.schema != SCHEMA
+        if !matches!(
+            (r.schema.as_str(), r.schema_version, r.domains.is_some()),
+            ("urn:fortress:host:v1:go-named-commands", 1, false)
+                | ("urn:fortress:host:v2:go-named-commands", 2, true)
+        ) || r.analyzer.schema != SCHEMA
             || r.analyzer.schema_version != 1
         {
             return Err("UNSUPPORTED_GO_COMMAND_REGISTRATION".into());
@@ -669,7 +688,18 @@ impl SelectedCommandHost {
         if digest(&evidence) != r.evidence_sha256 {
             return Err("GO_COMMAND_EVIDENCE_MISMATCH".into());
         }
+        let domains = if let Some(selection) = &r.domains {
+            super::verifier_process::require_external_asset(&selection.evidence, root)?;
+            let data = super::provider_command::read_bounded(&selection.evidence, 4 << 20)?;
+            if digest(&data) != selection.evidence_sha256 {
+                return Err("GO_COMMAND_DOMAIN_MISMATCH".into());
+            }
+            Some(data)
+        } else {
+            None
+        };
         Ok(Self {
+            domains,
             registration,
             path: path.to_owned(),
             bytes,
@@ -689,6 +719,13 @@ impl SelectedCommandHost {
         let (_, context) = prepare_command(Mode::Legacy, &r.analyzer, &self.path, &self.bytes)?;
         let host = fortress_core::audit::go_commands::CommandHost {
             evidence: &self.evidence,
+            domains: r.domains.as_ref().zip(self.domains.as_deref()).map(
+                |(registration, bytes)| fortress_core::audit::go_commands::DomainEvidence {
+                    bytes,
+                    sha256: &registration.evidence_sha256,
+                    analyzer_sha256: &registration.analyzer_sha256,
+                },
+            ),
             evidence_sha256: &r.evidence_sha256,
             compiler_sha256: &r.compiler_sha256,
             sdk_sha256: &r.sdk_sha256,
@@ -713,7 +750,10 @@ impl SelectedCommandHost {
         })
         .map_err(|e| e.to_string())?;
         let current = Self::read(root, &self.path)?;
-        if self.bytes != current.bytes || self.evidence != current.evidence {
+        if self.bytes != current.bytes
+            || self.evidence != current.evidence
+            || self.domains != current.domains
+        {
             return Err("GO_COMMAND_HOST_CHANGED".into());
         }
         Ok(output)

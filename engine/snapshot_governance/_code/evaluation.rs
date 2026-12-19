@@ -759,6 +759,21 @@ fn go_rule_covered(
     inputs: EvaluationInputs<'_>,
     rule_id: &str,
 ) -> bool {
+    if rule_id == PROGRAM_DOMAIN_RULE_ID
+        && let Some(scope) = inputs.command_binding
+    {
+        let Some(semantic) = inputs.semantic_analysis else {
+            return false;
+        };
+        return semantic.command_coverage.as_ref().is_some_and(|report| {
+            report.binding == scope.binding
+                && report.groups > 0
+                && report.proved_groups == report.groups
+                && inputs.state_effect_analysis.is_some_and(|effects| {
+                    effects.model().psm_digest() == semantic.model().psm_digest()
+                })
+        }) && go_source_coverage_admitted(snapshot, inputs, SOURCE_ARTIFACT_RULE_ID);
+    }
     if inputs
         .command_binding
         .is_some_and(|scope| scope.separate(rule_id))
@@ -1203,6 +1218,16 @@ fn semantic_execution(
 ) -> (RuleExecution, Vec<CanonicalFinding>) {
     let findings = result.findings().to_vec();
     let coverage = result.model().coverage();
+    let mut detail = format!(
+        "Semantic Analysis v1 evaluated {} function summary(ies), {} distributed Function Contract(s), and produced {} supported program-domain contradiction(s); unsupported semantics remain explicit.",
+        coverage.functions_analyzed(),
+        coverage.function_contracts(),
+        coverage.violations(),
+    );
+    if let Some(report) = &result.command_coverage {
+        detail.push(' ');
+        detail.push_str(&report.detail());
+    }
     (
         RuleExecution {
             rule_id: rule_id.into(),
@@ -1214,12 +1239,7 @@ fn semantic_execution(
             applicable: true,
             applicability_reason: None,
             findings: findings.len(),
-            detail: format!(
-                "Semantic Analysis v1 evaluated {} function summary(ies), {} distributed Function Contract(s), and produced {} supported program-domain contradiction(s); unsupported semantics remain explicit.",
-                coverage.functions_analyzed(),
-                coverage.function_contracts(),
-                coverage.violations(),
-            ),
+            detail,
         },
         findings,
     )

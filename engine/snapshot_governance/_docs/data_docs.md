@@ -22,6 +22,10 @@ Maintainers update Data through reviewed semantic changes; schema versions chang
 
 ## Files
 
+### [`go_command_domains_v1.json`](../_data/go_command_domains_v1.json)
+
+Binds each native pointer observation to a compiler group, physical file digest and byte offset. Unlocated operations are counted separately.
+
 ### [`go_command_build_v1.json`](../_data/go_command_build_v1.json)
 
 Records linked named-file command groups, exact compiler inputs, dependency origins and generated exports. The build record supplies no test execution evidence.

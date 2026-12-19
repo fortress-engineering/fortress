@@ -17,6 +17,7 @@ mod native_return_contract;
 #[path = "native_sensitivity.rs"]
 mod native_sensitivity;
 
+use crate::program_semantics::native_graph::{NativePointerObservations, PointerOrigin};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -407,8 +408,34 @@ struct SemanticAnalysisProvenance {
 /// Rule-facing evaluation of one semantic-analysis model.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SemanticAnalysisEvaluation {
+    pub(crate) command_coverage: Option<CommandCoverage>,
     model: SemanticAnalysisModel,
     findings: Vec<CanonicalFinding>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CommandCoverage {
+    pub binding: String,
+    pub groups: usize,
+    pub proved_groups: usize,
+    pub proved: usize,
+    pub unknown: usize,
+    pub unlocated: usize,
+    pub generated: usize,
+}
+
+impl CommandCoverage {
+    pub(crate) fn detail(&self) -> String {
+        format!(
+            "Command pointer checks established {} direct allocation(s) across {}/{} groups. {} indirect operands remain unknown, {} unlocated operations and {} generated operations are outside source coverage.",
+            self.proved,
+            self.proved_groups,
+            self.groups,
+            self.unknown,
+            self.unlocated,
+            self.generated
+        )
+    }
 }
 
 /// Coordinator-owned reusable domain inputs and exact synchronous trajectories.
@@ -518,6 +545,15 @@ pub fn analyze_program_domains(
     contracts: &ResolvedFunctionContracts,
     standard_edition: &str,
 ) -> Result<SemanticAnalysisEvaluation, SemanticAnalysisError> {
+    analyze_with_command_domains(psm, contracts, standard_edition, None)
+}
+
+pub(crate) fn analyze_with_command_domains(
+    psm: &ProgramSemanticModel,
+    contracts: &ResolvedFunctionContracts,
+    standard_edition: &str,
+    commands: Option<&NativePointerObservations>,
+) -> Result<SemanticAnalysisEvaluation, SemanticAnalysisError> {
     let context = AnalysisContext::new(psm, contracts);
     let (outputs, fixed_point_iterations) = context.derive_fixed_point();
     assemble_program_domains(
@@ -527,6 +563,7 @@ pub fn analyze_program_domains(
         &context,
         &outputs,
         fixed_point_iterations,
+        commands,
     )
 }
 
@@ -587,6 +624,7 @@ pub fn analyze_program_domains_prepared_with_retention(
         &context,
         &outputs,
         iterations,
+        None,
     )?;
     work.final_summaries_rebuilt = context.symbols.len();
     Ok((evaluation, preparation, work))
@@ -599,6 +637,7 @@ fn assemble_program_domains(
     context: &AnalysisContext<'_>,
     outputs: &BTreeMap<String, SemanticDomain>,
     fixed_point_iterations: usize,
+    commands: Option<&NativePointerObservations>,
 ) -> Result<SemanticAnalysisEvaluation, SemanticAnalysisError> {
     let mut state = AnalysisState::default();
     let mut summaries = context
@@ -608,6 +647,7 @@ fn assemble_program_domains(
         .collect::<Vec<_>>();
     let mut explanations = state.check_native_returns(psm, contracts);
     state.check_receiver_dereferences(psm, contracts);
+    let command_coverage = commands.map(|report| state.check_command_pointers(report));
     summaries.sort();
     state.checks.sort();
     state.checks.dedup();
@@ -648,7 +688,9 @@ fn assemble_program_domains(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: SEMANTIC_ANALYSIS_SCHEMA.into(),
         schema_version: SEMANTIC_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: if state
+        semantic_version: if commands.is_some() {
+            COMMAND_DOMAIN_VERSION
+        } else if state
             .checks
             .iter()
             .any(|check| check.provenance.derivation == NATIVE_RECEIVER_PRESENT)
@@ -668,6 +710,7 @@ fn assemble_program_domains(
         unsupported_semantics: UNSUPPORTED_SEMANTICS
             .iter()
             .map(|value| (*value).into())
+            .chain(command_coverage.as_ref().map(CommandCoverage::detail))
             .collect(),
         provenance: SemanticAnalysisProvenance {
             psm_authority: "canonical_program_semantic_model_v1".into(),
@@ -687,7 +730,11 @@ fn assemble_program_domains(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(SemanticAnalysisEvaluation { model, findings })
+    Ok(SemanticAnalysisEvaluation {
+        command_coverage,
+        model,
+        findings,
+    })
 }
 
 fn prepared_domain_digest(value: &impl Serialize) -> Result<String, SemanticAnalysisError> {
@@ -3015,6 +3062,72 @@ struct ViolationIdentity<'a> {
 }
 
 impl AnalysisState {
+    // A direct allocation supplies a non-nil domain. Indirect SSA values
+    // are unconstrained here and cannot produce either a proof or a finding.
+    fn check_command_pointers(&mut self, report: &NativePointerObservations) -> CommandCoverage {
+        let mut groups = BTreeSet::new();
+        let mut proved = 0;
+        let mut unknown = 0;
+        for site in &report.operations {
+            let id = fact_id(
+                "command_operation",
+                &(&report.binding, &site.group, site.ordinal),
+            );
+            let required = SemanticDomain::boolean(NATIVE_BOOL, [true]);
+            let (possible, coverage) = match site.origin {
+                PointerOrigin::Allocation => (required.clone(), AnalysisCoverageState::Proven),
+                PointerOrigin::Nil => (
+                    SemanticDomain::boolean(NATIVE_BOOL, [false]),
+                    AnalysisCoverageState::Partial,
+                ),
+                PointerOrigin::Unknown => (
+                    SemanticDomain::boolean(NATIVE_BOOL, [false, true]),
+                    AnalysisCoverageState::Unknown,
+                ),
+            };
+            self.add_check(
+                DomainCheckKind::PartialOperation,
+                &id,
+                COMMAND_POINTER,
+                possible,
+                required,
+                coverage,
+                SemanticProvenance {
+                    path: site.path.clone(),
+                    line: site.line,
+                    column: site.column,
+                    symbol: id.clone(),
+                    derivation: COMMAND_POINTER.into(),
+                    inputs: vec![
+                        report.binding.clone(),
+                        report.evidence.clone(),
+                        site.group.clone(),
+                        site.operation.clone(),
+                        site.ordinal.to_string(),
+                    ],
+                },
+                vec![id.clone(), COMMAND_POINTER.into()],
+            );
+            match self.checks.last().map(|c| c.state) {
+                Some(AnalysisCoverageState::Proven) => {
+                    proved += 1;
+                    groups.insert(&site.group);
+                }
+                Some(AnalysisCoverageState::Unknown) => unknown += 1,
+                _ => {}
+            }
+        }
+        CommandCoverage {
+            binding: report.binding.clone(),
+            groups: report.groups,
+            proved_groups: groups.len(),
+            proved,
+            unknown,
+            unlocated: report.unlocated,
+            generated: report.generated,
+        }
+    }
+
     // A receiver state is defined by a nonempty set of field predicates.
     // A nil pointer cannot satisfy one. State analysis validates the named
     // state and the snapshot evaluator separately gates incoming calls.
@@ -3736,6 +3849,8 @@ fn integer_arithmetic(
 
 const NATIVE_BOOLEAN_RETURN: &str = "native_boolean_return";
 const NATIVE_RECEIVER_PRESENT: &str = "native_receiver_non_nil";
+const COMMAND_POINTER: &str = "go.command_pointer_non_nil";
+const COMMAND_DOMAIN_VERSION: &str = "2.2.0";
 const RECEIVER_DOMAIN_VERSION: &str = "2.1.1";
 
 fn aggregate_coverage(
@@ -3759,7 +3874,12 @@ fn aggregate_coverage(
     let mut partial = 0;
     let mut unknown = 0;
     let mut unsupported = 0;
-    for property in properties {
+    let pointers = state
+        .checks
+        .iter()
+        .filter(|check| check.provenance.derivation == COMMAND_POINTER)
+        .map(|check| check.state);
+    for property in properties.chain(pointers) {
         match property {
             AnalysisCoverageState::Proven => proven += 1,
             AnalysisCoverageState::Partial => partial += 1,
@@ -3977,7 +4097,9 @@ fn finding_from_violation(
         occurrence,
         EvaluatorProvenance::new(
             SEMANTIC_ANALYZER_ID,
-            if violation.provenance.derivation == NATIVE_RECEIVER_PRESENT {
+            if violation.provenance.derivation == COMMAND_POINTER {
+                COMMAND_DOMAIN_VERSION
+            } else if violation.provenance.derivation == NATIVE_RECEIVER_PRESENT {
                 RECEIVER_DOMAIN_VERSION
             } else {
                 SEMANTIC_ANALYSIS_VERSION

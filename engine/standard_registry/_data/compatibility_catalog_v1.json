@@ -6095,6 +6095,50 @@
         "id": "sha256-owner-canonical-or-exact-bytes",
         "source": "engine/snapshot_governance/_code/go_commands.rs"
       }
+    },
+    {
+      "schema_id": "urn:fortress:host:v2:go-named-commands",
+      "schema_path": "cli/_data/go_command_host_v2.json",
+      "version": 2,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "cli/_code/go_observation_command.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "cli/_code/go_observation_command.rs"
+      }
+    },
+    {
+      "schema_id": "urn:fortress:evidence:v1:go-command-domains",
+      "schema_path": "engine/snapshot_governance/_data/go_command_domains_v1.json",
+      "version": 1,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "testing/_code/native_go_assets.py"
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/snapshot_governance/_code/go_commands.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "no-document-level-identity-algorithm",
+        "source": null
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-owner-canonical-or-exact-bytes",
+        "source": "engine/snapshot_governance/_code/go_commands.rs"
+      }
     }
   ]
 }

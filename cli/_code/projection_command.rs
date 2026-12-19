@@ -11,7 +11,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-const USAGE: &str = "usage: fortress projections [path] [--go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory [--generated-source path generator output]...]] --output-dir new-external-directory [--format human|json]";
+const USAGE: &str = "usage: fortress projections [path] [--go-command-host registration | --go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory [--generated-source path generator output]...]] --output-dir new-external-directory [--format human|json]";
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_MEMBER_BYTES: usize = 512 * 1024 * 1024;
 
@@ -21,11 +21,13 @@ struct Options<'a> {
     destination: PathBuf,
     human: bool,
     host: Option<PathBuf>,
+    command_host: Option<PathBuf>,
     tests: Option<super::GoCertificationHost>,
 }
 fn parse(arguments: &[String]) -> Result<Options<'_>, String> {
     let mut generated = Vec::new();
     let mut host = None;
+    let mut command_host = None;
     let (mut registration, mut tool, mut sha, mut scratch) = (None, None, None, None);
     let (mut root, mut destination, mut human) = (None, None, true);
     let mut arguments = arguments.iter();
@@ -35,8 +37,15 @@ fn parse(arguments: &[String]) -> Result<Options<'_>, String> {
                 let mut next = || arguments.next().map(String::as_str).ok_or(USAGE);
                 generated.push((next()?, next()?, next()?));
             }
-            "--go-host" if host.is_none() => {
-                host = Some(PathBuf::from(
+            flag @ ("--go-host" | "--go-command-host")
+                if host.is_none() && command_host.is_none() =>
+            {
+                let slot = if flag == "--go-host" {
+                    &mut host
+                } else {
+                    &mut command_host
+                };
+                *slot = Some(PathBuf::from(
                     arguments
                         .next()
                         .filter(|v| !v.starts_with('-') && !v.is_empty())
@@ -83,6 +92,7 @@ fn parse(arguments: &[String]) -> Result<Options<'_>, String> {
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         destination: destination.ok_or(USAGE)?,
         human,
+        command_host,
         host,
     })
 }
@@ -240,6 +250,7 @@ fn capture_projections(
 fn materialize(
     root: &Path,
     destination: &Path,
+    command_host: Option<&Path>,
     host: Option<&Path>,
     tests: Option<&super::GoCertificationHost>,
     generated: &[fortress_core::audit::GeneratedArtifactInput<'_>],
@@ -260,7 +271,16 @@ fn materialize(
         });
     }
     let before = prepare_repository_certification_source(root).map_err(io::Error::other)?;
-    let bundle = capture_projections(root, host, tests, generated).map_err(io::Error::other)?;
+    let bundle = if let Some(path) = command_host {
+        super::go_observation_command::SelectedCommandHost::read(root, path).and_then(|selected| {
+            selected.run(root, |host, launch| {
+                fortress_core::audit::go_commands::projections(root, host, launch)
+            })
+        })
+    } else {
+        capture_projections(root, host, tests, generated)
+    }
+    .map_err(io::Error::other)?;
     publish(&destination, &parent, &bundle, || {
         Ok(bundle.source_ref == before.digest
             && prepare_repository_certification_source(root).map_err(io::Error::other)? == before)
@@ -366,6 +386,7 @@ pub(super) fn run(
         root,
         destination,
         human,
+        command_host,
         host,
         tests,
     } = match parse(arguments) {
@@ -385,6 +406,7 @@ pub(super) fn run(
     match materialize(
         &root,
         &destination,
+        command_host.as_deref(),
         host.as_deref(),
         tests.as_ref(),
         &generated,

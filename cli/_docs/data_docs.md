@@ -22,6 +22,10 @@ Maintainers update Data through reviewed semantic changes; schema versions chang
 
 ## Files
 
+### [`go_command_host_v2.json`](../_data/go_command_host_v2.json)
+
+Requires the original named-command compiler selection and an independently pinned pointer analysis report and analyzer identity.
+
 ### [`go_command_host_v1.json`](../_data/go_command_host_v1.json)
 
 Registers an external Go command analyzer and independently pinned compiler, SDK, build inventory and exact evidence for audit or certification.
