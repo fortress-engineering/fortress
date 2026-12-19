@@ -48,6 +48,10 @@ Retains exact historical model bytes replayed from qualified baseline `4f2d21d30
 
 Records exact input digest and downstream defeater identity changes for the same seven authored cases across Semantic Analysis 2.0.0 and 2.0.1. The test composes these bindings with the digest-pinned flow compatibility record, compares every resulting model field against its historical projection, and verifies the original finding bytes and regression ledger.
 
+### [`semantic_producer_bindings_v2.json`](../_data/semantic_producer_bindings_v2.json)
+
+Pins the seven raw outputs for Semantic Analysis 2.0.2 and the exact 2.0.1 binding record. Replay composes the identity changes and checks every historical model field, original finding and ledger digest.
+
 ### [`semantic_qualification_protocol.json`](../_data/semantic_qualification_protocol.json)
 
 Preregistered deterministic automated protocol over 86 cases, 76 required controls, 28 held-out selections and 384 source replacements among 64 cases. Exact original freeze hashes, independent provenance, all unsupported denominators and nonvacuity are mandatory. Human adjudication and population accuracy remain future unqualified research; performance is outside the verdict.

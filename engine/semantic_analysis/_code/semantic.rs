@@ -65,7 +65,7 @@ pub const SEMANTIC_ANALYSIS_SCHEMA: &str = "urn:fortress:schema:v2:semantic-anal
 /// Canonical Semantic Analysis artifact schema version.
 pub const SEMANTIC_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the abstract interpreter.
-pub const SEMANTIC_ANALYSIS_VERSION: &str = "2.0.1";
+pub const SEMANTIC_ANALYSIS_VERSION: &str = "2.0.2";
 /// Stable evaluator identity used by normalized findings.
 pub const SEMANTIC_ANALYZER_ID: &str = "fortress-semantic-domain-analysis";
 
@@ -1723,6 +1723,13 @@ impl<'a> AnalysisContext<'a> {
         let postcondition_proven = authored_postcondition
             .as_ref()
             .is_none_or(|required| inferred_output_domain.is_subset_of(required));
+        let postcondition = if authored_postcondition.is_none() || inferred_output_domain.is_top() {
+            AnalysisCoverageState::Unknown
+        } else if postcondition_proven {
+            AnalysisCoverageState::Proven
+        } else {
+            AnalysisCoverageState::Partial
+        };
         if let Some(required) = &authored_postcondition {
             let provenance =
                 symbol_provenance(symbol, "function_postcondition", vec![symbol.id().into()]);
@@ -1732,11 +1739,7 @@ impl<'a> AnalysisContext<'a> {
                 symbol.id(),
                 inferred_output_domain.clone(),
                 required.clone(),
-                if postcondition_proven {
-                    AnalysisCoverageState::Proven
-                } else {
-                    AnalysisCoverageState::Partial
-                },
+                postcondition,
                 provenance,
                 vec![symbol.id().into(), "return".into()],
             );
@@ -1761,13 +1764,6 @@ impl<'a> AnalysisContext<'a> {
             local_violation,
             !unsupported.is_empty(),
         );
-        let postcondition = if authored_postcondition.is_none() {
-            AnalysisCoverageState::Unknown
-        } else if postcondition_proven {
-            AnalysisCoverageState::Proven
-        } else {
-            AnalysisCoverageState::Partial
-        };
         let mut exceptional_outcomes = state
             .exceptional
             .get(symbol.id())
@@ -1888,6 +1884,32 @@ impl<'a> AnalysisContext<'a> {
         for statement in statements {
             if !environment.reachable {
                 break;
+            }
+            // An opaque expression may mutate bindings or return early.
+            // It cannot preserve a proof about a later return, even when
+            // the opaque value is discarded or assigned to a local.
+            if matches!(symbol, BodySubject::Governed(_))
+                && matches!(
+                    statement,
+                    ProgramStatement::Let {
+                        value: Some(ProgramExpression::Unsupported { .. }),
+                        ..
+                    } | ProgramStatement::Expression {
+                        value: ProgramExpression::Unsupported { .. },
+                        ..
+                    } | ProgramStatement::Assign {
+                        value: ProgramExpression::Unsupported { .. },
+                        ..
+                    } | ProgramStatement::If {
+                        condition: ProgramExpression::Unsupported { .. },
+                        ..
+                    }
+                )
+            {
+                *output = SemanticDomain::Top {
+                    type_id: symbol.return_type().into(),
+                };
+                environment.values.clear();
             }
             match statement {
                 ProgramStatement::Let {
@@ -2131,7 +2153,9 @@ impl<'a> AnalysisContext<'a> {
                 .values
                 .get(name)
                 .cloned()
-                .unwrap_or_else(|| self.static_domain(fallback_type)),
+                .unwrap_or_else(|| SemanticDomain::Top {
+                    type_id: fallback_type.into(),
+                }),
             ProgramExpression::Boolean { value } => {
                 let type_id = match symbol {
                     BodySubject::Native(_) => NATIVE_BOOL,
@@ -2358,10 +2382,14 @@ impl<'a> AnalysisContext<'a> {
                 }
                 SemanticDomain::bottom(fallback_type)
             }
-            ProgramExpression::Unit
-            | ProgramExpression::StructuralEffect { .. }
-            | ProgramExpression::Unsupported { .. }
-            | ProgramExpression::Unary { .. } => self.static_domain(fallback_type),
+            ProgramExpression::Unit | ProgramExpression::StructuralEffect { .. } => {
+                self.static_domain(fallback_type)
+            }
+            ProgramExpression::Unsupported { .. } | ProgramExpression::Unary { .. } => {
+                SemanticDomain::Top {
+                    type_id: fallback_type.into(),
+                }
+            }
         }
     }
 
@@ -2512,7 +2540,9 @@ impl<'a> AnalysisContext<'a> {
                     provenance,
                 );
             }
-            return self.static_domain(expected_type);
+            return SemanticDomain::Top {
+                type_id: expected_type.into(),
+            };
         };
         let Some(target_symbol) = self.symbols.get(callee_id) else {
             return self.static_domain(expected_type);
@@ -2815,7 +2845,10 @@ impl<'a> AnalysisContext<'a> {
                         vec![symbol.id().into(), format!("denominator:{operator}")],
                     );
                 }
-                left_domain
+                // Checking a denominator does not establish a quotient or remainder.
+                SemanticDomain::Top {
+                    type_id: expected_type.into(),
+                }
             }
             "+" | "-" | "*" => {
                 if let BodySubject::Native(body) = symbol {
@@ -2831,8 +2864,13 @@ impl<'a> AnalysisContext<'a> {
                     state.native_integer_unresolved = true;
                     return self.static_domain(expected_type);
                 }
+                // Rust overflow can trap or wrap depending on the build.
+                // Keep exact arithmetic only inside the observed result type.
                 integer_arithmetic(operator, &left_domain, &right_domain)
-                    .unwrap_or_else(|| self.static_domain(expected_type))
+                    .filter(|result| result.is_subset_of(&self.static_domain(expected_type)))
+                    .unwrap_or_else(|| SemanticDomain::Top {
+                        type_id: expected_type.into(),
+                    })
             }
             _ => self.static_domain(expected_type),
         }
@@ -3450,18 +3488,33 @@ fn bind_pattern(pattern: &ProgramPattern, domain: &SemanticDomain, environment: 
                 SemanticDomain::Result { err, .. } => Some(err.as_ref()),
                 _ => None,
             };
-            if let (Some(field), Some(payload)) = (fields.first(), payload) {
-                bind_pattern(field, payload, environment);
+            // A pattern still shadows an outer binding when its payload
+            // cannot be resolved (for example a poll of an opaque future).
+            for field in fields {
+                bind_pattern(
+                    field,
+                    payload.unwrap_or(&SemanticDomain::Top {
+                        type_id: "type:unknown".into(),
+                    }),
+                    environment,
+                );
             }
         }
         ProgramPattern::Tuple { elements } => {
-            if let SemanticDomain::Tuple {
-                elements: values, ..
-            } = domain
-            {
-                for (pattern, value) in elements.iter().zip(values) {
-                    bind_pattern(pattern, value, environment);
-                }
+            for (index, pattern) in elements.iter().enumerate() {
+                let value = match domain {
+                    SemanticDomain::Tuple {
+                        elements: values, ..
+                    } => values.get(index),
+                    _ => None,
+                };
+                bind_pattern(
+                    pattern,
+                    value.unwrap_or(&SemanticDomain::Top {
+                        type_id: "type:unknown".into(),
+                    }),
+                    environment,
+                );
             }
         }
         ProgramPattern::Wildcard | ProgramPattern::Unsupported { .. } => {}
@@ -3588,7 +3641,7 @@ fn native_integer_arithmetic(
     let mut intervals = Vec::new();
     for &a in left {
         for &b in right {
-            let (low, high) = checked_native_bounds(operator, a, b)?;
+            let (low, high) = checked_integer_bounds(operator, a, b)?;
             if scalar == NativeScalar::SignedI64 {
                 if operator == "*"
                     && low != high
@@ -3607,7 +3660,7 @@ fn native_integer_arithmetic(
     Some(SemanticDomain::integer(type_id, intervals, []))
 }
 
-fn checked_native_bounds(
+fn checked_integer_bounds(
     operator: &str,
     a: IntegerInterval,
     b: IntegerInterval,
@@ -3674,26 +3727,7 @@ fn integer_arithmetic(
     let mut intervals = Vec::new();
     for left in left {
         for right in right {
-            let (min, max) = match operator {
-                "+" => (
-                    left.lower().saturating_add(right.lower()),
-                    left.upper().saturating_add(right.upper()),
-                ),
-                "-" => (
-                    left.lower().saturating_sub(right.upper()),
-                    left.upper().saturating_sub(right.lower()),
-                ),
-                "*" => {
-                    let values = [
-                        left.lower().saturating_mul(right.lower()),
-                        left.lower().saturating_mul(right.upper()),
-                        left.upper().saturating_mul(right.lower()),
-                        left.upper().saturating_mul(right.upper()),
-                    ];
-                    (*values.iter().min()?, *values.iter().max()?)
-                }
-                _ => return None,
-            };
+            let (min, max) = checked_integer_bounds(operator, *left, *right)?;
             intervals.push(IntegerInterval::new(min, max)?);
         }
     }
@@ -3702,7 +3736,7 @@ fn integer_arithmetic(
 
 const NATIVE_BOOLEAN_RETURN: &str = "native_boolean_return";
 const NATIVE_RECEIVER_PRESENT: &str = "native_receiver_non_nil";
-const RECEIVER_DOMAIN_VERSION: &str = "2.1.0";
+const RECEIVER_DOMAIN_VERSION: &str = "2.1.1";
 
 fn aggregate_coverage(
     summaries: &[FunctionSemanticSummary],

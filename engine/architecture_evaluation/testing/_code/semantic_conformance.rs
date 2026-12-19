@@ -1036,8 +1036,13 @@ fn assert_corpus_input_binding_compatibility(
     current_digest: &str,
     record: &serde_json::Value,
     producer_update: &serde_json::Value,
+    revision: &serde_json::Value,
 ) {
-    assert_eq!(producer_update["current_raw_output_digest"], current_digest);
+    assert_eq!(revision["current_raw_output_digest"], current_digest);
+    assert_eq!(
+        revision["previous_raw_output_digest"],
+        producer_update["current_raw_output_digest"]
+    );
     assert_eq!(
         producer_update["previous_raw_output_digest"],
         record["current_raw_output_digest"]
@@ -1048,16 +1053,16 @@ fn assert_corpus_input_binding_compatibility(
         .as_object()
         .unwrap()
         .clone();
-    let producer_bindings = producer_update["current_to_previous_bindings"]
-        .as_object()
-        .unwrap();
-    assert!(!producer_bindings.is_empty());
-    for (current, previous) in producer_bindings {
-        let previous = previous.as_str().unwrap();
-        let historical = bindings
-            .remove(previous)
-            .expect("previous identity is frozen");
-        assert!(bindings.insert(current.clone(), historical).is_none());
+    for update in [producer_update, revision] {
+        let changes = update["current_to_previous_bindings"].as_object().unwrap();
+        assert!(!changes.is_empty());
+        for (current, previous) in changes {
+            let previous = previous.as_str().unwrap();
+            let historical = bindings
+                .remove(previous)
+                .expect("previous identity is frozen");
+            assert!(bindings.insert(current.clone(), historical).is_none());
+        }
     }
     assert!(!bindings.is_empty());
     let mut historical_ids = BTreeSet::new();
@@ -1112,10 +1117,24 @@ fn qualification_corpus_replays_authored_cases() {
     let inputs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testing/_data");
     let compatibility_bytes = fs::read(inputs.join("flow_compatibility_bindings_v1.json")).unwrap();
     let compatibility: serde_json::Value = serde_json::from_slice(&compatibility_bytes).unwrap();
-    let producer_updates: serde_json::Value = serde_json::from_slice(
-        &fs::read(inputs.join("semantic_producer_bindings_v1.json")).unwrap(),
+    let previous_bytes = fs::read(inputs.join("semantic_producer_bindings_v1.json")).unwrap();
+    let producer_updates: serde_json::Value = serde_json::from_slice(&previous_bytes).unwrap();
+    let revision: serde_json::Value = serde_json::from_slice(
+        &fs::read(inputs.join("semantic_producer_bindings_v2.json")).unwrap(),
     )
     .unwrap();
+    assert_eq!(revision["format"], "semantic-corpus-producer-bindings-v2");
+    assert_eq!(revision["schema_version"], 2);
+    assert_eq!(
+        revision["previous_binding_record"],
+        format!("sha256:{:x}", Sha256::digest(previous_bytes))
+    );
+    assert_eq!(revision["previous_semantic_producer"], "2.0.1");
+    assert_eq!(
+        revision["previous_semantic_producer"],
+        producer_updates["current_semantic_producer"]
+    );
+    let revisions = revision["cases"].as_array().unwrap();
     assert_eq!(
         producer_updates["format"],
         "semantic-corpus-producer-bindings-v1"
@@ -1123,7 +1142,7 @@ fn qualification_corpus_replays_authored_cases() {
     assert_eq!(producer_updates["schema_version"], 1);
     assert_eq!(producer_updates["previous_semantic_producer"], "2.0.0");
     assert_eq!(
-        producer_updates["current_semantic_producer"],
+        revision["current_semantic_producer"],
         fortress_core::semantic_analysis::SEMANTIC_ANALYSIS_VERSION
     );
     assert_eq!(
@@ -1182,6 +1201,7 @@ fn qualification_corpus_replays_authored_cases() {
         .collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), manifest["cases"].as_array().unwrap().len());
     assert_eq!(producer_cases.len(), ids.len());
+    assert_eq!(revisions.len(), ids.len());
     assert_eq!(
         producer_cases
             .iter()
@@ -1300,6 +1320,10 @@ fn qualification_corpus_replays_authored_cases() {
             &raw_digest,
             compatibility_case,
             producer_update,
+            revisions
+                .iter()
+                .find(|entry| entry["case_id"] == case["case_id"])
+                .unwrap(),
         );
         let legacy_digest = legacy_corpus_snapshot_digest(
             &files,
@@ -1431,13 +1455,32 @@ fn unclassified_operation_is_structured_without_fabricated_capability() {
 /// `T-ARCH-SEMANTIC-001-R01-013`
 /// Fortress requirement: AF-ARCHITECTURE-EVALUATION-0001-R06
 #[test]
-fn unsupported_qualified_call_is_structured_without_fabricated_conformance() {
+fn qualified_calls_distinguish_concrete_resolution_from_unsupported_generics() {
     let result = evaluate(
         r"
 pub trait Callable { fn invoke(); }
 pub struct Thing;
 impl Callable for Thing { fn invoke() {} }
 pub fn qualified_call() { <Thing as Callable>::invoke(); }
+",
+        module_contract("AF-SAMPLE-0001", &[], &["filesystem"], &[], &[]),
+    );
+    assert_eq!(
+        result
+            .model()
+            .module("AF-SAMPLE-0001")
+            .unwrap()
+            .conclusions()[0]
+            .conformance(),
+        Some(SemanticConformanceState::NoSupportedViolation)
+    );
+    assert!(result.findings().is_empty());
+    let result = evaluate(
+        r"
+pub trait Callable<T> { fn invoke(); }
+pub struct Thing;
+impl Callable<u8> for Thing { fn invoke() {} }
+pub fn qualified_call() { <Thing as Callable<u8>>::invoke(); }
 ",
         module_contract("AF-SAMPLE-0001", &[], &["filesystem"], &[], &[]),
     );

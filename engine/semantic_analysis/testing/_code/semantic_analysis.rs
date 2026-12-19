@@ -474,6 +474,65 @@ fn postconditions_are_proved_and_exact_excess_is_reported() {
     assert_eq!(evaluation.findings().len(), 1);
 }
 
+/// `T-AF-SEMANTIC-ANALYSIS-0001-R03-006`
+/// Fortress requirement: AF-SEMANTIC-ANALYSIS-0001-R03
+#[test]
+fn opaque_returns_cannot_prove_or_contradict_integer_promises() {
+    let model = psm(r"
+        fn change() -> i32 { let mut n:i32=5; while n>0 {n-=1;} n-1 }
+        fn early() -> i32 { let n:i32=5; while n>0 {return -1;} n }
+        fn wrapper() -> i32 { change() }
+        fn shadow(value:std::task::Poll<i32>) -> i32 {
+            let n:i32 = 5;
+            match value { std::task::Poll::Ready(n) => n, _ => n }
+        }
+        fn external() -> i32 { std::hint::black_box(5) }
+        fn cast(n:u8) -> i32 { n as i32 }
+        fn quotient() -> i32 { 6/2 }
+        fn remainder() -> i32 { 6%2 }
+        fn overflow(n:u8) -> u8 { n+1 }
+        fn exact() -> i32 { 5 }
+        fn adverse() -> i32 { 0-5 }
+        ");
+    let names = [
+        "change",
+        "early",
+        "wrapper",
+        "shadow",
+        "external",
+        "cast",
+        "quotient",
+        "remainder",
+        "overflow",
+        "exact",
+        "adverse",
+    ];
+    let entries = names.iter().map(|name| function_contract(
+        &symbol_id(&model, name), Vec::new(),
+        vec![json!({"return":true,"domain":{"kind":"integer_interval","min":5,"max":5,"exclude":[]}})],
+    )).collect();
+    let contracts =
+        load_function_contracts(&model, vec![contract_source("AF-SAMPLE-0001", entries)]).unwrap();
+    let result = analyze(&model, &contracts);
+    let doc: Value = serde_json::from_str(&result.model().to_canonical_json().unwrap()).unwrap();
+    for name in names {
+        let id = symbol_id(&model, name);
+        let check = doc["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["producer_symbol"] == id && row["kind"] == "function_postcondition")
+            .unwrap();
+        let expected = match name {
+            "exact" => "PROVEN",
+            "adverse" => "PARTIAL",
+            _ => "UNKNOWN",
+        };
+        assert_eq!(check["state"], expected, "{name}");
+    }
+    assert_eq!(result.findings().len(), 1);
+}
+
 /// `T-AF-SEMANTIC-ANALYSIS-0001-R03-003`
 /// Fortress requirement: AF-SEMANTIC-ANALYSIS-0001-R03
 #[test]
