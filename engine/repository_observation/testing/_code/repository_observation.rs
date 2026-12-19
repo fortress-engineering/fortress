@@ -358,6 +358,7 @@ fn source_manifest_writer_matches_registered_schema() {
 /// Fortress requirement: AF-REPOSITORY-OBSERVATION-0001-R03
 #[test]
 fn candidate_operations_are_ordered_and_conflict_checked() {
+    check_portable_inventory_collisions();
     let base = SourceView::from_bytes([("src/old.rs", b"old".to_vec())]).unwrap();
     let moved = CandidateChangeSet::new(
         &base,
@@ -392,4 +393,47 @@ fn candidate_operations_are_ordered_and_conflict_checked() {
     );
     assert!(SourceView::from_bytes([("C:/outside", b"bad".to_vec())]).is_err());
     assert!(SourceView::from_bytes([(".git/config", b"bad".to_vec())]).is_err());
+}
+
+fn check_portable_inventory_collisions() {
+    let base = SourceView::from_bytes([("mixed/Test.go", vec![1])]).unwrap();
+    for path in [
+        "mixed/test.go",
+        "Mixed/other.rs",
+        "mixed",
+        "mixed/Test.go/src.rs",
+    ] {
+        let pair = [("mixed/Test.go", vec![1]), (path, vec![2])];
+        let forward = SourceView::from_bytes(pair.clone()).unwrap_err();
+        assert_eq!(
+            SourceView::from_bytes(pair.into_iter().rev()).unwrap_err(),
+            forward
+        );
+        let operations = [ChangeOperation::Create {
+            path: path.into(),
+            candidate_bytes: vec![2],
+        }];
+        assert_eq!(
+            CandidateChangeSet::new(&base, "context", "authority", operations.clone()).unwrap_err(),
+            forward
+        );
+        assert_eq!(
+            CandidateChangeSet::new_simultaneous(&base, "context", "authority", operations)
+                .unwrap_err(),
+            forward
+        );
+    }
+    let renamed = CandidateChangeSet::new_simultaneous(
+        &base,
+        "context",
+        "authority",
+        [ChangeOperation::Move {
+            source: "mixed/Test.go".into(),
+            destination: "mixed/test.go".into(),
+            base_bytes: vec![1],
+        }],
+    )
+    .unwrap();
+    assert_eq!(renamed.view().bytes("mixed/test.go"), Some([1].as_slice()));
+    assert_eq!(base.bytes("mixed/Test.go"), Some([1].as_slice()));
 }

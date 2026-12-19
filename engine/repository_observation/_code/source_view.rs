@@ -36,20 +36,21 @@ impl SourceView {
                 return Err(SourceViewError::DuplicatePath(path));
             }
         }
-        Ok(Self::from_ordered(ordered))
+        Self::from_ordered(ordered)
     }
 
-    fn from_ordered(files: BTreeMap<String, Vec<u8>>) -> Self {
+    fn from_ordered(files: BTreeMap<String, Vec<u8>>) -> Result<Self, SourceViewError> {
+        validate_inventory_paths(&files)?;
         let mut hasher = Sha256::new();
         hasher.update(b"fortress-source-view-v1\0");
         for (path, bytes) in &files {
             update_part(&mut hasher, path.as_bytes());
             update_part(&mut hasher, bytes);
         }
-        Self {
+        Ok(Self {
             files: Arc::new(files),
             digest: format!("sha256:{:x}", hasher.finalize()),
-        }
+        })
     }
 
     /// Returns exact bytes for one path.
@@ -225,7 +226,7 @@ impl CandidateChangeSet {
                 ChangeOperation::Delete { .. } => {}
             }
         }
-        let view = SourceView::from_ordered(files);
+        let view = SourceView::from_ordered(files)?;
         update_part(&mut hasher, view.digest.as_bytes());
         Ok(Self {
             operations,
@@ -313,7 +314,7 @@ impl CandidateChangeSet {
                 }
             }
         }
-        let view = SourceView::from_ordered(files);
+        let view = SourceView::from_ordered(files)?;
         update_part(&mut hasher, view.digest.as_bytes());
         Ok(Self {
             operations,
@@ -367,7 +368,7 @@ impl CandidateChangeSet {
 pub enum SourceViewError {
     /// A path violates the portable repository-relative grammar.
     InvalidPath(String),
-    /// A source inventory contains the same path twice.
+    /// A source inventory contains duplicate or colliding path components.
     DuplicatePath(String),
     /// A proposal touches one path more than once.
     ConflictingOperation(String),
@@ -391,6 +392,25 @@ fn claim_path(path: &str, touched: &mut BTreeSet<String>) -> Result<(), SourceVi
     }
     if !touched.insert(path.into()) {
         return Err(SourceViewError::ConflictingOperation(path.into()));
+    }
+    Ok(())
+}
+
+// Physical observation checks each directory entry, including parents.
+// Apply that same rule to the final inventory after simultaneous moves.
+fn validate_inventory_paths(files: &BTreeMap<String, Vec<u8>>) -> Result<(), SourceViewError> {
+    let mut entries = BTreeMap::new();
+    for path in files.keys() {
+        let mut start = 0;
+        for component in path.split('/') {
+            let end = start + component.len();
+            let key = (&path[..start], component.to_lowercase());
+            let entry = (component, end == path.len());
+            if *entries.entry(key).or_insert(entry) != entry {
+                return Err(SourceViewError::DuplicatePath(path.clone()));
+            }
+            start = end + 1;
+        }
     }
     Ok(())
 }
