@@ -1486,7 +1486,7 @@ fn controlled_cargo(
     Ok(Some(RustSuiteExecution {
         executor: fortress_core::certification::CARGO_ARTIFACT_EXECUTOR.into(),
         executor_version: env!("CARGO_PKG_VERSION").into(),
-        toolchain: "1.97.1".into(),
+        toolchain: RUST_SUITE_RELEASE.into(),
         certification_source_digest: before.digest.clone(),
         test_inventory_digest: before.test_inventory_digest.clone(),
         canonical_unfiltered: true,
@@ -1525,11 +1525,78 @@ impl Drop for SuiteScratch {
     }
 }
 
+const RUST_SUITE_RELEASE: &str = "1.97.1";
+
+fn suite_tool(
+    name: &str,
+    selected: Option<std::ffi::OsString>,
+    root: &std::path::Path,
+) -> io::Result<PathBuf> {
+    let executable = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let mut path = selected.map_or_else(
+        || {
+            std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .map(|home| home.join(".cargo/bin").join(&executable))
+                .filter(|path| path.is_file())
+                .unwrap_or_else(|| executable.into())
+        },
+        PathBuf::from,
+    );
+    if path.components().count() == 1 && !path.is_absolute() {
+        if cfg!(windows) && path.extension().is_none() {
+            path.set_extension("exe");
+        }
+        path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(&path))
+            .find(|candidate| candidate.is_file())
+            .ok_or_else(|| io::Error::other(format!("missing Rust suite tool {name}")))?;
+    }
+    verifier_process::require_external_asset(&path, root).map_err(io::Error::other)?;
+    Ok(path)
+}
+
+fn suite_release_matches(name: &str, version: &str) -> bool {
+    let mut lines = version.lines();
+    let mut header = lines.next().unwrap_or_default().split_whitespace();
+    let mut releases = lines.filter_map(|line| line.strip_prefix("release: "));
+    header.next() == Some(name)
+        && header.next() == Some(RUST_SUITE_RELEASE)
+        && releases.next() == Some(RUST_SUITE_RELEASE)
+        && releases.next().is_none()
+}
+
+fn suite_tool_identity(
+    path: &std::path::Path,
+    name: &str,
+    root: &std::path::Path,
+) -> io::Result<String> {
+    let output = Command::new(path)
+        .current_dir(root)
+        .env("RUSTUP_TOOLCHAIN", RUST_SUITE_RELEASE)
+        .arg("-vV")
+        .output()?;
+    if !output.status.success()
+        || !suite_release_matches(name, &String::from_utf8_lossy(&output.stdout))
+    {
+        return Err(io::Error::other(format!(
+            "canonical Rust suite requires {name} {RUST_SUITE_RELEASE}"
+        )));
+    }
+    let (_, binary) = fortress_core::portable::digest_reader(&mut fs::File::open(path)?)?;
+    let mut identity = path.as_os_str().as_encoded_bytes().to_vec();
+    identity.push(0);
+    identity.extend_from_slice(binary.as_bytes());
+    identity.extend_from_slice(&output.stdout);
+    Ok(fortress_core::portable::digest(&identity))
+}
+
 // Cargo may treat relative rustc inputs from another checkout as fresh.
 // Scope reuse to the exact selected source even when timestamps are restored.
 fn cargo_suite_target(
     root: &std::path::Path,
     source: &str,
+    tools: &[String; 2],
     go: Option<go_native_suite::GoSuiteHost<'_>>,
 ) -> io::Result<(PathBuf, Option<SuiteScratch>)> {
     let Some(parent) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) else {
@@ -1558,6 +1625,9 @@ fn cargo_suite_target(
     let mut key = root.as_os_str().as_encoded_bytes().to_vec();
     key.push(0);
     key.extend_from_slice(source.as_bytes());
+    for identity in tools {
+        key.extend_from_slice(identity.as_bytes());
+    }
     if let Some(host) = go {
         key.extend_from_slice(host.go_sha256.as_bytes());
     }
@@ -1600,29 +1670,36 @@ fn execute_canonical_rust_suite<E: Write>(
     go: Option<go_native_suite::GoSuiteHost<'_>>,
     error: &mut E,
 ) -> io::Result<Option<bool>> {
-    let cargo = std::env::var_os("CARGO")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .map(PathBuf::from)
-                .map(|home| home.join(".cargo/bin/cargo.exe"))
-                .filter(|path| path.is_file())
-        })
-        .unwrap_or_else(|| PathBuf::from("cargo"));
     let canonical_root = fs::canonicalize(root)?;
-    let (suite_target, _scratch) = cargo_suite_target(&canonical_root, source, go)?;
+    let cargo = suite_tool("cargo", std::env::var_os("CARGO"), &canonical_root)?;
+    let rustc = suite_tool(
+        "rustc",
+        std::env::var_os("RUSTC").or_else(|| std::env::var_os("CARGO_BUILD_RUSTC")),
+        &canonical_root,
+    )?;
+    let tools = || -> io::Result<_> {
+        Ok([
+            suite_tool_identity(&cargo, "cargo", root)?,
+            suite_tool_identity(&rustc, "rustc", root)?,
+        ])
+    };
+    let before = tools()?;
+    let (suite_target, _scratch) = cargo_suite_target(&canonical_root, source, &before, go)?;
     writeln!(
         error,
         "[fortress-certify] executing canonical local Rust suite with external build target"
     )?;
-    let mut command = Command::new(cargo);
+    let mut command = Command::new(&cargo);
     let _go_scratch = go
         .map(|host| go_native_suite::configure_mixed_cargo(host, &mut command))
         .transpose()
         .map_err(io::Error::other)?;
     let mut child = command
         .current_dir(root)
-        .env("RUSTUP_TOOLCHAIN", "1.97.1")
+        .env("RUSTUP_TOOLCHAIN", RUST_SUITE_RELEASE)
+        .env("RUSTC", &rustc)
+        .env("RUSTC_WRAPPER", "")
+        .env("RUSTC_WORKSPACE_WRAPPER", "")
         .env("CARGO_TARGET_DIR", &suite_target)
         .env("CARGO_BUILD_BUILD_DIR", &suite_target)
         .arg("--config")
@@ -1640,6 +1717,11 @@ fn execute_canonical_rust_suite<E: Write>(
         reconcile_cargo_execution(&mut child, &suite_target, &canonical_root, tests, error)?;
     if let Some(host) = go {
         go_native_suite::check_mixed_tool(host).map_err(io::Error::other)?;
+    }
+    if before != tools()? {
+        return Err(io::Error::other(
+            "Rust suite tools changed during execution",
+        ));
     }
     Ok(result)
 }
@@ -1781,6 +1863,27 @@ fn observe_rust_test_success(line: &str, needed: &mut std::collections::BTreeMap
     {
         *count = count.saturating_sub(1);
     }
+}
+
+/// `T-RUST-HARNESS-TOOLS-001`
+/// Fortress classification: infrastructure
+#[test]
+fn rust_harness_requires_exact_tool_releases() {
+    let version = "rustc 1.97.1 (commit date)\r\nhost: target\r\nrelease: 1.97.1\r\n";
+    assert!(suite_release_matches("rustc", version));
+    assert!(!suite_release_matches("cargo", version));
+    assert!(!suite_release_matches(
+        "rustc",
+        &version.replace("release: 1.97.1", "release: 1.97.10")
+    ));
+    assert!(!suite_release_matches(
+        "rustc",
+        &version.replacen("1.97.1", "1.98.1", 1)
+    ));
+    assert!(!suite_release_matches(
+        "rustc",
+        &format!("{version}release: 1.98.1")
+    ));
 }
 
 /// `T-RUST-HARNESS-COVERAGE-001`
