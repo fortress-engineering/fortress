@@ -19,6 +19,7 @@ const NATIVE_SCHEMAS: &[&str] = &[
     "engine/project_model/_data/layout_report_schema_v2.json",
     "engine/state_effect_analysis/_data/state_contract_schema_v2.json",
     "engine/semantic_analysis/_data/function_contract_schema_v6.json",
+    "engine/environmental_semantics/_data/environment_contract_schema_v3.json",
     "engine/snapshot_governance/_data/python_fs_policy_v1.json",
     "engine/snapshot_governance/_data/go_fs_policy_v1.json",
     "engine/snapshot_governance/_data/go_env_policy_v1.json",

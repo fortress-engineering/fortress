@@ -3457,6 +3457,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:schema:v3:environment-contracts",
+      "schema_path": "engine/environmental_semantics/_data/environment_contract_schema_v3.json",
+      "version": 3,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/environmental_semantics/_code/environment_contract.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "literal-authored-identity-fields",
+        "source": "engine/environmental_semantics/_code/environment_contract.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-distributed-exact-source-material",
+        "source": "engine/environmental_semantics/_code/environment_contract.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:schema:v1:environmental-analysis",
       "schema_path": "engine/environmental_semantics/_data/environmental_analysis_schema_v1.json",
       "version": 1,

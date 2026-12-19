@@ -290,7 +290,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "environmental",
         aliases: &[],
         description: "Compile and render deterministic environmental analysis.",
-        usage: "fortress environmental [path] [--format json] [--output path]",
+        usage: "fortress environmental [path] [--go-host registration] [--format json] [--output path]",
     },
     CommandDescriptor {
         id: "CMD-REFERENCE-RESOLUTION",

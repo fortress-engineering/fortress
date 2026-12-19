@@ -1,4 +1,4 @@
-//! Distributed Environment Contract v1/v2 loading and validation.
+//! Distributed Environment Contract v1/v2/v3 loading and validation.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -9,12 +9,17 @@ use sha2::{Digest, Sha256};
 
 use crate::identity::StableId;
 use crate::information_flow::InformationFlowPolicy;
+use crate::program_semantics::native_graph::{
+    GO_FUNCTION_PREFIX, NativeGraphSymbol, go_function_index,
+};
 use crate::program_semantics::{
     ExecutableSymbol, LegacySymbolReferenceUse, ProgramSemanticModel, SymbolReferenceAuthority,
     SymbolReferenceIndex,
 };
 use crate::semantic_analysis::{DomainSpecification, FunctionEffect, resolve_domain};
 use crate::state_effect_analysis::ResolvedStateContracts;
+
+const NATIVE_SCHEMA: &str = "urn:fortress:schema:v3:environment-contracts";
 
 /// Canonical Environment Contract v2 schema identity.
 pub const ENVIRONMENT_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v2:environment-contracts";
@@ -577,11 +582,8 @@ pub fn load_environment_contracts(
     mut sources: Vec<EnvironmentContractSource>,
 ) -> Result<ResolvedEnvironmentContracts, EnvironmentContractError> {
     sources.sort_by(|left, right| left.path.cmp(&right.path));
-    let symbols = psm
-        .symbols()
-        .iter()
-        .map(|symbol| (symbol.id(), symbol))
-        .collect::<BTreeMap<_, _>>();
+    let symbols = environment_symbols(psm);
+    let mut native_index = None;
     let symbol_references = psm.symbol_reference_index();
     let types = psm
         .types()
@@ -599,8 +601,10 @@ pub fn load_environment_contracts(
                 path: source.path.clone(),
                 detail: error.to_string(),
             })?;
-        if !((document.schema == ENVIRONMENT_CONTRACT_SCHEMA
-            && document.schema_version == ENVIRONMENT_CONTRACT_SCHEMA_VERSION)
+        let native_schema = document.schema == NATIVE_SCHEMA && document.schema_version == 3;
+        if !(native_schema
+            || (document.schema == ENVIRONMENT_CONTRACT_SCHEMA
+                && document.schema_version == ENVIRONMENT_CONTRACT_SCHEMA_VERSION)
             || (document.schema == LEGACY_ENVIRONMENT_CONTRACT_SCHEMA
                 && document.schema_version == LEGACY_ENVIRONMENT_CONTRACT_SCHEMA_VERSION))
         {
@@ -613,12 +617,32 @@ pub fn load_environment_contracts(
         }
         validate_order(&document, &source.path)?;
         for mut operation in document.operations {
-            normalize_environment_symbol_references(
-                &mut operation,
-                &source.path,
-                &symbol_references,
-                &mut legacy_symbol_references,
-            )?;
+            if native_schema && operation.boundary.starts_with(GO_FUNCTION_PREFIX) {
+                let index = native_index.get_or_insert_with(|| go_function_index(psm));
+                bind_native_operation(&mut operation, &source.path, index)?;
+            } else {
+                if native_schema
+                    && !std::iter::once(&operation.boundary)
+                        .chain(operation.recovery.iter().map(|recovery| &recovery.handler))
+                        .chain(
+                            operation
+                                .outcomes
+                                .iter()
+                                .filter_map(|o| o.handling.as_ref().map(|h| &h.continuation)),
+                        )
+                        .all(|id| id.starts_with("rust_symbol:v2:sha256:"))
+                {
+                    return Err(EnvironmentContractError::UnsupportedSchema(
+                        source.path.clone(),
+                    ));
+                }
+                normalize_environment_symbol_references(
+                    &mut operation,
+                    &source.path,
+                    &symbol_references,
+                    &mut legacy_symbol_references,
+                )?;
+            }
             validate_identity(&operation.id, "operation")?;
             if operation.actor.trim().is_empty() {
                 return Err(EnvironmentContractError::EmptyActor(operation.id));
@@ -641,9 +665,17 @@ pub fn load_environment_contracts(
                 operation.idempotency_key_parameter.as_deref(),
                 &operation.id,
             )?;
-            let return_type = types
-                .get(boundary.return_type().type_id())
-                .ok_or_else(|| EnvironmentContractError::MissingReturnType(operation.id.clone()))?;
+            let return_type = boundary
+                .rust
+                .map(|symbol| {
+                    types
+                        .get(symbol.return_type().type_id())
+                        .copied()
+                        .ok_or_else(|| {
+                            EnvironmentContractError::MissingReturnType(operation.id.clone())
+                        })
+                })
+                .transpose()?;
             let outcome_set = operation
                 .outcomes
                 .iter()
@@ -680,7 +712,13 @@ pub fn load_environment_contracts(
                     ));
                 }
                 if let Some(domain) = &outcome.domain {
-                    let resolved = resolve_domain(domain, return_type).map_err(|detail| {
+                    let resolved = resolve_domain(
+                        domain,
+                        return_type.ok_or_else(|| {
+                            EnvironmentContractError::MissingReturnType(operation.id.clone())
+                        })?,
+                    )
+                    .map_err(|detail| {
                         EnvironmentContractError::InvalidOutcomeDomain {
                             operation: operation.id.clone(),
                             outcome: outcome.id.clone(),
@@ -757,6 +795,86 @@ pub fn load_environment_contracts(
     })
 }
 
+// Bind all roles of an operation through one language index. An authored
+// handler does not establish a call, a branch outcome, or a retry bound.
+fn bind_native_operation(
+    operation: &mut EnvironmentOperation,
+    path: &str,
+    index: &BTreeMap<String, Option<&NativeGraphSymbol>>,
+) -> Result<(), EnvironmentContractError> {
+    let bind = |reference: &mut String| -> Result<(), EnvironmentContractError> {
+        let symbol = index
+            .get(reference)
+            .ok_or_else(|| EnvironmentContractError::UnknownSymbol {
+                path: path.into(),
+                symbol: reference.clone(),
+            })?
+            .ok_or_else(|| EnvironmentContractError::AmbiguousSymbolReference {
+                path: path.into(),
+                reference: reference.clone(),
+                detail: "multiple compiler declarations".into(),
+            })?;
+        reference.clone_from(&symbol.id);
+        Ok(())
+    };
+    bind(&mut operation.boundary)?;
+    if let Some(recovery) = &mut operation.recovery {
+        bind(&mut recovery.handler)?;
+    }
+    for outcome in &mut operation.outcomes {
+        if let Some(handling) = &mut outcome.handling {
+            bind(&mut handling.continuation)?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EnvironmentSymbol<'a> {
+    pub(super) owner: &'a str,
+    pub(super) line: u32,
+    pub(super) column: u32,
+    pub(super) rust: Option<&'a ExecutableSymbol>,
+}
+
+pub(super) fn environment_symbols(
+    psm: &ProgramSemanticModel,
+) -> BTreeMap<&str, EnvironmentSymbol<'_>> {
+    psm.symbols()
+        .iter()
+        .map(|symbol| {
+            let site = symbol.provenance().location();
+            (
+                symbol.id(),
+                EnvironmentSymbol {
+                    owner: symbol.fortress_module(),
+                    line: site.line(),
+                    column: site.column(),
+                    rust: Some(symbol),
+                },
+            )
+        })
+        .chain(
+            psm.native_graphs()
+                .into_iter()
+                .flatten()
+                .flat_map(|graph| &graph.symbols)
+                .map(|symbol| {
+                    let site = &symbol.declaration;
+                    (
+                        symbol.id.as_str(),
+                        EnvironmentSymbol {
+                            owner: &symbol.fortress_module,
+                            line: u32::try_from(site.start_line).unwrap_or(u32::MAX),
+                            column: u32::try_from(site.start_byte_column).unwrap_or(u32::MAX),
+                            rust: None,
+                        },
+                    )
+                }),
+        )
+        .collect()
+}
+
 fn normalize_environment_symbol_references(
     operation: &mut EnvironmentOperation,
     path: &str,
@@ -814,11 +932,11 @@ fn validate_identity(value: &str, kind: &'static str) -> Result<(), EnvironmentC
 }
 
 fn resolve_local_symbol<'a>(
-    symbols: &BTreeMap<&str, &'a ExecutableSymbol>,
+    symbols: &BTreeMap<&str, EnvironmentSymbol<'a>>,
     module_id: &str,
     path: &str,
     symbol_id: &str,
-) -> Result<&'a ExecutableSymbol, EnvironmentContractError> {
+) -> Result<EnvironmentSymbol<'a>, EnvironmentContractError> {
     let symbol =
         symbols
             .get(symbol_id)
@@ -827,11 +945,11 @@ fn resolve_local_symbol<'a>(
                 path: path.into(),
                 symbol: symbol_id.into(),
             })?;
-    if symbol.fortress_module() != module_id {
+    if symbol.owner != module_id {
         return Err(EnvironmentContractError::ForeignSymbol {
             path: path.into(),
             symbol: symbol_id.into(),
-            owner: symbol.fortress_module().into(),
+            owner: symbol.owner.into(),
             declaring_module: module_id.into(),
         });
     }
@@ -839,15 +957,16 @@ fn resolve_local_symbol<'a>(
 }
 
 fn validate_parameter(
-    symbol: &ExecutableSymbol,
+    symbol: EnvironmentSymbol<'_>,
     parameter: Option<&str>,
     operation: &str,
 ) -> Result<(), EnvironmentContractError> {
     if let Some(parameter) = parameter
-        && !symbol
-            .parameters()
-            .iter()
-            .any(|candidate| candidate.name() == parameter)
+        && !symbol.rust.is_some_and(|s| {
+            s.parameters()
+                .iter()
+                .any(|candidate| candidate.name() == parameter)
+        })
     {
         return Err(EnvironmentContractError::UnknownKeyParameter {
             operation: operation.into(),
@@ -886,8 +1005,8 @@ fn validate_flow_labels(
 fn validate_recovery(
     operation: &EnvironmentOperation,
     source: &EnvironmentContractSource,
-    symbols: &BTreeMap<&str, &ExecutableSymbol>,
-    boundary: &ExecutableSymbol,
+    symbols: &BTreeMap<&str, EnvironmentSymbol<'_>>,
+    boundary: EnvironmentSymbol<'_>,
     states: &ResolvedStateContracts,
 ) -> Result<(), EnvironmentContractError> {
     let Some(recovery) = &operation.recovery else {
@@ -1175,7 +1294,7 @@ impl Display for EnvironmentContractError {
             Self::UnsupportedSchema(path) => {
                 write!(
                     formatter,
-                    "Environment Contract `{path}` does not use schema v1"
+                    "Environment Contract `{path}` has an unsupported schema identity or version"
                 )
             }
             Self::NonCanonical(path) => {

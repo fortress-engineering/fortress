@@ -21,12 +21,13 @@ use crate::finding::{
     FindingOccurrence, RuleFindingDefinition, SourceSpan,
 };
 use crate::information_flow::InformationFlowEvaluation;
-use crate::program_semantics::{CallResolutionState, ExecutableSymbol, ProgramSemanticModel};
+use crate::program_semantics::{CallResolutionState, ProgramSemanticModel};
 use crate::semantic_analysis::{
     FunctionEffect, ResolvedFunctionContracts, SemanticAnalysisEvaluation, SemanticDomain,
     resolve_domain,
 };
 use crate::state_effect_analysis::{StateEffectAnalysisEvaluation, TypestateClassification};
+use environment_contract::{EnvironmentSymbol, environment_symbols};
 
 pub use environment_contract::{
     AtomicitySemantics, CompletionSemantics, DeliverySemantics, DuplicateStrategy,
@@ -445,11 +446,8 @@ pub fn analyze_environmental_semantics(
     function_contracts: &ResolvedFunctionContracts,
     standard_edition: &str,
 ) -> Result<EnvironmentalAnalysisEvaluation, EnvironmentalAnalysisError> {
-    let symbols = psm
-        .symbols()
-        .iter()
-        .map(|symbol| (symbol.id(), symbol))
-        .collect::<BTreeMap<_, _>>();
+    let symbols = environment_symbols(psm);
+    let mut version = ENVIRONMENTAL_ANALYSIS_VERSION;
     let types = psm
         .types()
         .iter()
@@ -471,9 +469,21 @@ pub fn analyze_environmental_semantics(
             .get(operation.boundary())
             .copied()
             .ok_or_else(|| EnvironmentalAnalysisError::MissingBoundary(operation.id().into()))?;
-        let return_type = types
-            .get(boundary.return_type().type_id())
-            .ok_or_else(|| EnvironmentalAnalysisError::MissingReturnType(operation.id().into()))?;
+        let native = boundary.rust.is_none();
+        if native {
+            version = "1.1.0";
+        }
+        let return_type = boundary
+            .rust
+            .map(|symbol| {
+                types
+                    .get(symbol.return_type().type_id())
+                    .copied()
+                    .ok_or_else(|| {
+                        EnvironmentalAnalysisError::MissingReturnType(operation.id().into())
+                    })
+            })
+            .transpose()?;
         let external_call_sites = psm
             .calls()
             .iter()
@@ -483,15 +493,16 @@ pub fn analyze_environmental_semantics(
             })
             .map(|call| call.evidence().len())
             .sum();
-        let incomplete_boundary_calls = psm.calls().iter().any(|call| {
-            call.caller() == operation.boundary()
-                && matches!(
-                    call.state(),
-                    CallResolutionState::DynamicDispatch
-                        | CallResolutionState::Unresolved
-                        | CallResolutionState::Unsupported
-                )
-        });
+        let incomplete_boundary_calls = native
+            || psm.calls().iter().any(|call| {
+                call.caller() == operation.boundary()
+                    && matches!(
+                        call.state(),
+                        CallResolutionState::DynamicDispatch
+                            | CallResolutionState::Unresolved
+                            | CallResolutionState::Unsupported
+                    )
+            });
         let state_summary = state_summaries.get(operation.boundary()).copied();
         let direct_effects = state_summary
             .map_or(&[][..], |summary| summary.direct_effects())
@@ -606,7 +617,12 @@ pub fn analyze_environmental_semantics(
             }
             let domain = outcome
                 .domain()
-                .map(|specification| resolve_domain(specification, return_type))
+                .map(|specification| {
+                    resolve_domain(
+                        specification,
+                        return_type.ok_or_else(|| "unsupported native return domain".to_owned())?,
+                    )
+                })
                 .transpose()
                 .map_err(|detail| EnvironmentalAnalysisError::Domain {
                     operation: operation.id().into(),
@@ -695,7 +711,7 @@ pub fn analyze_environmental_semantics(
             operation: operation.id().into(),
             actor: operation.actor().into(),
             boundary: operation.boundary().into(),
-            boundary_module: boundary.fortress_module().into(),
+            boundary_module: boundary.owner.into(),
             external_call_sites,
             retry_policy: operation.retry_policy(),
             idempotency: operation.idempotency(),
@@ -729,11 +745,24 @@ pub fn analyze_environmental_semantics(
     obligations.dedup();
     violations.sort();
     violations.dedup();
-    let environment_findings =
-        findings_for_rule(&violations, PROGRAM_ENVIRONMENT_RULE_ID, standard_edition)?;
-    let retry_findings = findings_for_rule(&violations, PROGRAM_RETRY_RULE_ID, standard_edition)?;
-    let recovery_findings =
-        findings_for_rule(&violations, PROGRAM_RECOVERY_RULE_ID, standard_edition)?;
+    let environment_findings = findings_for_rule(
+        &violations,
+        PROGRAM_ENVIRONMENT_RULE_ID,
+        standard_edition,
+        version,
+    )?;
+    let retry_findings = findings_for_rule(
+        &violations,
+        PROGRAM_RETRY_RULE_ID,
+        standard_edition,
+        version,
+    )?;
+    let recovery_findings = findings_for_rule(
+        &violations,
+        PROGRAM_RECOVERY_RULE_ID,
+        standard_edition,
+        version,
+    )?;
     let coverage = EnvironmentalCoverageSummary {
         operations: counts.operations,
         outcomes: counts.outcomes,
@@ -758,7 +787,7 @@ pub fn analyze_environmental_semantics(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: ENVIRONMENTAL_ANALYSIS_SCHEMA.into(),
         schema_version: ENVIRONMENTAL_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: ENVIRONMENTAL_ANALYSIS_VERSION.into(),
+        semantic_version: version.into(),
         project_id: psm.project_id().map(str::to_owned),
         psm_digest: psm.digest()?,
         semantic_analysis_digest: semantic.model().digest()?,
@@ -813,6 +842,19 @@ fn call_adjacency(psm: &ProgramSemanticModel) -> BTreeMap<String, BTreeSet<Strin
                 .insert(callee.into());
         }
     }
+    for graph in psm.native_graphs().into_iter().flatten() {
+        for call in graph
+            .effect_calls()
+            .filter(|call| call.activation == "ORDINARY")
+        {
+            if let Some(target) = &call.callee {
+                adjacency
+                    .entry(call.caller.clone())
+                    .or_default()
+                    .insert(target.clone());
+            }
+        }
+    }
     adjacency
 }
 
@@ -840,7 +882,7 @@ fn reachable(start: &str, target: &str, adjacency: &BTreeMap<String, BTreeSet<St
 fn handling_status(
     operation: &EnvironmentOperation,
     outcome: &ExternalOutcome,
-    symbols: &BTreeMap<&str, &ExecutableSymbol>,
+    symbols: &BTreeMap<&str, EnvironmentSymbol<'_>>,
     adjacency: &BTreeMap<String, BTreeSet<String>>,
     incomplete_boundary_calls: bool,
 ) -> (HandlingStatus, Option<String>, bool) {
@@ -850,6 +892,23 @@ fn handling_status(
     if !symbols.contains_key(handling.continuation()) {
         return (
             HandlingStatus::Unknown,
+            Some(handling.continuation().into()),
+            handling.terminal(),
+        );
+    }
+    // An ordinary call establishes a possible continuation. Its presence
+    // alone cannot identify the outcome or prove that all attempts terminate.
+    if symbols
+        .get(operation.boundary())
+        .is_some_and(|s| s.rust.is_none())
+    {
+        let status = if reachable(operation.boundary(), handling.continuation(), adjacency) {
+            HandlingStatus::PartiallyHandled
+        } else {
+            HandlingStatus::Unknown
+        };
+        return (
+            status,
             Some(handling.continuation().into()),
             handling.terminal(),
         );
@@ -879,7 +938,7 @@ fn handling_status(
 fn retry_analysis(
     operation: &EnvironmentOperation,
     outcome: &ExternalOutcome,
-    boundary: &ExecutableSymbol,
+    boundary: EnvironmentSymbol<'_>,
     path: &str,
     violations: &mut Vec<EnvironmentalViolation>,
     counts: &mut EnvironmentalCounts,
@@ -974,7 +1033,7 @@ fn retry_analysis(
 fn duplicate_analysis(
     operation: &EnvironmentOperation,
     outcome: &ExternalOutcome,
-    boundary: &ExecutableSymbol,
+    boundary: EnvironmentSymbol<'_>,
     path: &str,
     violations: &mut Vec<EnvironmentalViolation>,
     counts: &mut EnvironmentalCounts,
@@ -1043,9 +1102,9 @@ fn duplicate_analysis(
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn recovery_analysis(
     operation: &EnvironmentOperation,
-    boundary: &ExecutableSymbol,
+    boundary: EnvironmentSymbol<'_>,
     path: &str,
-    symbols: &BTreeMap<&str, &ExecutableSymbol>,
+    symbols: &BTreeMap<&str, EnvironmentSymbol<'_>>,
     adjacency: &BTreeMap<String, BTreeSet<String>>,
     violations: &mut Vec<EnvironmentalViolation>,
     obligations: &mut Vec<FailureTestObligation>,
@@ -1094,9 +1153,9 @@ fn recovery_analysis(
                 ));
                 return EnvironmentalCoverage::Proven;
             };
-            if !symbols.contains_key(recovery.handler())
-                || !reachable(operation.boundary(), recovery.handler(), adjacency)
-            {
+            let linked = symbols.contains_key(recovery.handler())
+                && reachable(operation.boundary(), recovery.handler(), adjacency);
+            if boundary.rust.is_some() && !linked {
                 violations.push(violation(
                     PROGRAM_RECOVERY_RULE_ID,
                     EnvironmentalViolationKind::MissingRecovery,
@@ -1183,7 +1242,13 @@ fn recovery_analysis(
                     ));
                 }
             }
-            EnvironmentalCoverage::Proven
+            if boundary.rust.is_some() {
+                EnvironmentalCoverage::Proven
+            } else if linked {
+                EnvironmentalCoverage::Partial
+            } else {
+                EnvironmentalCoverage::Unknown
+            }
         }
     }
 }
@@ -1278,7 +1343,7 @@ fn violation(
     kind: EnvironmentalViolationKind,
     operation: &EnvironmentOperation,
     outcome: Option<&ExternalOutcome>,
-    boundary: &ExecutableSymbol,
+    boundary: EnvironmentSymbol<'_>,
     path: &str,
     scenario: Vec<String>,
     message: String,
@@ -1311,8 +1376,8 @@ fn violation(
         scenario,
         message,
         path: path.into(),
-        line: boundary.provenance().location().line(),
-        column: boundary.provenance().location().column(),
+        line: boundary.line,
+        column: boundary.column,
     }
 }
 
@@ -1320,17 +1385,19 @@ fn findings_for_rule(
     violations: &[EnvironmentalViolation],
     rule_id: &str,
     edition: &str,
+    version: &str,
 ) -> Result<Vec<CanonicalFinding>, FindingError> {
     violations
         .iter()
         .filter(|violation| violation.rule_id == rule_id)
-        .map(|violation| finding(violation, edition))
+        .map(|violation| finding(violation, edition, version))
         .collect()
 }
 
 fn finding(
     violation: &EnvironmentalViolation,
     edition: &str,
+    version: &str,
 ) -> Result<CanonicalFinding, FindingError> {
     let remediation = match violation.rule_id.as_str() {
         PROGRAM_ENVIRONMENT_RULE_ID => {
@@ -1365,7 +1432,7 @@ fn finding(
     CanonicalFinding::failure(
         definition,
         occurrence,
-        EvaluatorProvenance::new(ENVIRONMENTAL_ANALYZER_ID, ENVIRONMENTAL_ANALYSIS_VERSION)?,
+        EvaluatorProvenance::new(ENVIRONMENTAL_ANALYZER_ID, version)?,
         edition,
     )
 }

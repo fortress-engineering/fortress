@@ -2239,14 +2239,32 @@ fn run_environmental<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    let (root, destination) = match parse_environmental_arguments(arguments) {
+    let AnalysisArguments {
+        root,
+        destination,
+        go_host,
+        ..
+    } = match parse_projection_arguments(
+        arguments,
+        "usage: fortress environmental [path] [--go-host registration] [--format json] [--output path]",
+        false,
+    ) {
         Ok(parsed) => parsed,
         Err(message) => {
             writeln!(error, "{message}")?;
             return Ok(EXIT_USAGE);
         }
     };
-    let evaluation = match compile_repository_environmental_analysis(&root) {
+    let analysis = if let Some(host) = go_host {
+        go_observation_command::collect_workspace_projection(
+            &root,
+            &host,
+            fortress_core::audit::compile_repository_environmental_with_go_workspace_version,
+        )
+    } else {
+        compile_repository_environmental_analysis(&root).map_err(|error| error.to_string())
+    };
+    let evaluation = match analysis {
         Ok(evaluation) => evaluation,
         Err(analysis_error) => {
             writeln!(error, "environmental analysis failed: {analysis_error}")?;
@@ -2272,41 +2290,6 @@ fn run_environmental<O: Write, E: Write>(
             EXIT_VIOLATION
         },
     )
-}
-
-fn parse_environmental_arguments(
-    arguments: &[String],
-) -> Result<(PathBuf, Option<PathBuf>), &'static str> {
-    let mut root = None;
-    let mut destination = None;
-    let mut index = 0;
-    while index < arguments.len() {
-        let argument = &arguments[index];
-        if argument == "--format" {
-            index += 1;
-            if arguments.get(index).map(String::as_str) != Some("json") {
-                return Err("usage: fortress environmental [path] [--format json] [--output path]");
-            }
-        } else if let Some(value) = argument.strip_prefix("--format=") {
-            if value != "json" {
-                return Err("environmental format must be `json`");
-            }
-        } else if argument == "--output" {
-            index += 1;
-            let Some(value) = arguments.get(index) else {
-                return Err("usage: fortress environmental [path] [--format json] [--output path]");
-            };
-            if destination.replace(PathBuf::from(value)).is_some() {
-                return Err("usage: fortress environmental [path] [--format json] [--output path]");
-            }
-        } else if argument.starts_with('-') || root.is_some() {
-            return Err("usage: fortress environmental [path] [--format json] [--output path]");
-        } else {
-            root = Some(PathBuf::from(argument));
-        }
-        index += 1;
-    }
-    Ok((root.unwrap_or_else(|| PathBuf::from(".")), destination))
 }
 
 fn run_information_flow<O: Write, E: Write>(

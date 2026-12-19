@@ -6429,6 +6429,7 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         // Bind a policy to a caller in another package. Its body has no
         // direct writes, but the compiler-resolved call to Save mutates state.
         verify_field_policy_owners(&fixture, selection, &pin, replay);
+        verify_environment_binding(&fixture, selection, &pin, replay);
         reject_forged_field_effects(&fixture, selection, &pin, &response);
         assert!(
             graph["source_declarations"]
@@ -6584,6 +6585,61 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         assert!(evaluate("go_function:v1:example.test/alpha##Save", json!([])).is_err());
         assert!(evaluate("go_function:v1:example.test/beta##Absent", json!([])).is_err());
         fs::remove_file(&path).unwrap();
+    }
+
+    fn verify_environment_binding(
+        fixture: &Fixture,
+        selection: impl Fn() -> GoWorkspaceSelection<'static>,
+        pin: &GoCollectorPin<'_>,
+        replay: impl Fn(&[u8]) -> Result<Vec<u8>, GoObservationError> + Copy,
+    ) {
+        let path = fixture
+            .root
+            .join("authoring/beta/data/environment_contracts.json");
+        let top = "go_function:v1:example.test/beta##Top";
+        let evaluate = |continuation: &str| {
+            let doc = json!({
+                "$schema":"urn:fortress:schema:v3:environment-contracts","schema_version":3,
+                "operations":[{"id":"EX-STORE","actor":"ENV-STORE","boundary":top,
+                    "retry_policy":"NEVER","retryable_outcomes":[],"idempotency":"IDEMPOTENT",
+                    "idempotency_key_parameter":null,"delivery":"AT_MOST_ONCE","interruption_sensitive":false,
+                    "atomicity":"UNKNOWN","effect_steps":[],"recovery":null,
+                    "outcomes":[{"id":"EX-OUT-FAILED","completion":"COMPLETED","response":"NO_RESPONSE",
+                        "timing":"UNBOUNDED","result":"FAILURE","domain":null,"information_flow":[],
+                        "state":null,"forbidden_effects":[],"resource":null,
+                        "handling":{"continuation":continuation,"terminal":true,"retry":true,
+                        "idempotency_key_parameter":null,"duplicate_strategy":"NONE"}}]}]
+            });
+            jsonschema::draft202012::validate(
+                &registered_schema_path(
+                    "engine/environmental_semantics/_data/environment_contract_schema_v3.json",
+                ),
+                &doc,
+            )
+            .unwrap();
+            let canonical =
+                fortress_core::environmental_semantics::canonicalize_environment_contract_json(
+                    "environment_contracts.json",
+                    &doc.to_string(),
+                )
+                .unwrap();
+            fs::write(&path, canonical).unwrap();
+            fortress_core::audit::compile_repository_environmental_with_go_workspace_version(
+                &fixture.root,
+                selection(),
+                context(),
+                pin,
+                replay,
+                9,
+            )
+        };
+        let result = evaluate(top).unwrap();
+        let model = serde_json::to_value(result.model()).unwrap();
+        assert_eq!(result.retry_findings().len(), 1);
+        assert_eq!(model["violations"][0]["kind"], "retry_forbidden");
+        assert_eq!(model["operations"][0]["handling_totality"], "PARTIAL");
+        assert!(evaluate("go_function:v1:example.test/alpha##Save").is_err());
+        fs::remove_file(path).unwrap();
     }
 
     fn verify_declared_fields(

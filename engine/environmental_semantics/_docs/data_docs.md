@@ -30,6 +30,10 @@ Defines retained distributed Environment Contracts v1 whose exact-snapshot legac
 
 Defines canonical distributed Environment Contracts v2 over current versioned semantic symbol identities.
 
+### [`environment_contract_schema_v3.json`](../_data/environment_contract_schema_v3.json)
+
+Binds each operation to Rust symbols or compiler-resolved Go functions in its declaring Module. A native call alone cannot establish outcome handling.
+
 ### [`environmental_analysis_schema_v1.json`](../_data/environmental_analysis_schema_v1.json)
 
 Defines canonical deterministic Environmental Analysis v1 derived Info.

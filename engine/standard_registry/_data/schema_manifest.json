@@ -162,6 +162,7 @@
     "engine/information_flow/_data/flow_policy_schema_v1.json",
     "engine/environmental_semantics/_data/environment_contract_schema_v1.json",
     "engine/environmental_semantics/_data/environment_contract_schema_v2.json",
+    "engine/environmental_semantics/_data/environment_contract_schema_v3.json",
     "engine/environmental_semantics/_data/environmental_analysis_schema_v1.json",
     "engine/behavioral_realization/_data/realization_contract_schema_v1.json",
     "engine/behavioral_realization/_data/realization_contract_schema_v2.json",

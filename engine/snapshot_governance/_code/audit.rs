@@ -4144,6 +4144,29 @@ pub fn prepare_repository_flow_authoring(
     Ok((psm, policy, source_ref))
 }
 
+/// Projects environmental policy from the same bound snapshot as Go audit.
+///
+/// # Errors
+/// Rejects incomplete workspace, authority or evidence bindings.
+pub fn compile_repository_environmental_with_go_workspace_version(
+    root: &Path,
+    selected: GoWorkspaceSelection<'_>,
+    build_context: GoBuildContext,
+    collector: &GoCollectorPin<'_>,
+    launch: impl FnOnce(&[u8]) -> Result<Vec<u8>, GoObservationError>,
+    version: u16,
+) -> Result<EnvironmentalAnalysisEvaluation, AuditError> {
+    with_go_projection_stack(
+        root,
+        selected,
+        build_context,
+        collector,
+        launch,
+        version,
+        |stack, _| Ok(stack.models.environmental.clone()),
+    )
+}
+
 /// Compiles the repository's canonical Environmental Analysis v1 result.
 ///
 /// # Errors
