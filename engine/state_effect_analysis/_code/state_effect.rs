@@ -1592,6 +1592,8 @@ fn analyze_state_effects_with_summaries_core(
                         && item.kind == StateEffectViolationKind::StatePostcondition
                 }) {
                     StateEffectCoverage::Partial
+                } else if matches!(output, Some(TypestateClassification::Unknown)) {
+                    StateEffectCoverage::Unknown
                 } else if output
                     .as_ref()
                     .is_some_and(|value| matches!(value, TypestateClassification::Exact { .. }))
@@ -3259,6 +3261,126 @@ fn infer_output_state(
     )
 }
 
+// Source order describes a single receiver history only while no borrow
+// escapes, no exit bypasses a write, and both arms agree on their stores.
+fn linear_receiver_history(body: &ProgramBody, before: Option<(u32, u32)>) -> bool {
+    use ProgramStatement as S;
+    let statements = body.statements();
+    for (index, statement) in statements.iter().enumerate() {
+        let provenance = match statement {
+            S::Assign { provenance, .. }
+            | S::Expression { provenance, .. }
+            | S::Let { provenance, .. }
+            | S::Return { provenance, .. }
+            | S::If { provenance, .. }
+            | S::Match { provenance, .. }
+            | S::WhileLet { provenance, .. }
+            | S::AbruptExit { provenance, .. } => provenance,
+        };
+        let location = provenance.location();
+        // Later escapes cannot invalidate an earlier call-site observation.
+        if before.is_some_and(|limit| (location.line(), location.column()) > limit) {
+            break;
+        }
+        let safe = match statement {
+            S::Assign { value, .. } | S::Expression { value, .. } => {
+                receiver_safe_expression(value)
+            }
+            S::Let { value, .. } => value.as_ref().is_none_or(receiver_safe_expression),
+            S::Return { value, .. } => {
+                index + 1 == statements.len()
+                    && value.as_ref().is_none_or(|expr| {
+                        matches!(expr, ProgramExpression::Binding { name } if name == "self")
+                            || receiver_safe_expression(expr)
+                    })
+            }
+            S::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                receiver_safe_expression(condition)
+                    && then_branch.len() == else_branch.len()
+                    && then_branch
+                        .iter()
+                        .zip(else_branch)
+                        .all(|(a, b)| same_literal_store(a, b))
+            }
+            S::Match { .. } | S::WhileLet { .. } | S::AbruptExit { .. } => false,
+        };
+        if !safe {
+            return false;
+        }
+    }
+    true
+}
+
+fn same_literal_store(left: &ProgramStatement, right: &ProgramStatement) -> bool {
+    let ProgramStatement::Assign {
+        target: a,
+        value: x,
+        ..
+    } = left
+    else {
+        return false;
+    };
+    let ProgramStatement::Assign {
+        target: b,
+        value: y,
+        ..
+    } = right
+    else {
+        return false;
+    };
+    a == b
+        && x == y
+        && matches!(
+            x,
+            ProgramExpression::Boolean { .. } | ProgramExpression::Integer { .. }
+        )
+}
+
+fn receiver_safe_expression(expr: &ProgramExpression) -> bool {
+    use ProgramExpression as E;
+    match expr {
+        E::Binding { name } => name != "self",
+        E::MethodCall {
+            receiver,
+            arguments,
+            ..
+        } => {
+            (matches!(receiver.as_ref(),E::Binding { name } if name == "self")
+                || receiver_safe_expression(receiver))
+                && arguments.iter().all(receiver_safe_expression)
+        }
+        E::Call { arguments, .. }
+        | E::Construction { arguments, .. }
+        | E::Tuple {
+            elements: arguments,
+        } => arguments.iter().all(receiver_safe_expression),
+        E::Field { base, .. } => {
+            matches!(base.as_ref(),E::Binding { name } if name == "self")
+                || receiver_safe_expression(base)
+        }
+        E::Binary { left, right, .. } => {
+            receiver_safe_expression(left) && receiver_safe_expression(right)
+        }
+        E::Unary { value, .. }
+        | E::PatternTest { value, .. }
+        | E::Reference {
+            mutable: false,
+            value,
+        } => receiver_safe_expression(value),
+        E::Boolean { .. } | E::Integer { .. } | E::Unit | E::Variant { .. } => true,
+        E::Reference { mutable: true, .. }
+        | E::Try { .. }
+        | E::Exceptional { .. }
+        | E::StructuralEffect { .. }
+        | E::Unsupported { .. } => false,
+    }
+}
+
 fn infer_receiver_state(
     psm: &ProgramSemanticModel,
     symbol_id: &str,
@@ -3268,8 +3390,15 @@ fn infer_receiver_state(
     types: &BTreeMap<&str, &ProgramType>,
     before: Option<(u32, u32)>,
 ) -> TypestateClassification {
+    if !psm
+        .bodies()
+        .iter()
+        .find(|body| body.symbol() == symbol_id)
+        .is_some_and(|body| linear_receiver_history(body, before))
+    {
+        return TypestateClassification::Unknown;
+    }
     let mut possible = state_ids(&initial_classification(contract, state_type));
-    let mut unknown = false;
     let mut events = Vec::new();
     for mutation in psm
         .mutations()
@@ -3304,34 +3433,29 @@ fn infer_receiver_state(
         match event {
             StateEvent::Mutation(mutation) => {
                 let Some(field) = mutation.target().field_name() else {
-                    unknown = true;
-                    continue;
+                    return TypestateClassification::Unknown;
                 };
                 let Some(type_id) = mutation.target().static_type() else {
-                    unknown = true;
-                    continue;
+                    return TypestateClassification::Unknown;
                 };
                 let Some(type_fact) = types.get(type_id) else {
-                    unknown = true;
-                    continue;
+                    return TypestateClassification::Unknown;
                 };
                 if let Some(domain) = expression_domain(mutation.value(), type_fact) {
                     field_overrides.insert(field.into(), domain);
                 } else {
-                    unknown = true;
+                    return TypestateClassification::Unknown;
                 }
             }
             StateEvent::Call(call) => {
                 if call.state() != CallResolutionState::ResolvedStatic {
-                    unknown = true;
-                    continue;
+                    return TypestateClassification::Unknown;
                 }
                 let Some(callee) = call.callee() else {
-                    unknown = true;
-                    continue;
+                    return TypestateClassification::Unknown;
                 };
                 let Some(callee_contract) = function_contracts.get(callee) else {
-                    continue;
+                    return TypestateClassification::Unknown;
                 };
                 let ensured = callee_contract
                     .state_ensures()
@@ -3339,10 +3463,11 @@ fn infer_receiver_state(
                     .filter(|item| item.target() == "self")
                     .map(|item| item.state().into())
                     .collect::<Vec<String>>();
-                if !ensured.is_empty() {
-                    possible = ensured;
-                    field_overrides.clear();
+                if ensured.is_empty() {
+                    return TypestateClassification::Unknown;
                 }
+                possible = ensured;
+                field_overrides.clear();
             }
         }
     }
@@ -3352,9 +3477,7 @@ fn infer_receiver_state(
             return classification;
         }
     }
-    if unknown {
-        TypestateClassification::Unknown
-    } else if possible.len() == 1 {
+    if possible.len() == 1 {
         TypestateClassification::Exact {
             state: possible[0].clone(),
         }

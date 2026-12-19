@@ -328,6 +328,7 @@ fn direct_receiver_mutation_proves_state_transition() {
 /// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R02
 #[test]
 fn opaque_external_mutation_preserves_uncertainty() {
+    receiver_exit_controls();
     let model = connection_model(
         "fn touch(&mut self) { std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst); }",
     );
@@ -345,9 +346,15 @@ fn opaque_external_mutation_preserves_uncertainty() {
 /// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R03
 #[test]
 fn closed_receiver_cannot_call_open_only_method_after_transition() {
-    let model = connection_model(
-        "fn close(&mut self) { self.closed = true; } fn send(&self) {} fn run(&mut self) { self.close(); self.send(); }",
-    );
+    for tail in ["", "let slot = &mut self.closed; *slot = false;"] {
+        check_closed_call(tail);
+    }
+}
+
+fn check_closed_call(tail: &str) {
+    let model = connection_model(&format!(
+        "fn close(&mut self) {{ self.closed = true; }} fn send(&self) {{}} fn run(&mut self) {{ self.close(); self.send(); {tail} }}"
+    ));
     let states = load_state_contracts(&model, vec![state_source(&model)]).expect("states resolve");
     let functions = load_function_contracts(
         &model,
@@ -1376,4 +1383,52 @@ fn local(value: Mock) { value.open(); }
             .direct_effects()
             .contains(&FunctionEffect::FilesystemWrite)
     );
+}
+
+fn receiver_exit_controls() {
+    for (body, exact) in [
+        ("if flag { self.closed=true; }", false),
+        (
+            "if flag { self.closed=true; } else { self.closed=true; }",
+            true,
+        ),
+        (
+            "self.closed=true; let slot=&mut self.closed; *slot=false;",
+            false,
+        ),
+        ("self.closed=true; let p=&mut *self; p.closed=false;", false),
+        ("self.closed=true; self.unknown();", false),
+        ("if flag {return;} self.closed=true;", false),
+    ] {
+        let model = connection_model(&format!("fn close(&mut self,flag:bool){{{body}}}"));
+        let states = load_state_contracts(&model, vec![state_source(&model)]).unwrap();
+        let functions = load_function_contracts(
+            &model,
+            function_sources_v4(
+                &model,
+                &[(
+                    "Connection::close",
+                    &["STATE-CONNECTION-OPEN"],
+                    &["STATE-CONNECTION-CLOSED"],
+                    None,
+                )],
+            ),
+        )
+        .unwrap();
+        let result = evaluate(&model, &states, &functions);
+        assert!(result.state_findings().is_empty(), "{body}");
+        let json: serde_json::Value =
+            serde_json::from_str(&result.model().to_canonical_json().unwrap()).unwrap();
+        let summary = &json["summaries"][0];
+        assert_eq!(
+            summary["output_receiver_state"]["kind"],
+            if exact { "EXACT" } else { "UNKNOWN" },
+            "{body}"
+        );
+        assert_eq!(
+            summary["state_postconditions"],
+            if exact { "PROVEN" } else { "UNKNOWN" },
+            "{body}"
+        );
+    }
 }
