@@ -386,7 +386,7 @@ fn exact_draft_standard_documents_load_as_one_validated_bundle() {
     assert_eq!(bundle.edition(), "1.0.0-draft.2");
     assert_eq!(bundle.rules().len(), 23);
     let next = fs::read_to_string(
-        root.join("engine/standard_registry/_data/standard_manifest_draft_3.json"),
+        root.join("engine/standard_registry/_data/standard_manifest_v3.json"),
     )
     .expect("named command edition");
     let path = "engine/architecture_evaluation/_data/realization_rule_v2.json";

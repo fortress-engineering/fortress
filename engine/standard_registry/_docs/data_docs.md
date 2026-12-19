@@ -22,6 +22,10 @@ Maintainers update Data through reviewed semantic changes; schema versions chang
 
 ## Files
 
+### [`standard_manifest_v3.json`](../_data/standard_manifest_v3.json)
+
+Selects the draft.3 rule set for compiler-verified command observations while retaining the earlier Standard manifest for historical selection.
+
 ### [`cert_full_snapshot_v1.json`](../_data/cert_full_snapshot_v1.json)
 
 Defines the canonical mandatory `CERT-FULL-SNAPSHOT-V1` profile without project exclusions or grades.

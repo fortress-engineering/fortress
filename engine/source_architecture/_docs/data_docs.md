@@ -22,6 +22,10 @@ Compatible extensions retain v1; incompatible model or profile authority changes
 
 ## Files
 
+### [`go_command_profile.json`](../_data/go_command_profile.json)
+
+Binds named-file Go commands to the command source adapter and its supported declaration and import observations.
+
 ### [`native_region_schema_v1.json`](../_data/native_region_schema_v1.json)
 
 Defines an independently versioned, observational source region report. It binds

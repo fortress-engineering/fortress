@@ -22,6 +22,10 @@ Maintainers update Data through reviewed semantic changes; schema versions chang
 
 ## Files
 
+### [`realization_rule_v2.json`](../_data/realization_rule_v2.json)
+
+Defines draft.3 architecture realization evidence for compiler-verified commands and selected workspaces.
+
 ### [`dependency_rule.json`](../_data/dependency_rule.json)
 
 Carries the draft normative rule record interpreted by the dependency evaluator.

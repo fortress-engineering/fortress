@@ -671,9 +671,12 @@ fn invalid_and_unavailable_profiles_never_receive_favorable_coverage() {
       "unexpected":true
     }"#;
     assert!(SourceProfileRegistry::from_json_str(invalid).is_err());
-    let commands =
-        SourceProfileRegistry::from_json_str(include_str!("../../_data/go_command_profile.json"))
-            .expect("named command profile");
+    let profile_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../source_architecture/_data/go_command_profile.json");
+    let commands = SourceProfileRegistry::from_json_str(
+        &std::fs::read_to_string(profile_path).expect("command profile bytes"),
+    )
+    .expect("named command profile");
     let missing = evaluate(
         &fixture_files("go"),
         &commands,
