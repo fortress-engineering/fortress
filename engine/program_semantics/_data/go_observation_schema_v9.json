@@ -454,7 +454,7 @@
         },
         "forwards_result": { "const": true },
         "negates_result": { "const": true },
-        "partial_return_flow": { "enum": ["DIRECT", "NEGATED"] },
+        "partial_return_flow": { "enum": ["DIRECT", "NEGATED", "LOCAL", "SLICE", "MAP", "CHANNEL", "ATOMIC"] },
         "constant_unreachable": { "const": true },
         "standard_function": { "$ref": "#/$defs/function_reference" },
         "caller_kind": {

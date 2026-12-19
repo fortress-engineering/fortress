@@ -168,14 +168,22 @@ impl GoNativeWorkspaceObservation {
             .calls
             .iter()
             .any(|call| call.partial_return_flow.is_some());
-        let semantic_version = if partial {
+        let storage = graph
+            .calls
+            .iter()
+            .any(NativeGraphCall::returns_through_storage);
+        let semantic_version = if storage {
+            "10.11.0"
+        } else if partial {
             "10.10.0"
         } else if negated {
             "10.9.0"
         } else {
             semantic_version
         };
-        let analyzer_version = if partial {
+        let analyzer_version = if storage {
+            "5.13.0"
+        } else if partial {
             "5.12.0"
         } else if negated {
             "5.11.0"

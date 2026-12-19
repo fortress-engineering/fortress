@@ -899,6 +899,18 @@ def check_ssa(go, worker, digest, environment, directory):
     imports = SSA_SOURCES["beta/beta.go"].replace(
         "package beta", 'package beta\nimport ("context"; "net")', 1
     ) + "\nfunc Standard() { _,cancel:=context.WithCancel(context.Background());defer cancel();a,b:=net.Pipe();a.Close();b.Close() }\n"
+    imports = imports.replace('import ("context"; "net")', 'import ("context"; "net"; "sync/atomic")')
+    imports += """
+func Slot() bool { s:=[]bool{false}; b:=s; b[0]=alpha.Flag(); return s[0] }
+func Key() bool { m:=map[string]bool{}; b:=m; b["k"]=alpha.Flag(); return m["k"] }
+func Queue() bool { c:=make(chan bool,1); c<-alpha.Flag(); return <-c }
+func Cell() bool { var a atomic.Bool; b:=&a; b.Store(alpha.Flag()); return a.Load() }
+func Pointer() bool { v:=false; p:=&v; *p=alpha.Flag(); return v }
+func Other() bool { m:=map[string]bool{}; m["k"]=alpha.Flag(); return m["v"] }
+func Reset() bool { var a atomic.Bool; a.Store(alpha.Flag()); a.Store(false); return a.Load() }
+func Earlier() bool { c:=make(chan bool,2); c<-false; c<-alpha.Flag(); return <-c }
+func SeparateSlot() bool { s:=[]bool{false,false}; s[0]=alpha.Flag(); return s[1] }
+"""
     extra = json.loads(request_with_source(imports, SSA_SOURCES))
     extra["schema_version"] = 9
     result = observe(worker, json.dumps(extra, separators=(",", ":")).encode(), environment, version=9)
@@ -907,6 +919,11 @@ def check_ssa(go, worker, digest, environment, directory):
     calls = [call for package in result["observed_packages"] for call in package["calls"]]
     targets = {(c["standard_function"]["package"], c["name"]) for c in calls if "standard_function" in c}
     assert {("context", "WithCancel"), ("net", "Pipe")} <= targets, targets
+    storage = [c for c in calls if c["span"]["path"] == "beta/beta.go" and c.get("name") == "Flag"
+               and c["span"]["start_line"] >= imports[:imports.index("func Slot()")].count("\n") + 1]
+    storage.sort(key=lambda c: c["span"]["start_line"])
+    assert [c.get("partial_return_flow") for c in storage] == [
+        "SLICE", "MAP", "CHANNEL", "ATOMIC", "LOCAL", None, None, None, None], storage
     check_nested_member(worker, environment, request)
     check_member_dependencies(worker, environment, request, answer["observed_packages"])
     check_local_replacements(worker, environment, request, answer["observed_packages"])

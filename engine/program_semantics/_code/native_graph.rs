@@ -119,6 +119,16 @@ pub enum ReturnUse {
     Direct,
     /// The value is complemented.
     Negated,
+    /// A private local write and load.
+    Local,
+    /// The same constant index on a private slice.
+    Slice,
+    /// The same string key on a private map.
+    Map,
+    /// A single buffered send and receive.
+    Channel,
+    /// One private atomic store and load.
+    Atomic,
 }
 
 /// One exact native call site with explicit resolution state.
@@ -154,6 +164,19 @@ pub struct NativeGraphCall {
 }
 
 impl NativeGraphCall {
+    pub(crate) fn returns_through_storage(&self) -> bool {
+        matches!(
+            self.partial_return_flow,
+            Some(
+                ReturnUse::Local
+                    | ReturnUse::Slice
+                    | ReturnUse::Map
+                    | ReturnUse::Channel
+                    | ReturnUse::Atomic
+            )
+        )
+    }
+
     // In f().g(), two calls start at f. Both graph and affected identities
     // must distinguish the spans without rekeying ordinary historical sites.
     pub(crate) fn shared_starts<'a>(

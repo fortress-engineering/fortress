@@ -1247,10 +1247,159 @@ func (out goSSAObservations) observeBoolReturn(fn *ssa.Function, reachable []boo
 	}
 }
 
+// Match a single private write/read pair. SSA has already eliminated
+// register copies and lifted promotable locals. All remaining references
+// must be accounted for, including stores, address escapes and other readers.
+func exclusiveUses(v ssa.Value, uses ...ssa.Instruction) bool {
+	refs := v.Referrers()
+	if refs == nil || len(*refs) != len(uses) {
+		return false
+	}
+	for _, want := range uses {
+		found := false
+		for _, ref := range *refs {
+			if ref == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// Only accept the method from the selected standard export set. A local
+// Bool with identically named methods carries no atomic transfer semantics.
+func atomicReceiver(graph *goModuleImporter, call *ssa.Call, name string, count int) *ssa.Alloc {
+	common := call.Common()
+	target := common.StaticCallee()
+	if target == nil || target.Name() != name || len(common.Args) != count || target.Signature.Recv() == nil ||
+		target.Pkg == nil || target.Pkg.Pkg.Path() != "sync/atomic" || !graph.standardNames["sync/atomic"] {
+		return nil
+	}
+	receiver, ok := common.Args[0].(*ssa.Alloc)
+	if !ok {
+		return nil
+	}
+	named, ok := receiver.Type().(*types.Pointer).Elem().(*types.Named)
+	if !ok || named.Obj().Name() != "Bool" || named.Obj().Pkg() != target.Pkg.Pkg {
+		return nil
+	}
+	pkg, err := graph.standardImporter.Import("sync/atomic")
+	if err != nil || pkg != target.Pkg.Pkg {
+		return nil
+	}
+	return receiver
+}
+
+func localReturnInput(graph *goModuleImporter, block *ssa.BasicBlock, result ssa.Value) (ssa.Value, string) {
+	// A single straight-line block makes the write order unambiguous.
+	// Refuse any second use, even if it appears harmless.
+	var value ssa.Value
+	var route string
+	for _, inst := range block.Instrs {
+		if operand, ok := inst.(ssa.Value); ok && operand == result {
+			return value, route
+		}
+		switch read := result.(type) {
+		case *ssa.Lookup:
+			m, ok := read.X.(*ssa.MakeMap)
+			write, isUpdate := inst.(*ssa.MapUpdate)
+			if !ok || !isUpdate || write.Map != m || !exclusiveUses(m, write, read) {
+				continue
+			}
+			a, ka := read.Index.(*ssa.Const)
+			b, kb := write.Key.(*ssa.Const)
+			if ka && kb && a.Value != nil && b.Value != nil && a.Value.Kind() == constant.String && b.Value.Kind() == constant.String && constant.Compare(a.Value, token.EQL, b.Value) {
+				value, route = write.Value, "MAP"
+			}
+		case *ssa.UnOp:
+			if read.Op == token.ARROW {
+				ch, ok := read.X.(*ssa.MakeChan)
+				send, isSend := inst.(*ssa.Send)
+				if ok && isSend && send.Chan == ch && exclusiveUses(ch, send, read) {
+					if size, known := integerBits(ch.Size); known && size > 0 {
+						value, route = send.X, "CHANNEL"
+					}
+				}
+			} else if write, ok := inst.(*ssa.Store); ok && read.Op == token.MUL {
+				if cell, ok := read.X.(*ssa.Alloc); ok && write.Addr == cell && privateCell(cell, write, write, read) {
+					value, route = write.Val, "LOCAL"
+				} else if sameSliceSlot(write, read) {
+					value, route = write.Val, "SLICE"
+				}
+			}
+		case *ssa.Call:
+			write, ok := inst.(*ssa.Call)
+			if !ok {
+				continue
+			}
+			if cell := atomicReceiver(graph, read, "Load", 1); cell != nil && exclusiveUses(cell, write, read) && atomicReceiver(graph, write, "Store", 2) == cell {
+				value, route = write.Common().Args[1], "ATOMIC"
+			}
+		}
+	}
+	return nil, ""
+}
+
+// Go may emit one constant initialization before the observed write.
+// The initializer address must remain private and precede the write.
+func privateCell(cell *ssa.Alloc, write *ssa.Store, uses ...ssa.Instruction) bool {
+	if exclusiveUses(cell, uses...) {
+		return true
+	}
+	if refs := cell.Referrers(); refs == nil || len(*refs) != len(uses)+1 {
+		return false
+	}
+	for _, inst := range write.Block().Instrs {
+		if inst == write {
+			break
+		}
+		init, ok := inst.(*ssa.Store)
+		if !ok {
+			continue
+		}
+		if _, constantValue := init.Val.(*ssa.Const); !constantValue {
+			continue
+		}
+		var use ssa.Instruction
+		if init.Addr == cell {
+			use = init
+		} else if addr, ok := init.Addr.(*ssa.IndexAddr); ok && addr.X == cell && exclusiveUses(addr, init) {
+			use = addr
+		}
+		if use != nil && exclusiveUses(cell, append(uses, use)...) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameSliceSlot(write *ssa.Store, read *ssa.UnOp) bool {
+	a, ok := write.Addr.(*ssa.IndexAddr)
+	b, other := read.X.(*ssa.IndexAddr)
+	if !ok || !other || a.X != b.X || !exclusiveUses(a, write) || !exclusiveUses(b, read) {
+		return false
+	}
+	slice, ok := a.X.(*ssa.Slice)
+	if !ok || !exclusiveUses(slice, a, b) {
+		return false
+	}
+	backing, ok := slice.X.(*ssa.Alloc)
+	if !ok || !privateCell(backing, write, slice) {
+		return false
+	}
+	i, ki := integerBits(a.Index)
+	j, kj := integerBits(b.Index)
+	return ki && kj && i == j
+}
+
 // A direct SSA use at a normal return is a possible explicit flow, never
 // a proof of the whole function's value. Limit control to a straight line
 // or a single branch with terminal arms. Ignore implicit control inputs.
-func (out goSSAObservations) observeReturnFlow(fn *ssa.Function, reachable []bool) {
+func (out goSSAObservations) observeReturnFlow(graph *goModuleImporter, fn *ssa.Function, reachable []bool) {
 	if fn.Synthetic != "" || fn.Recover != nil || !nullaryBool(fn.Signature) || len(fn.Blocks) == 0 {
 		return
 	}
@@ -1287,6 +1436,14 @@ func (out goSSAObservations) observeReturnFlow(fn *ssa.Function, reachable []boo
 			inverted = !inverted
 			result = neg.X
 		}
+		route := "DIRECT"
+		if inverted {
+			route = "NEGATED"
+		} else if len(fn.Blocks) == 1 {
+			if input, via := localReturnInput(graph, block, result); input != nil {
+				result, route = input, via
+			}
+		}
 		call, ok := result.(*ssa.Call)
 		if !ok || call.Common().IsInvoke() {
 			continue
@@ -1296,10 +1453,7 @@ func (out goSSAObservations) observeReturnFlow(fn *ssa.Function, reachable []boo
 			continue
 		}
 		if target := mergedFunction(call.Common().Value); target != nil && nullaryBool(target.Type().(*types.Signature)) {
-			out.returnFlow[pos] = "DIRECT"
-			if inverted {
-				out.returnFlow[pos] = "NEGATED"
-			}
+			out.returnFlow[pos] = route
 		}
 	}
 }
@@ -1667,7 +1821,7 @@ func observeWorkspaceSSA(graph *goModuleImporter) goSSAObservations {
 		}
 		reachable := reachableBlocks(fn)
 		out.observeForward(fn, reachable)
-		out.observeReturnFlow(fn, reachable)
+		out.observeReturnFlow(graph, fn, reachable)
 		out.observeBoolReturn(fn, reachable)
 		for _, block := range fn.Blocks {
 			for _, instruction := range block.Instrs {

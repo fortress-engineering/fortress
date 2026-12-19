@@ -18,6 +18,7 @@ pub use operation::{
     preview_operation_policy, validate_operation_claim_projection,
 };
 
+use crate::program_semantics::native_graph::ReturnUse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -54,6 +55,7 @@ pub const INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the information-flow analyzer.
 pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.1";
 const NATIVE_FLOW_VERSION: &str = "2.3.0";
+const STORAGE_FLOW_VERSION: &str = "2.6.0";
 const PARTIAL_RETURN_VERSION: &str = "2.5.0";
 const MIXED_FLOW_VERSION: &str = "2.4.1";
 /// Stable analyzer identity.
@@ -305,7 +307,10 @@ impl InformationFlowAnalysisModel {
         self.psm_digest == psm_digest
             && matches!(
                 self.semantic_version.as_str(),
-                NATIVE_FLOW_VERSION | MIXED_FLOW_VERSION | PARTIAL_RETURN_VERSION
+                NATIVE_FLOW_VERSION
+                    | MIXED_FLOW_VERSION
+                    | PARTIAL_RETURN_VERSION
+                    | STORAGE_FLOW_VERSION
             )
             && self.coverage.source_classification == InformationFlowCoverage::Proven
             && self.coverage.sink_verification == InformationFlowCoverage::Proven
@@ -717,7 +722,17 @@ pub fn analyze_information_flow_with_selection(
     violations.extend(operation_violations);
     violations.sort();
     violations.dedup();
-    let partial_returns = !possible_returns.is_empty();
+    let native_version = if possible_returns.is_empty() {
+        NATIVE_FLOW_VERSION
+    } else if psm.native_graphs().into_iter().flatten().any(|graph| {
+        graph
+            .effect_calls()
+            .any(crate::program_semantics::native_graph::NativeGraphCall::returns_through_storage)
+    }) {
+        STORAGE_FLOW_VERSION
+    } else {
+        PARTIAL_RETURN_VERSION
+    };
     let findings = violations
         .iter()
         .map(|violation| {
@@ -727,16 +742,7 @@ pub fn analyze_information_flow_with_selection(
                 contracts
                     .get(&violation.symbol)
                     .and_then(|c| c.native_subject.as_ref())
-                    .map(|subject| {
-                        (
-                            subject,
-                            if partial_returns {
-                                PARTIAL_RETURN_VERSION
-                            } else {
-                                NATIVE_FLOW_VERSION
-                            },
-                        )
-                    }),
+                    .map(|subject| (subject, native_version)),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -823,8 +829,8 @@ pub fn analyze_information_flow_with_selection(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: INFORMATION_FLOW_ANALYSIS_SCHEMA.into(),
         schema_version: INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: if partial_returns {
-            PARTIAL_RETURN_VERSION
+        semantic_version: if !possible_returns.is_empty() {
+            native_version
         } else if native_count > 0 && !psm.symbols().is_empty() {
             MIXED_FLOW_VERSION
         } else if native_count > 0 {
@@ -1099,10 +1105,14 @@ fn flow_edges(
             edges.push(FlowEdge {
                 producer: FlowNode::new(target, "return", "return"),
                 consumer: FlowNode::new(&call.caller, "return", "return"),
-                kind: if call.partial_return_flow.is_some() {
-                    "psm:possible_return"
-                } else {
-                    "psm:returntoconsumer"
+                kind: match call.partial_return_flow {
+                    None => "psm:returntoconsumer",
+                    Some(ReturnUse::Direct | ReturnUse::Negated) => "psm:possible_return",
+                    Some(ReturnUse::Local) => "psm:local_return",
+                    Some(ReturnUse::Slice) => "psm:slice_return",
+                    Some(ReturnUse::Map) => "psm:map_return",
+                    Some(ReturnUse::Channel) => "psm:channel_return",
+                    Some(ReturnUse::Atomic) => "psm:atomic_return",
                 }
                 .into(),
                 path: path.into(),
