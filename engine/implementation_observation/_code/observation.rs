@@ -37,7 +37,7 @@ use crate::project::{LogicalModuleDeclaration, SourcePathBindingKind};
 pub const RUST_LANGUAGE_ID: &str = "rust";
 
 /// Semantic version of Rust implementation observation behavior.
-pub const RUST_ANALYZER_VERSION: &str = "1.1.1";
+pub const RUST_ANALYZER_VERSION: &str = "1.1.2";
 
 /// One exact source file whose bytes are bound to a stabilized snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -224,8 +224,7 @@ pub fn observe_rust_implementation(
 ) -> Result<ObservedImplementation, ImplementationObservationError> {
     let files = verified_files(input)?;
     let mut issues = Vec::new();
-    let mut packages = parse_packages(&files)?;
-    resolve_dependencies(&mut packages);
+    let packages = parse_packages(&files)?;
     let source_owners = source_owners(input.ownerships());
     let analysis_owners = input
         .ownerships()
@@ -240,10 +239,6 @@ pub fn observe_rust_implementation(
     let package_by_manifest: BTreeMap<&str, &CargoPackage> = packages
         .iter()
         .map(|package| (package.manifest_path.as_str(), package))
-        .collect();
-    let package_by_name: BTreeMap<&str, &CargoPackage> = packages
-        .iter()
-        .map(|package| (package.name.as_str(), package))
         .collect();
     let mut observations = Vec::new();
     for (path, contexts) in source_contexts {
@@ -282,7 +277,7 @@ pub fn observe_rust_implementation(
                     &context,
                     package,
                     package_namespaces,
-                    &package_by_name,
+                    &package_by_manifest,
                     &source_owners,
                 );
                 observations.push(observation_from_resolution(
@@ -607,24 +602,6 @@ fn resolve_cargo_target_path(
     .into_iter()
     .find_map(|candidate| resolve_observed_path(&candidate, files))
     .unwrap_or(direct)
-}
-
-fn resolve_dependencies(packages: &mut [CargoPackage]) {
-    let known: BTreeMap<String, String> = packages
-        .iter()
-        .map(|package| (package.manifest_path.clone(), package.name.clone()))
-        .collect();
-    for package in packages {
-        for resolution in package.dependencies.values_mut() {
-            if let DependencyResolution::WorkspacePackage(manifest) = resolution {
-                if let Some(name) = known.get(manifest) {
-                    *resolution = DependencyResolution::WorkspacePackage(name.clone());
-                } else {
-                    *resolution = DependencyResolution::External(manifest.clone());
-                }
-            }
-        }
-    }
 }
 
 fn source_owners(ownerships: &[SourceOwnership]) -> BTreeMap<String, String> {
@@ -1120,7 +1097,7 @@ fn resolve_reference(
     context: &SourceContext,
     package: &CargoPackage,
     namespaces: &PackageNamespaces,
-    packages_by_name: &BTreeMap<&str, &CargoPackage>,
+    packages_by_manifest: &BTreeMap<&str, &CargoPackage>,
     owners: &BTreeMap<String, String>,
 ) -> ResolvedReference {
     let Some(first) = reference.path.first() else {
@@ -1159,9 +1136,10 @@ fn resolve_reference(
     if let Some(dependency) = package.dependencies.get(first) {
         return match dependency {
             DependencyResolution::External(name) => ResolvedReference::External(name.clone()),
-            DependencyResolution::WorkspacePackage(name) => {
-                let Some(target_package) = packages_by_name.get(name.as_str()) else {
-                    return ResolvedReference::Unresolved;
+            DependencyResolution::WorkspacePackage(manifest) => {
+                // Distinct versions can share a Cargo name, even in one dependency list.
+                let Some(target_package) = packages_by_manifest.get(manifest.as_str()) else {
+                    return ResolvedReference::External(manifest.clone());
                 };
                 let Some(root) = target_package.lib_root.as_ref() else {
                     return ResolvedReference::Unresolved;

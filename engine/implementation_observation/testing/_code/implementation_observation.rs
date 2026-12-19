@@ -220,12 +220,60 @@ fn repeated_snapshot_analysis_is_byte_fact_deterministic() {
     let second = observe_rust_implementation(&input).expect("fixture repeats");
     assert_eq!(first, second);
     assert_eq!(first.snapshot_fingerprint(), "sha256:fixture");
-    assert_eq!(first.analyzer_version(), "1.1.1");
+    assert_eq!(first.analyzer_version(), "1.1.2");
     assert_eq!(first.module_dependencies().len(), 1);
     let edge = &first.module_dependencies()[0];
     assert_eq!(edge.source_module(), "AF-CONSUMER-0001");
     assert_eq!(edge.target_module(), "AF-PROVIDER-0001");
     assert!(!edge.evidence().is_empty());
+    check_aliased_versions();
+}
+
+fn check_aliased_versions() {
+    let input = snapshot_input(
+        [
+            (
+                "first/Cargo.toml",
+                "[package]\nname='provider'\nversion='1.0.0'\n",
+            ),
+            ("first/src/lib.rs", "pub fn value()->u8 { 1 }"),
+            (
+                "second/Cargo.toml",
+                "[package]\nname='provider'\nversion='2.0.0'\n",
+            ),
+            ("second/src/lib.rs", "pub fn value()->u8 { 2 }"),
+            (
+                "client/Cargo.toml",
+                "[package]\nname='client'\nversion='1.0.0'\n[dependencies]\nleft={package='provider',path='../first'}\nright={package='provider',path='../second'}\n",
+            ),
+            (
+                "client/src/main.rs",
+                "fn main(){let a=left::value();let b=right::value();}",
+            ),
+        ],
+        [
+            ("AF-FIRST-0001", "first"),
+            ("AF-SECOND-0001", "second"),
+            ("AF-CLIENT-0001", "client"),
+        ],
+    );
+    let result = observe_rust_implementation(&input).unwrap();
+    let routes = result
+        .observations()
+        .iter()
+        .map(|o| (o.provenance().reference(), o.target_module().unwrap()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(routes.len(), 2);
+    for (reference, manifest) in [
+        ("left::value", "first/Cargo.toml"),
+        ("right::value", "second/Cargo.toml"),
+    ] {
+        let digest = format!("{:X}", Sha256::digest(manifest.as_bytes()));
+        assert_eq!(
+            routes[reference],
+            format!("SRC-ANALYSIS-CARGO-{}", &digest[..16])
+        );
+    }
 }
 
 /// `T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-002`
