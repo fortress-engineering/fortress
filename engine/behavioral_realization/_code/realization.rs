@@ -613,6 +613,25 @@ impl EventBuilder {
         id
     }
 
+    // Summaries describe possible outcomes, not the path to them. Keep their
+    // links for structural inspection only, outside bounded control proofs.
+    fn add_summary_edge(
+        &mut self,
+        source: impl Into<String>,
+        target: impl Into<String>,
+        coverage: RealizationCoverage,
+        derivation: &str,
+    ) {
+        if !self.strict {
+            self.add_edge(
+                source,
+                target,
+                combine_coverage(coverage, RealizationCoverage::Partial),
+                derivation,
+            );
+        }
+    }
+
     fn add_edge(
         &mut self,
         source: impl Into<String>,
@@ -745,7 +764,7 @@ fn native_control_graph(
         &symbols,
     );
     if !exits.is_empty() {
-        strict_gap(
+        control_gap(
             &mut builder,
             occurrence,
             module,
@@ -871,7 +890,7 @@ fn derive_event_model(
                         .map_or_else(Vec::new, |symbol| vec![symbol.source_path().into()]),
                     RealizationCoverage::Proven,
                 );
-                builder.add_edge(
+                builder.add_summary_edge(
                     event_id("symbol_return", summary.symbol()),
                     event,
                     RealizationCoverage::Proven,
@@ -983,22 +1002,6 @@ fn derive_event_model(
     derive_information_events(&mut builder, &symbols, information_flow);
     derive_environment_events(&mut builder, &symbols, environmental);
     if strict {
-        builder.edges.retain(|edge| {
-            !matches!(
-                edge.derivation.as_str(),
-                "state_summary_input"
-                    | "state_summary_output"
-                    | "direct_effect"
-                    | "effect_completion"
-                    | "trusted_transition"
-                    | "trusted_transition_completion"
-                    | "environment_outcome"
-                    | "environment_outcome_completion"
-                    | "admissible_environment_outcome"
-                    | "environment_outcome_continuation"
-                    | "boolean_return_domain"
-            )
-        });
         for event in builder.events.values_mut() {
             if event.authority != EventAuthority::ProgramSemanticModel {
                 event.coverage = RealizationCoverage::Partial;
@@ -1065,7 +1068,7 @@ fn lower_block(
             }),
             ProgramStatement::Assign { value, .. } if builder.strict => {
                 let exits = lower_expression(builder, caller, module, value, inputs, symbols);
-                strict_gap(builder, caller, module, exits, "assignment_or_alias")
+                control_gap(builder, caller, module, exits, "assignment_or_alias")
             }
             ProgramStatement::Assign { value, .. } | ProgramStatement::Expression { value, .. } => {
                 lower_expression(builder, caller, module, value, inputs, symbols)
@@ -1152,61 +1155,38 @@ fn lower_block(
                 for exit in condition_exits {
                     builder.add_edge(exit, branch.clone(), RealizationCoverage::Proven, reason);
                 }
-                if builder.strict {
-                    let constant =
-                        verified_guard
-                            .map(NativeGuardProof::value)
-                            .or(match condition {
-                                ProgramExpression::Boolean { value } => Some(*value),
-                                _ => None,
-                            });
-                    if let Some(value) = constant {
-                        inputs = lower_block(
-                            builder,
-                            caller,
-                            module,
-                            if value { then_branch } else { else_branch },
-                            vec![branch],
-                            symbols,
-                        );
-                        continue;
-                    }
-                    let gap = strict_gap(
+                let constant = verified_guard
+                    .map(NativeGuardProof::value)
+                    .or(match condition {
+                        ProgramExpression::Boolean { value } => Some(*value),
+                        _ => None,
+                    });
+                if let Some(value) = constant {
+                    inputs = lower_block(
                         builder,
                         caller,
                         module,
-                        vec![branch.clone()],
-                        "unknown_branch_predicate",
-                    );
-                    let mut outputs =
-                        lower_block(builder, caller, module, then_branch, gap.clone(), symbols);
-                    outputs.extend(lower_block(
-                        builder,
-                        caller,
-                        module,
-                        else_branch,
-                        gap,
+                        if value { then_branch } else { else_branch },
+                        vec![branch],
                         symbols,
-                    ));
-                    outputs.sort();
-                    outputs.dedup();
-                    inputs = outputs;
+                    );
                     continue;
                 }
-                let mut outputs = lower_block(
+                let gap = control_gap(
                     builder,
                     caller,
                     module,
-                    then_branch,
-                    vec![branch.clone()],
-                    symbols,
+                    vec![branch],
+                    "unknown_branch_predicate",
                 );
+                let mut outputs =
+                    lower_block(builder, caller, module, then_branch, gap.clone(), symbols);
                 outputs.extend(lower_block(
                     builder,
                     caller,
                     module,
                     else_branch,
-                    vec![branch],
+                    gap,
                     symbols,
                 ));
                 outputs.sort();
@@ -1219,17 +1199,13 @@ fn lower_block(
                 provenance,
             } => {
                 let value_exits = lower_expression(builder, caller, module, value, inputs, symbols);
-                let value_exits = if builder.strict {
-                    strict_gap(
-                        builder,
-                        caller,
-                        module,
-                        value_exits,
-                        "match_path_conditions",
-                    )
-                } else {
-                    value_exits
-                };
+                let value_exits = control_gap(
+                    builder,
+                    caller,
+                    module,
+                    value_exits,
+                    "match_path_conditions",
+                );
                 lower_match(
                     builder,
                     caller,
@@ -1269,17 +1245,13 @@ fn lower_block(
                         "loop_entry",
                     );
                 }
-                let loop_inputs = if builder.strict {
-                    strict_gap(
-                        builder,
-                        caller,
-                        module,
-                        vec![loop_head.clone()],
-                        "loop_admission_and_exit",
-                    )
-                } else {
-                    vec![loop_head.clone()]
-                };
+                let loop_inputs = control_gap(
+                    builder,
+                    caller,
+                    module,
+                    vec![loop_head.clone()],
+                    "loop_admission_and_exit",
+                );
                 let condition =
                     lower_expression(builder, caller, module, value, loop_inputs, symbols);
                 let body_exits =
@@ -1399,7 +1371,7 @@ fn lower_expression(
                 | ProgramExpression::PatternTest { .. }
         )
     {
-        return strict_gap(
+        return control_gap(
             builder,
             caller,
             module,
@@ -1435,7 +1407,6 @@ fn lower_expression(
         ProgramExpression::Field { base, .. }
         | ProgramExpression::PatternTest { value: base, .. }
         | ProgramExpression::Unary { value: base, .. }
-        | ProgramExpression::Try { value: base }
         | ProgramExpression::Reference { value: base, .. } => {
             lower_expression(builder, caller, module, base, inputs, symbols)
         }
@@ -1450,14 +1421,24 @@ fn lower_expression(
         | ProgramExpression::Boolean { .. }
         | ProgramExpression::Integer { .. }
         | ProgramExpression::Unit
-        | ProgramExpression::Variant { .. }
-        | ProgramExpression::Exceptional { .. }
+        | ProgramExpression::Variant { .. } => inputs,
+        ProgramExpression::Try { value } => {
+            let exits = lower_expression(builder, caller, module, value, inputs, symbols);
+            control_gap(builder, caller, module, exits, "fallible_continuation")
+        }
+        ProgramExpression::Exceptional { .. }
         | ProgramExpression::StructuralEffect { .. }
-        | ProgramExpression::Unsupported { .. } => inputs,
+        | ProgramExpression::Unsupported { .. } => control_gap(
+            builder,
+            caller,
+            module,
+            inputs,
+            "unsupported_expression_or_control",
+        ),
     }
 }
 
-fn strict_gap(
+fn control_gap(
     builder: &mut EventBuilder,
     caller: &str,
     module: &str,
@@ -1504,17 +1485,13 @@ fn lower_call(
     symbols: &BTreeMap<&str, &crate::program_semantics::ExecutableSymbol>,
 ) -> Vec<String> {
     let Some(call) = builder.consume_call(caller, reference) else {
-        return if builder.strict {
-            strict_gap(
-                builder,
-                caller,
-                module,
-                inputs,
-                "unresolved_operation_binding",
-            )
-        } else {
-            inputs
-        };
+        return control_gap(
+            builder,
+            caller,
+            module,
+            inputs,
+            "unresolved_operation_binding",
+        );
     };
     let key = format!(
         "{}:{}:{}:{}:{}",
@@ -1614,13 +1591,13 @@ fn derive_state_effect_events(
                     StateEffectCoverage::Unsupported => RealizationCoverage::Unsupported,
                 },
             );
-            builder.add_edge(
+            builder.add_summary_edge(
                 event_id("symbol_entry", summary.symbol()),
                 event.clone(),
                 RealizationCoverage::Proven,
                 "state_summary_input",
             );
-            builder.add_edge(
+            builder.add_summary_edge(
                 event,
                 event_id("symbol_return", summary.symbol()),
                 RealizationCoverage::Proven,
@@ -1637,13 +1614,13 @@ fn derive_state_effect_events(
                 vec![symbol.source_path().into()],
                 RealizationCoverage::Proven,
             );
-            builder.add_edge(
+            builder.add_summary_edge(
                 event_id("symbol_entry", summary.symbol()),
                 event.clone(),
                 RealizationCoverage::Proven,
                 "direct_effect",
             );
-            builder.add_edge(
+            builder.add_summary_edge(
                 event,
                 event_id("symbol_return", summary.symbol()),
                 RealizationCoverage::Proven,
@@ -1679,13 +1656,13 @@ fn derive_information_events(
             vec![diagnostic.contract_provenance().into()],
             RealizationCoverage::Proven,
         );
-        builder.add_edge(
+        builder.add_summary_edge(
             event_id("symbol_entry", diagnostic.symbol()),
             event.clone(),
             RealizationCoverage::Proven,
             "trusted_transition",
         );
-        builder.add_edge(
+        builder.add_summary_edge(
             event,
             event_id("symbol_return", diagnostic.symbol()),
             RealizationCoverage::Proven,
@@ -1719,7 +1696,7 @@ fn derive_environment_events(
                 vec![outcome.provenance().into()],
                 coverage,
             );
-            builder.add_edge(
+            builder.add_summary_edge(
                 event_id("symbol_entry", operation.boundary()),
                 event.clone(),
                 RealizationCoverage::Proven,
@@ -1729,7 +1706,7 @@ fn derive_environment_events(
                 || event_id("symbol_return", operation.boundary()),
                 |continuation| event_id("symbol_entry", continuation),
             );
-            builder.add_edge(event, target, coverage, "environment_outcome_continuation");
+            builder.add_summary_edge(event, target, coverage, "environment_outcome_continuation");
         }
     }
 }
@@ -2285,7 +2262,8 @@ fn derive_bypasses(
                 .flatten()
                 .cloned()
                 .collect::<BTreeSet<_>>();
-            if let Some((path, coverage)) = graph.path(trigger_events, &targets, &forbidden)
+            if !forbidden.is_empty()
+                && let Some((path, coverage)) = graph.path(trigger_events, &targets, &forbidden)
                 && coverage == RealizationCoverage::Proven
             {
                 let contract = contracts

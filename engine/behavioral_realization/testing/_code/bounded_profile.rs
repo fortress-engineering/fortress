@@ -26,6 +26,16 @@ fn evaluate(source: &str, selected: bool) -> Value {
     evaluate_mode(source, selected, 0, "authorize", "mutate")
 }
 fn evaluate_mode(source: &str, selected: bool, mode: u8, first: &str, second: &str) -> Value {
+    evaluate_product(source, selected, mode, first, second, false)
+}
+fn evaluate_product(
+    source: &str,
+    selected: bool,
+    mode: u8,
+    first: &str,
+    second: &str,
+    structural: bool,
+) -> Value {
     let WorkflowFixture {
         ccg,
         intended,
@@ -66,6 +76,20 @@ fn evaluate_mode(source: &str, selected: bool, mode: u8, first: &str, second: &s
         )],
     )
     .unwrap();
+    if structural {
+        let graph = fortress_core::behavioral_realization::compile_realized_bfg(
+            &ccg,
+            &intended,
+            &psm,
+            semantic.model(),
+            effects.model(),
+            flow.model(),
+            environment.model(),
+            &bindings,
+        )
+        .unwrap();
+        return serde_json::from_str(&graph.to_canonical_json().unwrap()).unwrap();
+    }
     assert_readable_preview(&psm, first, second);
     if mode == 4 {
         let different = input.clone().with_selected_context(
@@ -108,13 +132,17 @@ fn evaluate_mode(source: &str, selected: bool, mode: u8, first: &str, second: &s
         },
     )
     .unwrap();
-    let value = serde_json::to_value(&result).unwrap();
+    validated_claims(&result, &psm.program_context().digest())
+}
+
+fn validated_claims(
+    result: &fortress_core::behavioral_realization::BoundedBehaviorEvaluation,
+    context: &str,
+) -> Value {
+    let value = serde_json::to_value(result).unwrap();
     for claim in result.claims() {
-        fortress_core::behavioral_realization::validate_behavior_claim_projection(
-            claim,
-            &psm.program_context().digest(),
-        )
-        .unwrap();
+        fortress_core::behavioral_realization::validate_behavior_claim_projection(claim, context)
+            .unwrap();
     }
     value
 }
@@ -169,6 +197,25 @@ fn unselected_behavior_is_not_pass() {
 /// Fortress requirement: AF-BEHAVIORAL-REALIZATION-0001-R05
 #[test]
 fn early_return_bypass_is_supported() {
+    for body in [
+        "authorize();panic!();mutate();",
+        "if true {if true {authorize();return;}}mutate();",
+        "if flag {authorize();}mutate();",
+        "while flag {authorize();break;}mutate();",
+    ] {
+        let source = format!("fn authorize(){{}} fn mutate(){{}} fn entry(flag:bool){{{body}}}");
+        let graph = evaluate_product(&source, true, 0, "authorize", "mutate", true);
+        assert_eq!(graph["flows"][0]["bypasses"], json!([]), "{body}");
+    }
+    let graph = evaluate_product(
+        "fn authorize(){} fn mutate(){} fn entry(){return;}",
+        true,
+        0,
+        "authorize",
+        "mutate",
+        true,
+    );
+    assert_eq!(graph["flows"][0]["bypasses"].as_array().unwrap().len(), 2);
     let v = evaluate(
         "fn authorize(){} fn mutate(){} fn entry(){authorize();return;mutate();}",
         true,
