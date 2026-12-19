@@ -26,10 +26,6 @@ const SCHEMA_V8: &str = "urn:fortress:derived:v8:go-native-workspace-observation
 const PRODUCER_V8: &str = "fortress.go-workspace-observations@0.5.0";
 const SCHEMA_V9: &str = "urn:fortress:derived:v9:go-native-workspace-observation";
 const PRODUCER_V9: &str = "fortress.go-workspace-observations@0.6.0";
-const EXPORTS_WINDOWS_AMD64: &str =
-    "sha256:4ff2871ac521be941d7da0eaef51d1a90a6e30a504774a8b043a03943e1798bc";
-const EXPORTS_LINUX_AMD64: &str =
-    "sha256:ad593385ff54ba4a158d464bc9d9ef87bf9a13f3ad26d63f5f5f26c2452aa377";
 const LIMITATIONS: [&str; 6] = [
     "HOST_MUST_ESTABLISH_COMPLETE_ORDINARY_WORKSPACE_AND_CONTEXT",
     "ONLY_REACHABLE_PURE_GO_LIBRARY_PACKAGES_ARE_OBSERVED",
@@ -201,6 +197,29 @@ struct Response {
     observed_packages: Vec<Facts>,
     type_comparison: Option<Comparison>,
     limitations: Vec<String>,
+}
+
+impl Response {
+    fn valid_standard_exports(&self, context: &Context) -> bool {
+        use crate::program_semantics::go_observation::GoFilesystemLibraryPin;
+        let Some(actual) = self.standard_export_set_ref.as_deref() else {
+            return self.status != Status::Observed;
+        };
+        let os = &context.target_os;
+        let arch = &context.target_arch;
+        let Some(set) = GoFilesystemLibraryPin::workspace(os, arch, &self.go_toolchain, actual)
+        else {
+            return false;
+        };
+        let extended = self
+            .observed_packages
+            .iter()
+            .flat_map(|p| &p.imports)
+            .any(|i| i.standard_library && matches!(i.target_package.as_str(), "net" | "context"));
+        !extended
+            || GoFilesystemLibraryPin::qualified(os, arch, &self.go_toolchain)
+                .is_some_and(|base| base.export_set_ref != set.export_set_ref)
+    }
 }
 
 /// Pinned worker response admitted against one exact workspace snapshot.
@@ -1618,22 +1637,7 @@ impl GoWorkspaceRequest<'_> {
             || answer.workspace.as_ref() != Some(&self.workspace)
             || answer.status == Status::InvalidRequest
             || (self.version < 9 && answer.standard_export_set_ref.is_some())
-            || (self.version == 9 && {
-                let expected = match (
-                    self.core.base.context.target_os.as_str(),
-                    self.core.base.context.target_arch.as_str(),
-                ) {
-                    ("windows", "amd64") => EXPORTS_WINDOWS_AMD64,
-                    ("linux", "amd64") => EXPORTS_LINUX_AMD64,
-                    _ => return Err(GoObservationError::UnsupportedContext),
-                };
-                answer
-                    .standard_export_set_ref
-                    .as_deref()
-                    .is_some_and(|actual| actual != expected)
-                    || (answer.status == Status::Observed
-                        && answer.standard_export_set_ref.as_deref() != Some(expected))
-            })
+            || (self.version == 9 && !answer.valid_standard_exports(&self.core.base.context))
         {
             return Err(GoObservationError::InvalidResponse);
         }

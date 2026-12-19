@@ -16,6 +16,32 @@ import (
 
 const maxGoWorkspaceModules = 8
 
+// Supplement the workspace importer only. Standalone operations remain
+// bound to the historical os closure and its own declaration identities.
+func workspaceLibrary() (*goFilesystemLibrary, bool) {
+	if goFilesystemAssets == nil || goFilesystemAssets.files == nil {
+		return nil, false
+	}
+	library := *goFilesystemAssets
+	library.exports = make(map[string]string, len(goFilesystemAssets.exports)+2)
+	for name, ref := range goFilesystemAssets.exports {
+		library.exports[name] = ref
+	}
+	for _, name := range []string{"context", "net"} {
+		file, err := library.files.Open("exports/" + name + ".a")
+		if err != nil {
+			return nil, false
+		}
+		data, err := io.ReadAll(io.LimitReader(file, maxGoExportBytes+1))
+		file.Close()
+		if err != nil || len(data) == 0 || len(data) > maxGoExportBytes {
+			return nil, false
+		}
+		library.exports[name] = sha(data)
+	}
+	return &library, true
+}
+
 // Replacement modules contribute imported production packages only.
 // They never extend the workspace's entry points or test roots.
 type localReplacement[T any] struct {
@@ -347,17 +373,18 @@ func observeGoWorkspaceVersion(raw []byte, version int) goWorkspaceResponse {
 	graph.receiverIdentity = version >= 6
 	graph.sourceProfile = version >= 8
 	if version == 9 {
-		if goFilesystemAssets == nil {
+		library, ok := workspaceLibrary()
+		if !ok {
 			return result.refused(refuseGoModule("STANDARD_EXPORT_CONTEXT_UNAVAILABLE", "UNSUPPORTED", nil))
 		}
-		ref, valid := goFilesystemAssets.exportSetRef()
-		if !valid || req.TargetOS != goFilesystemAssets.targetOS ||
-			req.TargetArch != goFilesystemAssets.targetArch {
+		ref, valid := library.exportSetRef()
+		if !valid || req.TargetOS != library.targetOS ||
+			req.TargetArch != library.targetArch {
 			return result.refused(refuseGoModule("STANDARD_EXPORT_CONTEXT_UNAVAILABLE", "UNSUPPORTED", nil))
 		}
-		graph.standardImporter = goFilesystemAssets.importer(graph.positions)
-		graph.standardNames = make(map[string]bool, len(goFilesystemAssets.exports))
-		for name := range goFilesystemAssets.exports {
+		graph.standardImporter = library.importer(graph.positions)
+		graph.standardNames = make(map[string]bool, len(library.exports))
+		for name := range library.exports {
 			if !specialGoPackageDirectory(name) {
 				graph.standardNames[name] = true
 			}

@@ -6767,6 +6767,18 @@ func Relay(v int) int { if false { alpha.Save(v) }; return alpha.Load() }
         let model = serde_json::to_value(observed.model()).unwrap();
         check_native_operations(&fixture, selection, &pin, wire, &model);
         verify_transitive_effects(&model);
+        let mut extended = response.clone();
+        extended["standard_export_set_ref"] =
+            json!("sha256:c8f842efca4898f20056fbabd3e2c19084ae8590c5e6cf877dc35ad71b4d3919");
+        let mut bytes = serde_json::to_vec(&extended).unwrap();
+        bytes.push(b'\n');
+        let extended_analysis = analyze(&bytes).unwrap();
+        let extended_model = serde_json::to_value(extended_analysis.model()).unwrap();
+        verify_transitive_effects(&extended_model);
+        assert_ne!(
+            model["native_operation_effects"][0]["declaration_sha256"],
+            extended_model["native_operation_effects"][0]["declaration_sha256"]
+        );
         check_ssa_operation_binding(&response, analyze);
         verify_operation_contract(&fixture, selection, &pin, &response, wire);
         verify_alias_dispatch(&fixture, selection, &pin);

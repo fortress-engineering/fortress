@@ -880,6 +880,17 @@ def check_ssa(go, worker, digest, environment, directory):
         (48, True, False, True),
     ], captured
     assert not any("exit_bool" in a or "receiver_stores" in a for a in captured)
+    imports = SSA_SOURCES["beta/beta.go"].replace(
+        "package beta", 'package beta\nimport ("context"; "net")', 1
+    ) + "\nfunc Standard() { _,cancel:=context.WithCancel(context.Background());defer cancel();a,b:=net.Pipe();a.Close();b.Close() }\n"
+    extra = json.loads(request_with_source(imports, SSA_SOURCES))
+    extra["schema_version"] = 9
+    result = observe(worker, json.dumps(extra, separators=(",", ":")).encode(), environment, version=9)
+    assert result["status"] == "OBSERVED", result.get("diagnostic")
+    assert result["standard_export_set_ref"] == answer["standard_export_set_ref"]
+    calls = [call for package in result["observed_packages"] for call in package["calls"]]
+    targets = {(c["standard_function"]["package"], c["name"]) for c in calls if "standard_function" in c}
+    assert {("context", "WithCancel"), ("net", "Pipe")} <= targets, targets
     check_nested_member(worker, environment, request)
     check_member_dependencies(worker, environment, request, answer["observed_packages"])
     check_local_replacements(worker, environment, request, answer["observed_packages"])

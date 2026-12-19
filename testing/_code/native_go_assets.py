@@ -15,6 +15,7 @@ from bounded_io import strict_json
 from package_install import (
     GO_FILESYSTEM_EDITION, GO_FILESYSTEM_PINS, GO_FILESYSTEM_RECIPE, GO_FILESYSTEM_SOURCES,
     GO_STANDARD_OPERATION_FORMAT, GO_STANDARD_OPERATION_PROTOCOLS,
+    GO_WORKSPACE_EXPORTS, GO_WORKSPACE_LIBRARY_RECIPE,
     GO_WORKSPACE_EDITION, GO_WORKSPACE_FORMAT, GO_WORKSPACE_PROTOCOLS, GO_WORKSPACE_SOURCES,
     GO_FILESYSTEM_NOTICES, GO_TOOLS_SHA256, GO_TOOLS_NOTICES,
     GO_NOTICE_BYTES_LIMIT, GO_SDK_BYTES_LIMIT, GO_SDK_FILES_LIMIT, GO_WORKER_BUILD_FLAGS, GO_WORKER_BYTES_LIMIT,
@@ -184,9 +185,10 @@ def stage_sources(project, work, ingredients):
     return inputs
 
 
-def stage_filesystem_library(work, sdk, target, executable, env, cache, owner, run_command):
+def stage_filesystem_library(work, sdk, target, executable, env, cache, owner, run_command, *, workspace=False):
     """Embed only the reviewed target's Go gc archives for the standard os importer."""
-    raw = run_command(work, [str(executable), "list", "-p=1", "-trimpath", "-deps", "-export", "-json", "os"],
+    extra = ("context", "net") if workspace else ()
+    raw = run_command(work, [str(executable), "list", "-p=1", "-trimpath", "-deps", "-export", "-json", "os", *extra],
                       env, capture=True, workspace=owner, timeout_seconds=_TIMEOUT)
     if not 0 < len(raw) <= 1 << 20:
         raise PackageError("Go filesystem export listing outside its byte envelope")
@@ -217,17 +219,29 @@ def stage_filesystem_library(work, sdk, target, executable, env, cache, owner, r
     package_ref = "sha256:" + digest(canonical([
         [name, "sha256:" + hash_file(package / name, 1 << 20)[1]] for name in sorted(go_files)
     ]))
-    archive_bytes, archives = 0, {}
+    base = set(selected[0]["Deps"]) | {"os"}
+    archive_bytes, archives, definitions = 0, {}, {}
     for row in rows:
         if not row.get("Export"):
             continue
         name, source = row["ImportPath"], Path(row["Export"])
-        if (not isinstance(name, str) or len(name) > 180 or name in archives
+        if name not in base and name not in extra:
+            continue
+        if (not isinstance(name, str) or len(name) > 180 or name in archives or name in definitions
                 or any(not _GO_PACKAGE_NAME.fullmatch(part) for part in name.split("/"))
                 or not source.is_absolute() or ".." in source.parts or not source.is_relative_to(cache)):
             raise PackageError("invalid or unowned Go filesystem archive member")
         directories(source.parent)
         size, reference = hash_file(source, _GO_ARCHIVE_BYTES)
+        if name in extra:
+            # Use the SDK's own export reader. No linker code is needed for
+            # these two imports, and the worker never reads an ambient SDK.
+            data = run_command(work, [str(executable), "tool", "pack", "p", str(source), "__.PKGDEF"],
+                               env, capture=True, workspace=owner, timeout_seconds=_TIMEOUT)
+            if not data.startswith(b"go object ") or not 0 < len(data) <= size:
+                raise PackageError("invalid Go workspace compiler definition")
+            definitions[name] = data
+            continue
         archive_bytes += size
         if not size or archive_bytes > _GO_EXPORT_BYTES:
             raise PackageError("Go filesystem archives exceed their byte envelope")
@@ -263,7 +277,23 @@ def stage_filesystem_library(work, sdk, target, executable, env, cache, owner, r
     with (work / "go_fs_assets.go").open("xb") as staged:
         staged.write(program)
     owner.check_budget()
-    return {"preparation": GO_FILESYSTEM_RECIPE, "package_source_ref": package_ref,
+    recipe = GO_FILESYSTEM_RECIPE
+    if workspace:
+        recipe = GO_WORKSPACE_LIBRARY_RECIPE
+        for name, data in definitions.items():
+            destination = work / "exports" / (name + ".a")
+            with destination.open("xb") as output:
+                output.write(data)
+            size, reference = hash_file(destination, _GO_ARCHIVE_BYTES)
+            archive_bytes += size
+            archives[name] = "sha256:" + reference
+        export_ref = "sha256:" + digest(canonical([
+            {"path": name, "sha256": reference} for name, reference in sorted(archives.items())
+        ]))
+        if (export_ref, len(archives), archive_bytes) != GO_WORKSPACE_EXPORTS[target]:
+            raise PackageError("Go workspace definitions differ from reviewed qualification")
+        owner.check_budget()
+    return {"preparation": recipe, "package_source_ref": package_ref,
             "export_set_ref": export_ref, "generated_asset_ref": generated_ref,
             "export_count": len(archives), "export_bytes": archive_bytes}
 
@@ -339,7 +369,7 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
         work.mkdir()
         filesystem_sources = stage_sources(project, work, standard_sources)
         filesystem_library = stage_filesystem_library(
-            work, sdk, target, executable, env, compiler / "cache", owner, run_command,
+            work, sdk, target, executable, env, compiler / "cache", owner, run_command, workspace=workspace,
         )
         path = native_go_filesystem_path(target)
         binary = work / Path(path).name

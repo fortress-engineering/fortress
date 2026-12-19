@@ -19,6 +19,29 @@ pub(crate) enum GoStandardOperation {
 }
 
 impl GoFilesystemLibraryPin<'static> {
+    // The workspace worker embeds additional gc definitions. An os operation
+    // still requires the exact target SDK, with the actual workspace set bound
+    // into its declaration identity. Historical workers retain their old set.
+    pub(crate) fn workspace(os: &str, arch: &str, toolchain: &str, actual: &str) -> Option<Self> {
+        let mut sdk = Self::qualified(os, arch, toolchain)?;
+        if actual != sdk.export_set_ref {
+            let extended = match os {
+                "windows" => {
+                    "sha256:c8f842efca4898f20056fbabd3e2c19084ae8590c5e6cf877dc35ad71b4d3919"
+                }
+                "linux" => {
+                    "sha256:4d9d3cec2765179959aad72cdae68616e3a8e4b4c86838fbddc46338af055b1f"
+                }
+                _ => return None,
+            };
+            if actual != extended {
+                return None;
+            }
+            sdk.export_set_ref = extended;
+        }
+        Some(sdk)
+    }
+
     pub(crate) fn qualified(os: &str, arch: &str, toolchain: &str) -> Option<Self> {
         let (package_source_ref, export_set_ref) = match (os, arch, toolchain) {
             ("linux", "amd64", "go1.22.2") => (

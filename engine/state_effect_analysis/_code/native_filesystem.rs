@@ -200,8 +200,7 @@ fn standard_context(
     let Some((os, arch)) = target.target.split_once('/') else {
         return Ok(None);
     };
-    let Some(sdk) = GoFilesystemLibraryPin::qualified(os, arch, toolchain)
-        .filter(|sdk| sdk.export_set_ref == target.export_set_ref)
+    let Some(sdk) = GoFilesystemLibraryPin::workspace(os, arch, toolchain, &target.export_set_ref)
     else {
         return Ok(None);
     };

@@ -435,6 +435,16 @@ class GoFilesystemTransport(unittest.TestCase):
             files[member] = {"path": member, "bytes": 100, "sha256": sha}
             attachment["notices"].append(files[member])
         self.assertEqual(check(manifest, files), [attachment["worker"]["path"]])
+        library = attachment["library"]
+        old = library["export_set_ref"]
+        exports, count, size = installer.GO_WORKSPACE_EXPORTS[manifest["target"]]
+        library.update(preparation=installer.GO_WORKSPACE_LIBRARY_RECIPE, export_set_ref=exports,
+                       export_count=count, export_bytes=size)
+        self.assertEqual(check(manifest, files), [attachment["worker"]["path"]])
+        library["export_set_ref"] = old
+        with self.assertRaisesRegex(installer.PackageError, "library qualification"):
+            check(manifest, files)
+        library["export_set_ref"] = exports
         files[member]["sha256"] = "0"*64
         with self.assertRaisesRegex(installer.PackageError, "analysis notice"):
             check(manifest, files)

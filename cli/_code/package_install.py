@@ -97,6 +97,14 @@ GO_FILESYSTEM_PINS = {
     ),
 }
 
+# The v9 workspace importer additionally uses compiler definitions for context
+# and net. The standalone os export set and its generated source are unchanged.
+GO_WORKSPACE_LIBRARY_RECIPE = "INSTALLED_STDLIB_GC_NO_CGO_PKGDEF_V2"
+GO_WORKSPACE_EXPORTS = {
+    "linux-x64": ("sha256:4d9d3cec2765179959aad72cdae68616e3a8e4b4c86838fbddc46338af055b1f", 40, 21896398),
+    "windows-x64": ("sha256:c8f842efca4898f20056fbabd3e2c19084ae8590c5e6cf877dc35ad71b4d3919", 42, 22898049),
+}
+
 GO_SDK_FILES_LIMIT = 16_384
 GO_SDK_BYTES_LIMIT = 384 * 1024**2
 GO_WORKER_BYTES_LIMIT = 32 * 1024**2
@@ -279,8 +287,13 @@ def native_go_filesystem_members(manifest, files):
     sdk_ref, executable_ref, package_ref, export_ref, generated_ref, exports, export_bytes = GO_FILESYSTEM_PINS[target]
     if (sdk["digest"], sdk["go_executable_digest"]) != (sdk_ref, executable_ref):
         raise PackageError("Go filesystem SDK qualification does not match the target")
+    recipe = GO_FILESYSTEM_RECIPE
+    if (edition == GO_WORKSPACE_FORMAT and isinstance(details["library"], dict)
+            and details["library"].get("preparation") == GO_WORKSPACE_LIBRARY_RECIPE):
+        recipe = GO_WORKSPACE_LIBRARY_RECIPE
+        export_ref, exports, export_bytes = GO_WORKSPACE_EXPORTS[target]
     if details["library"] != {
-        "preparation": GO_FILESYSTEM_RECIPE, "package_source_ref": package_ref,
+        "preparation": recipe, "package_source_ref": package_ref,
         "export_set_ref": export_ref, "generated_asset_ref": generated_ref,
         "export_count": exports, "export_bytes": export_bytes,
     }:
