@@ -626,6 +626,21 @@ fn check_external_binding_impact(fixture: &provider_fixture::NativeFixture) {
     use fortress_core::affected_analysis::analyze_affected;
     use fortress_core::audit::compile_repository_affected_snapshot;
     use fortress_core::provider_inputs::VerificationBindings;
+    use fortress_core::state_governance::Axis;
+    let authority = || {
+        let state = fortress_core::transition_load::load_comparison_state(&fixture.root, "current")
+            .unwrap();
+        let input = state
+            .assets
+            .unwrap()
+            .inputs
+            .into_iter()
+            .find(|i| i.path == fortress_core::control_layout::VERIFICATION_BINDINGS_PATH)
+            .unwrap();
+        assert_eq!(input.roles.len(), 1);
+        input.roles[&Axis::Authority].clone()
+    };
+    let original_authority = authority();
     let original = compile_repository_affected_snapshot(&fixture.root).unwrap();
     let mut changed = provider_fixture::NativeFixture::requirement();
     changed.selectors[0].qualified_name = "test_math.MathTests.test_other".into();
@@ -644,6 +659,7 @@ fn check_external_binding_impact(fixture: &provider_fixture::NativeFixture) {
             "__fortress/governance/verification_bindings.json",
             &serde_json::to_vec(&bindings).unwrap(),
         );
+        assert_eq!(authority() == original_authority, equivalent);
         let current = compile_repository_affected_snapshot(&fixture.root).unwrap();
         let review = analyze_affected(&original, &current);
         assert_eq!(review.affected().iter().any(|u| u.id() == id), !equivalent);

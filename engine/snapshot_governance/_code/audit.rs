@@ -5798,7 +5798,7 @@ fn application_from_stack_with_inputs(
 fn authored_verification_bindings(
     files: &SourceView,
 ) -> Result<crate::provider_inputs::VerificationBindings, AuditError> {
-    let binding_path = "__fortress/governance/verification_bindings.json";
+    let binding_path = crate::control_layout::VERIFICATION_BINDINGS_PATH;
     if let Some(bytes) = files.get(binding_path) {
         let text = std::str::from_utf8(bytes)
             .map_err(|e| AuditError::ContractState(e.to_string().into()))?;

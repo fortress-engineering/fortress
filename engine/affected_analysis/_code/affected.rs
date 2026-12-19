@@ -25,7 +25,7 @@ pub const AFFECTED_ANALYSIS_SCHEMA: &str = "urn:fortress:schema:v1:affected-anal
 /// Canonical affected-analysis schema version.
 pub const AFFECTED_ANALYSIS_SCHEMA_VERSION: u16 = 1;
 /// Semantic implementation version for dependency and cache interpretation.
-pub const AFFECTED_ANALYSIS_VERSION: &str = "1.5.1";
+pub const AFFECTED_ANALYSIS_VERSION: &str = "1.5.2";
 /// Stable affected dependency resolver identity.
 pub const AFFECTED_ANALYZER_ID: &str = "fortress-affected-analysis";
 
@@ -47,6 +47,8 @@ pub enum AuthorityInputKind {
     NativeFunctionContract,
     /// Authored finding baseline and exception authority.
     FindingGovernance,
+    /// Authored provider and selector authority for required verification evidence.
+    VerificationBindings,
     /// Standard rule, schema, manifest, or profile authority.
     StandardAuthority,
     /// Canonical source responsibility documentation.
@@ -73,6 +75,8 @@ pub fn classify_authority_path(path: &str) -> AuthorityInputKind {
         AuthorityInputKind::ProjectConfiguration
     } else if path == "__fortress/governance/finding_governance.json" {
         AuthorityInputKind::FindingGovernance
+    } else if path == crate::control_layout::VERIFICATION_BINDINGS_PATH {
+        AuthorityInputKind::VerificationBindings
     } else if path == "contract.json" || path.ends_with("/contract.json") {
         AuthorityInputKind::ModuleContract
     } else if is_distributed_data_authority(path, "function_contracts.json") {

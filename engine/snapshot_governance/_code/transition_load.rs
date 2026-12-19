@@ -328,7 +328,7 @@ fn input_record(path: &str, bytes: &[u8]) -> Result<AxisInput, TransitionError> 
         | K::EnvironmentContract
         | K::BehavioralRealizationContract => &[Axis::Intent],
         K::FindingGovernance => &[Axis::Governance],
-        K::StandardAuthority | K::EffectSummary => &[Axis::Authority],
+        K::StandardAuthority | K::EffectSummary | K::VerificationBindings => &[Axis::Authority],
         K::ProjectConfiguration => &[Axis::Intent, Axis::Authority],
         K::CargoAuthority => &[Axis::Subject, Axis::Authority],
         _ => &[Axis::Subject],
