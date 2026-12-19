@@ -76,6 +76,7 @@ GO_TOOLS_NOTICES = {
 GO_WORKSPACE_PROTOCOLS = (*GO_STANDARD_OPERATION_PROTOCOLS, "observe-go-workspace-v9")
 GO_WORKSPACE_SOURCES = (*GO_FILESYSTEM_SOURCES, "collector_build_context.go",
                         "collector_local_imports.go", "collector_workspace.go")
+GO_WORKSPACE_SSA_SOURCES = (*GO_WORKSPACE_SOURCES, "go_workspace_ssa.go")
 # SDK inventory, SDK executable, os package source, export set, generated source,
 # then exact archive count and byte population for the reviewed target.
 GO_FILESYSTEM_PINS = {
@@ -299,9 +300,9 @@ def native_go_filesystem_members(manifest, files):
     }:
         raise PackageError("Go filesystem library qualification does not match the target")
     sources = details["sources"]
-    ingredients = GO_WORKSPACE_SOURCES if workspace else GO_FILESYSTEM_SOURCES
-    if edition == GO_WORKSPACE_FORMAT:
-        ingredients += ("go_workspace_ssa.go",)
+    ingredients = GO_WORKSPACE_SSA_SOURCES if edition == GO_WORKSPACE_FORMAT else (
+        GO_WORKSPACE_SOURCES if workspace else GO_FILESYSTEM_SOURCES
+    )
     if not isinstance(sources, list) or len(sources) != len(ingredients):
         raise PackageError("invalid Go filesystem source inventory")
     for source, name in zip(sources, ingredients, strict=True):

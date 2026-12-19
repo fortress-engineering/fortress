@@ -671,6 +671,23 @@ fn invalid_and_unavailable_profiles_never_receive_favorable_coverage() {
       "unexpected":true
     }"#;
     assert!(SourceProfileRegistry::from_json_str(invalid).is_err());
+    let commands =
+        SourceProfileRegistry::from_json_str(include_str!("../../_data/go_command_profile.json"))
+            .expect("named command profile");
+    let missing = evaluate(
+        &fixture_files("go"),
+        &commands,
+        "go",
+        "go",
+        &[],
+        &[],
+        &[],
+        true,
+        &["fortress-core/go-source-profile-v1"],
+    );
+    let command = missing.model().artifacts()[0].profile();
+    assert_eq!(command.profile_version(), Some("0.3.0"));
+    assert_eq!(command.status(), ArchetypeResolution::ProfileUnsupported);
     let profiles = profile(
         "script",
         "scr",

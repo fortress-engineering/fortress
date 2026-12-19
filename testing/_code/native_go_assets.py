@@ -16,7 +16,7 @@ from package_install import (
     GO_FILESYSTEM_EDITION, GO_FILESYSTEM_PINS, GO_FILESYSTEM_RECIPE, GO_FILESYSTEM_SOURCES,
     GO_STANDARD_OPERATION_FORMAT, GO_STANDARD_OPERATION_PROTOCOLS,
     GO_WORKSPACE_EXPORTS, GO_WORKSPACE_LIBRARY_RECIPE,
-    GO_WORKSPACE_EDITION, GO_WORKSPACE_FORMAT, GO_WORKSPACE_PROTOCOLS, GO_WORKSPACE_SOURCES,
+    GO_WORKSPACE_EDITION, GO_WORKSPACE_FORMAT, GO_WORKSPACE_PROTOCOLS, GO_WORKSPACE_SSA_SOURCES,
     GO_FILESYSTEM_NOTICES, GO_TOOLS_SHA256, GO_TOOLS_NOTICES,
     GO_NOTICE_BYTES_LIMIT, GO_SDK_BYTES_LIMIT, GO_SDK_FILES_LIMIT, GO_WORKER_BUILD_FLAGS, GO_WORKER_BYTES_LIMIT,
     GO_WORKER_FORMAT, GO_WORKER_SOURCE_ROOT, GO_WORKER_VERSIONS, GO_WORKERS, HEX,
@@ -314,7 +314,7 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
     tool = inspect_sdk(sdk, target, project)
     workspace = GO_WORKSPACE_EDITION in editions
     filesystem = GO_FILESYSTEM_EDITION in editions or workspace
-    standard_sources = GO_WORKSPACE_SOURCES if workspace else GO_FILESYSTEM_SOURCES
+    standard_sources = GO_WORKSPACE_SSA_SOURCES if workspace else GO_FILESYSTEM_SOURCES
     if filesystem and (tool["digest"], tool["go_executable_digest"]) != GO_FILESYSTEM_PINS[target][:2]:
         raise PackageError("Go filesystem worker requires the independently qualified SDK inventory")
     if tool["digest"] != expected:
@@ -331,7 +331,6 @@ def build_artifacts(project, sdk, expected, editions, target, source, owner, run
     if workspace:
         tools = stage_ssa(stage / "home")
         stage_manifest_reader(stage / "home", sdk, target)
-        standard_sources += ("go_workspace_ssa.go",)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
     selected_environment = native_go_environment(target)
     env.update(selected_environment)

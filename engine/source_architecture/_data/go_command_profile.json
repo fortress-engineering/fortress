@@ -1,0 +1,74 @@
+{
+  "$schema": "urn:fortress:schema:v1:source-profiles",
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "FORTRESS-SOURCE-GO",
+      "language": "go",
+      "version": "0.3.0",
+      "extensions": [
+        "go"
+      ],
+      "generated_source_recognition": "Explicit Source Architecture generator provenance only; Go filenames and comments do not establish generation.",
+      "observation_adapter": "fortress-core/go-named-command-v1",
+      "adapter_scope": "SOURCE",
+      "archetypes": [
+        {
+          "id": "GO_COMMAND_SOURCE",
+          "required_regions": [
+            "DECLARATIONS"
+          ],
+          "allowed_regions": [
+            "IDENTITY_RESPONSIBILITY",
+            "DEPENDENCIES",
+            "DECLARATIONS",
+            "STATE",
+            "INITIALIZATION",
+            "PUBLIC_INTERFACE",
+            "IMPLEMENTATION",
+            "FAILURE_SEMANTICS",
+            "EFFECTS",
+            "DOCUMENTATION_INTENT",
+            "VERIFICATION_RELATIONSHIPS"
+          ],
+          "forbidden_regions": []
+        }
+      ],
+      "semantic_region_mapping": [
+        {
+          "fact": "go:package",
+          "region": "DECLARATIONS"
+        },
+        {
+          "fact": "go:import",
+          "region": "DEPENDENCIES"
+        },
+        {
+          "fact": "go:function",
+          "region": "IMPLEMENTATION"
+        },
+        {
+          "fact": "go:method",
+          "region": "IMPLEMENTATION"
+        }
+      ],
+      "visibility_mapping": [
+        {
+          "native": "EXPORTED",
+          "public": true
+        },
+        {
+          "native": "PACKAGE_PRIVATE",
+          "public": false
+        }
+      ],
+      "responsibility_required": true,
+      "coverage_limitations": [
+        "Only exact source inputs selected by an authorized, compiler-verified named-file command recipe are covered. Every selected build group containing a shared input must be verified.",
+        "Package main and direct imports require compiler evidence. Command-line package identity is local to its build group. No workspace or organizational ownership follows from selection.",
+        "Generated and embedded inputs require separate exact provenance. Test files, cgo, unresolved imports and unsupported build contexts are outside this observation.",
+        "Source structure and successful linking do not establish body semantics, contract conformance, runtime behavior or execution evidence."
+      ]
+    }
+  ]
+}

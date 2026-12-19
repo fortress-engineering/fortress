@@ -385,6 +385,19 @@ fn exact_draft_standard_documents_load_as_one_validated_bundle() {
         .expect("draft bundle must validate");
     assert_eq!(bundle.edition(), "1.0.0-draft.2");
     assert_eq!(bundle.rules().len(), 23);
+    let next = fs::read_to_string(
+        root.join("engine/standard_registry/_data/standard_manifest_draft_3.json"),
+    )
+    .expect("named command edition");
+    let path = "engine/architecture_evaluation/_data/realization_rule_v2.json";
+    let rule = fs::read_to_string(root.join(path)).expect("named command rule");
+    let mut revised = documents.clone();
+    revised[2] = (path, &rule);
+    assert!(StandardBundle::from_json_documents(&manifest, &revised).is_err());
+    assert!(StandardBundle::from_json_documents(&next, &documents).is_err());
+    let updated = StandardBundle::from_json_documents(&next, &revised).expect("draft.3");
+    assert_eq!(updated.edition(), "1.0.0-draft.3");
+    assert_eq!(updated.rules().len(), bundle.rules().len());
     assert!(matches!(
         StandardBundle::from_json_documents(&manifest, &[(paths[0], sources[0].as_str())]),
         Err(StandardLoadError::MissingRuleDocument(_))
