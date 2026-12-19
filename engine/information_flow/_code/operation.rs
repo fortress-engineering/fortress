@@ -896,7 +896,7 @@ pub(super) fn claims(
             }
         }
     }
-    let (edges, _) = flow_edges(psm, false);
+    let (edges, _) = flow_edges(psm, None);
     let mut reverse = BTreeMap::<FlowNode, Vec<FlowNode>>::new();
     for edge in edges {
         reverse

@@ -141,7 +141,12 @@ pub(crate) fn observe_lowered_native_scalar_flow(
     let program = body.body();
     // The admitted body already bounds raw source, shape depth, and tokens.
     let mut explicit_data_edges = Vec::new();
-    body_edges(program, program.statements(), &mut explicit_data_edges);
+    body_edges(
+        program,
+        program.statements(),
+        &mut explicit_data_edges,
+        &mut super::BodyReturns::default(),
+    );
     let mut condition_inputs = Vec::new();
     collect_conditions(program, program.statements(), &mut condition_inputs);
     if explicit_data_edges.len() > MAX_EDGES || condition_inputs.len() > MAX_CONDITIONS {

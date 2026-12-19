@@ -52,9 +52,9 @@ pub const INFORMATION_FLOW_ANALYSIS_SCHEMA: &str =
 /// Canonical Information Flow Analysis schema version.
 pub const INFORMATION_FLOW_ANALYSIS_SCHEMA_VERSION: u16 = 2;
 /// Semantic version of the information-flow analyzer.
-pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.0";
+pub const INFORMATION_FLOW_ANALYSIS_VERSION: &str = "2.0.1";
 const NATIVE_FLOW_VERSION: &str = "2.3.0";
-const MIXED_FLOW_VERSION: &str = "2.4.0";
+const MIXED_FLOW_VERSION: &str = "2.4.1";
 /// Stable analyzer identity.
 pub const INFORMATION_FLOW_ANALYZER_ID: &str = "fortress-information-flow";
 /// Normative information-flow rule identity.
@@ -506,7 +506,8 @@ pub fn analyze_information_flow_with_selection(
 ) -> Result<InformationFlowEvaluation, InformationFlowAnalysisError> {
     let operation_profile_selected = selection.project || !selection.modules.is_empty();
     validate_contract_policy(policy, contracts)?;
-    let (mut edges, field_edge_count) = flow_edges(psm, true);
+    let mut unresolved = Vec::new();
+    let (mut edges, field_edge_count) = flow_edges(psm, Some(&mut unresolved));
     edges.sort();
     edges.dedup();
     let mut facts: BTreeMap<FlowNode, BTreeMap<String, BTreeSet<LabelFact>>> = BTreeMap::new();
@@ -608,15 +609,23 @@ pub fn analyze_information_flow_with_selection(
         }
     };
 
-    let (mut violations, sink_checks, unknown_sinks, declared_sinks) =
-        check_sinks(psm, policy, contracts, &facts);
+    let uncertain_returns = unresolved_returns(psm, state_effect, unresolved);
+    let mut incomplete = BTreeSet::new();
+    let (mut violations, sink_checks, unknown_sinks, declared_sinks) = check_sinks(
+        psm,
+        policy,
+        contracts,
+        &facts,
+        &uncertain_returns,
+        &mut incomplete,
+    );
     // Reuse the same finite algebra with the stricter declared-operation envelope.
     // Legacy Function Contract conclusions keep their original propagation inputs.
     let mut converged = false;
     if operation_profile_selected && !policy.sinks.is_empty() {
         let qualities = operation::qualities(psm);
         operation::qualify_seeds(&mut operation_facts, &qualities);
-        let (mut operation_edges, _) = flow_edges(psm, false);
+        let (mut operation_edges, _) = flow_edges(psm, None);
         for edge in &mut operation_edges {
             if edge.kind == "psm:returntoconsumer"
                 && psm
@@ -723,6 +732,7 @@ pub fn analyze_information_flow_with_selection(
         &violations,
         field_edge_count,
         native_sinks_proven,
+        &incomplete,
     );
     let interprocedural_flow_facts = edges
         .iter()
@@ -746,7 +756,7 @@ pub fn analyze_information_flow_with_selection(
         declassifications,
         unknown_sinks,
         fixed_point_iterations: iterations,
-        explicit_value_propagation: if native_count > 0 {
+        explicit_value_propagation: if native_count > 0 || !incomplete.is_empty() {
             InformationFlowCoverage::Partial
         } else {
             InformationFlowCoverage::Proven
@@ -938,12 +948,107 @@ fn insert_fact(
     existing.insert(fact)
 }
 
-fn flow_edges(psm: &ProgramSemanticModel, legacy_body_projection: bool) -> (Vec<FlowEdge>, usize) {
+// A straight chain of copies can shadow a parameter. Keep its original
+// source separate from prior uses of the same spelling.
+fn copied_returns(psm: &ProgramSemanticModel) -> BTreeMap<&ProgramProvenance, FlowNode> {
+    let parameters = psm
+        .symbols()
+        .iter()
+        .flat_map(|s| s.parameters().iter().map(move |p| (s.id(), p.name())))
+        .collect::<BTreeSet<_>>();
+    let mut result = BTreeMap::new();
+    for body in psm.bodies() {
+        let mut copies = BTreeMap::<&str, &str>::new();
+        for statement in body.statements() {
+            match statement {
+                ProgramStatement::Let {
+                    pattern: ProgramPattern::Binding { name },
+                    value: Some(ProgramExpression::Binding { name: source }),
+                    ..
+                } => {
+                    let original = copies.get(source.as_str()).copied().unwrap_or(source);
+                    copies.insert(name, original);
+                }
+                ProgramStatement::Return {
+                    value: Some(ProgramExpression::Binding { name }),
+                    provenance,
+                } => {
+                    if let Some(&original) = copies.get(name.as_str())
+                        && original != name
+                        && parameters.contains(&(body.symbol(), name.as_str()))
+                        && parameters.contains(&(body.symbol(), original))
+                    {
+                        result.insert(
+                            provenance,
+                            FlowNode::new(body.symbol(), "parameter", original),
+                        );
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+    result
+}
+
+// A call's arguments alone are not evidence that they reach its result.
+// Only consume a uniquely bound return. A shared parameter context could
+// otherwise mix labels from independent call sites.
+#[derive(Default)]
+struct BodyReturns<'a> {
+    copies: BTreeMap<&'a ProgramProvenance, FlowNode>,
+    calls: BTreeMap<&'a ProgramProvenance, Option<(&'a str, &'a str)>>,
+    unresolved: Vec<String>,
+}
+
+impl<'a> BodyReturns<'a> {
+    fn new(psm: &'a ProgramSemanticModel) -> Self {
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for call in psm.calls() {
+            if let Some(target) = call.callee() {
+                *counts.entry(target).or_default() += call.evidence().len();
+            }
+        }
+        let mut calls = BTreeMap::new();
+        for call in psm.calls() {
+            for site in call.evidence() {
+                let binding = call
+                    .callee()
+                    .filter(|target| counts.get(target) == Some(&1))
+                    .map(|target| (site.reference(), target));
+                calls
+                    .entry(site.provenance())
+                    .and_modify(|old| *old = None)
+                    .or_insert(binding);
+            }
+        }
+        Self {
+            copies: copied_returns(psm),
+            calls,
+            unresolved: Vec::new(),
+        }
+    }
+}
+
+fn flow_edges(
+    psm: &ProgramSemanticModel,
+    unresolved: Option<&mut Vec<String>>,
+) -> (Vec<FlowEdge>, usize) {
+    let mut returns = unresolved
+        .as_ref()
+        .map(|_| BodyReturns::new(psm))
+        .unwrap_or_default();
     let mut edges = psm
         .value_transfers()
         .iter()
         .map(|transfer| FlowEdge {
-            producer: FlowNode::from_endpoint(transfer.producer()),
+            producer: returns
+                .copies
+                .get(transfer.provenance())
+                .filter(|_| transfer.consumer().role() == "return")
+                .cloned()
+                .unwrap_or_else(|| FlowNode::from_endpoint(transfer.producer())),
             consumer: FlowNode::from_endpoint(transfer.consumer()),
             kind: format!("psm:{:?}", transfer.kind()).to_lowercase(),
             path: transfer.provenance().path().into(),
@@ -974,10 +1079,11 @@ fn flow_edges(psm: &ProgramSemanticModel, legacy_body_projection: bool) -> (Vec<
     }
     add_parameter_identity_edges(psm, &mut edges);
     add_binding_identity_edges(&nodes, &mut edges);
-    if legacy_body_projection {
+    if let Some(missing) = unresolved {
         for body in psm.bodies() {
-            body_edges(body, body.statements(), &mut edges);
+            body_edges(body, body.statements(), &mut edges, &mut returns);
         }
+        *missing = returns.unresolved;
     }
     let field_edges = add_field_edges(psm, &mut edges);
     (edges, field_edges)
@@ -1089,7 +1195,12 @@ fn add_field_edges(psm: &ProgramSemanticModel, edges: &mut Vec<FlowEdge>) -> usi
     field_edges
 }
 
-fn body_edges(body: &ProgramBody, statements: &[ProgramStatement], edges: &mut Vec<FlowEdge>) {
+fn body_edges(
+    body: &ProgramBody,
+    statements: &[ProgramStatement],
+    edges: &mut Vec<FlowEdge>,
+    returns: &mut BodyReturns<'_>,
+) {
     for statement in statements {
         match statement {
             ProgramStatement::Let {
@@ -1123,6 +1234,33 @@ fn body_edges(body: &ProgramBody, statements: &[ProgramStatement], edges: &mut V
                 edges,
             ),
             ProgramStatement::Return {
+                value: Some(ProgramExpression::Call { reference, .. }),
+                provenance,
+            } => {
+                if let Some(Some((observed, target))) = returns.calls.get(provenance)
+                    && reference == *observed
+                {
+                    edges.push(edge_from_provenance(
+                        FlowNode::new(*target, "return", "return"),
+                        FlowNode::new(body.symbol(), "return", "return"),
+                        "psm:returntoconsumer",
+                        provenance,
+                    ));
+                } else {
+                    returns.unresolved.push(body.symbol().into());
+                }
+            }
+            ProgramStatement::Return { provenance, .. }
+                if returns.copies.contains_key(provenance) =>
+            {
+                edges.push(edge_from_provenance(
+                    returns.copies[provenance].clone(),
+                    FlowNode::new(body.symbol(), "return", "return"),
+                    "psm:return",
+                    provenance,
+                ));
+            }
+            ProgramStatement::Return {
                 value: Some(value),
                 provenance,
             } => add_expression_edges(
@@ -1142,15 +1280,17 @@ fn body_edges(body: &ProgramBody, statements: &[ProgramStatement], edges: &mut V
                 else_branch,
                 ..
             } => {
-                body_edges(body, then_branch, edges);
-                body_edges(body, else_branch, edges);
+                body_edges(body, then_branch, edges, returns);
+                body_edges(body, else_branch, edges, returns);
             }
             ProgramStatement::Match { arms, .. } => {
                 for arm in arms {
-                    body_edges(body, arm.body(), edges);
+                    body_edges(body, arm.body(), edges, returns);
                 }
             }
-            ProgramStatement::WhileLet { body: nested, .. } => body_edges(body, nested, edges),
+            ProgramStatement::WhileLet { body: nested, .. } => {
+                body_edges(body, nested, edges, returns);
+            }
         }
     }
 }
@@ -1438,11 +1578,50 @@ fn flow_site(provenance: &ProgramProvenance) -> (&str, u32, u32) {
     )
 }
 
+// A known label on a local before an opaque write cannot close a
+// return obligation. Propagate that uncertainty through static callers,
+// without inventing an alias edge or erasing an independent contradiction.
+fn unresolved_returns(
+    psm: &ProgramSemanticModel,
+    state_effect: &StateEffectAnalysisEvaluation,
+    mut pending: Vec<String>,
+) -> BTreeSet<String> {
+    pending.extend(
+        state_effect
+            .model()
+            .summaries()
+            .iter()
+            .filter(|s| s.has_unresolved_write())
+            .map(|s| s.symbol().to_owned()),
+    );
+    let mut reached = BTreeSet::new();
+    if pending.is_empty() {
+        return reached;
+    }
+    let mut callers = BTreeMap::<&str, Vec<&str>>::new();
+    for call in psm.calls() {
+        if let Some(callee) = call.callee() {
+            callers.entry(callee).or_default().push(call.caller());
+        }
+    }
+    while let Some(id) = pending.pop() {
+        if !reached.contains(&id) {
+            if let Some(sites) = callers.get(id.as_str()) {
+                pending.extend(sites.iter().map(|s| (*s).to_owned()));
+            }
+            reached.insert(id);
+        }
+    }
+    reached
+}
+
 fn check_sinks(
     psm: &ProgramSemanticModel,
     policy: &InformationFlowPolicy,
     contracts: &ResolvedFunctionContracts,
     facts: &BTreeMap<FlowNode, BTreeMap<String, BTreeSet<LabelFact>>>,
+    uncertain_returns: &BTreeSet<String>,
+    incomplete: &mut BTreeSet<String>,
 ) -> (Vec<InformationFlowViolation>, usize, usize, usize) {
     let symbols = psm
         .symbols()
@@ -1471,10 +1650,10 @@ fn check_sinks(
                 .get(&node)
                 .and_then(|by_facet| by_facet.get(requirement.facet()))
             else {
+                incomplete.insert(contract.symbol().into());
                 unknown += 1;
                 continue;
             };
-            checks += 1;
             let facet = policy
                 .facet(requirement.facet())
                 .expect("contract policy was validated");
@@ -1495,6 +1674,15 @@ fn check_sinks(
                 })
                 .cloned()
                 .collect::<Vec<_>>();
+            if contradicting.is_empty()
+                && matches!(requirement.target(), InformationFlowTarget::Return)
+                && uncertain_returns.contains(contract.symbol())
+            {
+                incomplete.insert(contract.symbol().into());
+                unknown += 1;
+                continue;
+            }
+            checks += 1;
             if contradicting.is_empty() {
                 continue;
             }
@@ -1734,6 +1922,7 @@ fn summaries(
     violations: &[InformationFlowViolation],
     field_edge_count: usize,
     native_sinks_proven: bool,
+    incomplete: &BTreeSet<String>,
 ) -> Vec<InformationFlowSummary> {
     let mut result = psm
         .symbols()
@@ -1784,7 +1973,10 @@ fn summaries(
             let has_unknown_calls = symbol.is_none_or(|s| symbol_has_unknown_calls(psm, s));
             let sink_verification = if violations.iter().any(|item| item.symbol == id) {
                 InformationFlowCoverage::Partial
-            } else if sinks.is_empty() || (symbol.is_none() && !native_sinks_proven) {
+            } else if sinks.is_empty()
+                || incomplete.contains(id)
+                || (symbol.is_none() && !native_sinks_proven)
+            {
                 InformationFlowCoverage::Unknown
             } else {
                 InformationFlowCoverage::Proven
@@ -1800,12 +1992,18 @@ fn summaries(
                 trusted_transitions,
                 uncertainty: if symbol.is_none() {
                     vec!["native_flow_only_exact_return_transfers".into()]
+                } else if incomplete.contains(id) {
+                    let mut reasons = vec!["incomplete_sink_flow".into()];
+                    if has_unknown_calls {
+                        reasons.push("opaque_or_unresolved_call_flow".into());
+                    }
+                    reasons
                 } else if has_unknown_calls {
                     vec!["opaque_or_unresolved_call_flow".into()]
                 } else {
                     Vec::new()
                 },
-                explicit_value_propagation: if symbol.is_some() {
+                explicit_value_propagation: if symbol.is_some() && !incomplete.contains(id) {
                     InformationFlowCoverage::Proven
                 } else {
                     InformationFlowCoverage::Partial

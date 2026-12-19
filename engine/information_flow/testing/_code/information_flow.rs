@@ -520,6 +520,79 @@ fn opaque_and_unresolved_outputs_remain_unknown() {
     assert_eq!(json(&evaluation)["coverage"]["unknown_sinks"], 1);
 }
 
+/// `T-AF-INFORMATION-FLOW-0001-R02-009`
+/// Fortress requirement: AF-INFORMATION-FLOW-0001-R02
+#[test]
+fn unresolved_writes_and_returned_transitions_keep_distinct_flow_evidence() {
+    use serde_json::json;
+    for (body, violations, unknown) in [
+        ("input", 1, 0),
+        ("let input=public;input", 0, 0),
+        ("let public=input;public", 1, 0),
+        ("let mut v=public; let a=&mut v; *a=input; v", 0, 1),
+        ("let mut v=public; let a=&mut v; *a=input; input", 1, 0),
+        ("scrub(input)", 0, 0),
+        ("ignore(input, public)", 0, 0),
+        ("callback(input)", 0, 1),
+        ("if allow {callback(input)} else {public}", 0, 1),
+        ("if allow {callback(input)} else {input}", 1, 0),
+        ("if allow {input} else {scrub(input)}", 1, 0),
+    ] {
+        let model = psm(&format!(
+            "fn ignore(_a:bool,b:bool)->bool{{b}}\nfn expose(input:bool, public:bool, allow:bool, callback:fn(bool)->bool)->bool{{{body}}}\nfn scrub(v:bool)->bool{{false}}\n"
+        ));
+        let sources = function_sources(
+            &model,
+            "AF-SAMPLE-0001",
+            &[
+                (
+                    "expose",
+                    flow(
+                        json!([{"target":{"kind":"parameter","name":"input"},"facet":"FLOW-CONFIDENTIALITY","level":"SECRET"},{"target":{"kind":"parameter","name":"public"},"facet":"FLOW-CONFIDENTIALITY","level":"PUBLIC"}]),
+                        json!([{"target":{"kind":"return"},"facet":"FLOW-CONFIDENTIALITY","maximum":"PUBLIC"}]),
+                        json!([]),
+                        json!([]),
+                    ),
+                ),
+                (
+                    "scrub",
+                    flow(
+                        json!([]),
+                        json!([]),
+                        json!([]),
+                        json!([{"kind":"declassification","input":{"kind":"parameter","name":"v"},"output":{"kind":"return"},"facet":"FLOW-CONFIDENTIALITY","from":"SECRET","to":"PUBLIC"}]),
+                    ),
+                ),
+            ],
+        );
+        let contracts = load_function_contracts(&model, sources).unwrap();
+        let result = evaluate(&model, &policy(), &contracts).unwrap();
+        let doc = json(&result);
+        assert_eq!(result.findings().len(), violations, "{body}");
+        assert_eq!(doc["coverage"]["unknown_sinks"], unknown, "{body}");
+        let summary = doc["summaries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["symbol"] == symbol_id(&model, "expose"))
+            .unwrap();
+        if unknown > 0 {
+            assert_eq!(summary["sink_verification"], "UNKNOWN");
+            assert_eq!(doc["coverage"]["sink_verification"], "PARTIAL");
+        }
+        if body == "scrub(input)" {
+            assert_eq!(summary["return_labels"][0]["level"], "PUBLIC");
+            assert!(
+                summary["return_labels"][0]["chain"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.as_str().unwrap().starts_with("trusted_Declassification:"))
+            );
+        }
+    }
+}
+
 /// `T-AF-INFORMATION-FLOW-0001-R03-001`
 /// Fortress requirement: AF-INFORMATION-FLOW-0001-R03
 #[test]

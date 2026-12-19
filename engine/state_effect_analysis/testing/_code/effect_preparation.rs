@@ -270,6 +270,7 @@ fn unchanged_effect_seeds_and_rounds_are_actually_reused() {
 #[test]
 fn direct_effect_changes_rebuild_reverse_dependencies_only_with_exact_witnesses() {
     adding_drop_invalidates_unchanged_owner();
+    indirect_write_invalidates_return_evidence();
     let before = psm(
         "pub fn stable() {}\npub fn leaf() { let _ = std::fs::read(\"a\"); }\npub fn caller() { leaf(); }\n",
     );
@@ -722,4 +723,35 @@ fn adding_drop_invalidates_unchanged_owner() {
         );
     }
     let _ = prepared(&before, Some(&updated));
+}
+
+fn indirect_write_invalidates_return_evidence() {
+    let before = psm("fn set(v:&mut bool){} fn forward(v:&mut bool){set(v);}");
+    let (_, prior, _) = prepared(&before, None);
+    let after = psm("fn set(v:&mut bool){*v=true;} fn forward(v:&mut bool){set(v);}");
+    let (result, updated, _) = prepared(&after, Some(&prior));
+    for (name, reason) in [
+        ("::set", "alias_or_unsupported_mutation"),
+        ("::forward", "transitive_opaque_effect"),
+    ] {
+        let id = after
+            .symbols()
+            .iter()
+            .find(|s| s.qualified_name().ends_with(name))
+            .unwrap()
+            .id();
+        let row = result
+            .model()
+            .summaries()
+            .iter()
+            .find(|s| s.symbol() == id)
+            .unwrap();
+        assert!(row.uncertainty().iter().any(|item| item == reason));
+    }
+    let (restored, _, _) = prepared(&before, Some(&updated));
+    assert!(restored.model().summaries().iter().all(|row| {
+        !row.uncertainty()
+            .iter()
+            .any(|item| item == "alias_or_unsupported_mutation")
+    }));
 }

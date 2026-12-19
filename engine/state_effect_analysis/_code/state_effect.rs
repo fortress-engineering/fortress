@@ -508,6 +508,12 @@ impl StateEffectSummary {
         &self.operation_summaries
     }
 
+    pub(crate) fn has_unresolved_write(&self) -> bool {
+        self.uncertainty
+            .iter()
+            .any(|reason| reason == "alias_or_unsupported_mutation")
+    }
+
     /// Returns claim-relevant uncertainty propagated through resolved call edges.
     #[must_use]
     pub fn uncertainty(&self) -> &[String] {
@@ -1700,7 +1706,12 @@ fn analyze_state_effects_with_summaries_core(
         digest_memo: crate::program_semantics::ModelDigestMemo::default(),
         schema: STATE_EFFECT_ANALYSIS_SCHEMA.into(),
         schema_version: STATE_EFFECT_ANALYSIS_SCHEMA_VERSION,
-        semantic_version: if psm.native_graphs().into_iter().flatten().any(|graph| {
+        semantic_version: if summaries
+            .iter()
+            .any(StateEffectSummary::has_unresolved_write)
+        {
+            "5.4.1"
+        } else if psm.native_graphs().into_iter().flatten().any(|graph| {
             graph
                 .state_accesses
                 .iter()
@@ -2347,6 +2358,18 @@ fn direct_effects_selected(
         )
     });
     for mutation in mutations {
+        // A dereference need not name a field. Retain uncertainty before
+        // restricting concrete state effects to known field writes.
+        if matches!(
+            mutation.target(),
+            ProgramPlace::Dereference { .. } | ProgramPlace::Unsupported { .. }
+        ) {
+            result
+                .entry(mutation.symbol().into())
+                .or_insert_with(empty_effect_work)
+                .uncertain
+                .insert("alias_or_unsupported_mutation".into());
+        }
         if mutation.target().field_name().is_none() {
             continue;
         }
@@ -2364,16 +2387,6 @@ fn direct_effects_selected(
             mutation.provenance().location().line(),
             mutation.provenance().location().column(),
         );
-        if matches!(
-            mutation.target(),
-            ProgramPlace::Dereference { .. } | ProgramPlace::Unsupported { .. }
-        ) {
-            result
-                .entry(mutation.symbol().into())
-                .or_insert_with(empty_effect_work)
-                .uncertain
-                .insert("alias_or_unsupported_mutation".into());
-        }
     }
     for symbol in symbols.values().filter(|symbol| {
         wanted(symbol.id()) && symbol.qualifiers().is_unsafe() && symbol.has_body()
