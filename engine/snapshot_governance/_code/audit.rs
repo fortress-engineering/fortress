@@ -5795,6 +5795,20 @@ fn application_from_stack_with_inputs(
     Ok(application)
 }
 
+fn authored_verification_bindings(
+    files: &SourceView,
+) -> Result<crate::provider_inputs::VerificationBindings, AuditError> {
+    let binding_path = "__fortress/governance/verification_bindings.json";
+    if let Some(bytes) = files.get(binding_path) {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|e| AuditError::ContractState(e.to_string().into()))?;
+        crate::provider_inputs::VerificationBindings::from_json_str(text)
+    } else {
+        crate::provider_inputs::VerificationBindings::compose(vec![])
+    }
+    .map_err(|e| AuditError::ContractState(e.to_string().into()))
+}
+
 fn application_provider_inputs(
     stack: &CertificationSemanticStack,
     binding: &crate::declaration::DeclarationBinding,
@@ -5807,15 +5821,7 @@ fn application_provider_inputs(
         .filter(|(_, requirement)| requirement.external_verification().is_some())
         .map(|(id, _)| id.clone())
         .collect::<BTreeSet<_>>();
-    let binding_path = "__fortress/governance/verification_bindings.json";
-    let authored = if let Some(bytes) = stack.observed_files.get(binding_path) {
-        let text = std::str::from_utf8(bytes)
-            .map_err(|e| AuditError::ContractState(e.to_string().into()))?;
-        crate::provider_inputs::VerificationBindings::from_json_str(text)
-    } else {
-        crate::provider_inputs::VerificationBindings::compose(vec![])
-    }
-    .map_err(|e| AuditError::ContractState(e.to_string().into()))?;
+    let authored = authored_verification_bindings(&stack.observed_files)?;
     let empty = crate::provider_inputs::EvidenceInputSet::compose(binding.clone(), vec![])
         .map_err(|e| AuditError::ContractState(e.to_string().into()))?;
     let unavailable = BTreeMap::new();
@@ -8026,7 +8032,8 @@ fn build_affected_snapshot(
     evidence_dependencies.extend(defeater_ids);
     evidence_dependencies.extend(governance_authority);
     if let Some(ccg) = prepared.ccg() {
-        add_verification_dependencies(ccg, &mut units, &mut evidence_dependencies)?;
+        let bindings = authored_verification_bindings(&prepared.observed_files)?;
+        add_verification_dependencies(ccg, &bindings, &mut units, &mut evidence_dependencies)?;
     }
     evidence_dependencies.push(standard_id.clone());
     units.push(affected_unit(
@@ -8550,6 +8557,7 @@ fn go_source_manifest_dependencies(
 /// source bytes. This index neither executes Tests nor admits prior results.
 fn add_verification_dependencies(
     ccg: &ContractCoherencyGraph,
+    bindings: &crate::provider_inputs::VerificationBindings,
     units: &mut Vec<AffectedUnit>,
     evidence: &mut Vec<String>,
 ) -> Result<(), AuditError> {
@@ -8579,15 +8587,25 @@ fn add_verification_dependencies(
             support.push(binding);
         }
         let key = format!("verification:requirement:{id}");
+        let intent = (
+            requirement.feature(),
+            requirement.statement(),
+            requirement.tests(),
+            requirement.external_verification(),
+        );
+        // Bind only the selected requirement's authored provider and selectors.
+        // Execution availability is assessed separately and cannot be reused here.
+        let digest = match bindings
+            .requirements
+            .binary_search_by(|b| b.requirement_id.as_str().cmp(id.as_str()))
+        {
+            Ok(index) => serialized_digest(&(intent, &bindings.requirements[index]))?,
+            Err(_) => serialized_digest(&intent)?,
+        };
         units.push(affected_unit(
             &key,
             AffectedUnitKind::CertificationObligation,
-            serialized_digest(&(
-                requirement.feature(),
-                requirement.statement(),
-                requirement.tests(),
-                requirement.external_verification(),
-            ))?,
+            digest,
             support,
         )?);
         evidence.push(key);

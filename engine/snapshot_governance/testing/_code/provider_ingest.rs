@@ -556,6 +556,7 @@ fn mixed_legacy_mapping_cannot_hide_external_intent_from_rust_only_qualification
     assert_eq!(requirement.status, CertificationStatus::Missing);
     assert!(requirement.reason.contains("external native"));
     check_external_certification(&fixture, &alleged);
+    check_external_binding_impact(&fixture);
 }
 
 // Exercise admission independently of the synthetic green legacy suite.
@@ -619,4 +620,39 @@ fn check_external_certification(
         assert!(requirement.evidence_refs.iter().any(|id| id == node.id()));
     }
     assert_eq!(runner.calls, 1);
+}
+
+fn check_external_binding_impact(fixture: &provider_fixture::NativeFixture) {
+    use fortress_core::affected_analysis::analyze_affected;
+    use fortress_core::audit::compile_repository_affected_snapshot;
+    use fortress_core::provider_inputs::VerificationBindings;
+    let original = compile_repository_affected_snapshot(&fixture.root).unwrap();
+    let mut changed = provider_fixture::NativeFixture::requirement();
+    changed.selectors[0].qualified_name = "test_math.MathTests.test_other".into();
+    let id = "verification:requirement:AF-NATIVE-0001-R01";
+    for requirements in [
+        vec![changed],
+        vec![],
+        vec![provider_fixture::NativeFixture::requirement()],
+    ] {
+        let bindings = VerificationBindings::compose(requirements).unwrap();
+        let equivalent = bindings
+            .requirements
+            .first()
+            .is_some_and(|b| b.selectors[0].qualified_name == "test_math.MathTests.test_add");
+        fixture.write(
+            "__fortress/governance/verification_bindings.json",
+            &serde_json::to_vec(&bindings).unwrap(),
+        );
+        let current = compile_repository_affected_snapshot(&fixture.root).unwrap();
+        let review = analyze_affected(&original, &current);
+        assert_eq!(review.affected().iter().any(|u| u.id() == id), !equivalent);
+        assert_eq!(review.reusable().iter().any(|unit| unit == id), equivalent);
+        assert!(
+            review
+                .reusable()
+                .iter()
+                .any(|unit| unit == "source:tests/legacy_verification.rs")
+        );
+    }
 }
