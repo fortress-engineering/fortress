@@ -56,6 +56,7 @@ fn unknown_context_is_not_empty_context() {
 #[test]
 fn feature_target_keys_do_not_alias() {
     selected_cargo_context_requires_a_unique_manifest_target();
+    same_name_dependencies_keep_distinct_callees();
     let base = one_package("pub fn start() {}");
     let default_model = compile_program_semantic_model(&base).expect("default context compiles");
     let changed = base.with_selected_context(
@@ -1590,5 +1591,60 @@ fn selected_cargo_context_requires_a_unique_manifest_target() {
     ] {
         assert_ne!(first.source_identity(), other.source_identity());
         assert_ne!(context.digest(), other.program_context().digest());
+    }
+}
+
+fn same_name_dependencies_keep_distinct_callees() {
+    let base = input(
+        &[
+            (
+                "first/Cargo.toml",
+                "[package]\nname='provider'\nversion='1.0.0'\n",
+            ),
+            ("first/src/lib.rs", "pub fn value()->u8 { 1 }"),
+            (
+                "second/Cargo.toml",
+                "[package]\nname='provider'\nversion='2.0.0'\n",
+            ),
+            ("second/src/lib.rs", "pub fn value()->u8 { 2 }"),
+            (
+                "client/Cargo.toml",
+                "[package]\nname='client'\nversion='1.0.0'\n[dependencies]\nleft={package='provider',path='../first'}\nright={package='provider',path='../second'}\n",
+            ),
+            (
+                "client/src/main.rs",
+                "fn main(){let a=left::value();let b=right::value();}",
+            ),
+        ],
+        &[
+            ("PF-PSM-FIXTURE", ""),
+            ("AF-FIRST-0001", "first"),
+            ("AF-SECOND-0001", "second"),
+            ("AF-CLIENT-0001", "client"),
+        ],
+        &[],
+        &[],
+    );
+    let model = compile_program_semantic_model(&base).unwrap();
+    assert_eq!(model.calls().len(), 2);
+    for (reference, path) in [
+        ("left::value", "first/src/lib.rs"),
+        ("right::value", "second/src/lib.rs"),
+    ] {
+        let call = model
+            .calls()
+            .iter()
+            .find(|c| {
+                c.evidence()
+                    .iter()
+                    .any(|e| e.reference().replace(' ', "") == reference)
+            })
+            .unwrap();
+        let symbol = model
+            .symbols()
+            .iter()
+            .find(|s| Some(s.id()) == call.callee())
+            .unwrap();
+        assert_eq!(symbol.source_path(), path);
     }
 }

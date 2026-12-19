@@ -146,7 +146,9 @@ struct CargoDependencyDetail {
 
 #[derive(Clone)]
 struct CargoPackage {
+    // Semantic key. Preserve historical names where they identify one package.
     name: String,
+    declared_name: String,
     manifest_path: String,
     lib_name: String,
     lib_root: Option<String>,
@@ -1846,7 +1848,8 @@ fn package_from_document(
         })
         .collect();
     CargoPackage {
-        name: package.name,
+        name: package.name.clone(),
+        declared_name: package.name,
         manifest_path: manifest_path.into(),
         lib_name,
         lib_root,
@@ -1914,6 +1917,19 @@ fn resolve_cargo_target_path(
 }
 
 fn resolve_dependencies(packages: &mut [CargoPackage]) {
+    let mut names = BTreeSet::new();
+    let mut repeated = BTreeSet::new();
+    for package in packages.iter() {
+        if !names.insert(&package.declared_name) {
+            repeated.insert(package.declared_name.clone());
+        }
+    }
+    // Qualify every participant, so manifest order cannot select a winner.
+    for package in packages.iter_mut() {
+        if repeated.contains(&package.declared_name) {
+            package.name = format!("{}@{}", package.declared_name, package.manifest_path);
+        }
+    }
     let known: BTreeMap<String, String> = packages
         .iter()
         .map(|package| (package.manifest_path.clone(), package.name.clone()))
@@ -1932,18 +1948,20 @@ fn resolve_dependencies(packages: &mut [CargoPackage]) {
 }
 
 fn cargo_target_identity(package: &CargoPackage, target: &CargoTarget) -> String {
-    format!("{}/{}:{}", package.name, target.kind, target.crate_name)
+    format!(
+        "{}/{}:{}",
+        package.declared_name, target.kind, target.crate_name
+    )
 }
 
-fn derive_program_context(
-    packages: &[CargoPackage],
-    files: &BTreeMap<String, &[u8]>,
+fn selected_manifest<'a>(
+    packages: &'a [CargoPackage],
     input: &ProgramSemanticInput,
-) -> Result<ProgramContext, ProgramSemanticError> {
+) -> Result<Option<&'a str>, ProgramSemanticError> {
     let selected = input.selected_context();
     // Resolve once before assigning any configuration. Independent Cargo
     // manifests may use the same package, target kind and crate name.
-    let chosen = if let Some(selection) = selected {
+    Ok(if let Some(selection) = selected {
         let mut matches = packages
             .iter()
             .filter(|package| {
@@ -1967,7 +1985,16 @@ fn derive_program_context(
         Some(first.0.manifest_path.as_str())
     } else {
         None
-    };
+    })
+}
+
+fn derive_program_context(
+    packages: &[CargoPackage],
+    files: &BTreeMap<String, &[u8]>,
+    input: &ProgramSemanticInput,
+) -> Result<ProgramContext, ProgramSemanticError> {
+    let selected = input.selected_context();
+    let chosen = selected_manifest(packages, input)?;
     let lock_inputs = files
         .iter()
         .filter(|(path, _)| path.rsplit('/').next() == Some("Cargo.lock"))
@@ -1991,9 +2018,14 @@ fn derive_program_context(
                 "sha256:{:x}",
                 Sha256::digest(files[package.manifest_path.as_str()])
             );
-            let dependency_bytes =
-                serde_json::to_vec(&(&dependencies, &lock_inputs, &manifest_digest))
-                    .expect("dependency facts serialize");
+            let facts = (&dependencies, &lock_inputs, &manifest_digest);
+            let dependency_bytes = if package.name == package.declared_name {
+                serde_json::to_vec(&facts)
+            } else {
+                // Invalidate preparations that used an ambiguous package namespace.
+                serde_json::to_vec(&(&package.name, facts))
+            }
+            .expect("dependency facts serialize");
             let dependency_digest = format!("sha256:{:x}", Sha256::digest(dependency_bytes));
             package.targets.iter().map(move |target| {
                 let target_identity = cargo_target_identity(package, target);
@@ -2011,7 +2043,7 @@ fn derive_program_context(
                     ContextKnowledge::Unknown
                 };
                 ProgramPackageContext::new(
-                    format!("{}@{}", package.name, package.manifest_path),
+                    format!("{}@{}", package.declared_name, package.manifest_path),
                     target_identity,
                     features,
                     cfg,
