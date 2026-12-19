@@ -346,8 +346,20 @@ fn partial_or_conflicting_source_inventories_never_produce_static_success() {
     use PythonStaticImportError as Error;
     let key = evaluation('c');
     let unsupported_view = view_with(&[("A/chosen.pyd", b"not an executable")]);
-    let alias_view = view_with(&[("A/CHOSEN.py", b"competing case spelling")]);
-    let impossible_view = view_with(&[("A", b"physical root cannot also be a file")]);
+    // The shared view rejects impossible inventories before resolver admission.
+    for conflict in ["A/CHOSEN.py", "A"] {
+        let rejected = SourceView::from_bytes([
+            (DEFAULT_ORIGIN, b"import chosen\n".to_vec()),
+            ("A/chosen.py", b"x=1\n".to_vec()),
+            (conflict, Vec::new()),
+        ]);
+        assert!(matches!(
+            rejected,
+            Err(fortress_core::observation::SourceViewError::DuplicatePath(
+                _
+            ))
+        ));
+    }
     let assess = |view: &SourceView| {
         let facts = lexical(view, &key, DEFAULT_ORIGIN, "import chosen", false);
         let roots = admit_roots(&configuration(view, &key, &json!(["A"]))).expect("exact scope");
@@ -356,14 +368,6 @@ fn partial_or_conflicting_source_inventories_never_produce_static_success() {
     assert!(matches!(
         assess(&unsupported_view),
         Err(Error::UnsupportedRootContent)
-    ));
-    assert!(matches!(
-        assess(&alias_view),
-        Err(Error::AmbiguousInventory)
-    ));
-    assert!(matches!(
-        assess(&impossible_view),
-        Err(Error::AmbiguousInventory)
     ));
     let oversize = SourceView::from_bytes(
         std::iter::once((DEFAULT_ORIGIN.to_owned(), b"import chosen\n".to_vec()))
