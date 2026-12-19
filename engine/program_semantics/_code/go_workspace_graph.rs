@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::implementation_observation::{SourceOwnership, SourceOwnershipAuthority};
+use crate::implementation_observation::{
+    NativeDependencyFile, NativeDependencyOccurrence, SourceOwnership, SourceOwnershipAuthority,
+};
 use crate::program_semantics::go_observation::GoSelectedTestInventory;
 use crate::program_semantics::native_graph::{
     NativeGraphCall, NativeGraphDeclaration, NativeGraphPackage, NativeGraphSpan,
@@ -107,6 +109,69 @@ struct PredicatePath {
 }
 
 impl GoNativeWorkspaceObservation {
+    // Internal tests can call production declarations without an import.
+    // Attribute only a compiler-bound target in the selected production set,
+    // never a same-package test helper or a dynamic call.
+    pub(crate) fn internal_test_references<'a>(
+        &self,
+        tests: &'a [GoSelectedTestInventory],
+    ) -> Result<Vec<(NativeDependencyOccurrence<'a>, &'a str)>, GoObservationError> {
+        let mut declarations = BTreeMap::new();
+        for package in &self.observation.observed_packages {
+            for decl in &package.declarations {
+                let key = (
+                    package.import_path.as_str(),
+                    decl.receiver_type.as_deref(),
+                    decl.name.as_str(),
+                );
+                declarations
+                    .entry(key)
+                    .and_modify(|unique| *unique = false)
+                    .or_insert(decl.implementation == Implementation::SourceBody);
+            }
+        }
+        let mut result = Vec::new();
+        for inventory in tests {
+            let package = inventory.package_path();
+            for file in inventory.profiles.iter().filter(|file| !file.external) {
+                for call in file.bodies.values().flat_map(|body| &body.calls) {
+                    let Some(name) = call.name.as_deref() else {
+                        continue;
+                    };
+                    if call.package.as_deref() != Some(package)
+                        || declarations.get(&(package, call.receiver.as_deref(), name))
+                            != Some(&true)
+                    {
+                        continue;
+                    }
+                    if result.len() >= super::MAX_RECORDS {
+                        return Err(GoObservationError::ResourceLimit);
+                    }
+                    let evidence = file
+                        .body_ref
+                        .as_deref()
+                        .ok_or(GoObservationError::InvalidResponse)?;
+                    result.push((
+                        NativeDependencyOccurrence {
+                            file: NativeDependencyFile {
+                                path: &file.path,
+                                sha256: &file.digest,
+                            },
+                            start_byte: call.offset,
+                            end_byte: call
+                                .offset
+                                .checked_add(1)
+                                .ok_or(GoObservationError::InvalidResponse)?,
+                            reference: package,
+                        },
+                        evidence,
+                    ));
+                }
+            }
+        }
+        Ok(result)
+    }
+
     // Preserve the historical envelope and analyzer identity for the facts
     // actually emitted. Several independent Go revisions share PSM v10.
     pub(in crate::program_semantics) fn model_identity(

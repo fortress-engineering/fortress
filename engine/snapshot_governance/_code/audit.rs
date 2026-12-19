@@ -6390,25 +6390,27 @@ fn certification_behavior_inputs(
             targets,
         });
     }
-    let environmental_value = serde_json::to_value(
-        stack
-            .models
-            .environmental
-            .model()
-            .failure_test_obligations(),
-    )
-    .map_err(CertificationError::Json)
-    .map_err(AuditError::Certification)?;
-    for obligation in environmental_value.as_array().into_iter().flatten() {
-        let id = required_string(obligation, "id")?;
-        let provenance = required_string(obligation, "contract_provenance")?;
-        let path = provenance.split('#').next().unwrap_or(&provenance);
-        let owner = owner_for_path(&stack.ccg, path)?;
+    let environment = stack.models.environmental.model();
+    let owners = environment
+        .operations()
+        .iter()
+        .map(|op| (op.operation(), op.boundary_module()))
+        .collect::<BTreeMap<_, _>>();
+    for obligation in environment.failure_test_obligations() {
+        let owner = owners.get(obligation.operation()).ok_or_else(|| {
+            AuditError::ContractState(
+                format!(
+                    "unknown environmental operation `{}`",
+                    obligation.operation()
+                )
+                .into(),
+            )
+        })?;
         generated.push(GeneratedVerificationInput {
-            id: id.clone(),
-            testing_module: testing_module_for_owner(&stack.ccg, &owner)?,
+            id: obligation.id().into(),
+            testing_module: testing_module_for_owner(&stack.ccg, owner)?,
             kind: GeneratedVerificationKind::Environmental,
-            targets: vec![id],
+            targets: vec![obligation.id().into()],
         });
     }
     generated.sort_by(|left, right| left.id.cmp(&right.id));
@@ -6540,7 +6542,11 @@ pub fn certification_verification_bindings(
                             .into(),
                         )
                     })?;
-                let test_owner = owner_for_path(ccg, fact.path())?;
+                let test_owner = ccg.testing_module_for_source(fact.path()).ok_or_else(|| {
+                    AuditError::ContractState(
+                        format!("verification Test `{test}` has no selected Testing Module").into(),
+                    )
+                })?;
                 if test_owner != testing_module {
                     return Err(AuditError::ContractState(
                         format!("verification binding `{}` Test `{test}` belongs to `{test_owner}`, not `{testing_module}`", record.obligation).into(),

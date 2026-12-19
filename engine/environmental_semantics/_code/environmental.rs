@@ -146,6 +146,15 @@ pub struct FailureTestObligation {
     contract_provenance: String,
 }
 
+impl FailureTestObligation {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+    pub(crate) fn operation(&self) -> &str {
+        &self.operation
+    }
+}
+
 /// One compiled outcome and its handling/retry/security consequences.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct EnvironmentalOutcomeSummary {

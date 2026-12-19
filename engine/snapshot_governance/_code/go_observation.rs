@@ -766,6 +766,48 @@ impl WorkspaceTestImports<'_> {
                 });
             }
         }
+        let references = self.receipt.internal_test_references(inventories)?;
+        let mut bodies = BTreeSet::new();
+        let mut included_packages = BTreeSet::new();
+        for (occurrence, evidence) in references {
+            let target = packages
+                .get(occurrence.reference)
+                .filter(|files| !files.is_empty())
+                .ok_or(GoObservationError::InvalidResponse)?;
+            paths.insert(occurrence.file.path);
+            bodies.insert(evidence);
+            if included_packages.insert(occurrence.reference) {
+                paths.extend(target.iter().map(|file| file.path));
+            }
+            endpoints.push(NativeDependencyEndpoint {
+                occurrence,
+                target: NativeDependencyTarget::GoClosedPackage(target),
+            });
+        }
+        let mut context_digest = self.test_import_digest(inventories, uses_replacement);
+        if !bodies.is_empty() {
+            let material = format!(
+                "go-test-package-references-v1\n{context_digest}\n{}\n{}",
+                self.receipt.dependency_receipt_identity(),
+                bodies.iter().copied().collect::<Vec<_>>().join("\n")
+            );
+            context_digest = crate::affected_analysis::sha256(material.as_bytes());
+        }
+        self.project_test_references(
+            paths,
+            &endpoints,
+            &context_digest,
+            if bodies.is_empty() { "0.1.0" } else { "0.2.0" },
+        )
+    }
+
+    fn project_test_references(
+        &mut self,
+        paths: BTreeSet<&str>,
+        endpoints: &[NativeDependencyEndpoint<'_>],
+        context_digest: &str,
+        version: &str,
+    ) -> Result<(), GoObservationError> {
         let (input, diagnostics) =
             crate::native_observation::dependency_input(self.view, self.binding, paths)
                 .map_err(source_failure)?;
@@ -776,18 +818,17 @@ impl WorkspaceTestImports<'_> {
         }) {
             return Err(GoObservationError::UnsupportedContext);
         }
-        let context_digest = self.test_import_digest(inventories, uses_replacement);
         let context = NativeDependencyContext {
             snapshot_fingerprint: &self.binding.source_fingerprint,
             source_view_sha256: self.view.digest(),
             authority_sha256: &self.binding.authority_digest,
-            context_sha256: &context_digest,
+            context_sha256: context_digest,
         };
         let admitted = NativeDependencyBatch {
             language: NativeDependencyLanguage::Go,
             context,
-            observation_sha256: &context_digest,
-            endpoints: &endpoints,
+            observation_sha256: context_digest,
+            endpoints,
         };
         let projection = adapt_native_dependencies(&input, context, &admitted)
             .map_err(|_| GoObservationError::InvalidResponse)?;
@@ -802,7 +843,7 @@ impl WorkspaceTestImports<'_> {
         *self.observed = Some(ObservedImplementation::from_facts(
             &self.binding.source_fingerprint,
             "fortress-go-compiler-workspace-and-test-imports",
-            "0.1.0",
+            version,
             facts,
             issues,
         ));
