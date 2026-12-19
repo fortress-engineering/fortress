@@ -269,6 +269,7 @@ fn unchanged_effect_seeds_and_rounds_are_actually_reused() {
 /// Fortress requirement: AF-STATE-EFFECT-ANALYSIS-0001-R07
 #[test]
 fn direct_effect_changes_rebuild_reverse_dependencies_only_with_exact_witnesses() {
+    adding_drop_invalidates_unchanged_owner();
     let before = psm(
         "pub fn stable() {}\npub fn leaf() { let _ = std::fs::read(\"a\"); }\npub fn caller() { leaf(); }\n",
     );
@@ -689,4 +690,36 @@ fn changed_call_join_and_deleted_symbols_use_full_effect_reconstruction() {
     let (_, _, work) = prepared(&deleted, Some(&previous));
     assert!(work.full_reevaluation_required);
     assert_eq!(work.reused_direct_units, 0);
+}
+
+fn adding_drop_invalidates_unchanged_owner() {
+    let source = "struct Writer; fn own(){let _writer=Writer;} fn caller(){own();} fn other(){}";
+    let before = psm(source);
+    let (_, previous, _) = prepared(&before, None);
+    let after = psm(&format!(
+        "{source} impl Drop for Writer {{fn drop(&mut self){{let _=std::fs::write(\"w\",b\"x\");}}}}"
+    ));
+    let (evaluation, updated, _) = prepared(&after, Some(&previous));
+    for (suffix, reason) in [
+        ("::own", "implicit_destructor"),
+        ("::caller", "transitive_opaque_effect"),
+    ] {
+        let symbol = after
+            .symbols()
+            .iter()
+            .find(|s| s.qualified_name().ends_with(suffix))
+            .unwrap();
+        let row = evaluation
+            .model()
+            .summaries()
+            .iter()
+            .find(|s| s.symbol() == symbol.id())
+            .unwrap();
+        assert!(row.uncertainty().iter().any(|u| u == reason));
+        assert!(
+            !row.transitive_effects()
+                .contains(&FunctionEffect::FilesystemWrite)
+        );
+    }
+    let _ = prepared(&before, Some(&updated));
 }

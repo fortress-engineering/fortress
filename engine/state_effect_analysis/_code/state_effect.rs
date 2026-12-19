@@ -2274,6 +2274,16 @@ fn direct_effects(
     direct_effects_selected(psm, symbols, catalog, instantiations, None)
 }
 
+// The native inventory establishes a drop obligation, not execution of
+// its body. A move or forget may prevent the destructor from running.
+fn implicit_destructor_owners(psm: &ProgramSemanticModel) -> BTreeSet<&str> {
+    psm.operation_inventory()
+        .iter()
+        .filter(|site| site.category() == "implicit_destructor")
+        .map(crate::program_semantics::SyntacticOperation::enclosing_symbol)
+        .collect()
+}
+
 #[allow(clippy::too_many_lines)]
 fn direct_effects_selected(
     psm: &ProgramSemanticModel,
@@ -2288,6 +2298,11 @@ fn direct_effects_selected(
         .filter(|id| wanted(id))
         .map(|id| ((*id).into(), empty_effect_work()))
         .collect::<BTreeMap<_, _>>();
+    for owner in implicit_destructor_owners(psm) {
+        if let Some(work) = result.get_mut(owner) {
+            work.uncertain.insert_borrowed("implicit_destructor");
+        }
+    }
     let mut site_ordinals = OperationSiteOrdinals::default();
     let mut state_reads = psm
         .state_reads()
@@ -2819,6 +2834,7 @@ fn prepare_effect_work(
     let mut reads_by_symbol: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     let mut mutations_by_symbol: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     let mut bodies_by_symbol: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+    let destructors = implicit_destructor_owners(psm);
     let mut calls_by_symbol: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     let mut catalog_by_operation: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     for read in psm.state_reads() {
@@ -2887,6 +2903,7 @@ fn prepare_effect_work(
             reads_by_symbol.get(id),
             mutations_by_symbol.get(id),
             bodies_by_symbol.get(id),
+            destructors.contains(*id),
             calls,
             relevant_catalog,
             catalog.id(),
