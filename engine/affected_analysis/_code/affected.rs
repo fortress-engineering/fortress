@@ -75,7 +75,7 @@ pub fn classify_authority_path(path: &str) -> AuthorityInputKind {
         AuthorityInputKind::ProjectConfiguration
     } else if path == "__fortress/governance/finding_governance.json" {
         AuthorityInputKind::FindingGovernance
-    } else if path == crate::control_layout::VERIFICATION_BINDINGS_PATH {
+    } else if path == "__fortress/governance/verification_bindings.json" {
         AuthorityInputKind::VerificationBindings
     } else if path == "contract.json" || path.ends_with("/contract.json") {
         AuthorityInputKind::ModuleContract
