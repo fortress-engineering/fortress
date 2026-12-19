@@ -76,4 +76,4 @@ Selects two reviewed isolated CPython profiles for conditional `os.getenv` looku
 
 ### [Go resource operations](../_data/go_resource_catalog_v1.json)
 
-The workspace consumer binds Go's standard `net.Dial`, `net.Listen` and `os.Remove` to the selected compiler, target, package source and export set. The [native controls](../testing/_data/go_resource_reference_v1.json) exercise a loopback transfer and deferred removal on Windows and Linux. These partial summaries identify an operation when reached. Success, ordering, resource lifetime and the upper bound remain unresolved.
+The workspace consumer binds Go's standard `net.Dial`, `net.Listen` and `os.Remove` to the selected compiler, target, package source and export set. The native controls in `TEST-STATE-EFFECT-ANALYSIS-0001` exercise a loopback transfer and deferred removal on Windows and Linux. These partial summaries identify an operation when reached. Success, ordering, resource lifetime and the upper bound remain unresolved.

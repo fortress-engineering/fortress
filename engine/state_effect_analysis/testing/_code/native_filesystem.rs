@@ -578,10 +578,7 @@ fn native_effects_have_no_stale_or_malformed_positive_paths() {
 
 fn resource_operations_bind_independent_go_results() {
     use fortress_core::state_effect_analysis::OperationSummaryCatalog;
-    let catalog = OperationSummaryCatalog::from_json_str(include_str!(
-        "../../_data/go_resource_catalog_v1.json"
-    ))
-    .unwrap();
+    let catalog = OperationSummaryCatalog::go_resources().unwrap();
     let witness: Value =
         serde_json::from_str(include_str!("../_data/go_resource_reference_v1.json")).unwrap();
     let source = witness["source"].as_str().unwrap();

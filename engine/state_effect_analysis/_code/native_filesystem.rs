@@ -31,6 +31,14 @@ impl OperationSummaryCatalog {
     pub fn go_environment() -> Result<Self, OperationSummaryError> {
         Self::from_json_str(ENVIRONMENT_CATALOG)
     }
+
+    /// Loads the installed Go network and removal summaries used by native effect analysis.
+    ///
+    /// # Errors
+    /// Returns the catalog validation error if the installed summaries are invalid.
+    pub fn go_resources() -> Result<Self, OperationSummaryError> {
+        Self::from_json_str(RESOURCE_CATALOG)
+    }
 }
 
 /// Identity of the installed bytes that can affect native operation selection.
