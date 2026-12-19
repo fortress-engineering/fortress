@@ -117,6 +117,8 @@ Validates an exact closed Go source request and the bounded native response from
 
 ### [`collector.go`](../_code/collector.go)
 
+The separately selected command-source v1 mode reports physical import and declaration sites for one exact named-file command input. It cannot establish build membership, dependency resolution or test execution. Those require independent evidence.
+
 Uses the Go standard library parser and type checker to observe one explicit source-only package. The reviewed host builds and selects this helper separately. It reads a bounded request on stdin and writes one bounded JSON frame to stdout. It runs no project code, package resolver, compiler or subprocess. Explicit Go 1.17 and 1.22 contexts on Windows and Linux amd64 are admitted. The closed observation refuses dependency, build directive, test, generated/foreign and unsupported context. Declaration-site resolutions and syntactic activation markers do not establish execution, control flow, effects, or stable cross-revision symbol identity.
 
 ### [`go_body.go`](../_code/go_body.go)

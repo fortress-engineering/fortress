@@ -594,8 +594,101 @@ func observe(raw []byte) response {
 	return project(req, positions, files, intermediate)
 }
 
+// Command syntax is independent of package resolution. Only the selected
+// host can join it to compiler evidence for all groups containing this file.
+type commandSite struct {
+	Kind string     `json:"kind"`
+	Name string     `json:"name"`
+	Span sourceSpan `json:"span"`
+}
+type commandSyntax struct {
+	Version int           `json:"schema_version"`
+	Request string        `json:"request_sha256"`
+	File    identity      `json:"file"`
+	Sites   []commandSite `json:"sites"`
+}
+
+func observeCommandSource(raw []byte) (commandSyntax, error) {
+	req, code := decodeRequest(raw)
+	if code != "" || len(req.Files) != 1 || req.PackagePath != "command-line-arguments" || req.GoVersion != "go1.22" || req.TargetOS != runtime.GOOS || req.TargetArch != runtime.GOARCH {
+		return commandSyntax{}, errors.New("invalid command source context")
+	}
+	source := req.Files[0]
+	positions := token.NewFileSet()
+	f, err := parser.ParseFile(positions, source.Path, source.bytes, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil || f.Name.Name != "main" || strings.HasSuffix(source.Path, "_test.go") || ast.IsGenerated(f) || directive(f) != "" {
+		return commandSyntax{}, errors.New("unsupported command source")
+	}
+	result := commandSyntax{Version: 1, Request: sha(raw), File: identity{source.Path, source.SHA256}}
+	add := func(kind, name string, node ast.Node) {
+		result.Sites = append(result.Sites, commandSite{kind, name, span(positions, node.Pos(), node.End())})
+	}
+	add("PACKAGE_CLAUSE", f.Name.Name, f.Name)
+	for _, entry := range f.Imports {
+		target, err := strconv.Unquote(entry.Path.Value)
+		if err != nil || target == "C" || !validSlashPath(target) {
+			return commandSyntax{}, errors.New("unsupported command import")
+		}
+		add("IMPORT_DECLARATION", target, entry.Path)
+	}
+	for _, d := range f.Decls {
+		switch decl := d.(type) {
+		case *ast.FuncDecl:
+			if decl.Body == nil {
+				return commandSyntax{}, errors.New("command body unavailable")
+			}
+			kind := "FUNCTION"
+			if decl.Recv != nil {
+				kind = "METHOD"
+			}
+			add(kind, decl.Name.Name, decl.Name)
+		case *ast.GenDecl:
+			for _, s := range decl.Specs {
+				switch spec := s.(type) {
+				case *ast.TypeSpec:
+					add("TYPE", spec.Name.Name, spec.Name)
+				case *ast.ValueSpec:
+					kind := "VARIABLE"
+					if decl.Tok == token.CONST {
+						kind = "CONSTANT"
+					}
+					for _, name := range spec.Names {
+						add(kind, name.Name, name)
+					}
+				}
+			}
+		}
+	}
+	if len(result.Sites) > maxRecords {
+		return commandSyntax{}, errors.New("command site limit")
+	}
+	return result, nil
+}
+
+func writeCommandSource(raw []byte) {
+	result, err := observeCommandSource(raw)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	wire, err := json.Marshal(result)
+	if err != nil || len(wire)+1 > maxWireBytes {
+		os.Exit(2)
+	}
+	if _, err = os.Stdout.Write(append(wire, '\n')); err != nil {
+		os.Exit(2)
+	}
+}
+
 func main() {
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxWireBytes+1))
+	if len(os.Args) == 2 && os.Args[1] == "--observe-go-command-source-v1" {
+		if err != nil || len(raw) > maxWireBytes {
+			os.Exit(2)
+		}
+		writeCommandSource(raw)
+		return
+	}
 	var result response
 	switch {
 	case err != nil:
