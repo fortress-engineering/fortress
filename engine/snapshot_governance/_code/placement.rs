@@ -2,11 +2,16 @@
 
 pub(crate) const MODULE_RULE_SOURCE: &str = include_str!("../_data/module_rule.json");
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::contract_coherency::{ContentRepresentation, ContractCoherencyGraph};
+use crate::filing::{FilingGrammar, FilingInventoryEntry, analyze_filing_inventory};
 use crate::filing::{FilingSystemProfiles, ProjectFilingModel, analyze_project_filing_system};
 use crate::finding::{
     CanonicalFinding, EvaluatorProvenance, FindingCategory, FindingError, FindingLocation,
     FindingOccurrence, RuleFindingDefinition,
 };
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 /// Stable identity of the recursive Fortress Module and Element grammar.
@@ -93,3 +98,216 @@ pub fn findings_from_model(
 }
 
 pub use crate::filing::is_lexical_name;
+
+/// Structural evidence for one declared set of governed files. No execution,
+/// certification or independent factual determination follows from this result.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ContentAssessment {
+    /// Canonical physical structure, including terminal Module eligibility.
+    pub filing: ProjectFilingModel,
+    /// Exact per-file conclusions and missing declarations or inputs.
+    pub observations: BTreeMap<String, ContentObservation>,
+}
+
+/// Scoped evidence for filing. Unsupported content remains distinct from invalid bytes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ContentObservation {
+    /// The observed deliverable has substantive content and satisfies its structural checks.
+    Substantive {
+        /// Directly observed repository-relative dependencies.
+        references: Vec<String>,
+    },
+    /// Required content is missing or structurally invalid.
+    Invalid {
+        /// Material reason that admission failed.
+        reason: String,
+    },
+    /// No affirmative determination is available for this material.
+    Unresolved {
+        /// Missing interpretation or verification input.
+        reason: String,
+    },
+}
+
+/// Assesses physical collection membership and payloads on one immutable inventory.
+/// The caller supplies a graph compiled under the selected Standard. Every contract
+/// is checked against the current bytes before its declarations can support a Module.
+///
+/// # Errors
+///
+/// Rejects the wrong edition, substituted contracts and missing physical owners.
+pub fn assess_governed_content(
+    files: &BTreeMap<String, Vec<u8>>,
+    graph: &ContractCoherencyGraph,
+) -> Result<ContentAssessment, String> {
+    if graph.standard_edition() != "1.0.0-draft.4" {
+        return Err("governed content requires Standard 1.0.0-draft.4".into());
+    }
+    if !graph.modules().values().any(|m| {
+        m.path().is_empty()
+            && m.contract()
+                .ecosystem()
+                .is_some_and(|e| e.standard().id() == "STD-FORTRESS-ENGINEERING")
+    }) {
+        return Err("missing canonical Fortress root contract".into());
+    }
+    for module in graph.modules().values() {
+        let path = module.contract_path();
+        if files
+            .get(path)
+            .is_none_or(|bytes| format!("sha256:{:x}", Sha256::digest(bytes)) != module.digest())
+        {
+            return Err(format!("missing or substituted Module contract at {path}"));
+        }
+    }
+    let paths = files.keys().cloned().collect::<Vec<_>>();
+    let mut observations = BTreeMap::new();
+    let filing = analyze_filing_inventory(
+        &paths,
+        &FilingSystemProfiles::standard(),
+        FilingGrammar::Universal,
+        |entries| {
+            Some(inspect_collections(
+                entries,
+                files,
+                graph,
+                &mut observations,
+            ))
+        },
+    );
+    let owners = graph
+        .modules()
+        .values()
+        .map(crate::contract_coherency::ResolvedModule::path)
+        .collect::<BTreeSet<_>>();
+    for module in filing.modules() {
+        let path = module.path();
+        if !owners.contains(if path == "." { "" } else { path }) {
+            return Err(format!("missing physical Module contract at {path}"));
+        }
+    }
+    Ok(ContentAssessment {
+        filing,
+        observations,
+    })
+}
+
+fn inspect_collections(
+    entries: &[FilingInventoryEntry],
+    files: &BTreeMap<String, Vec<u8>>,
+    graph: &ContractCoherencyGraph,
+    observations: &mut BTreeMap<String, ContentObservation>,
+) -> BTreeSet<String> {
+    let mut groups = BTreeMap::<(&str, String), Vec<&str>>::new();
+    let mut owners = BTreeSet::new();
+    for entry in entries {
+        let owner = if entry.module() == "." {
+            ""
+        } else {
+            entry.module()
+        };
+        if entry.element() == "code"
+            && std::str::from_utf8(&files[entry.path()])
+                .is_ok_and(crate::documentation::substantive_payload)
+        {
+            owners.insert(owner.to_owned());
+        }
+        if let Some(scope) = entry.content_scope() {
+            groups.entry((owner, scope)).or_default().push(entry.path());
+        }
+    }
+    for module in graph.modules().values() {
+        for declaration in module.contract().content() {
+            let owner = module.path();
+            let scope = &declaration.scope;
+            let Some(paths) = groups.remove(&(owner, scope.clone())) else {
+                let path = if owner.is_empty() {
+                    scope.clone()
+                } else {
+                    format!("{owner}/{scope}")
+                };
+                observations.insert(
+                    path,
+                    ContentObservation::Invalid {
+                        reason: "declared collection is empty or absent".into(),
+                    },
+                );
+                continue;
+            };
+            for path in paths {
+                let observation = inspect_payload(path, files, &declaration.representation);
+                if matches!(observation, ContentObservation::Substantive { .. }) {
+                    owners.insert(owner.to_owned());
+                }
+                observations.insert(path.to_owned(), observation);
+            }
+        }
+    }
+    for path in groups.into_values().flatten() {
+        observations.insert(
+            path.to_owned(),
+            ContentObservation::Unresolved {
+                reason: "no declared content responsibility".into(),
+            },
+        );
+    }
+    owners
+}
+
+fn inspect_payload(
+    path: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+    representation: &ContentRepresentation,
+) -> ContentObservation {
+    use crate::documentation::{PublicationError, inspect_publication, substantive_payload};
+    let bytes = &files[path];
+    if !matches!(
+        representation,
+        ContentRepresentation::Markdown { .. } | ContentRepresentation::LiteralText { .. }
+    ) {
+        return ContentObservation::Unresolved {
+            reason: "representation needs independent verification".into(),
+        };
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return ContentObservation::Invalid {
+            reason: "authored text is not UTF-8".into(),
+        };
+    };
+    if text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with("#!")
+        || text.contains('\0')
+    {
+        return ContentObservation::Unresolved {
+            reason: "possible executable or binary material".into(),
+        };
+    }
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str);
+    let result = match representation {
+        ContentRepresentation::Markdown { sections } if extension == Some("md") => {
+            inspect_publication(text, path, files, sections)
+        }
+        ContentRepresentation::LiteralText { .. }
+            if extension == Some("txt") && substantive_payload(text) =>
+        {
+            Ok(Vec::new())
+        }
+        _ => Err(PublicationError::Invalid(
+            "expected substantive text in its canonical representation",
+        )),
+    };
+    match result {
+        Ok(references) => ContentObservation::Substantive { references },
+        Err(PublicationError::Unresolved(reason)) => ContentObservation::Unresolved {
+            reason: reason.into(),
+        },
+        Err(PublicationError::Invalid(reason)) => ContentObservation::Invalid {
+            reason: reason.into(),
+        },
+    }
+}

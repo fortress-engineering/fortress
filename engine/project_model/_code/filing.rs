@@ -641,6 +641,23 @@ impl FilingInventoryEntry {
         &self.module
     }
 
+    /// Returns the exact collection declaration scope, independent of partitions.
+    #[must_use]
+    pub fn content_scope(&self) -> Option<String> {
+        if !matches!(self.element.as_str(), "data" | "info") {
+            return None;
+        }
+        let mut scope = format!("_{}", self.element);
+        for segment in [self.role.as_ref(), self.collection.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            scope.push('/');
+            scope.push_str(segment);
+        }
+        Some(scope)
+    }
+
     /// Returns the canonical Module Element containing the file.
     #[must_use]
     pub fn element(&self) -> &str {
@@ -803,6 +820,15 @@ pub fn analyze_filing_structure(
     profiles: &FilingSystemProfiles,
     grammar: FilingGrammar,
 ) -> ProjectFilingModel {
+    analyze_filing_inventory(observed_paths, profiles, grammar, |_| None)
+}
+
+pub(crate) fn analyze_filing_inventory(
+    observed_paths: &[String],
+    profiles: &FilingSystemProfiles,
+    grammar: FilingGrammar,
+    substantive_owners: impl FnOnce(&[FilingInventoryEntry]) -> Option<BTreeSet<String>>,
+) -> ProjectFilingModel {
     let files: BTreeSet<String> = observed_paths.iter().cloned().collect();
     let directories = observed_directories(&files);
     let module_index =
@@ -812,7 +838,17 @@ pub fn analyze_filing_structure(
     let modules = module_index.paths();
     let mut violations = Vec::new();
 
+    let inventory_entries = build_inventory(&files, &module_index);
+    let owners = substantive_owners(&inventory_entries);
     for module in &modules {
+        evaluate_module_realization(
+            module,
+            &directories,
+            &modules,
+            grammar,
+            owners.as_ref().map(|set| set.contains(module)),
+            &mut violations,
+        );
         evaluate_module(
             module,
             &files,
@@ -837,7 +873,6 @@ pub fn analyze_filing_structure(
                 .collect(),
         })
         .collect();
-    let inventory_entries = build_inventory(&files, &module_index);
     let inventory_digest = inventory_digest(&inventory_entries);
     let collections = build_collections(&inventory_entries);
 
@@ -870,7 +905,6 @@ fn evaluate_module(
     violations: &mut Vec<FilingSystemViolation>,
 ) {
     evaluate_module_root(module, files, directories, modules, profiles, violations);
-    evaluate_module_realization(module, directories, modules, violations);
     evaluate_code(module, files, directories, profiles, violations);
     evaluate_docs(module, files, directories, violations);
     let info = PersistedElement {
@@ -1026,22 +1060,34 @@ fn evaluate_module_realization(
     module: &str,
     directories: &BTreeSet<String>,
     modules: &BTreeSet<String>,
+    grammar: FilingGrammar,
+    owns_content: Option<bool>,
     violations: &mut Vec<FilingSystemViolation>,
 ) {
     let code = child_path(module, "_code");
-    let has_code = directories.contains(&code);
+    let has_content = owns_content.unwrap_or_else(|| directories.contains(&code));
     let has_child = modules
         .iter()
         .any(|candidate| direct_parent(candidate) == module && candidate != module);
-    if !has_code && !has_child {
+    if !has_content && !has_child {
+        let (law, expected) = match grammar {
+            FilingGrammar::Original => (
+                "every Module owns code or child Modules",
+                "_code/ for an atomic Module or at least one direct child Module",
+            ),
+            FilingGrammar::Universal => (
+                "every Module fulfills a governed responsibility",
+                "substantive governed content or at least one direct child Module",
+            ),
+        };
         violation(
             violations,
             FilingViolationKind::MissingModuleRequirement,
             module,
             "module",
             &child_path(module, "README.md"),
-            "every Module owns code or child Modules",
-            "_code/ for an atomic Module or at least one direct child Module",
+            law,
+            expected,
         );
     }
 }

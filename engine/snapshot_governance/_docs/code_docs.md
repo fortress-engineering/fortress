@@ -209,7 +209,7 @@ Reconciles observed governed files with exact declared architectural ownership.
 
 ### [`placement.rs`](../_code/placement.rs)
 
-Projects the canonical Project Model filing analysis into REPO-MODULE-001 findings covering recursive Modules, closed Elements, Code flatness/mechanical exceptions, bounded Data/Info structure, companion docs, and path naming.
+Projects the canonical Project Model filing analysis into REPO-MODULE-001 findings covering recursive Modules, closed Elements, Code flatness/mechanical exceptions, bounded Data/Info structure, companion docs, and path naming. For governed content it binds the compiled contract to observed bytes, groups records by their owning collection across partitions and distinguishes unresolved inputs from invalid files.
 
 ### [`quality_certificate.py`](../_code/quality_certificate.py)
 

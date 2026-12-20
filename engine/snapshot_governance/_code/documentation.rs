@@ -1867,6 +1867,64 @@ fn module_name(module: &str) -> &str {
     if module.is_empty() { "." } else { module }
 }
 
+pub(crate) fn substantive_payload(value: &str) -> bool {
+    let text = value.trim_matches(|c: char| !c.is_alphanumeric());
+    !text.is_empty()
+        && !PLACEHOLDERS
+            .iter()
+            .any(|marker| text.eq_ignore_ascii_case(marker))
+}
+
+pub(crate) enum PublicationError {
+    Invalid(&'static str),
+    Unresolved(&'static str),
+}
+
+/// Publications share the bounded parser and relative reference resolver with
+/// companion documents, but have no compulsory companion headings or catalog.
+pub(crate) fn inspect_publication(
+    source: &str,
+    path: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+    required: &[String],
+) -> Result<Vec<String>, PublicationError> {
+    let document = MarkdownDocument::parse(source).map_err(PublicationError::Unresolved)?;
+    if !document
+        .paragraphs
+        .iter()
+        .any(|p| substantive_payload(&p.text))
+    {
+        return Err(PublicationError::Invalid(
+            "publication contains no substantive prose",
+        ));
+    }
+    let headings = document
+        .headings
+        .iter()
+        .map(|h| h.text.as_str())
+        .collect::<BTreeSet<_>>();
+    if required
+        .iter()
+        .any(|name| !headings.contains(name.as_str()))
+    {
+        return Err(PublicationError::Invalid(
+            "required publication heading is missing",
+        ));
+    }
+    let mut references = BTreeSet::new();
+    for link in &document.links {
+        if !is_external_or_fragment(link) {
+            let target = resolve_relative(path, link)
+                .filter(|target| files.contains_key(target))
+                .ok_or(PublicationError::Invalid(
+                    "publication reference does not resolve",
+                ))?;
+            references.insert(target);
+        }
+    }
+    Ok(references.into_iter().collect())
+}
+
 fn is_substantive(value: &str) -> bool {
     value.chars().any(char::is_alphanumeric)
 }

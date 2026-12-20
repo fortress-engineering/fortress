@@ -109,3 +109,125 @@ fn bounded_data_info_failures_are_exact_and_deterministic() {
         ])
     );
 }
+
+/// `T-REPO-MODULE-001-R01-005`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn terminal_publications_require_owned_substantive_bytes_and_bound_intent() {
+    use fortress_core::contract_coherency::{
+        ContractStandardIndex, compile_contract_coherency_graph,
+    };
+    use fortress_core::placement::{ContentObservation, assess_governed_content};
+    let standard = "STD-FORTRESS-ENGINEERING";
+    let edition = "1.0.0-draft.4";
+    let index = ContractStandardIndex::new(standard, edition, ["REPO-MODULE-001"]);
+    for (scope, file) in [
+        ("_data", "_data/book.md"),
+        ("_data/document", "_data/document/book.md"),
+        ("_data/document/history", "_data/document/history/book.md"),
+        (
+            "_data/document/history",
+            "_data/document/history/part_000001/book.md",
+        ),
+    ] {
+        let mut files = publication_files(scope, file, standard, edition);
+        let compiled = compile_contract_coherency_graph(&files, &index, None);
+        let graph = compiled.graph().unwrap();
+        let accepted = assess_governed_content(&files, graph).unwrap();
+        assert!(
+            accepted.filing.is_valid(),
+            "{:?}",
+            accepted.filing.violations()
+        );
+        assert!(matches!(
+            accepted.observations[file],
+            ContentObservation::Substantive { .. }
+        ));
+        assert_eq!(accepted, assess_governed_content(&files, graph).unwrap());
+        let mut changed = files.clone();
+        changed.remove("_docs/data_docs.md");
+        assert!(
+            !assess_governed_content(&changed, graph)
+                .unwrap()
+                .filing
+                .is_valid()
+        );
+        changed.clone_from(&files);
+        changed.insert("_docs/book.md".into(), files[file].clone());
+        assert!(
+            !assess_governed_content(&changed, graph)
+                .unwrap()
+                .filing
+                .is_valid()
+        );
+        for body in [
+            "",
+            "   ",
+            "# Origins",
+            "# Origins\n\nTODO",
+            "# Origins\n\n<!-- empty -->",
+            "# Different\n\nBody",
+            "# Origins\n\nSee [later](missing.md).",
+        ] {
+            files.insert(file.into(), body.as_bytes().to_vec());
+            let report = assess_governed_content(&files, graph).unwrap();
+            assert!(!report.filing.is_valid(), "{body}");
+            assert!(matches!(
+                report.observations[file],
+                ContentObservation::Invalid { .. }
+            ));
+        }
+        files.insert(file.into(), b"#!/bin/sh\necho hidden".to_vec());
+        let ambiguous = assess_governed_content(&files, graph).unwrap();
+        assert!(matches!(
+            ambiguous.observations[file],
+            ContentObservation::Unresolved { .. }
+        ));
+        files.remove(file);
+        assert!(
+            !assess_governed_content(&files, graph)
+                .unwrap()
+                .filing
+                .is_valid()
+        );
+        files.get_mut("contract.json").unwrap().push(b' ');
+        assert!(assess_governed_content(&files, graph).is_err());
+    }
+}
+
+fn publication_files(
+    scope: &str,
+    file: &str,
+    standard: &str,
+    edition: &str,
+) -> std::collections::BTreeMap<String, Vec<u8>> {
+    use fortress_core::contract_coherency::ModuleContract;
+    use std::collections::BTreeMap;
+    let mut declaration = json!({
+        "scope":scope, "responsibility":"Publication",
+        "representation":{"kind":"markdown","sections":["Origins"]}
+    });
+    if scope == "_data" {
+        declaration["role"] = json!("document");
+    }
+    let contract: ModuleContract = serde_json::from_value(json!({
+        "$schema":"urn:fortress:schema:v5:module-contract", "schema_version":5,
+        "id":"PF-BOOK","display_name":"Book",
+        "ecosystem":{"repository_grammar":1,"standard":{"id":standard,"edition":edition}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],"content":[declaration]
+    }))
+    .unwrap();
+    BTreeMap::from([
+        (
+            "contract.json".to_owned(),
+            contract.to_canonical_json().unwrap().into_bytes(),
+        ),
+        ("README.md".into(), b"# Book\n".to_vec()),
+        ("_docs/data_docs.md".into(), b"# Data\n".to_vec()),
+        (
+            file.into(),
+            b"# Origins\n\nThis chapter describes the first edition.\n".to_vec(),
+        ),
+    ])
+}
