@@ -1571,8 +1571,12 @@ struct MarkdownDocument {
 }
 
 impl MarkdownDocument {
-    #[allow(clippy::too_many_lines)]
     fn parse(source: &str) -> Result<Self, &'static str> {
+        Self::parse_markdown(source, false)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn parse_markdown(source: &str, publication: bool) -> Result<Self, &'static str> {
         if source.len() > 4 * 1024 * 1024 {
             return Err("Markdown source exceeds 4 MiB admission");
         }
@@ -1596,6 +1600,7 @@ impl MarkdownDocument {
                 | Event::InlineHtml(text)
                 | Event::Html(text) => text.len(),
                 Event::Start(Tag::Link { dest_url, .. }) => dest_url.len(),
+                Event::Start(Tag::Image { dest_url, .. }) if publication => dest_url.len(),
                 _ => 0,
             };
             let context_bytes =
@@ -1618,8 +1623,13 @@ impl MarkdownDocument {
                 return Err("Markdown event, nesting or retained-unit admission exhausted");
             }
             match event {
-                Event::Start(Tag::Heading { level, .. }) => {
+                Event::Start(Tag::Heading { level, id, .. }) => {
                     heading = Some(HeadingBuilder {
+                        anchor: if publication {
+                            id.map(pulldown_cmark::CowStr::into_string)
+                        } else {
+                            None
+                        },
                         level: heading_level(level),
                         text: String::new(),
                         links: Vec::new(),
@@ -1631,6 +1641,7 @@ impl MarkdownDocument {
                     if let Some(builder) = heading.take() {
                         let index = document.headings.len();
                         let complete = Heading {
+                            anchor: builder.anchor,
                             index,
                             level: builder.level,
                             text: builder.text.trim().to_owned(),
@@ -1676,6 +1687,9 @@ impl MarkdownDocument {
                     if !list_items.pop().unwrap_or(false) {
                         document.empty_list_items += 1;
                     }
+                }
+                Event::Start(Tag::Image { dest_url, .. }) if publication => {
+                    document.links.push(dest_url.into_string());
                 }
                 Event::Start(Tag::Link { dest_url, .. }) => {
                     let destination = dest_url.into_string();
@@ -1755,6 +1769,7 @@ impl MarkdownDocument {
 
 #[derive(Clone, Debug)]
 struct Heading {
+    anchor: Option<String>,
     index: usize,
     level: u8,
     text: String,
@@ -1764,6 +1779,7 @@ struct Heading {
 }
 
 struct HeadingBuilder {
+    anchor: Option<String>,
     level: u8,
     text: String,
     links: Vec<String>,
@@ -1917,6 +1933,70 @@ pub(crate) enum PublicationError {
     Unresolved(&'static str),
 }
 
+/// Section names and multiplicities for this immutable source view only.
+pub(crate) type PublicationAnchors = BTreeMap<String, BTreeMap<String, usize>>;
+
+fn section_anchors(document: &MarkdownDocument) -> BTreeMap<String, usize> {
+    let mut anchors = BTreeMap::new();
+    for heading in &document.headings {
+        let id = heading.anchor.clone().unwrap_or_else(|| {
+            heading
+                .text
+                .to_lowercase()
+                .split_whitespace()
+                .map(|word| {
+                    word.chars()
+                        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+                        .collect::<String>()
+                })
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join("-")
+        });
+        if !id.is_empty() {
+            *anchors.entry(id).or_default() += 1;
+        }
+    }
+    anchors
+}
+
+fn check_publication_section(
+    target: &str,
+    fragment: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+    anchors: &mut PublicationAnchors,
+) -> Result<(), PublicationError> {
+    if Path::new(target)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        != Some("md")
+        || fragment.contains('%')
+    {
+        return Err(PublicationError::Unresolved(
+            "unsupported publication fragment syntax or target",
+        ));
+    }
+    if !anchors.contains_key(target) {
+        let bytes = files
+            .get(target)
+            .ok_or(PublicationError::Invalid("missing section target"))?;
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| PublicationError::Invalid("non-UTF-8 section target"))?;
+        let doc =
+            MarkdownDocument::parse_markdown(text, true).map_err(PublicationError::Unresolved)?;
+        anchors.insert(target.to_owned(), section_anchors(&doc));
+    }
+    match anchors[target].get(fragment) {
+        Some(1) => Ok(()),
+        Some(_) => Err(PublicationError::Unresolved(
+            "ambiguous publication section",
+        )),
+        None => Err(PublicationError::Invalid(
+            "publication section does not resolve",
+        )),
+    }
+}
+
 /// Publications share the bounded parser and relative reference resolver with
 /// companion documents, but have no compulsory companion headings or catalog.
 pub(crate) fn inspect_publication(
@@ -1924,8 +2004,13 @@ pub(crate) fn inspect_publication(
     path: &str,
     files: &BTreeMap<String, Vec<u8>>,
     required: &[String],
+    anchors: &mut PublicationAnchors,
 ) -> Result<Vec<String>, PublicationError> {
-    let document = MarkdownDocument::parse(source).map_err(PublicationError::Unresolved)?;
+    let document =
+        MarkdownDocument::parse_markdown(source, true).map_err(PublicationError::Unresolved)?;
+    if !anchors.contains_key(path) {
+        anchors.insert(path.to_owned(), section_anchors(&document));
+    }
     if !document
         .paragraphs
         .iter()
@@ -1950,12 +2035,33 @@ pub(crate) fn inspect_publication(
     }
     let mut references = BTreeSet::new();
     for link in &document.links {
-        if !is_external_or_fragment(link) {
-            let target = resolve_relative(path, link)
+        if link.starts_with("https://")
+            || link.starts_with("http://")
+            || link.starts_with("mailto:")
+        {
+            continue;
+        }
+        let (relative, fragment) = link
+            .split_once('#')
+            .map_or((link.as_str(), None), |(p, f)| (p, Some(f)));
+        if relative.contains(':') || relative.starts_with("//") {
+            return Err(PublicationError::Unresolved(
+                "unsupported publication link scheme",
+            ));
+        }
+        let target = if relative.is_empty() && fragment.is_some() {
+            path.to_owned()
+        } else {
+            resolve_relative(path, relative)
                 .filter(|target| files.contains_key(target))
                 .ok_or(PublicationError::Invalid(
                     "publication reference does not resolve",
-                ))?;
+                ))?
+        };
+        if let Some(section) = fragment.filter(|f| !f.is_empty()) {
+            check_publication_section(&target, section, files, anchors)?;
+        }
+        if target != path {
             references.insert(target);
         }
     }

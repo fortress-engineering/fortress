@@ -191,6 +191,8 @@ Performs the narrow one-time move of registered active authority and archives ex
 Parses canonical Markdown structurally and reconciles Module contracts, catalogs, child decomposition, and links.
 For a logical Module, the Files section of `_docs/code_docs.md` beside its contract uses the project-relative source path as the linked code heading. The relative link must resolve to that exact file under the Module's declared ownership. Duplicate headings and empty descriptions supply no responsibility evidence.
 
+Draft.4 publications resolve local links and images against exact snapshot paths. Section references use explicit Markdown heading IDs or lowercase heading words joined by hyphens, retaining letters, digits, underscores and hyphens. Missing targets fail. Ambiguous sections, encoded fragments, unsupported schemes and fragments in non-Markdown targets remain unresolved. External web and mail destinations are not fetched or verified.
+
 ### [`evaluation.rs`](../_code/evaluation.rs)
 
 Dispatches only implemented applicable rules, including behavioral, program-domain/state/effect/information/environment, and REPO-REFERENCE-001 evaluators from shared results; consumes resolved profile applicability before dispatch; and distinguishes evaluated pass or failure, explicit profile-driven non-applicability, and unsupported capability.

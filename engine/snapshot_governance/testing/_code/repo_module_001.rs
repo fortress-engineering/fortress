@@ -167,6 +167,8 @@ fn terminal_publications_require_owned_substantive_bytes_and_bound_intent() {
             "# Origins\n\nTODO",
             "# Origins\n\n<!-- empty -->",
             "# Different\n\nBody",
+            "# Origins\n\nSee [later](#missing).",
+            "# Origins\n\nThe map is missing. ![Map](missing.png)",
             "# Origins\n\nSee [later](missing.md).",
         ] {
             files.insert(file.into(), body.as_bytes().to_vec());
@@ -451,4 +453,66 @@ fn original_bytes_and_reproduced_indexes_have_independent_obligations() {
         files.insert(changed.into(), saved);
     }
     assert_eq!(original, assess(&files));
+}
+
+/// `T-REPO-MODULE-001-R01-009`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn publication_references_validate_sections_and_preserve_uncertainty() {
+    use fortress_core::contract_coherency::{
+        ContractStandardIndex, compile_contract_coherency_graph,
+    };
+    use fortress_core::placement::{ContentObservation, assess_governed_content};
+    let standard = "STD-FORTRESS-ENGINEERING";
+    let edition = "1.0.0-draft.4";
+    let index = ContractStandardIndex::new(standard, edition, ["REPO-MODULE-001"]);
+    let file = "_data/document/book.md";
+    let target = "_data/document/details.md";
+    let mut files = publication_files("_data/document", file, standard, edition);
+    files.insert(
+        file.into(),
+        b"# Origins\n\nSee [here](#origins) and [the archive](details.md#first-edition).".to_vec(),
+    );
+    let compilation = compile_contract_coherency_graph(&files, &index, None);
+    let graph = compilation.graph().unwrap();
+    let observe = |files: &std::collections::BTreeMap<String, Vec<u8>>| {
+        assess_governed_content(files, graph)
+            .unwrap()
+            .observations
+            .remove(file)
+            .unwrap()
+    };
+    for heading in ["## First Edition", "## Archive {#first-edition}"] {
+        files.insert(
+            target.into(),
+            format!("# Origins\n\n{heading}\n\nThe archive is preserved.").into_bytes(),
+        );
+        assert!(
+            matches!(observe(&files),ContentObservation::Substantive{references} if references==[target])
+        );
+    }
+    files.insert(
+        target.into(),
+        b"# Origins\n\nThe heading was removed.".to_vec(),
+    );
+    assert!(matches!(
+        observe(&files),
+        ContentObservation::Invalid { .. }
+    ));
+    files.insert(
+        target.into(),
+        b"# Origins\n\n## First Edition\n\nPrint.\n\n## First Edition\n\nDigital.".to_vec(),
+    );
+    assert!(matches!(
+        observe(&files),
+        ContentObservation::Unresolved { .. }
+    ));
+    files.insert(
+        file.into(),
+        b"# Origins\n\nSee [unknown](custom://source).".to_vec(),
+    );
+    assert!(matches!(
+        observe(&files),
+        ContentObservation::Unresolved { .. }
+    ));
 }

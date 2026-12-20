@@ -352,6 +352,7 @@ fn inspect_collections(
 ) -> BTreeSet<String> {
     let mut groups = BTreeMap::<(&str, String), Vec<&str>>::new();
     let mut dependent = Vec::new();
+    let mut anchors = crate::documentation::PublicationAnchors::new();
     let mut owners = BTreeSet::new();
     for entry in entries {
         let owner = if entry.module() == "." {
@@ -414,7 +415,8 @@ fn inspect_collections(
                 continue;
             }
             for path in paths {
-                let observation = inspect_payload(path, files, &declaration.representation);
+                let observation =
+                    inspect_payload(path, files, &declaration.representation, &mut anchors);
                 if matches!(observation, ContentObservation::Substantive { .. })
                     && terminal_scope(declaration)
                 {
@@ -458,6 +460,7 @@ fn inspect_payload(
     path: &str,
     files: &BTreeMap<String, Vec<u8>>,
     representation: &ContentRepresentation,
+    anchors: &mut crate::documentation::PublicationAnchors,
 ) -> ContentObservation {
     use crate::documentation::{PublicationError, inspect_publication, substantive_payload};
     let bytes = &files[path];
@@ -487,7 +490,7 @@ fn inspect_payload(
     let extension = content_extension(path);
     let result = match representation {
         ContentRepresentation::Markdown { sections } if extension == Some("md") => {
-            inspect_publication(text, path, files, sections)
+            inspect_publication(text, path, files, sections, anchors)
         }
         ContentRepresentation::LiteralText { .. }
             if extension == Some("txt") && substantive_payload(text) =>
