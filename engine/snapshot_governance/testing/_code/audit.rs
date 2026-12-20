@@ -1032,11 +1032,20 @@ fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+// Both read-only assertions inspect the same ordinary Snapshot. Mutations
+// and replay controls continue to create their own independent observations.
+fn shared_self_audit() -> &'static fortress_core::audit::AuditResult {
+    static RESULT: std::sync::OnceLock<fortress_core::audit::AuditResult> =
+        std::sync::OnceLock::new();
+    RESULT
+        .get_or_init(|| audit_repository(repository_root()).expect("Fortress self-audit completes"))
+}
+
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R08-001`
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R08
 #[test]
 fn fortress_self_audit_distinguishes_evaluated_and_nonapplicable_rules() {
-    let result = audit_repository(repository_root()).expect("Fortress self-audit completes");
+    let result = shared_self_audit();
     assert!(result.is_success(), "{:?}", result.findings());
     assert_eq!(result.rules().len(), 23);
     assert_eq!(result.summary().rules_evaluated(), 10);
@@ -1090,7 +1099,7 @@ fn filesystem_boundary_success_and_failure_scenarios_are_current() {
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R13
 #[test]
 fn self_audit_reuses_one_applicable_intended_behavior_evaluation() {
-    let result = audit_repository(repository_root()).expect("Fortress self-audit completes");
+    let result = shared_self_audit();
     let executions = result
         .rules()
         .iter()

@@ -1555,8 +1555,14 @@ fn collection_contracts_are_canonical_and_edition_bound() {
     value["ecosystem"]["standard"]["edition"] = json!(edition);
     value["$schema"] = json!("urn:fortress:schema:v5:module-contract");
     value["schema_version"] = json!(5);
-    let schema: Value =
-        serde_json::from_str(include_str!("../../_data/module_contract_schema_v5.json")).unwrap();
+    let schema: Value = serde_json::from_slice(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../contract_coherency/_data/module_contract_schema_v5.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let current = ContractStandardIndex::new(STANDARD_ID, edition, [RULE_ID]);
     let doc = json!({"scope":"_data/document/history","responsibility":"History of computing","representation":{"kind":"markdown","sections":["Timeline"]}});
     let records = json!({"scope":"_data/dataset/languages","responsibility":"Language entries","representation":{"kind":"records","schema":"_data/schema/language.json","identity":"id","members":["go","rust"]}});
