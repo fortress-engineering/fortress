@@ -1874,7 +1874,7 @@ fn compile_certification_internal<S: Serialize>(
             EvidenceResult::Observed,
             vec![source_ref.clone(), standard_ref.clone()],
             "fortress-governed-content",
-            "1.0.0",
+            crate::standard::CONTENT_EVALUATOR_VERSION,
             EvidenceClass::Observation,
             json!({"certification_source_digest":input.source_digest,
                 "standard_edition":input.standard.edition,"assessment":input.suite_execution}),

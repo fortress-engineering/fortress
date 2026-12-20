@@ -1235,6 +1235,7 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
 
     let initial = audit(valid, RuleExecutionState::Passed);
     check_content_only_rules(&initial);
+    check_content_cache_binding(&repository);
     let certify = || prepare_repository_certification(repository.path(), None);
     let digest = check_book_certificate(&repository);
     repository.write(
@@ -1290,6 +1291,31 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
             .rules()
             .iter()
             .any(|rule| rule.rule_id() == "SOURCE-ARTIFACT-001" && rule.applicable())
+    );
+}
+
+fn check_content_cache_binding(repository: &TestRepository) {
+    let current =
+        prepare_repository_projection_cache(repository.path(), ProjectionKind::Audit).unwrap();
+    let key = current.key();
+    let wire = serde_json::to_value(key).unwrap();
+    let prior = ProjectionCacheKey::new(
+        ProjectionKind::Audit,
+        "fortress-core/audit",
+        wire["generator_version"].as_str().unwrap(),
+        key.dependencies()
+            .iter()
+            .filter(|d| d.id() != "producer:governed-content")
+            .cloned()
+            .collect(),
+    )
+    .unwrap();
+    let storage = TestRepository::new("prior-content-audit");
+    let cache = IncrementalProjectionCache::new(storage.path(), "prior-content-audit").unwrap();
+    cache.store(&prior, b"{}\n", 0).unwrap();
+    assert_eq!(
+        cache.load(key).unwrap().state(),
+        IncrementalCacheState::Stale
     );
 }
 

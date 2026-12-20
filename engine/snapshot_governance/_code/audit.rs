@@ -8874,6 +8874,16 @@ fn go_source_manifest_dependencies(
     dependencies
 }
 
+fn content_producer_binding() -> (&'static str, String) {
+    (
+        "producer:governed-content",
+        format!(
+            "sha256:{:x}",
+            Sha256::digest(crate::standard::CONTENT_EVALUATOR_VERSION.as_bytes())
+        ),
+    )
+}
+
 // Use the same observations as Snapshot. Content evidence does not become
 // executable source or introduce fabricated edges into the program model.
 fn add_content_dependencies(
@@ -8901,9 +8911,17 @@ fn add_content_dependencies(
         .iter()
         .map(|entry| (entry.path(), entry.module()))
         .collect::<BTreeMap<_, _>>();
+    let (producer, digest) = content_producer_binding();
+    units.push(affected_unit(
+        producer,
+        AffectedUnitKind::AuthorityInput,
+        digest,
+        Vec::new(),
+    )?);
+    evidence.push(producer.to_owned());
     for (path, fact) in &content.observations {
         let id = format!("evidence:content:{path}");
-        let mut dependencies = vec![standard_id.to_owned()];
+        let mut dependencies = vec![standard_id.to_owned(), producer.to_owned()];
         if prepared.observed_files.contains_key(path) {
             dependencies.push(format!("authority:{path}"));
         }
@@ -9147,6 +9165,15 @@ fn projection_dependencies_from_files(
                 crate::standard::installed_operation_summaries_digest(),
             )
             .map_err(|error| AuditError::AffectedAnalysis(error.to_string().into()))?,
+        );
+    }
+    if kind == ProjectionKind::Audit
+        && standard.bundle.edition() == crate::standard::CONTENT_EDITION
+    {
+        let (producer, digest) = content_producer_binding();
+        dependencies.push(
+            ProjectionDependency::new(producer, digest)
+                .map_err(|error| AuditError::AffectedAnalysis(error.to_string().into()))?,
         );
     }
     if projection_uses_standard(kind) {

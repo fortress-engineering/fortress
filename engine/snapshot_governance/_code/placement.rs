@@ -316,7 +316,16 @@ fn execution_scope(
                 path.rsplit('/').next() == Some("contract.json")
                     || crate::documentation::passive_markdown(&files[path])
             }
-            "control" => path == "__fortress/.fsconfig",
+            "control" => match path {
+                crate::control_layout::PROJECT_CONFIGURATION_PATH => true,
+                crate::finding_governance::FINDING_GOVERNANCE_PATH => {
+                    std::str::from_utf8(&files[path]).is_ok_and(|source| {
+                        crate::finding_governance::FindingGovernanceDocument::from_json_str(source)
+                            .is_ok()
+                    })
+                }
+                _ => false,
+            },
             _ => false,
         };
         if !accounted {

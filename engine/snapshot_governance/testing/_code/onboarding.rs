@@ -1018,3 +1018,125 @@ fn rehashed_records_cannot_mislabel_authority_or_native_source_operations() {
     assert!(OnboardingProposal::from_json_str(&rehash(context)).is_err());
     assert_eq!(before, f.files());
 }
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-028`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn reviewed_publication_moves_preserve_originals_and_do_not_require_a_suite() {
+    use fortress_core::audit::{CertificationPreparation, prepare_repository_certification};
+    use fortress_core::bootstrap::OnboardingAuthorityFile;
+    use fortress_core::certification::CertificationStatus;
+    use fortress_core::contract_coherency::ModuleContract;
+    use fortress_core::migration_governance::MigrationOperation;
+    let text = "# Introduction\r\n\r\nAn orbit describes a path about another body.\r\n";
+    let original = "intro.md";
+    let destination = "_data/document/introduction.md";
+    let f = Fixture::new(&[(original, text)]);
+    let contract:ModuleContract=serde_json::from_value(serde_json::json!({
+        "$schema":"urn:fortress:schema:v5:module-contract","schema_version":5,
+        "id":"PF-ADOPTION-FIXTURE","display_name":"Adoption Fixture",
+        "ecosystem":{"repository_grammar":1,"standard":{"id":"STD-FORTRESS-ENGINEERING","edition":"1.0.0-draft.4"}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],"content":[{"scope":"_data/document","responsibility":"Orbital mechanics",
+            "representation":{"kind":"markdown","sections":["Introduction"]}}]
+    })).unwrap();
+    let options = Fixture::options()
+        .with_mode(OnboardingMode::Canonical)
+        .with_authority_files(vec![OnboardingAuthorityFile {
+            path: "contract.json".into(),
+            content: contract.to_canonical_json().unwrap(),
+        }])
+        .with_source_operations(vec![MigrationOperation::MovePath {
+            source: original.into(),
+            destination: destination.into(),
+            preimage: text.as_bytes().to_vec(),
+        }]);
+    let before = f.files();
+    let proposal = discover_repository_onboarding(&f.root, &options).unwrap();
+    assert_eq!(before, f.files());
+    assert!(
+        proposal.is_ready(),
+        "{}",
+        json(&proposal)["unresolved_choices"]
+    );
+    apply_repository_onboarding(&f.root, &proposal).unwrap();
+    assert!(!f.root.join(original).exists());
+    assert_eq!(fs::read(f.root.join(destination)).unwrap(), text.as_bytes());
+    assert!(!f.root.join("_code").exists());
+    assert!(!f.root.join("_docs/code_docs.md").exists());
+    assert!(f.root.join("_docs/data_docs.md").is_file());
+    let governance = f
+        .root
+        .join(fortress_core::finding_governance::FINDING_GOVERNANCE_PATH);
+    assert!(governance.is_file());
+    let certify = || prepare_repository_certification(&f.root, None);
+    let CertificationPreparation::Content(bundle) = certify().unwrap() else {
+        panic!("unexpected native execution")
+    };
+    assert_eq!(
+        bundle.products().certification.status(),
+        CertificationStatus::Pass
+    );
+    fs::write(governance, b"{}").unwrap();
+    assert!(certify().is_err());
+}
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-029`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn canonical_publication_proposals_follow_physical_responsibilities_and_require_review() {
+    use fortress_core::audit::{CertificationPreparation, prepare_repository_certification};
+    use fortress_core::certification::CertificationStatus;
+    let options = Fixture::options().with_mode(OnboardingMode::Canonical);
+    let a = "history/_data/document/periods/early.md";
+    let b = "science/_data/document/orbits.md";
+    let f = Fixture::new(&[
+        (
+            a,
+            "# History\n\nThe first observations predate the telescope.",
+        ),
+        (b, "# Orbits\n\nThe Moon orbits the Earth."),
+    ]);
+    let original = f.files();
+    let proposal = discover_repository_onboarding(&f.root, &options).unwrap();
+    assert_eq!(original, f.files());
+    assert!(
+        proposal.is_ready(),
+        "{}",
+        json(&proposal)["unresolved_choices"]
+    );
+    let value = json(&proposal);
+    assert_eq!(value["actual_state"], false);
+    assert_eq!(value["observed_facts"]["permissions_inferred"], false);
+    apply_repository_onboarding(&f.root, &proposal).unwrap();
+    assert!(f.root.join("_docs/modules_docs.md").is_file());
+    assert!(!f.root.join("_docs/data_docs.md").exists());
+    assert!(f.root.join("science/_docs/data_docs.md").is_file());
+    assert!(f.root.join("history/_docs/data_docs.md").is_file());
+    for (path, bytes) in original {
+        assert_eq!(fs::read(f.root.join(path)).unwrap(), bytes);
+    }
+    let CertificationPreparation::Content(bundle) =
+        prepare_repository_certification(&f.root, None).unwrap()
+    else {
+        panic!("unexpected execution")
+    };
+    assert_eq!(
+        bundle.products().certification.status(),
+        CertificationStatus::Pass
+    );
+    for (path, text) in [
+        (
+            "_data/intro.md",
+            "# History\n\nThe first observations predate the telescope.",
+        ),
+        ("_data/document/intro.md", "# History\n\nTODO"),
+        ("_data/document/intro.md", "#!/bin/sh\necho hello"),
+    ] {
+        let invalid = Fixture::new(&[(path, text)]);
+        let before = invalid.files();
+        let preview = discover_repository_onboarding(&invalid.root, &options).unwrap();
+        assert!(!preview.is_ready(), "{path}");
+        assert_eq!(before, invalid.files());
+    }
+}

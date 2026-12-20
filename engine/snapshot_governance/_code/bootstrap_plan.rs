@@ -992,13 +992,91 @@ fn proposed_modules(
     Ok(modules)
 }
 
+// Only a reviewed canonical document role can suggest a publication.
+// Flat content needs an explicit role. Never infer a schema, source authority
+// or permission from an extension or from an observed value.
+fn publication_candidates(
+    files: &BTreeMap<String, Vec<u8>>,
+    modules: &[OnboardingModuleCandidate],
+    options: &OnboardingOptions,
+) -> BTreeMap<String, BTreeSet<String>> {
+    use crate::filing::{FilingGrammar, FilingSystemProfiles, analyze_filing_structure};
+    let mut scopes = BTreeMap::<String, BTreeSet<String>>::new();
+    if options.mode != OnboardingMode::Canonical
+        || options.repair
+        || options
+            .authority_files
+            .iter()
+            .any(|file| file.path == "contract.json" || file.path.ends_with("/contract.json"))
+        || !files
+            .keys()
+            .any(|path| path.split('/').any(|part| part == "document"))
+    {
+        return scopes;
+    }
+    let paths = files
+        .keys()
+        .cloned()
+        .chain(modules.iter().map(|m| m.choice.contract.clone()))
+        .collect::<Vec<_>>();
+    let model = analyze_filing_structure(
+        &paths,
+        &FilingSystemProfiles::standard(),
+        FilingGrammar::Universal,
+    );
+    for entry in model.inventory().entries() {
+        if matches!(entry.element(), "module" | "docs") {
+            continue;
+        }
+        let Some(scope) = entry.content_scope() else {
+            return BTreeMap::new();
+        };
+        if crate::filing::governed_content_role(&scope, None).as_deref() != Some("document")
+            || !files
+                .get(entry.path())
+                .is_some_and(|bytes| crate::documentation::passive_markdown(bytes))
+        {
+            return BTreeMap::new();
+        }
+        let contract = if entry.module() == "." {
+            "contract.json".into()
+        } else {
+            format!("{}/contract.json", entry.module())
+        };
+        scopes.entry(contract).or_default().insert(scope);
+    }
+    scopes
+}
+
 fn module_contract(
     module: &OnboardingModuleChoice,
     standard: &super::BootstrapStandardBinding,
+    publications: &BTreeMap<String, BTreeSet<String>>,
 ) -> Result<String, BootstrapError> {
     let mut value = json!({"$schema":"urn:fortress:schema:v3:module-contract","schema_version":3,"id":module.module,"display_name":module.display_name,"provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],"features":[],"behavior":[],"semantic_policy":{"default":"UNDECLARED","capabilities":{"allow":[],"deny":[]},"effects":{"allow":[],"deny":[]}}});
     if module.parent.is_empty() {
         value["ecosystem"] = json!({"repository_grammar":1,"standard":{"id":standard.id,"edition":standard.edition}});
+    }
+    if !publications.is_empty() {
+        if module.parent.is_empty() {
+            value["ecosystem"]["standard"]["edition"] = json!(crate::standard::CONTENT_EDITION);
+        }
+        value
+            .as_object_mut()
+            .expect("contract object")
+            .remove("semantic_policy");
+        if let Some(scopes) = publications.get(&module.contract) {
+            value["$schema"] = json!(crate::contract_coherency::CONTENT_CONTRACT_SCHEMA);
+            value["schema_version"] = json!(5);
+            value["content"]=Value::Array(scopes.iter().map(|scope|json!({
+                "scope":scope,
+                "responsibility":format!("Publish the {} material in {scope}.",module.display_name),
+                "representation":{"kind":"markdown"}
+            })).collect());
+        } else {
+            value["$schema"] = json!(crate::contract_coherency::MODULE_CONTRACT_SCHEMA_V2);
+            value["schema_version"] = json!(2);
+        }
     }
     let contract: crate::contract_coherency::ModuleContract =
         serde_json::from_value(value).map_err(invalid)?;
@@ -1147,6 +1225,7 @@ fn authority_artifacts(
     options: &OnboardingOptions,
     modules: &[OnboardingModuleCandidate],
     configuration: &Value,
+    publications: &BTreeMap<String, BTreeSet<String>>,
 ) -> Result<Vec<ProposedAuthorityArtifact>, BootstrapError> {
     let layout = ControlLayout::standard();
     let config = layout
@@ -1164,7 +1243,7 @@ fn authority_artifacts(
                 ProposedAuthorityArtifact::new(
                     &module.choice.contract,
                     "MODULE_CONTRACT",
-                    module_contract(&module.choice, &standard)?,
+                    module_contract(&module.choice, &standard, publications)?,
                 ),
             );
         }
@@ -1382,7 +1461,11 @@ fn build_proposal(
     {
         unresolved.push(choice("EXISTING_AUTHORITY_REQUIRES_REPAIR","Existing, partial or competing authority is preserved. Supply an explicit repair and the original trusted authorization boundary; initialization cannot overwrite it."));
     }
-    let artifacts = authority_artifacts(&files, &options, &modules, &configuration)?;
+    let publications = publication_candidates(boundary_view.view().files(), &modules, &options);
+    if !publications.is_empty() {
+        limitations.push("Draft.4 and publication responsibilities are proposed from document role paths. Review the proposed scopes, text and authority before applying. No factual claim is verified.".into());
+    }
+    let artifacts = authority_artifacts(&files, &options, &modules, &configuration, &publications)?;
     if let Some(artifact) = artifacts
         .iter()
         .find(|a| a.authority_kind == "PROJECT_CONFIGURATION")
