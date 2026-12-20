@@ -2,6 +2,9 @@
 
 pub(crate) const MODULE_RULE_SOURCE: &str = include_str!("../_data/module_rule.json");
 
+#[path = "content_records.rs"]
+mod content_records;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::contract_coherency::{ContentRepresentation, ContractCoherencyGraph};
@@ -117,6 +120,20 @@ pub enum ContentObservation {
     Substantive {
         /// Directly observed repository-relative dependencies.
         references: Vec<String>,
+    },
+    /// An observed schema governs a collection. The schema alone cannot realize the collection.
+    Schema {
+        /// Content identity includes the exact authored schema bytes.
+        digest: String,
+        /// Declared schema identity where present.
+        id: Option<String>,
+    },
+    /// The observed record passed the local schema and has a unique identity.
+    Record {
+        /// Stable record identity, scoped to one declared collection.
+        identity: String,
+        /// Exact repository-relative dependency on the governing schema.
+        schema: String,
     },
     /// Required content is missing or structurally invalid.
     Invalid {
@@ -235,6 +252,25 @@ fn inspect_collections(
                 );
                 continue;
             };
+            if let ContentRepresentation::Records {
+                schema,
+                identity,
+                members,
+            } = &declaration.representation
+            {
+                let records = content_records::Records {
+                    files,
+                    owner,
+                    scope,
+                    schema,
+                    identity,
+                    members: members.as_deref(),
+                };
+                if records.assess(&paths, observations) {
+                    owners.insert(owner.to_owned());
+                }
+                continue;
+            }
             for path in paths {
                 let observation = inspect_payload(path, files, &declaration.representation);
                 if matches!(observation, ContentObservation::Substantive { .. }) {
@@ -245,12 +281,11 @@ fn inspect_collections(
         }
     }
     for path in groups.into_values().flatten() {
-        observations.insert(
-            path.to_owned(),
-            ContentObservation::Unresolved {
+        observations
+            .entry(path.to_owned())
+            .or_insert_with(|| ContentObservation::Unresolved {
                 reason: "no declared content responsibility".into(),
-            },
-        );
+            });
     }
     owners
 }

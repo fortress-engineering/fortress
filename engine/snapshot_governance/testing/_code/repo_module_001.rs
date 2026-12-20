@@ -231,3 +231,143 @@ fn publication_files(
         ),
     ])
 }
+
+/// `T-REPO-MODULE-001-R01-006`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn dataset_membership_and_identity_cross_mechanical_partitions() {
+    use fortress_core::contract_coherency::{
+        ContractStandardIndex, ModuleContract, compile_contract_coherency_graph,
+    };
+    use fortress_core::placement::{ContentObservation, assess_governed_content};
+    use std::collections::BTreeMap;
+
+    let standard = "STD-FORTRESS-ENGINEERING";
+    let edition = "1.0.0-draft.4";
+    let index = ContractStandardIndex::new(standard, edition, ["REPO-MODULE-001"]);
+    let schema = "_data/schema/language.json";
+    let scope = "_data/dataset/languages";
+    let contract: ModuleContract = serde_json::from_value(json!({
+        "$schema":"urn:fortress:schema:v5:module-contract","schema_version":5,
+        "id":"PF-INDEX","display_name":"Languages",
+        "ecosystem":{"repository_grammar":1,"standard":{"id":standard,"edition":edition}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],"content":[{"scope":scope, "responsibility":"Language index",
+            "representation":{"kind":"records","identity":"key","schema":schema,"members":["go","rust"]}}]
+    })).unwrap();
+    let first = format!("{scope}/part_000001/entry.json");
+    let second = format!("{scope}/part_000002/entry.json");
+    let mut files = BTreeMap::from([
+        (
+            "contract.json".into(),
+            contract.to_canonical_json().unwrap().into_bytes(),
+        ),
+        ("README.md".into(), b"# Languages\n".to_vec()),
+        ("_docs/data_docs.md".into(), b"# Data\n".to_vec()),
+        (
+            schema.into(),
+            serde_json::to_vec(&json!({
+                "$schema":"https://json-schema.org/draft/2020-12/schema",
+                "$id":"urn:example:language:v1","type":"object","required":["key","revision"],
+                "properties":{"key":{"type":"string"},"revision":{"type":"integer","minimum":1}}
+            }))
+            .unwrap(),
+        ),
+        (first.clone(), br#"{"key":"rust","revision":1}"#.to_vec()),
+        (second.clone(), br#"{"key":"go","revision":1}"#.to_vec()),
+    ]);
+    let compilation = compile_contract_coherency_graph(&files, &index, None);
+    let graph = compilation.graph().unwrap();
+    let assess = |input: &BTreeMap<String, Vec<u8>>| assess_governed_content(input, graph).unwrap();
+    let original = assess(&files);
+    assert!(original.filing.is_valid(), "{:?}", original.observations);
+    assert_eq!(original.observations.len(), 3);
+    assert!(
+        matches!(&original.observations[&second], ContentObservation::Record {identity,schema: dependency} if identity=="go" && dependency==schema)
+    );
+    let good = files.remove(&second).unwrap();
+    assert!(!assess(&files).filing.is_valid());
+    for record in [
+        r#"{"key":"rust","revision":2}"#,
+        r#"{"key":"other","revision":2}"#,
+        r#"{"key":"go","revision":0}"#,
+        r#"{"key":"go","revision":"1"}"#,
+        r#"{"key":"foreign","key":"go","revision":1}"#,
+        r#"{"key":"go"}"#,
+    ] {
+        files.insert(second.clone(), record.as_bytes().to_vec());
+        let report = assess(&files);
+        assert!(!report.filing.is_valid(), "{record}");
+        if record.contains("rust") {
+            for path in [&first, &second] {
+                assert!(matches!(
+                    report.observations[path],
+                    ContentObservation::Invalid { .. }
+                ));
+            }
+        }
+    }
+    files.insert(second, good);
+    let prior = files.remove(schema).unwrap();
+    assert!(!assess(&files).filing.is_valid());
+    for invalid in [
+        "{}",
+        r#"{"type":"bad"}"#,
+        r#"{"type":"object"}"#,
+        r#"{"type":"object","$ref":"https://example.invalid/schema"}"#,
+    ] {
+        files.insert(schema.into(), invalid.as_bytes().to_vec());
+        assert!(!assess(&files).filing.is_valid());
+    }
+    files.insert(schema.into(), prior);
+    assert_eq!(assess(&files), original);
+    check_large_index(files, &index);
+}
+
+fn check_large_index(
+    mut files: std::collections::BTreeMap<String, Vec<u8>>,
+    index: &fortress_core::contract_coherency::ContractStandardIndex,
+) {
+    use fortress_core::contract_coherency::{ModuleContract, compile_contract_coherency_graph};
+    use fortress_core::placement::{ContentObservation, assess_governed_content};
+    let mut contract: Value = serde_json::from_slice(&files["contract.json"]).unwrap();
+    contract["content"][0]["representation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("members");
+    let declaration: ModuleContract = serde_json::from_value(contract).unwrap();
+    files.insert(
+        "contract.json".into(),
+        declaration.to_canonical_json().unwrap().into_bytes(),
+    );
+    let key = |i: usize| format!("_data/dataset/languages/part_{i:06}/entry.json");
+    for i in 1..=2_000 {
+        files.insert(
+            key(i),
+            serde_json::to_vec(&json!({"key":i.to_string(),"revision":1})).unwrap(),
+        );
+    }
+    let compilation = compile_contract_coherency_graph(&files, index, None);
+    let graph = compilation.graph().unwrap();
+    let original = assess_governed_content(&files, graph).unwrap();
+    assert!(original.filing.is_valid());
+    assert_eq!(
+        original
+            .observations
+            .values()
+            .filter(|fact| matches!(fact, ContentObservation::Record { .. }))
+            .count(),
+        2_000
+    );
+    let prior = files.insert(key(2_000), files[&key(1)].clone()).unwrap();
+    let duplicate = assess_governed_content(&files, graph).unwrap();
+    assert!(!duplicate.filing.is_valid());
+    for i in [1, 2_000] {
+        assert!(matches!(
+            duplicate.observations[&key(i)],
+            ContentObservation::Invalid { .. }
+        ));
+    }
+    files.insert(key(2_000), prior);
+    assert_eq!(assess_governed_content(&files, graph).unwrap(), original);
+}

@@ -259,11 +259,10 @@ syn = { version = "2.0", features = ["full", "visit"] }
 sysinfo = { version = "0.39", default-features = false, features = ["disk", "system"] }
 toml = "0.9"
 
+jsonschema = { version = "=0.33.0", default-features = false }
+
 [lints]
 workspace = true
-
-[dev-dependencies]
-jsonschema = { version = "=0.33.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "=0.1.11"

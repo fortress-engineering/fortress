@@ -172,6 +172,10 @@ Orchestrates declaration loading, stabilized snapshot construction, shared CCG, 
 
 The explicitly selected v4 Go workspace audit captures one verified native receipt, checks it against the ordinary prepared source and authority, merges owned Go dependency facts with Rust implementation facts under the governed Snapshot fingerprint, and supplies selected Go source profile facts to the shared Source Artifact Model. It revalidates source before returning. When v2 finding-lifecycle authority is present, the selected audit passes the same facts through the shared certification semantic stack and finding governance. Certificate issuance still lacks admitted Go execution evidence. An authored Go workspace source guard captures exact physical source and authority, derives strict workspace members from `go.work` and their `go.mod` files, exposes selected source bytes, and revalidates after native package listing. A Go suite source guard captures the same authored-policy native source and authority binding, compares it with a verified v8 workspace receipt, and revalidates the exact source after execution; this guard does not itself interpret test results or issue a certificate.
 
+### [`content_records.rs`](../_code/content_records.rs)
+
+Checks JSON records against the exact local schema, with no external retrieval. Record identities must be unique across partitions of one declared collection. Where membership is declared, missing or extra identities fail that collection.
+
 ### [`contract.rs`](../_code/contract.rs)
 
 Projects CCG compilation, supported logical coherency, and README synchronization into canonical CONTRACT-COHERENCY-001 findings.
