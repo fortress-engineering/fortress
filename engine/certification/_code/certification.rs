@@ -1210,6 +1210,7 @@ pub fn compile_certification(
         input,
         None,
         &ExternalRequirements::new(),
+        None,
         Some(&NativeSuiteFacts::from_rust(&input.suite_execution)),
         None,
     )
@@ -1227,6 +1228,7 @@ pub fn compile_certification_go(
         input,
         None,
         &ExternalRequirements::new(),
+        None,
         Some(&NativeSuiteFacts::from_go(&input.suite_execution)),
         None,
     )
@@ -1244,6 +1246,7 @@ pub fn compile_certification_go_with_provider(
 ) -> Result<CertificationProducts, CertificationError> {
     compile_certification_go_with_pending_native(
         input,
+        None,
         &ExternalRequirements::new(),
         Some((source, binding, envelope)),
     )
@@ -1253,6 +1256,7 @@ pub fn compile_certification_go_with_provider(
 // until an independent native provider for each obligation is admitted.
 pub(crate) fn compile_certification_go_with_pending_native(
     input: &CertificationInput<GoSuiteExecution>,
+    content: Option<serde_json::Value>,
     pending: &ExternalRequirements,
     provider: Option<(
         &CertificationSourceIdentity,
@@ -1282,6 +1286,7 @@ pub(crate) fn compile_certification_go_with_pending_native(
         input,
         provider.map(|(_, _, envelope)| envelope),
         pending,
+        content,
         Some(&NativeSuiteFacts::from_go(&input.suite_execution)),
         None,
     )
@@ -1293,6 +1298,7 @@ pub(crate) fn compile_certification_go_with_pending_native(
 pub(crate) fn compile_certification_go_with_reconciled_provider(
     cargo: Option<(&RustSuiteExecution, &CertificationSourceIdentity)>,
     input: &CertificationInput<GoSuiteExecution>,
+    content: Option<serde_json::Value>,
     pending: &ExternalRequirements,
     source: &CertificationSourceIdentity,
     binding: &crate::declaration::DeclarationBinding,
@@ -1341,6 +1347,7 @@ pub(crate) fn compile_certification_go_with_reconciled_provider(
         input,
         Some(envelope),
         pending,
+        content,
         Some(&NativeSuiteFacts::from_go(&input.suite_execution)),
         secondary.as_ref(),
     )
@@ -1361,6 +1368,7 @@ pub fn compile_certification_with_provider(
 ) -> Result<CertificationProducts, CertificationError> {
     compile_certification_with_pending_native(
         input,
+        None,
         &ExternalRequirements::new(),
         Some((source, binding, envelope)),
     )
@@ -1375,6 +1383,7 @@ type ControlledProviderInput<'a> = (
 // Preserve the controlled Cargo suite and independent external assessment.
 pub(crate) fn compile_certification_with_pending_native(
     input: &CertificationInput,
+    content: Option<serde_json::Value>,
     pending: &ExternalRequirements,
     provider: Option<ControlledProviderInput<'_>>,
 ) -> Result<CertificationProducts, CertificationError> {
@@ -1400,6 +1409,7 @@ pub(crate) fn compile_certification_with_pending_native(
         input,
         provider.map(|(_, _, envelope)| envelope),
         pending,
+        content,
         Some(&NativeSuiteFacts::from_rust(&input.suite_execution)),
         None,
     )
@@ -1562,7 +1572,14 @@ pub(crate) fn compile_content_certification<S: Serialize>(
     {
         return Err(CertificationError::InvalidSuiteExecution);
     }
-    compile_certification_internal(input, None, pending, None, None)
+    compile_certification_internal(
+        input,
+        None,
+        pending,
+        Some(serde_json::to_value(&input.suite_execution)?),
+        None,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1570,6 +1587,7 @@ fn compile_certification_internal<S: Serialize>(
     input: &CertificationInput<S>,
     provider: Option<&crate::provider::EvidenceEnvelope>,
     external: &ExternalRequirements,
+    assessment: Option<serde_json::Value>,
     suite_facts: Option<&NativeSuiteFacts<'_>>,
     cargo: Option<&(&RustSuiteExecution, crate::provider::EvidenceEnvelope)>,
 ) -> Result<CertificationProducts, CertificationError> {
@@ -1803,8 +1821,7 @@ fn compile_certification_internal<S: Serialize>(
     }
 
     let mut test_refs = BTreeMap::new();
-    let (suite_ref, content_ref, eligible, ignored, passed) = if let Some(suite_facts) = suite_facts
-    {
+    let (suite_ref, eligible, ignored, passed) = if let Some(suite_facts) = suite_facts {
         let suite_ref = append_native_suite(
             &input.project_id,
             &source_ref,
@@ -1866,8 +1883,14 @@ fn compile_certification_internal<S: Serialize>(
         } else {
             suite_ref
         };
-        (Some(suite_ref), None, eligible, ignored, passed)
+        (Some(suite_ref), eligible, ignored, passed)
     } else {
+        (None, BTreeSet::new(), BTreeSet::new(), false)
+    };
+    let content_ref = if let Some(assessment) = assessment {
+        if input.standard.edition != crate::standard::CONTENT_EDITION {
+            return Err(CertificationError::InvalidSuiteExecution);
+        }
         let content = EvidenceNode::new(
             "governed_content",
             &input.project_id,
@@ -1877,17 +1900,13 @@ fn compile_certification_internal<S: Serialize>(
             crate::standard::CONTENT_EVALUATOR_VERSION,
             EvidenceClass::Observation,
             json!({"certification_source_digest":input.source_digest,
-                "standard_edition":input.standard.edition,"assessment":input.suite_execution}),
+                "standard_edition":input.standard.edition,"assessment":assessment}),
         )?;
         let reference = content.id.clone();
         nodes.push(content);
-        (
-            None,
-            Some(reference),
-            BTreeSet::new(),
-            BTreeSet::new(),
-            false,
-        )
+        Some(reference)
+    } else {
+        None
     };
 
     let expected_rules = input
@@ -2260,9 +2279,10 @@ fn compile_certification_internal<S: Serialize>(
     });
     if let Some(reference) = suite_ref {
         root_payload["test_execution_digest"] = json!(reference);
-    } else {
-        root_payload["governed_content_digest"] = json!(content_ref);
-        root_inputs.extend(content_ref);
+    }
+    if let Some(reference) = content_ref {
+        root_payload["governed_content_digest"] = json!(reference);
+        root_inputs.push(reference);
     }
     let root = EvidenceNode::new(
         "certification_root",

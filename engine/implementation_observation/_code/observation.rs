@@ -22,8 +22,8 @@ pub use rust::{
     observe_cargo_analysis_territories,
 };
 pub(crate) use rust::{
-    CargoModuleSelection, ModuleSourceError, join_path, observe_rust_context, resolve_module_file,
-    resolve_observed_path, rust_module_path,
+    CargoModuleSelection, ModuleSourceError, canonical_cargo_inputs, join_path,
+    observe_rust_context, resolve_module_file, resolve_observed_path, rust_module_path,
 };
 pub use rust::{compiled_rust_module_sources, observe_rust_implementation};
 

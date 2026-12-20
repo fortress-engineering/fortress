@@ -156,6 +156,11 @@ pub enum ContentObservation {
         /// Directly observed repository-relative dependencies.
         references: Vec<String>,
     },
+    /// Supporting native build input. Its verification belongs to the native suite.
+    NativeBuildInput {
+        /// Identity of the exact observed bytes.
+        digest: String,
+    },
     /// An observed schema governs a collection. The schema alone cannot realize the collection.
     Schema {
         /// Content identity includes the exact authored schema bytes.
@@ -442,14 +447,32 @@ fn inspect_collections(
             owners.insert(owner.to_owned());
         }
     }
-    for path in groups.into_values().flatten() {
+    inspect_supporting_files(entries, files, observations, groups.into_values().flatten());
+    owners
+}
+
+fn inspect_supporting_files<'a>(
+    entries: &[FilingInventoryEntry],
+    files: &BTreeMap<String, Vec<u8>>,
+    observations: &mut BTreeMap<String, ContentObservation>,
+    remaining: impl Iterator<Item = &'a str>,
+) {
+    if entries.iter().any(|entry| entry.element() == "code") {
+        for path in crate::implementation_observation::canonical_cargo_inputs(files) {
+            observations.entry(path.clone()).or_insert_with(|| {
+                ContentObservation::NativeBuildInput {
+                    digest: format!("sha256:{:x}", Sha256::digest(&files[&path])),
+                }
+            });
+        }
+    }
+    for path in remaining {
         observations
             .entry(path.to_owned())
             .or_insert_with(|| ContentObservation::Unresolved {
                 reason: "no declared content responsibility".into(),
             });
     }
-    owners
 }
 
 fn content_extension(path: &str) -> Option<&str> {

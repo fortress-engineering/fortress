@@ -585,3 +585,50 @@ fn publication_examples_require_bound_responsibility_and_inert_fences() {
         }
     }
 }
+
+/// `T-REPO-MODULE-001-R01-011`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn native_build_inputs_require_observed_code_and_cannot_realize_a_module() {
+    use fortress_core::contract_coherency::{
+        ContractStandardIndex, compile_contract_coherency_graph,
+    };
+    use fortress_core::placement::{ContentObservation, ExecutionScope, assess_governed_content};
+    let standard = "STD-FORTRESS-ENGINEERING";
+    let edition = "1.0.0-draft.4";
+    let index = ContractStandardIndex::new(standard, edition, ["REPO-MODULE-001"]);
+    let mut files = publication_files(
+        "_data/document",
+        "_data/document/book.md",
+        standard,
+        edition,
+    );
+    let compiled = compile_contract_coherency_graph(&files, &index, None);
+    let graph = compiled.graph().unwrap();
+    let manifest = "_data/Cargo.toml";
+    files.insert(
+        manifest.into(),
+        b"[package]\nname='example'\nversion='0.1.0'\n[lib]\npath='../_code/lib.rs'\n".to_vec(),
+    );
+    files.remove("_data/document/book.md");
+    assert!(
+        !assess_governed_content(&files, graph)
+            .unwrap()
+            .filing
+            .is_valid()
+    );
+    files.insert("_docs/code_docs.md".into(), b"# Code\n".to_vec());
+    files.insert("_code/other.rs".into(), b"pub fn other() {}\n".to_vec());
+    let unbound = assess_governed_content(&files, graph).unwrap();
+    assert!(matches!(
+        unbound.observations[manifest],
+        ContentObservation::Unresolved { .. }
+    ));
+    files.insert("_code/lib.rs".into(), b"pub fn example() {}\n".to_vec());
+    let bound = assess_governed_content(&files, graph).unwrap();
+    assert!(matches!(
+        bound.observations[manifest],
+        ContentObservation::NativeBuildInput { .. }
+    ));
+    assert_eq!(bound.execution_scope, ExecutionScope::Executable);
+}

@@ -5336,12 +5336,27 @@ fn certification_bundle_from_stack(
             };
             crate::certification::compile_certification_with_pending_native(
                 input,
+                hybrid_content(stack)?,
                 pending,
                 common.as_ref().map(|envelope| (source, binding, envelope)),
             )
             .map_err(AuditError::Certification)
         },
     )
+}
+
+// Keep the observed collection inventory independent of suite identity.
+// Historical and executable-only subjects retain their original evidence shape.
+fn hybrid_content(
+    stack: &CertificationSemanticStack,
+) -> Result<Option<serde_json::Value>, AuditError> {
+    stack
+        .evaluation
+        .content()
+        .filter(|assessment| !assessment.observations.is_empty())
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(|error| AuditError::ContractState(error.to_string().into()))
 }
 
 fn certification_bundle_from_stack_go(
@@ -5391,6 +5406,7 @@ fn certification_bundle_from_stack_go(
                 crate::certification::compile_certification_go_with_reconciled_provider(
                     cargo.zip(rust.as_ref()),
                     input,
+                    hybrid_content(stack)?,
                     pending,
                     source,
                     binding,
@@ -5405,7 +5421,10 @@ fn certification_bundle_from_stack_go(
                     ));
                 }
                 crate::certification::compile_certification_go_with_pending_native(
-                    input, pending, None,
+                    input,
+                    hybrid_content(stack)?,
+                    pending,
+                    None,
                 )
             }
             .map_err(AuditError::Certification)
@@ -8961,7 +8980,7 @@ fn add_content_dependencies(
             ContentObservation::Invalid { .. } | ContentObservation::Unresolved { .. } => {
                 dependencies.push("evaluation:input-key".to_owned());
             }
-            ContentObservation::Schema { .. } => {}
+            ContentObservation::Schema { .. } | ContentObservation::NativeBuildInput { .. } => {}
         }
         units.push(affected_unit(
             &id,

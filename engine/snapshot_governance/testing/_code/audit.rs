@@ -1191,7 +1191,7 @@ fn ungoverned_cargo_repository_reaches_semantic_observation_without_admission_fi
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
 #[test]
 fn audit_applies_the_selected_content_edition_without_inventing_execution() {
-    use fortress_core::audit::{CertificationPreparation, prepare_repository_certification};
+    use fortress_core::audit::prepare_repository_certification;
     use fortress_core::contract_coherency::ModuleContract;
     use serde_json::json;
     let repository = TestRepository::new("published-content");
@@ -1266,7 +1266,7 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
     check_disguised_programs(&repository, publication);
     let embedded = audit(
         "# Chapter\n\nMaterial.\n\n<script>run()</script>",
-        RuleExecutionState::Passed,
+        RuleExecutionState::Unsupported,
     );
     assert!(
         embedded
@@ -1279,7 +1279,7 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
     repository.write("_code/lib.rs", "pub fn index() -> usize { 1 }\n");
     repository.write("_docs/code_docs.md", "# Code\n");
     let hybrid = audit(valid, RuleExecutionState::Passed);
-    assert!(matches!(certify(), Ok(CertificationPreparation::Rust(..))));
+    check_hybrid_evidence(&repository, publication);
     assert!(
         hybrid
             .rules()
@@ -1291,6 +1291,39 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
             .rules()
             .iter()
             .any(|rule| rule.rule_id() == "SOURCE-ARTIFACT-001" && rule.applicable())
+    );
+}
+
+fn check_hybrid_evidence(repository: &TestRepository, publication: &str) {
+    use fortress_core::audit::{
+        CertificationPreparation, compile_repository_certification_bundle,
+        prepare_repository_certification,
+    };
+    use fortress_core::certification::{CertificationStatus, RustSuiteExecution};
+    // Synthetic input tests graph composition only. It grants no execution credit.
+    let CertificationPreparation::Rust(source, _) =
+        prepare_repository_certification(repository.path(), None).unwrap()
+    else {
+        panic!("hybrid subject lost execution");
+    };
+    let suite = RustSuiteExecution {
+        executor: "fortress-local-rust-executor".into(),
+        executor_version: "1.0.0".into(),
+        toolchain: "1.97.1".into(),
+        certification_source_digest: source.digest,
+        test_inventory_digest: source.test_inventory_digest,
+        canonical_unfiltered: true,
+        passed: false,
+        eligible_test_ids: source.eligible_test_ids,
+        ignored_test_ids: source.ignored_test_ids,
+    };
+    let bundle = compile_repository_certification_bundle(repository.path(), suite).unwrap();
+    let graph = bundle.products().evidence_graph.to_json_pretty().unwrap();
+    assert!(graph.contains("governed_content_digest") && graph.contains("test_execution_digest"));
+    assert!(graph.contains(publication));
+    assert_ne!(
+        bundle.products().certification.status(),
+        CertificationStatus::Pass
     );
 }
 

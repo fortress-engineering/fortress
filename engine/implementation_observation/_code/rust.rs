@@ -441,6 +441,72 @@ fn verified_files(
         .collect()
 }
 
+// Only the canonical suite's source-bound Cargo inputs are operational.
+// These facts neither confer execution authority nor qualify a terminal Module.
+pub(crate) fn canonical_cargo_inputs(files: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    const MANIFEST: &str = "_data/Cargo.toml";
+    const CONFIG: &str = "_data/cargo_config.toml";
+    const LOCK: &str = "_info/Cargo.lock";
+    let table = |path: &str| {
+        let bytes = files.get(path)?;
+        if bytes.len() > crate::observation::MAX_SOURCE_UNIT_BYTES {
+            return None;
+        }
+        toml::from_str::<toml::Table>(std::str::from_utf8(bytes).ok()?).ok()
+    };
+    let Some(root) = table(MANIFEST) else {
+        return Vec::new();
+    };
+    let borrowed = files
+        .iter()
+        .map(|(path, bytes)| (path.clone(), bytes.as_slice()))
+        .collect();
+    let Ok(packages) = parse_packages(&borrowed) else {
+        return Vec::new();
+    };
+    let mut inputs = packages
+        .into_iter()
+        .filter(|package| {
+            (package.manifest_path == MANIFEST
+                || package.manifest_path.ends_with("/_data/Cargo.toml"))
+                && package.targets.iter().any(|target| {
+                    std::path::Path::new(&target.root)
+                        .extension()
+                        .is_some_and(|ext| ext == "rs")
+                        && target.root.split('/').any(|part| part == "_code")
+                        && files.contains_key(&target.root)
+                })
+        })
+        .map(|package| package.manifest_path)
+        .collect::<Vec<_>>();
+    if inputs.is_empty() {
+        return inputs;
+    }
+    if !inputs.iter().any(|path| path == MANIFEST) {
+        if !root.get("workspace").is_some_and(toml::Value::is_table) {
+            return Vec::new();
+        }
+        inputs.push(MANIFEST.into());
+    }
+    if let Some(config) = table(CONFIG) {
+        inputs.push(CONFIG.into());
+        if config
+            .get("resolver")
+            .and_then(|r| r.get("lockfile-path"))
+            .and_then(toml::Value::as_str)
+            == Some(LOCK)
+            && table(LOCK).is_some_and(|lock| {
+                lock.get("package")
+                    .and_then(toml::Value::as_array)
+                    .is_some_and(|p| !p.is_empty())
+            })
+        {
+            inputs.push(LOCK.into());
+        }
+    }
+    inputs
+}
+
 #[allow(clippy::too_many_lines)]
 fn parse_packages(
     files: &BTreeMap<String, &[u8]>,
