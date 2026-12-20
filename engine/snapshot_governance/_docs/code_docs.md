@@ -174,7 +174,7 @@ The explicitly selected v4 Go workspace audit captures one verified native recei
 
 ### [`content_records.rs`](../_code/content_records.rs)
 
-Checks JSON records against the exact local schema, with no external retrieval. Record identities must be unique across partitions of one declared collection. Where membership is declared, missing or extra identities fail that collection.
+Checks JSON records against the exact local schema, with no external retrieval. Record identities must be unique across partitions of one declared collection. Where membership is declared, missing or extra identities fail that collection. Each declared reference resolves against the target Module and collection in the same snapshot. The affected graph follows resolved record paths. External originals retain their exact bytes and source bindings. Reproducible record indexes depend on their selected inputs.
 
 For an external collection, the Module-relative manifest selects a schema-checked record. A single original uses its record's `source` (lowercase SHA-256 hex). Multiple originals use `sources` keyed by exact Module-relative path. Verification compares unmodified bytes and establishes neither authorship nor factual truth. A derived Info index selects record paths or collection scopes and reproduces one compact JSON array of sorted unique record identities without a trailing newline. Other derivations remain unresolved.
 
