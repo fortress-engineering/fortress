@@ -197,6 +197,7 @@
     "engine/contract_coherency/_data/module_contract_schema_v4.json",
     "engine/contract_coherency/_data/module_contract_schema_v5.json",
     "engine/contract_coherency/_data/module_contract_schema_v6.json",
+    "engine/contract_coherency/_data/module_contract_schema_v7.json",
     "engine/contract_coherency/_data/graph_schema_v2.json",
     "engine/certification/_data/profile_assessment_schema_v2.json",
     "engine/certification/_data/provider_evidence_schema_v1.json",

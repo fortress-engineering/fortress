@@ -8968,8 +8968,17 @@ fn add_content_dependencies(
                     }
                 }
             }
-            ContentObservation::Record { schema, .. } => {
+            ContentObservation::Record {
+                schema, references, ..
+            } => {
                 dependencies.push(format!("authority:{schema}"));
+                for target in references
+                    .values()
+                    .flatten()
+                    .filter(|target| *target != path)
+                {
+                    dependencies.push(format!("evidence:content:{target}"));
+                }
             }
             ContentObservation::External { manifest, .. } => {
                 dependencies.push(format!("evidence:content:{manifest}"));

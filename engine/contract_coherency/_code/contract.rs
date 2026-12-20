@@ -1,4 +1,4 @@
-//! Canonical Fortress Module Contract v2 through v6 loading and CCG compilation.
+//! Canonical Fortress Module Contract v2 through v7 loading and CCG compilation.
 //!
 //! Canonical physical containment remains authoritative for colocated Modules.
 //! Project-authorized logical contracts supply only stable contract location and
@@ -46,7 +46,7 @@ pub const fn module_contract_schema() -> &'static str {
     include_str!("../_data/module_contract_schema_v4.json")
 }
 
-/// A validated canonical Module Contract from v2 through v6.
+/// A validated canonical Module Contract from v2 through v7.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleContract {
@@ -71,7 +71,7 @@ pub struct ModuleContract {
 }
 
 impl ModuleContract {
-    /// Parses, validates, and byte-checks one canonical v2 through v6 contract.
+    /// Parses, validates, and byte-checks one canonical v2 through v7 contract.
     ///
     /// # Errors
     ///
@@ -89,7 +89,7 @@ impl ModuleContract {
             .and_then(|value| u16::try_from(value).ok());
         if !matches!(
             version,
-            Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION | 5 | 6)
+            Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION | 5 | 6 | 7)
         ) {
             return Err(ModuleContractLoadError::UnsupportedSchemaVersion(version));
         }
@@ -200,6 +200,7 @@ impl ModuleContract {
             MODULE_CONTRACT_SCHEMA_VERSION => MODULE_CONTRACT_SCHEMA,
             5 => CONTENT_CONTRACT_SCHEMA,
             6 => "urn:fortress:schema:v6:module-contract",
+            7 => "urn:fortress:schema:v7:module-contract",
             version => {
                 return Err(model_error(format!(
                     "schema version {version} is unsupported"
@@ -220,10 +221,18 @@ impl ModuleContract {
                     ContentRepresentation::Markdown { block: Some(_), .. }
                 )
             });
-            if blocks != (self.schema_version == 6) {
-                return Err(model_error(
-                    "explicit block responsibilities require v6 and v6 requires a block responsibility",
-                ));
+            let links = self.content().iter().any(|c| matches!(&c.representation, ContentRepresentation::Records {references,..} if !references.is_empty()));
+            let required_version = if links {
+                7
+            } else if blocks {
+                6
+            } else {
+                5
+            };
+            if self.schema_version != required_version {
+                return Err(model_error(format!(
+                    "declared content responsibilities require Module Contract v{required_version}"
+                )));
             }
         } else if self.content.is_some() {
             return Err(model_error("content requires Module Contract v5"));
@@ -599,6 +608,19 @@ pub enum BlockResponsibility {
     Executed,
 }
 
+/// A required top-level field naming records by their declared stable identities.
+/// This is a data integrity constraint and grants no executable capability.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordReference {
+    /// Field carrying one identity or a list of identities.
+    pub field: String,
+    /// Canonical identity of the Module that owns the target collection.
+    pub module: String,
+    /// Declared target collection scope relative to its owner.
+    pub scope: String,
+}
+
 /// Authored content semantics independent of a filename or media type.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -626,6 +648,9 @@ pub enum ContentRepresentation {
         /// Optional complete, sorted set of required record identities.
         #[serde(skip_serializing_if = "Option::is_none")]
         members: Option<Vec<String>>,
+        /// Cross-record obligations in strict field order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        references: Vec<RecordReference>,
     },
     /// Original bytes pinned by an independently governed provenance manifest.
     External {
@@ -679,7 +704,21 @@ fn validate_content(content: &[ContentCollection]) -> Result<(), ModuleContractM
                 schema,
                 identity,
                 members,
+                references,
             } => {
+                strictly_sorted(
+                    "references.field",
+                    references.iter().map(|link| &link.field),
+                )?;
+                for link in references {
+                    nonempty("references.field", &link.field)?;
+                    stable_id("references.module", &link.module)?;
+                    if !matches!(link.scope.as_str(), "_data" | "_info")
+                        && crate::filing::governed_content_role(&link.scope, None).is_none()
+                    {
+                        return Err(model_error("invalid record target collection scope"));
+                    }
+                }
                 reference(schema)?;
                 nonempty("identity", identity)?;
                 if let Some(ids) = members {

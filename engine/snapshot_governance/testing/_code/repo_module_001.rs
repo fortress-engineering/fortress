@@ -285,7 +285,7 @@ fn dataset_membership_and_identity_cross_mechanical_partitions() {
     assert!(original.filing.is_valid(), "{:?}", original.observations);
     assert_eq!(original.observations.len(), 3);
     assert!(
-        matches!(&original.observations[&second], ContentObservation::Record {identity,schema: dependency} if identity=="go" && dependency==schema)
+        matches!(&original.observations[&second], ContentObservation::Record {identity,schema: dependency,..} if identity=="go" && dependency==schema)
     );
     let good = files.remove(&second).unwrap();
     assert!(!assess(&files).filing.is_valid());
@@ -631,4 +631,124 @@ fn native_build_inputs_require_observed_code_and_cannot_realize_a_module() {
         ContentObservation::NativeBuildInput { .. }
     ));
     assert_eq!(bound.execution_scope, ExecutionScope::Executable);
+}
+
+/// `T-REPO-MODULE-001-R01-012`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn record_references_bind_identity_to_the_declared_owner_and_scope() {
+    use fortress_core::contract_coherency::{
+        ContractStandardIndex, compile_contract_coherency_graph,
+    };
+    use fortress_core::placement::{ContentObservation, ExecutionScope, assess_governed_content};
+    use std::collections::BTreeMap;
+    let standard = "STD-FORTRESS-ENGINEERING";
+    let edition = "1.0.0-draft.4";
+    let index = ContractStandardIndex::new(standard, edition, ["REPO-MODULE-001"]);
+    let scope = "_data/dataset/items";
+    let schema = "_data/schema/item.json";
+    let (root, child) = linked_contracts(standard, edition, scope, schema);
+    let origin = format!("{scope}/index.json");
+    let target = format!("records/{scope}/part_000001/primary.json");
+    let definition = br#"{"type":"object","required":["id"]}"#.to_vec();
+    let mut files = BTreeMap::from([
+        ("contract.json".into(), root),
+        ("records/contract.json".into(), child),
+        ("README.md".into(), b"# Index\n".to_vec()),
+        ("records/README.md".into(), b"# Records\n".to_vec()),
+        ("_docs/data_docs.md".into(), b"# Data\n".to_vec()),
+        ("records/_docs/data_docs.md".into(), b"# Data\n".to_vec()),
+        ("_docs/modules_docs.md".into(), b"# Modules\n".to_vec()),
+        (schema.into(), definition.clone()),
+        (format!("records/{schema}"), definition),
+        (
+            origin.clone(),
+            br#"{"id":"index","related":["primary"]}"#.to_vec(),
+        ),
+        (
+            target.clone(),
+            br#"{"id":"primary","related":"index"}"#.to_vec(),
+        ),
+    ]);
+    let compiled = compile_contract_coherency_graph(&files, &index, None);
+    let graph = compiled.graph().unwrap();
+    let assess = |input: &BTreeMap<String, Vec<u8>>| assess_governed_content(input, graph).unwrap();
+    let report = assess(&files);
+    assert_eq!(
+        report.execution_scope,
+        ExecutionScope::ContentOnly,
+        "{:?}",
+        report.observations
+    );
+    for (path, expected) in [(&origin, &target), (&target, &origin)] {
+        assert!(
+            matches!(&report.observations[path],ContentObservation::Record{references,..} if references["related"]==[expected.as_str()])
+        );
+    }
+    for broken in [
+        r#"{"id":"index","related":"index"}"#,
+        r#"{"id":"index"}"#,
+        r#"{"id":"index","related":123}"#,
+    ] {
+        let mut changed = files.clone();
+        changed.insert(origin.clone(), broken.as_bytes().to_vec());
+        assert!(matches!(
+            assess(&changed).observations[&origin],
+            ContentObservation::Invalid { .. }
+        ));
+    }
+    let mut changed = files.clone();
+    changed.insert(
+        format!("records/{scope}/part_000002/second.json"),
+        files[&target].clone(),
+    );
+    assert!(matches!(
+        assess(&changed).observations[&origin],
+        ContentObservation::Invalid { .. }
+    ));
+    files.insert(
+        format!("records/{schema}"),
+        br#"{"$schema":"urn:unknown"}"#.to_vec(),
+    );
+    assert!(matches!(
+        assess(&files).observations[&origin],
+        ContentObservation::Unresolved { .. }
+    ));
+}
+
+fn linked_contracts(
+    standard: &str,
+    edition: &str,
+    scope: &str,
+    schema: &str,
+) -> (Vec<u8>, Vec<u8>) {
+    use fortress_core::contract_coherency::ModuleContract;
+    use serde_json::json;
+    let mut declaration = json!({
+        "$schema":"urn:fortress:schema:v7:module-contract","schema_version":7,
+        "id":"PF-INDEX","display_name":"Index",
+        "ecosystem":{"repository_grammar":1,"standard":{"id":standard,"edition":edition}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],"content":[{"scope":scope,"responsibility":"Related items",
+            "representation":{"kind":"records","identity":"id","schema":schema,
+                "references":[{"field":"related","module":"PF-RECORDS","scope":scope}]}}]
+    });
+    let encode = |value| {
+        serde_json::from_value::<ModuleContract>(value)
+            .unwrap()
+            .to_canonical_json()
+            .unwrap()
+            .into_bytes()
+    };
+    let root = encode(declaration.clone());
+    declaration.as_object_mut().unwrap().remove("ecosystem");
+    declaration["id"] = json!("PF-RECORDS");
+    declaration["content"][0]["representation"]["references"][0]["module"] = json!("PF-INDEX");
+    let child = encode(declaration.clone());
+    declaration["$schema"] = json!("urn:fortress:schema:v5:module-contract");
+    declaration["schema_version"] = json!(5);
+    assert!(
+        ModuleContract::from_json_str(&String::from_utf8(encode(declaration)).unwrap()).is_err()
+    );
+    (root, child)
 }

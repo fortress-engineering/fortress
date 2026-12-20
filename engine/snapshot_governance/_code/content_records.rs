@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 use super::ContentObservation as Observation;
-use crate::contract_coherency::{ContentCollection, ContentRepresentation};
+use crate::contract_coherency::{ContentCollection, ContentRepresentation, RecordReference};
 
 struct SnapshotOnly;
 
@@ -150,6 +150,7 @@ impl Records<'_> {
                     (*path).into(),
                     Observation::Record {
                         identity,
+                        references: BTreeMap::new(),
                         schema: schema.clone(),
                     },
                 );
@@ -164,6 +165,124 @@ impl Records<'_> {
             }
         }
         valid
+    }
+}
+
+pub(super) struct Collection<'a> {
+    pub module: &'a str,
+    pub scope: &'a str,
+    pub references: &'a [RecordReference],
+    pub paths: Vec<&'a str>,
+}
+
+#[derive(Default)]
+struct Target<'a> {
+    records: BTreeMap<&'a str, &'a str>,
+    unresolved: bool,
+}
+
+fn resolve_field(
+    record: &Value,
+    link: &RecordReference,
+    target: Option<&Target<'_>>,
+) -> Result<Vec<String>, Observation> {
+    let Some(target) = target else {
+        return Err(invalid(&format!(
+            "reference {} targets an absent record collection {} {}",
+            link.field, link.module, link.scope
+        )));
+    };
+    let values = match record.get(&link.field) {
+        Some(Value::Array(values)) => values.as_slice(),
+        Some(value) => std::slice::from_ref(value),
+        None => {
+            return Err(invalid(&format!(
+                "required reference field {} is missing",
+                link.field
+            )));
+        }
+    };
+    let mut paths = Vec::new();
+    for value in values {
+        let Some(id) = value
+            .as_str()
+            .filter(|id| !id.is_empty() && id.trim() == *id)
+        else {
+            return Err(invalid(&format!(
+                "reference {} requires stable string identities",
+                link.field
+            )));
+        };
+        let Some(path) = target.records.get(id) else {
+            let reason = format!(
+                "reference {} cannot resolve {id} in {} {}",
+                link.field, link.module, link.scope
+            );
+            return Err(if target.unresolved {
+                unresolved(&reason)
+            } else {
+                invalid(&reason)
+            });
+        };
+        paths.push((*path).to_owned());
+    }
+    Ok(paths)
+}
+
+// Resolve against one immutable index so reciprocal links and traversal order
+// cannot change which identities exist. Each target's own obligations still apply.
+pub(super) fn resolve_references(
+    files: &BTreeMap<String, Vec<u8>>,
+    collections: &[Collection<'_>],
+    facts: &mut BTreeMap<String, Observation>,
+) {
+    if collections.iter().all(|c| c.references.is_empty()) {
+        return;
+    }
+    let mut index = BTreeMap::new();
+    for collection in collections {
+        let mut target = Target::default();
+        for &path in &collection.paths {
+            match facts.get(path) {
+                Some(Observation::Record { identity, .. }) => {
+                    target.records.insert(identity.as_str(), path);
+                }
+                Some(Observation::Unresolved { .. }) => target.unresolved = true,
+                _ => {}
+            }
+        }
+        index.insert((collection.module, collection.scope), target);
+    }
+    let mut resolved = Vec::new();
+    for collection in collections.iter().filter(|c| !c.references.is_empty()) {
+        for &path in &collection.paths {
+            if !matches!(facts.get(path), Some(Observation::Record { .. })) {
+                continue;
+            }
+            let links = parse_json(&files[path]).and_then(|record| {
+                collection
+                    .references
+                    .iter()
+                    .map(|link| {
+                        let target = index.get(&(link.module.as_str(), link.scope.as_str()));
+                        Ok((link.field.clone(), resolve_field(&record, link, target)?))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, Observation>>()
+            });
+            resolved.push((path, links));
+        }
+    }
+    for (path, links) in resolved {
+        match links {
+            Err(issue) => {
+                facts.insert(path.into(), issue);
+            }
+            Ok(paths) => {
+                if let Some(Observation::Record { references, .. }) = facts.get_mut(path) {
+                    *references = paths;
+                }
+            }
+        }
     }
 }
 

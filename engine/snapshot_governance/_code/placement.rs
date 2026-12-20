@@ -172,6 +172,9 @@ pub enum ContentObservation {
     Record {
         /// Stable record identity, scoped to one declared collection.
         identity: String,
+        /// Stable identity references resolved to repository paths, grouped by field.
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        references: BTreeMap<String, Vec<String>>,
         /// Exact repository-relative dependency on the governing schema.
         schema: String,
     },
@@ -359,6 +362,7 @@ fn inspect_collections(
 ) -> BTreeSet<String> {
     let mut groups = BTreeMap::<(&str, String), Vec<&str>>::new();
     let mut dependent = Vec::new();
+    let mut collections = Vec::new();
     let mut anchors = crate::documentation::PublicationAnchors::new();
     let mut owners = BTreeSet::new();
     for entry in entries {
@@ -406,6 +410,7 @@ fn inspect_collections(
                 schema,
                 identity,
                 members,
+                references,
             } = &declaration.representation
             {
                 let records = content_records::Records {
@@ -419,6 +424,12 @@ fn inspect_collections(
                 if records.assess(&paths, observations) && terminal_scope(declaration) {
                     owners.insert(owner.to_owned());
                 }
+                collections.push(content_records::Collection {
+                    module: module.contract().id(),
+                    scope,
+                    references,
+                    paths,
+                });
                 continue;
             }
             for path in paths {
@@ -433,6 +444,7 @@ fn inspect_collections(
             }
         }
     }
+    content_records::resolve_references(files, &collections, observations);
     // Resolve record dependencies after all schemas and collections, regardless of scope order.
     for (owner, declaration, paths) in dependent {
         if let ContentRepresentation::External { manifest } = &declaration.representation {
