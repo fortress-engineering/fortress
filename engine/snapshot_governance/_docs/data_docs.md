@@ -219,6 +219,10 @@ Defines the exact-source boundary qualification record, required gate identities
 
 Defines a completed external static-projection set, exact certification-domain subject, bounded member byte identities and separate phase observations. Completion requires all members and source reobservation. Static construction establishes neither execution nor certification nor producer authentication. Restoration additionally checks the selected source-bound certificate and two independent cold sets before publishing disposable materializations.
 
+### [`projection_materialization_schema_v2.json`](../_data/projection_materialization_schema_v2.json)
+
+Select V2 only when a registered external semantic projection exceeds 512 MiB. Stream its complete canonical bytes for hashing and copying, bounded to 1 GiB per external projection and 2 GiB across the set. V1 and tracked member limits remain unchanged. No additional JSON parsing, execution or certification authority follows from this storage version.
+
 ### [`performance_workloads_schema_v1.json`](../_data/performance_workloads_schema_v1.json)
 
 Bounds diagnostic workload identity, source generation, sample declarations and mandatory independent qualification populations. Testing owns the actual workload data and runner. Numerical latency requirements are explicitly absent.

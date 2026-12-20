@@ -5833,6 +5833,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:diagnostic:v2:projection-materialization",
+      "schema_path": "engine/snapshot_governance/_data/projection_materialization_schema_v2.json",
+      "version": 2,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "cli/_code/projection_command.rs"
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/snapshot_governance/_code/quality_certificate.py"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "explicit-source-and-projection-identities-v1",
+        "source": "cli/_code/projection_command.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "sha256-complete-canonical-member-bytes",
+        "source": "cli/_code/projection_command.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:research:v1:performance-workloads",
       "schema_path": "engine/snapshot_governance/_data/performance_workloads_schema_v1.json",
       "version": 1,

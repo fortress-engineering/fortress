@@ -142,7 +142,7 @@ fn registered_schemas_are_unique_json_schema_documents() {
         .expect("schema manifest must contain a schemas array");
     let mut identities = HashSet::with_capacity(paths.len());
 
-    assert_eq!(paths.len(), 179 + NATIVE_SCHEMAS.len());
+    assert_eq!(paths.len(), 180 + NATIVE_SCHEMAS.len());
     for &path in NATIVE_SCHEMAS {
         assert!(paths.iter().any(|entry| entry == path));
     }

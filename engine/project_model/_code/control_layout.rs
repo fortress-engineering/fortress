@@ -519,6 +519,16 @@ impl ControlLayout {
             .map(|record| record.id.as_str())
     }
 
+    /// Only generated, externally materialized semantic projections may be streamed.
+    #[must_use]
+    pub fn is_external_projection(&self, path: &str) -> bool {
+        self.artifact_registry.iter().any(|record| {
+            record.logical_path == path
+                && record.production_group == ProductionGroup::Semantic
+                && record.storage == ArtifactStorage::ExternalMaterialization
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn validate(&self) -> Result<(), ControlLayoutError> {
         let supported_version = matches!(

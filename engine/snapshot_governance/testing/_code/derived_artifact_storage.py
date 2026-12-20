@@ -856,6 +856,51 @@ class DerivedArtifactStorageTests(unittest.TestCase):
                 with self.assertRaisesRegex(quality.CertificateError, "grew"):
                     quality.certification_executable(root, ["cargo"], {}, workspace)
 
+    def test_streamed_projection_limits_and_version_binding(self) -> None:
+        logical = "_info/program_semantic_model.json"
+        state = "_info/state_effect_analysis.json"
+        limit = 512 * 1024 * 1024
+        version = quality.projection_storage_version
+        self.assertEqual(version({logical: limit}), 1)
+        self.assertEqual(version({logical: limit + 1}), 2)
+        self.assertEqual(version({logical: 2 * limit, state: 2 * limit}), 2)
+        for bad in ({logical: 0}, {logical: True}, {logical: 2 * limit + 1},
+                    {logical: 2 * limit, state: 2 * limit, "_info/semantic_analysis.json": 1},
+                    {"_info/behavioral_flow_graph.json": limit + 1}, {"unknown": limit + 1}):
+            with self.assertRaises(quality.CertificateError):
+                version(bad)
+        root = self.workspace("stream-binding")
+        data = b"opaque projection"
+        path = root / Path(logical).name
+        path.write_bytes(data)
+        subject = quality.sha256_bytes(b"fixture")
+        digest = quality.sha256_bytes(data)
+        record = {
+            "source_ref": subject, "claim": "STATIC_PROJECTIONS_ONLY",
+            "source_domain": "CERTIFICATION_SOURCE_IDENTITY", "complete": True,
+            "execution": "NOT_RUN", "certification": "NOT_ISSUED", "authenticity": "UNVERIFIED",
+            "phase_measurements": [], "files": [{"logical_path": logical, "file_name": path.name,
+                                                 "bytes": len(data), "digest": digest}],
+        }
+        def load(schema: int, declared: int):
+            record.update({"$schema": f"urn:fortress:diagnostic:v{schema}:projection-materialization",
+                           "schema_version": declared})
+            (root / "manifest.json").write_text(json.dumps(record), encoding="utf8")
+            return quality.load_projection_materialization(root, subject, {logical})
+
+        with patch.object(quality, "PROJECTION_MEMBER_BYTES", len(data) - 1):
+            self.assertEqual(load(2, 2)[logical], (len(data), digest))
+            for versions in ((1, 1), (1, 2), (2, 1), (3, 3)):
+                with self.assertRaises(quality.CertificateError):
+                    load(*versions)
+            path.write_bytes(data[::-1])
+            with self.assertRaises(quality.CertificateError):
+                load(2, 2)
+        path.write_bytes(data)
+        with self.assertRaises(quality.CertificateError):
+            load(2, 2)
+        self.assertEqual(load(1, 1)[logical], (len(data), digest))
+
     def test_materialization_writes_directly_to_external_temporary_root(self) -> None:
         fingerprint = "sha256:" + "d" * 64
         content = b"canonical projection\n"

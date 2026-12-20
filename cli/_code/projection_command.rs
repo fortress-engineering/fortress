@@ -14,6 +14,32 @@ use std::path::{Component, Path, PathBuf};
 const USAGE: &str = "usage: fortress projections [path] [--go-command-host registration | --go-host registration [--go-test-host registration --go-tool path --go-tool-sha digest --go-scratch directory [--generated-source path generator output]...]] --output-dir new-external-directory [--format human|json]";
 const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_MEMBER_BYTES: usize = 512 * 1024 * 1024;
+const MAX_STREAM_BYTES: usize = 1024 * 1024 * 1024;
+
+fn projection_version(members: impl Iterator<Item = (impl AsRef<str>, usize)>) -> io::Result<u8> {
+    let mut total = 0_usize;
+    let mut version = 1;
+    for (path, size) in members {
+        if size == 0 || size > MAX_STREAM_BYTES {
+            return Err(io::Error::other("RESOURCE_LIMIT: invalid projection size"));
+        }
+        if size > MAX_MEMBER_BYTES {
+            if !fortress_core::control_layout::ControlLayout::standard()
+                .is_external_projection(path.as_ref())
+            {
+                return Err(io::Error::other(
+                    "RESOURCE_LIMIT: projection member exceeds 512 MiB",
+                ));
+            }
+            version = 2;
+        }
+        total = total
+            .checked_add(size)
+            .filter(|n| *n <= MAX_OUTPUT_BYTES)
+            .ok_or_else(|| io::Error::other("RESOURCE_LIMIT: projection output exceeds two GiB"))?;
+    }
+    Ok(version)
+}
 
 struct Options<'a> {
     generated: Vec<(&'a str, &'a str, &'a str)>,
@@ -300,13 +326,13 @@ fn publish(
     }
     admit_measurements(&bundle.phase_measurements)?;
     let mut names = BTreeSet::new();
-    let mut total = 0_usize;
-    for (logical, bytes) in &bundle.projections {
-        if bytes.len() > MAX_MEMBER_BYTES {
-            return Err(io::Error::other(
-                "RESOURCE_LIMIT: projection member exceeds 512 MiB",
-            ));
-        }
+    let version = projection_version(
+        bundle
+            .projections
+            .iter()
+            .map(|(name, bytes)| (name, bytes.len())),
+    )?;
+    for logical in bundle.projections.keys() {
         let name = Path::new(logical)
             .file_name()
             .and_then(|s| s.to_str())
@@ -314,10 +340,6 @@ fn publish(
         if !names.insert(name) || name == "manifest.json" {
             return Err(io::Error::other("AMBIGUOUS_PROJECTION_PATH"));
         }
-        total = total
-            .checked_add(bytes.len())
-            .filter(|n| *n <= MAX_OUTPUT_BYTES)
-            .ok_or_else(|| io::Error::other("RESOURCE_LIMIT: projection output exceeds two GiB"))?;
     }
     let parent_path = destination
         .parent()
@@ -347,7 +369,7 @@ fn publish(
         retained.push((destination.join(name), output, metadata));
         files.push(json!({"logical_path":logical,"file_name":name.to_str(),"bytes":bytes.len(),"digest":digest(bytes.as_bytes())}));
     }
-    let result = json!({"$schema":"urn:fortress:diagnostic:v1:projection-materialization","schema_version":1,"claim":"STATIC_PROJECTIONS_ONLY","source_domain":"CERTIFICATION_SOURCE_IDENTITY","source_ref":bundle.source_ref,"execution":"NOT_RUN","certification":"NOT_ISSUED","authenticity":"UNVERIFIED","complete":true,"files":files,"phase_measurements":bundle.phase_measurements});
+    let result = json!({"$schema":format!("urn:fortress:diagnostic:v{version}:projection-materialization"),"schema_version":version,"claim":"STATIC_PROJECTIONS_ONLY","source_domain":"CERTIFICATION_SOURCE_IDENTITY","source_ref":bundle.source_ref,"execution":"NOT_RUN","certification":"NOT_ISSUED","authenticity":"UNVERIFIED","complete":true,"files":files,"phase_measurements":bundle.phase_measurements});
     if !parent.matches(parent_path)? || !owned.matches(destination)? {
         return Err(io::Error::other("SOURCE_DRIFT: output directory changed"));
     }
@@ -433,4 +455,29 @@ pub(super) fn run(
             Ok(super::EXIT_USAGE)
         }
     }
+}
+
+/// `T-PROJECTION-STREAM-BOUNDS-001`
+/// Fortress classification: infrastructure
+#[test]
+fn projection_storage_version_preserves_input_and_set_bounds() {
+    let psm = "_info/program_semantic_model.json";
+    let state = "_info/state_effect_analysis.json";
+    let size = MAX_MEMBER_BYTES;
+    let check = |path, bytes| projection_version(std::iter::once((path, bytes)));
+    assert_eq!(check(psm, size).unwrap(), 1);
+    assert_eq!(check(psm, size + 1).unwrap(), 2);
+    assert!(check(psm, MAX_STREAM_BYTES + 1).is_err());
+    assert!(check("_info/behavioral_flow_graph.json", size + 1).is_err());
+    assert!(check("_info/unregistered.json", size + 1).is_err());
+    assert!(check(psm, 0).is_err());
+    let full = [(psm, MAX_STREAM_BYTES), (state, MAX_STREAM_BYTES)];
+    assert_eq!(projection_version(full.into_iter()).unwrap(), 2);
+    assert!(
+        projection_version(
+            full.into_iter()
+                .chain([("_info/semantic_analysis.json", 1)])
+        )
+        .is_err()
+    );
 }
