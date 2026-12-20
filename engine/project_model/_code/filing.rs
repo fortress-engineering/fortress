@@ -28,7 +28,7 @@ pub const FILING_PROFILE_SCHEMA_VERSION: u16 = 2;
 /// Current deterministic filing-model semantic version.
 pub const FILING_MODEL_SEMANTIC_VERSION: &str = "2.0.0";
 
-/// Closed universal Data role vocabulary for the current Standard edition.
+/// Historical Data roles through Standard draft.3.
 pub const DATA_ROLES: [&str; 10] = [
     "config",
     "dataset",
@@ -41,6 +41,57 @@ pub const DATA_ROLES: [&str; 10] = [
     "seed",
     "template",
 ];
+
+/// Data roles admitted by the universal repository amendment.
+pub const UNIVERSAL_DATA_ROLES: [&str; 11] = [
+    "config",
+    "dataset",
+    "document",
+    "fixture",
+    "migration",
+    "policy",
+    "reference",
+    "resource",
+    "schema",
+    "seed",
+    "template",
+];
+
+/// Canonical physical grammar selected by Standard authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FilingGrammar {
+    /// Historical editions through draft.3.
+    Original,
+    /// Draft.4, with documentary Data using the ordinary collection grammar.
+    Universal,
+}
+
+#[derive(Clone, Copy)]
+struct PersistedElement {
+    name: &'static str,
+    physical: &'static str,
+    roles: &'static [&'static str],
+    expected: &'static str,
+}
+
+impl FilingGrammar {
+    fn data(self) -> PersistedElement {
+        match self {
+            Self::Original => PersistedElement {
+                name: "data",
+                physical: "_data",
+                roles: &DATA_ROLES,
+                expected: "config/schema/policy/reference/fixture/seed/template/migration/resource/dataset",
+            },
+            Self::Universal => PersistedElement {
+                name: "data",
+                physical: "_data",
+                roles: &UNIVERSAL_DATA_ROLES,
+                expected: "config/dataset/document/fixture/migration/policy/reference/resource/schema/seed/template",
+            },
+        }
+    }
+}
 
 /// Closed universal Info role vocabulary for the current Standard edition.
 pub const INFO_ROLES: [&str; 8] = [
@@ -741,6 +792,17 @@ pub fn analyze_project_filing_system(
     observed_paths: &[String],
     profiles: &FilingSystemProfiles,
 ) -> ProjectFilingModel {
+    analyze_filing_structure(observed_paths, profiles, FilingGrammar::Original)
+}
+
+/// Evaluates physical structure only. A path inventory cannot establish that
+/// a terminal Module contains substantive governed content.
+#[must_use]
+pub fn analyze_filing_structure(
+    observed_paths: &[String],
+    profiles: &FilingSystemProfiles,
+    grammar: FilingGrammar,
+) -> ProjectFilingModel {
     let files: BTreeSet<String> = observed_paths.iter().cloned().collect();
     let directories = observed_directories(&files);
     let module_index =
@@ -757,6 +819,7 @@ pub fn analyze_project_filing_system(
             &directories,
             &modules,
             profiles,
+            grammar,
             &mut violations,
         );
     }
@@ -781,7 +844,11 @@ pub fn analyze_project_filing_system(
     ProjectFilingModel {
         schema: "urn:fortress:model:v2:project-filing-system".into(),
         schema_version: 2,
-        semantic_version: FILING_MODEL_SEMANTIC_VERSION.into(),
+        semantic_version: match grammar {
+            FilingGrammar::Original => FILING_MODEL_SEMANTIC_VERSION,
+            FilingGrammar::Universal => "3.0.0",
+        }
+        .into(),
         root_entries: build_root_entries(&files, &directories, &modules, profiles),
         modules: module_records,
         collections,
@@ -799,30 +866,22 @@ fn evaluate_module(
     directories: &BTreeSet<String>,
     modules: &BTreeSet<String>,
     profiles: &FilingSystemProfiles,
+    grammar: FilingGrammar,
     violations: &mut Vec<FilingSystemViolation>,
 ) {
     evaluate_module_root(module, files, directories, modules, profiles, violations);
     evaluate_module_realization(module, directories, modules, violations);
     evaluate_code(module, files, directories, profiles, violations);
     evaluate_docs(module, files, directories, violations);
-    evaluate_element(
-        module,
-        "data",
-        "_data",
-        files,
-        directories,
-        profiles,
-        violations,
-    );
-    evaluate_element(
-        module,
-        "info",
-        "_info",
-        files,
-        directories,
-        profiles,
-        violations,
-    );
+    let info = PersistedElement {
+        name: "info",
+        physical: "_info",
+        roles: &INFO_ROLES,
+        expected: "report/snapshot/graph/index/manifest/evidence/metric/log",
+    };
+    for element in [grammar.data(), info] {
+        evaluate_element(module, element, files, directories, profiles, violations);
+    }
     evaluate_companion_docs(module, files, directories, modules, violations);
 }
 
@@ -1135,14 +1194,14 @@ fn evaluate_docs(
 
 fn evaluate_element(
     module: &str,
-    element: &str,
-    physical: &str,
+    spec: PersistedElement,
     files: &BTreeSet<String>,
     directories: &BTreeSet<String>,
     profiles: &FilingSystemProfiles,
     violations: &mut Vec<FilingSystemViolation>,
 ) {
-    let root = child_path(module, physical);
+    let element = spec.name;
+    let root = child_path(module, spec.physical);
     let direct_files: Vec<&String> = files
         .iter()
         .filter(|path| parent_path(path) == Some(root.as_str()))
@@ -1179,7 +1238,7 @@ fn evaluate_element(
     for role_path in role_directories {
         evaluate_role(
             module,
-            element,
+            spec,
             role_path,
             files,
             directories,
@@ -1191,7 +1250,7 @@ fn evaluate_element(
 
 fn evaluate_role(
     module: &str,
-    element: &str,
+    spec: PersistedElement,
     role_path: &str,
     files: &BTreeSet<String>,
     directories: &BTreeSet<String>,
@@ -1200,11 +1259,7 @@ fn evaluate_role(
 ) {
     let role_name = file_name(role_path);
     let role_parse = parse_versioned_name(role_name);
-    let roles = if element == "data" {
-        &DATA_ROLES[..]
-    } else {
-        &INFO_ROLES[..]
-    };
+    let element = spec.name;
     let Some((role, role_version)) = role_parse else {
         violation(
             violations,
@@ -1217,7 +1272,7 @@ fn evaluate_role(
         );
         return;
     };
-    if !roles.contains(&role.as_str()) {
+    if !spec.roles.contains(&role.as_str()) {
         violation(
             violations,
             if element == "data" {
@@ -1229,11 +1284,7 @@ fn evaluate_role(
             element,
             role_path,
             "structured Elements begin with a frozen canonical role",
-            if element == "data" {
-                "config/schema/policy/reference/fixture/seed/template/migration/resource/dataset"
-            } else {
-                "report/snapshot/graph/index/manifest/evidence/metric/log"
-            },
+            spec.expected,
         );
         return;
     }

@@ -944,3 +944,56 @@ fn authoritative_module_index_is_recursive_wide_opaque_and_deterministic() {
         Some("sibling_000/_code")
     );
 }
+
+/// `T-AF-PROJECT-MODEL-0001-R04-017`
+/// Fortress requirement: AF-PROJECT-MODEL-0001-R04
+#[test]
+fn documentary_role_is_edition_bound_and_uses_existing_structural_limits() {
+    use fortress_core::filing::{FilingGrammar, UNIVERSAL_DATA_ROLES, analyze_filing_structure};
+    assert_eq!(
+        UNIVERSAL_DATA_ROLES
+            .into_iter()
+            .filter(|role| *role != "document")
+            .collect::<Vec<_>>(),
+        DATA_ROLES
+    );
+    let profiles = standard();
+    for path in [
+        "_data/document/introduction.md",
+        "_data/document/history/rust.md",
+        "_data/document/history/part_000001/python.md",
+        "_data/document_v2/history/rust.md",
+    ] {
+        let mut files = atomic_root();
+        files.extend(paths(&["_docs/data_docs.md", path]));
+        assert!(kinds(&files).contains(&FilingViolationKind::UnknownDataRole));
+        let current = analyze_filing_structure(&files, &profiles, FilingGrammar::Universal);
+        assert!(current.is_valid(), "{path}: {:?}", current.violations());
+        files.reverse();
+        assert_eq!(
+            current,
+            analyze_filing_structure(&files, &profiles, FilingGrammar::Universal)
+        );
+    }
+    for path in [
+        "_data/document/history/part_000001/extra/page.md",
+        "_data/document/history/period/page.md",
+        "_data/document/document/page.md",
+        "_data/document_v0/page.md",
+        "_data/documents/page.md",
+        "_info/document/page.md",
+        "_docs/introduction.md",
+    ] {
+        let mut files = atomic_root();
+        files.push(path.to_owned());
+        if path.starts_with("_data/") {
+            files.push("_docs/data_docs.md".into());
+        } else if path.starts_with("_info/") {
+            files.push("_docs/info_docs.md".into());
+        }
+        assert!(
+            !analyze_filing_structure(&files, &profiles, FilingGrammar::Universal).is_valid(),
+            "{path}"
+        );
+    }
+}
