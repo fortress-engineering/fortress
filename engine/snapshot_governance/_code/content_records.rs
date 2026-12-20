@@ -358,7 +358,16 @@ pub(super) fn verify_dependents(
                 facts.insert(path.into(), fact.clone());
             }
         }
-        _ => unreachable!("only dependent collections"),
+        ContentRepresentation::Markdown { .. }
+        | ContentRepresentation::LiteralText { .. }
+        | ContentRepresentation::Records { .. } => {
+            for &path in paths {
+                facts.insert(
+                    path.into(),
+                    unresolved("independent collection requires direct assessment"),
+                );
+            }
+        }
     }
     substantive
 }
