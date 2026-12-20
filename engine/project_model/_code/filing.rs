@@ -1244,6 +1244,19 @@ fn evaluate_docs(
     }
 }
 
+// The slash is part of the ordered prefix so adjacent collection names
+// cannot leak into the range. Preserve exact direct membership and ordering.
+fn direct_entries<'a>(
+    paths: &'a BTreeSet<String>,
+    parent: &'a str,
+) -> impl Iterator<Item = &'a String> {
+    let prefix = format!("{parent}/");
+    paths
+        .range(prefix.clone()..)
+        .take_while(move |path| path.starts_with(&prefix))
+        .filter(move |path| parent_path(path) == Some(parent))
+}
+
 fn evaluate_element(
     module: &str,
     spec: PersistedElement,
@@ -1254,14 +1267,8 @@ fn evaluate_element(
 ) {
     let element = spec.name;
     let root = child_path(module, spec.physical);
-    let direct_files: Vec<&String> = files
-        .iter()
-        .filter(|path| parent_path(path) == Some(root.as_str()))
-        .collect();
-    let role_directories: Vec<&String> = directories
-        .iter()
-        .filter(|path| parent_path(path) == Some(root.as_str()))
-        .collect();
+    let direct_files: Vec<&String> = direct_entries(files, &root).collect();
+    let role_directories: Vec<&String> = direct_entries(directories, &root).collect();
     if !direct_files.is_empty() && !role_directories.is_empty() {
         violation(
             violations,
@@ -1341,16 +1348,10 @@ fn evaluate_role(
         return;
     }
 
-    for file in files
-        .iter()
-        .filter(|path| parent_path(path) == Some(role_path))
-    {
+    for file in direct_entries(files, role_path) {
         validate_leaf_filename(module, element, file, profiles, violations);
     }
-    let collection_dirs: Vec<&String> = directories
-        .iter()
-        .filter(|path| parent_path(path) == Some(role_path))
-        .collect();
+    let collection_dirs: Vec<&String> = direct_entries(directories, role_path).collect();
     for collection_path in collection_dirs {
         evaluate_role_collection(
             module,
@@ -1445,16 +1446,10 @@ fn evaluate_collection(
     profiles: &FilingSystemProfiles,
     violations: &mut Vec<FilingSystemViolation>,
 ) {
-    for file in files
-        .iter()
-        .filter(|path| parent_path(path) == Some(collection_path))
-    {
+    for file in direct_entries(files, collection_path) {
         validate_leaf_filename(module, element, file, profiles, violations);
     }
-    let partition_dirs: Vec<&String> = directories
-        .iter()
-        .filter(|path| parent_path(path) == Some(collection_path))
-        .collect();
+    let partition_dirs: Vec<&String> = direct_entries(directories, collection_path).collect();
     for partition in partition_dirs {
         if !is_partition_name(file_name(partition)) {
             violation(
@@ -1467,10 +1462,7 @@ fn evaluate_collection(
                 "part_ followed by exactly six decimal digits from 000001",
             );
         }
-        for nested in directories
-            .iter()
-            .filter(|path| parent_path(path) == Some(partition.as_str()))
-        {
+        for nested in direct_entries(directories, partition) {
             violation(
                 violations,
                 FilingViolationKind::PartitionRecursion,
@@ -1490,10 +1482,7 @@ fn evaluate_collection(
                 "remove arbitrary recursive semantic nesting or introduce a truthful Module boundary",
             );
         }
-        for file in files
-            .iter()
-            .filter(|path| parent_path(path) == Some(partition.as_str()))
-        {
+        for file in direct_entries(files, partition) {
             validate_leaf_filename(module, element, file, profiles, violations);
         }
     }
