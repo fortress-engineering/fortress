@@ -81,6 +81,10 @@ Carries the draft normative rule governing canonical CCG compilation and current
 
 Carries the draft normative rule for the closed companion-document grammar, flat-file catalogs, scalable structured Data/Info collection catalogs, Module relationships, and link synchronization.
 
+### [`module_rule_v2.json`](../_data/module_rule_v2.json)
+
+Defines draft.4 terminal eligibility from actual governed content or direct children. The document role uses the ordinary Data grammar and leaves companion documentation closed.
+
 ### [`module_rule.json`](../_data/module_rule.json)
 
 Carries the draft normative rule for the complete recursive Project Filing System grammar and its Project Model evaluator.

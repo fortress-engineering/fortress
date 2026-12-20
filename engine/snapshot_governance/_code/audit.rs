@@ -5780,6 +5780,7 @@ fn compile_certification_stack_from_prepared(
             Some(&semantic_conformance),
         ),
     )
+    .with_observed_files(&prepared.observed_files)
     .with_rust_test_observations(&prepared.rust_test_observations)
     .with_go_workspace(go_program.map(|go| go.receipt), Some(&models.psm));
     let scope = evaluation_inputs.command_scope(
@@ -7538,6 +7539,7 @@ fn audit_repository_with_prepared_selected(
             semantic_conformance.as_ref(),
         ),
     )
+    .with_observed_files(&prepared.observed_files)
     .with_rust_test_observations(&prepared.rust_test_observations)
     .with_go_workspace(
         go_program.map(|go| go.receipt),
@@ -10401,20 +10403,19 @@ pub(crate) fn migration_standard(source: &SourceView) -> Result<StandardBundle, 
     load_standard(source.files(), true).map(|standard| standard.bundle)
 }
 
+const CONTENT_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest_v4.json";
 const COMMAND_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest_v3.json";
 const DEFAULT_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest.json";
 
-fn selects_command_edition(files: &BTreeMap<String, Vec<u8>>) -> bool {
-    files
-        .get("contract.json")
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(|text| crate::contract_coherency::ModuleContract::from_json_str(text).ok())
-        .is_some_and(|contract| {
-            contract.ecosystem().is_some_and(|ecosystem| {
-                let standard = ecosystem.standard();
-                standard.id() == "STD-FORTRESS-ENGINEERING" && standard.edition() == "1.0.0-draft.3"
-            })
-        })
+fn selected_manifest(files: &BTreeMap<String, Vec<u8>>) -> Option<&'static str> {
+    let source = std::str::from_utf8(files.get("contract.json")?).ok()?;
+    let contract = crate::contract_coherency::ModuleContract::from_json_str(source).ok()?;
+    let standard = contract.ecosystem()?.standard();
+    match (standard.id(), standard.edition()) {
+        ("STD-FORTRESS-ENGINEERING", crate::standard::CONTENT_EDITION) => Some(CONTENT_MANIFEST),
+        ("STD-FORTRESS-ENGINEERING", "1.0.0-draft.3") => Some(COMMAND_MANIFEST),
+        _ => None,
+    }
 }
 
 fn load_standard(
@@ -10425,27 +10426,38 @@ fn load_standard(
         .then(|| find_standard_manifest(observed_files))
         .transpose()?
         .flatten();
-    let command_edition = subject_authority_enabled && selects_command_edition(observed_files);
-    let manifest_path = match manifest_path.as_deref() {
-        None | Some(DEFAULT_MANIFEST)
-            if command_edition && observed_files.contains_key(COMMAND_MANIFEST) =>
-        {
-            Some(COMMAND_MANIFEST.to_owned())
+    let selected = subject_authority_enabled
+        .then(|| selected_manifest(observed_files))
+        .flatten();
+    let manifest_path = match (manifest_path.as_deref(), selected) {
+        (None | Some(DEFAULT_MANIFEST), Some(path)) if observed_files.contains_key(path) => {
+            Some(path.to_owned())
         }
         _ => manifest_path,
     };
     let Some(manifest_path) = manifest_path else {
         let mut sources = INSTALLED_STANDARD_RULE_SOURCES.to_vec();
-        let (path, manifest_source) = if command_edition {
+        let (path, manifest_source) = if let Some(selected) = selected {
             for rule in &mut sources {
                 if rule.0 == "engine/architecture_evaluation/_data/realization_rule.json" {
                     *rule = (
                         "engine/architecture_evaluation/_data/realization_rule_v2.json",
                         crate::architecture_realization::COMMAND_REALIZATION_RULE_SOURCE,
                     );
+                } else if selected == CONTENT_MANIFEST
+                    && rule.0 == "engine/snapshot_governance/_data/module_rule.json"
+                {
+                    *rule = (
+                        "engine/snapshot_governance/_data/module_rule_v2.json",
+                        crate::placement::CONTENT_MODULE_RULE_SOURCE,
+                    );
                 }
             }
-            (COMMAND_MANIFEST, crate::standard::COMMAND_STANDARD_MANIFEST)
+            if selected == CONTENT_MANIFEST {
+                (CONTENT_MANIFEST, crate::standard::CONTENT_STANDARD_MANIFEST)
+            } else {
+                (COMMAND_MANIFEST, crate::standard::COMMAND_STANDARD_MANIFEST)
+            }
         } else {
             (DEFAULT_MANIFEST, installed_standard_manifest())
         };

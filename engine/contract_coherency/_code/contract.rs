@@ -2314,7 +2314,7 @@ impl<'a> Resolver<'a> {
         for (module_path, (contract_path, contract, _)) in &loaded {
             if contract.schema_version == 5
                 && (self.standard.id != "STD-FORTRESS-ENGINEERING"
-                    || self.standard.edition != "1.0.0-draft.4")
+                    || self.standard.edition != crate::standard::CONTENT_EDITION)
             {
                 self.violation(
                     contract_path,

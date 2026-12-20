@@ -1875,6 +1875,27 @@ pub(crate) fn substantive_payload(value: &str) -> bool {
             .any(|marker| text.eq_ignore_ascii_case(marker))
 }
 
+pub(crate) fn passive_markdown(bytes: &[u8]) -> bool {
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    if source.len() > 4 * 1024 * 1024
+        || source.contains('\0')
+        || source
+            .trim_start_matches('\u{feff}')
+            .trim_start()
+            .starts_with("#!")
+    {
+        return false;
+    }
+    !Parser::new_ext(source, Options::all()).any(|event| {
+        matches!(
+            event,
+            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::CodeBlock(_))
+        )
+    })
+}
+
 pub(crate) enum PublicationError {
     Invalid(&'static str),
     Unresolved(&'static str),

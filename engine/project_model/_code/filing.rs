@@ -701,6 +701,8 @@ pub enum FilingViolationKind {
     InvalidCollectionName,
     /// Module lacks README, contract, or implementation realization.
     MissingModuleRequirement,
+    /// Draft.4 terminal content has not been established from admitted evidence.
+    UnestablishedContent,
     /// A leading-underscore Module-root entry is not Fortress structure.
     UnknownReservedEntry,
     /// A child Module directory is not lowercase snake case.
@@ -731,6 +733,7 @@ impl FilingViolationKind {
             Self::MixedFlatAndStructuredElement => "MIXED_FLAT_AND_STRUCTURED_ELEMENT",
             Self::InvalidVersionSuffix => "INVALID_VERSION_SUFFIX",
             Self::InvalidCollectionName => "INVALID_COLLECTION_NAME",
+            Self::UnestablishedContent => "UNESTABLISHED_CONTENT",
             Self::MissingModuleRequirement => "MISSING_MODULE_REQUIREMENT",
             Self::UnknownReservedEntry => "UNKNOWN_RESERVED_ENTRY",
             Self::InvalidModuleName => "INVALID_MODULE_NAME",
@@ -1082,7 +1085,10 @@ fn evaluate_module_realization(
         };
         violation(
             violations,
-            FilingViolationKind::MissingModuleRequirement,
+            match grammar {
+                FilingGrammar::Original => FilingViolationKind::MissingModuleRequirement,
+                FilingGrammar::Universal => FilingViolationKind::UnestablishedContent,
+            },
             module,
             "module",
             &child_path(module, "README.md"),

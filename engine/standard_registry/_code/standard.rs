@@ -15,6 +15,14 @@ use crate::identity::{RuleId, RuleIdError, StableId, StableIdError};
 #[path = "compatibility.rs"]
 pub mod compatibility;
 
+pub(crate) const CONTENT_EDITION: &str = "1.0.0-draft.4";
+pub(crate) const CONTENT_STANDARD_MANIFEST: &str =
+    include_str!("../_data/standard_manifest_v4.json");
+
+pub(crate) fn admits_command_observations(edition: &str) -> bool {
+    matches!(edition, "1.0.0-draft.3" | CONTENT_EDITION)
+}
+
 pub(crate) const COMMAND_STANDARD_MANIFEST: &str =
     include_str!("../_data/standard_manifest_v3.json");
 const INSTALLED_STANDARD_MANIFEST: &str = include_str!("../_data/standard_manifest.json");

@@ -397,6 +397,21 @@ fn exact_draft_standard_documents_load_as_one_validated_bundle() {
     let updated = StandardBundle::from_json_documents(&next, &revised).expect("draft.3");
     assert_eq!(updated.edition(), "1.0.0-draft.3");
     assert_eq!(updated.rules().len(), bundle.rules().len());
+    let universal =
+        fs::read_to_string(root.join("engine/standard_registry/_data/standard_manifest_v4.json"))
+            .unwrap();
+    let module_path = "engine/snapshot_governance/_data/module_rule_v2.json";
+    let module_rule = fs::read_to_string(root.join(module_path)).unwrap();
+    assert!(StandardBundle::from_json_documents(&universal, &revised).is_err());
+    let module = revised
+        .iter_mut()
+        .find(|entry| entry.0 == "engine/snapshot_governance/_data/module_rule.json")
+        .unwrap();
+    *module = (module_path, &module_rule);
+    assert!(StandardBundle::from_json_documents(&next, &revised).is_err());
+    let content = StandardBundle::from_json_documents(&universal, &revised).unwrap();
+    assert_eq!(content.edition(), "1.0.0-draft.4");
+    assert_eq!(content.rules().len(), bundle.rules().len());
     assert!(matches!(
         StandardBundle::from_json_documents(&manifest, &[(paths[0], sources[0].as_str())]),
         Err(StandardLoadError::MissingRuleDocument(_))

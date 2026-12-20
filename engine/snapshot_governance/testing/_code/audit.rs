@@ -1177,3 +1177,121 @@ fn ungoverned_cargo_repository_reaches_semantic_observation_without_admission_fi
             .is_some_and(|count| count >= 2)
     );
 }
+
+/// `T-REPO-MODULE-001-R01-007`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn audit_applies_the_selected_content_edition_without_inventing_execution() {
+    use fortress_core::contract_coherency::ModuleContract;
+    use serde_json::json;
+    let repository = TestRepository::new("published-content");
+    repository.write(
+        "__fortress/.fsconfig",
+        &fs::read_to_string(repository_root().join("__fortress/.fsconfig")).unwrap(),
+    );
+    let mut contract: serde_json::Value =
+        serde_json::from_str(&minimal_contract("PF-BOOK", "Book", true)).unwrap();
+    let edition = "1.0.0-draft.4";
+    contract["ecosystem"]["standard"]["edition"] = json!(edition);
+    contract["$schema"] = json!("urn:fortress:schema:v5:module-contract");
+    contract["schema_version"] = json!(5);
+    contract["content"] = json!([{"scope":"_data/document","responsibility":"Publication","representation":{"kind":"markdown"}}]);
+    let authored: ModuleContract = serde_json::from_value(contract).unwrap();
+    repository.write("contract.json", &authored.to_canonical_json().unwrap());
+    repository.write("README.md", "# Book\n\n## Purpose\n\nPublish a history of the book.\n\n## Responsibility\n\nMaintain the text of the chapters.\n\n## Scope\n\n### Includes\n\nThe authored publication.\n\n### Excludes\n\nPrinting and distribution.\n\n## Relationships\n\nThe contract declares no outbound relationships.\n\n## Guarantees\n\nAll chapters belong to this edition.\n");
+    repository.write("_docs/data_docs.md", "# Data\n\n## Role\n\nThe book contains historical chapters.\n\n## Origin\n\nEditors author the chapters.\n\n## Semantics\n\nEach chapter describes a period.\n\n## Validity\n\nRelative chapter links must resolve.\n\n## Lifecycle\n\nA revision replaces the text in place.\n\n## Files\n\n### `document/`\n\nThe authored chapters are the publication.\n");
+    let publication = "_data/document/origins.md";
+    let valid = "# Origins\n\nThe first edition appeared in April.\n";
+    let audit = |text: &str, state| {
+        repository.write(publication, text);
+        let result = audit_repository(repository.path()).unwrap();
+        assert_eq!(result.standard_edition(), edition);
+        let rule = result
+            .rules()
+            .iter()
+            .find(|rule| rule.rule_id() == "REPO-MODULE-001")
+            .unwrap();
+        assert_eq!(rule.state(), state, "{rule:?}");
+        if state == RuleExecutionState::Failed {
+            assert!(
+                result
+                    .findings()
+                    .iter()
+                    .any(|finding| finding.location().path() == Some(publication))
+            );
+        }
+        result
+    };
+
+    let initial = audit(valid, RuleExecutionState::Passed);
+    check_content_only_rules(&initial);
+    audit("# Origins\n\nTODO\n", RuleExecutionState::Failed);
+    audit(
+        "# Origins\n\nSee [source](absent.md).",
+        RuleExecutionState::Failed,
+    );
+    let script = audit("#!/bin/sh\necho hidden", RuleExecutionState::Unsupported);
+    assert!(
+        script
+            .rules()
+            .iter()
+            .any(|rule| rule.rule_id() == "PROGRAM-DOMAIN-001"
+                && rule.state() == RuleExecutionState::Unsupported)
+    );
+    assert_eq!(
+        initial.rules(),
+        audit(valid, RuleExecutionState::Passed).rules()
+    );
+    let embedded = audit(
+        "# Chapter\n\nMaterial.\n\n<script>run()</script>",
+        RuleExecutionState::Passed,
+    );
+    assert!(
+        embedded
+            .rules()
+            .iter()
+            .any(|rule| rule.rule_id() == "PROGRAM-STATE-001"
+                && rule.state() == RuleExecutionState::Unsupported)
+    );
+    repository.write("_code/lib.rs", "pub fn index() -> usize { 1 }\n");
+    repository.write("_docs/code_docs.md", "# Code\n");
+    let hybrid = audit(valid, RuleExecutionState::Passed);
+    assert!(
+        hybrid
+            .rules()
+            .iter()
+            .all(|rule| rule.applicability_reason() != Some("NO_EXECUTABLE_RESPONSIBILITY"))
+    );
+    assert!(
+        hybrid
+            .rules()
+            .iter()
+            .any(|rule| rule.rule_id() == "SOURCE-ARTIFACT-001" && rule.applicable())
+    );
+}
+
+fn check_content_only_rules(initial: &fortress_core::audit::AuditResult) {
+    for rule in initial.rules() {
+        match rule.rule_id() {
+            "REPO-DOCS-001" | "REPO-REFERENCE-001" | "CONTRACT-COHERENCY-001" => {
+                assert_eq!(rule.state(), RuleExecutionState::Passed);
+            }
+            "PROGRAM-DOMAIN-001"
+            | "PROGRAM-STATE-001"
+            | "PROGRAM-EFFECT-001"
+            | "TEST-TRACEABILITY-001"
+            | "TEST-BOUNDARY-001"
+            | "SOURCE-ARTIFACT-001"
+            | "SOURCE-PROFILE-001"
+            | "ARCH-REALIZATION-001" => {
+                assert_eq!(rule.state(), RuleExecutionState::NotApplicable, "{rule:?}");
+                assert_eq!(
+                    rule.applicability_reason(),
+                    Some("NO_EXECUTABLE_RESPONSIBILITY")
+                );
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(initial.summary().failed(), 0, "{:?}", initial.findings());
+}

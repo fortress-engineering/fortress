@@ -1482,7 +1482,7 @@ fn select_source_adapter<'a>(
     };
     let available = |adapter: &str| input.available_adapters.contains(adapter) || local(adapter);
     let command = local(GO_COMMAND_PROFILE_ADAPTER);
-    let eligible = input.standard_edition == "1.0.0-draft.3"
+    let eligible = crate::standard::admits_command_observations(input.standard_edition)
         && command
         && !available(GO_SOURCE_PROFILE_ADAPTER);
     if registered.observation_adapter == GO_COMMAND_PROFILE_ADAPTER {

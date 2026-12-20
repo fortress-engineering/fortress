@@ -22,6 +22,10 @@ Maintainers update Data through reviewed semantic changes; schema versions chang
 
 ## Files
 
+### [`standard_manifest_v4.json`](../_data/standard_manifest_v4.json)
+
+Selects the universal repository filing rule while retaining the draft.3 command and existing executable requirements.
+
 ### [`standard_manifest_v3.json`](../_data/standard_manifest_v3.json)
 
 Selects the draft.3 rule set for compiler-verified command observations while retaining the earlier Standard manifest for historical selection.

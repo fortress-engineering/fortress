@@ -24,7 +24,7 @@ use crate::environmental_semantics::{
 use crate::finding::{CanonicalFinding, FindingError};
 use crate::information_flow::{InformationFlowEvaluation, PROGRAM_INFOFLOW_RULE_ID};
 use crate::ownership::{ARCH_OWNERSHIP_RULE_ID, evaluate_file_ownership};
-use crate::placement::{REPO_MODULE_RULE_ID, evaluate_module_grammar};
+use crate::placement::{ContentAssessment, REPO_MODULE_RULE_ID, evaluate_module_grammar};
 use crate::profile::ResolvedProfiles;
 use crate::program_semantics::native_graph::NativeLanguageGraph;
 use crate::reference_resolution::{REPO_REFERENCE_RULE_ID, ReferenceResolutionEvaluation};
@@ -116,12 +116,20 @@ impl RuleExecution {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SnapshotEvaluation {
     standard_edition: String,
+    #[serde(skip)]
+    content: Option<ContentAssessment>,
     snapshot_fingerprint: String,
     rules: Vec<RuleExecution>,
     findings: Vec<CanonicalFinding>,
 }
 
 impl SnapshotEvaluation {
+    /// Exact assessed content retained for certification without a second classification.
+    #[must_use]
+    pub const fn content(&self) -> Option<&ContentAssessment> {
+        self.content.as_ref()
+    }
+
     /// Returns the exact evaluated standard edition.
     #[must_use]
     pub fn standard_edition(&self) -> &str {
@@ -258,6 +266,7 @@ pub struct CompleteEvaluationInputs<'a> {
     source_architecture: &'a SourceArchitectureEvaluation,
     command_binding: Option<&'a CommandScope<'a>>,
     go_workspace_receipt_v8: bool,
+    observed_files: Option<&'a std::collections::BTreeMap<String, Vec<u8>>>,
     go_graph: Option<&'a NativeLanguageGraph>,
 }
 
@@ -350,6 +359,7 @@ impl<'a> CompleteEvaluationInputs<'a> {
             source_architecture: repository.source_architecture,
             command_binding: None,
             go_workspace_receipt_v8: false,
+            observed_files: None,
             go_graph: None,
         }
     }
@@ -377,8 +387,17 @@ impl<'a> CompleteEvaluationInputs<'a> {
             source_architecture: repository.source_architecture,
             command_binding: None,
             go_workspace_receipt_v8: false,
+            observed_files: None,
             go_graph: None,
         }
+    }
+
+    pub(crate) fn with_observed_files(
+        mut self,
+        files: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Self {
+        self.observed_files = Some(files);
+        self
     }
 
     pub(crate) fn with_go_workspace(
@@ -571,6 +590,7 @@ struct EvaluationInputs<'a> {
     source_architecture: Option<&'a SourceArchitectureEvaluation>,
     command_binding: Option<&'a CommandScope<'a>>,
     go_workspace_receipt_v8: bool,
+    observed_files: Option<&'a std::collections::BTreeMap<String, Vec<u8>>>,
     go_graph: Option<&'a NativeLanguageGraph>,
 }
 
@@ -592,6 +612,7 @@ impl<'a> From<CompleteEvaluationInputs<'a>> for EvaluationInputs<'a> {
             source_architecture: Some(inputs.source_architecture),
             command_binding: inputs.command_binding,
             go_workspace_receipt_v8: inputs.go_workspace_receipt_v8,
+            observed_files: inputs.observed_files,
             go_graph: inputs.go_graph,
         }
     }
@@ -687,6 +708,9 @@ impl SnapshotRuleEngine {
     ) -> Result<SnapshotEvaluation, EvaluationError> {
         validate_standard_edition(standard, snapshot)?;
 
+        let content = (standard.edition() == crate::standard::CONTENT_EDITION
+            && profiles.is_none_or(|p| p.rule_applicable(REPO_MODULE_RULE_ID)))
+        .then(|| content_assessment(inputs));
         let go_source_present = snapshot
             .files()
             .iter()
@@ -704,6 +728,11 @@ impl SnapshotRuleEngine {
             let (mut execution, mut rule_findings) =
                 if profiles.is_some_and(|profiles| !profiles.rule_applicable(rule.id())) {
                     unselected_profile_execution(rule.id(), profiles.expect("checked profile"))
+                } else if let Some(result) = content
+                    .as_ref()
+                    .filter(|_| rule.id() == REPO_MODULE_RULE_ID)
+                {
+                    content_execution(rule.id(), result)?
                 } else {
                     evaluate_rule(
                         rule.id(),
@@ -713,6 +742,9 @@ impl SnapshotRuleEngine {
                         inputs,
                     )?
                 };
+            if let Some(assessment) = &content {
+                apply_content_scope(assessment, inputs, &mut execution);
+            }
             if go_source_present
                 && execution.state == RuleExecutionState::Passed
                 && requires_go_coverage(rule.id(), go_test_present)
@@ -746,6 +778,7 @@ impl SnapshotRuleEngine {
         findings.sort();
 
         Ok(SnapshotEvaluation {
+            content: content.and_then(Result::ok),
             standard_edition: standard.edition().into(),
             snapshot_fingerprint: snapshot.snapshot_fingerprint().into(),
             rules,
@@ -866,7 +899,9 @@ fn go_source_coverage_admitted(
 ) -> bool {
     let (version, archetype) = match (inputs.go_workspace_receipt_v8, inputs.command_binding) {
         (true, None) => (QUALIFIED_GO_SOURCE_PROFILE_VERSION, "GO_PACKAGE_SOURCE"),
-        (false, Some(_)) if snapshot.standard_edition() == "1.0.0-draft.3" => {
+        (false, Some(_))
+            if crate::standard::admits_command_observations(snapshot.standard_edition()) =>
+        {
             ("0.3.0", "GO_COMMAND_SOURCE")
         }
         _ => return false,
@@ -1548,6 +1583,96 @@ fn contract_execution(
         },
         findings,
     )
+}
+
+fn content_assessment(inputs: EvaluationInputs<'_>) -> Result<ContentAssessment, String> {
+    let (files, graph) = inputs
+        .observed_files
+        .zip(
+            inputs
+                .contract_coherency
+                .and_then(ContractCoherencyEvaluation::graph),
+        )
+        .ok_or_else(|| {
+            "Content assessment requires snapshot bytes and the resolved contract graph.".to_owned()
+        })?;
+    crate::placement::assess_governed_content(files, graph)
+}
+
+fn apply_content_scope(
+    result: &Result<ContentAssessment, String>,
+    inputs: EvaluationInputs<'_>,
+    execution: &mut RuleExecution,
+) {
+    if execution.state != RuleExecutionState::Passed
+        || !matches!(
+            execution.rule_id(),
+            ARCH_REALIZATION_RULE_ID
+                | PROGRAM_DOMAIN_RULE_ID
+                | PROGRAM_STATE_RULE_ID
+                | PROGRAM_EFFECT_RULE_ID
+                | SOURCE_ARTIFACT_RULE_ID
+                | SOURCE_PROFILE_RULE_ID
+                | TEST_BOUNDARY_RULE_ID
+                | TEST_TRACEABILITY_RULE_ID
+        )
+    {
+        return;
+    }
+    if inputs
+        .source_architecture
+        .is_some_and(|source| !source.model().artifacts().is_empty())
+        || inputs.go_graph.is_some()
+        || inputs.command_binding.is_some()
+    {
+        return;
+    }
+    match result.as_ref().map(|assessment| assessment.execution_scope) {
+        Ok(crate::placement::ExecutionScope::Executable) => (),
+        Ok(crate::placement::ExecutionScope::ContentOnly) => {
+            execution.state = RuleExecutionState::NotApplicable;
+            execution.applicable = false;
+            execution.applicability_reason = Some("NO_EXECUTABLE_RESPONSIBILITY".into());
+            execution.detail = "The complete inventory and governed content declarations identify no executable subject for this rule.".into();
+        }
+        _ => {
+            execution.state = RuleExecutionState::Unsupported;
+            execution.detail = "The governed inventory does not establish whether this rule has an executable subject.".into();
+        }
+    }
+}
+
+fn content_execution(
+    rule_id: &str,
+    result: &Result<ContentAssessment, String>,
+) -> Result<(RuleExecution, Vec<CanonicalFinding>), EvaluationError> {
+    let assessment = match result {
+        Ok(value) => value,
+        Err(reason) => return Ok(unsupported_execution(rule_id, reason)),
+    };
+    let findings = assessment.findings().map_err(EvaluationError::Finding)?;
+    let unresolved =
+        assessment
+            .observations
+            .iter()
+            .find_map(|(path, observation)| match observation {
+                crate::placement::ContentObservation::Unresolved { reason } => {
+                    Some(format!("{path}: {reason}"))
+                }
+                _ => None,
+            });
+    if let Some(reason) = unresolved.as_ref().filter(|_| findings.is_empty()) {
+        return Ok(unsupported_execution(rule_id, reason));
+    }
+    let mut execution = completed_execution(
+        rule_id,
+        findings.len(),
+        "filing and governed content violation(s)",
+    );
+    if let Some(reason) = unresolved {
+        execution.detail = format!("{} Unresolved content: {reason}", execution.detail);
+    }
+    Ok((execution, findings))
 }
 
 fn placement_execution(

@@ -609,7 +609,7 @@ fn admit(
     mut launch: impl FnMut(&[u8]) -> Result<Vec<u8>, GoObservationError>,
 ) -> Result<(NativeArtifactProjection, ObservedImplementation), AuditError> {
     if build.subject != certification_source_digest(&prepared.observed_files)
-        || prepared.standard.bundle.edition() != "1.0.0-draft.3"
+        || !crate::standard::admits_command_observations(prepared.standard.bundle.edition())
     {
         return Err(invalid("subject or edition mismatch"));
     }

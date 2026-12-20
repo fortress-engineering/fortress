@@ -1,5 +1,6 @@
 //! Standard evaluation of the canonical Project Filing System model.
 
+pub(crate) const CONTENT_MODULE_RULE_SOURCE: &str = include_str!("../_data/module_rule_v2.json");
 pub(crate) const MODULE_RULE_SOURCE: &str = include_str!("../_data/module_rule.json");
 
 #[path = "content_records.rs"]
@@ -48,7 +49,11 @@ pub fn evaluate_module_grammar_with_profiles(
     standard_edition: &str,
     profiles: &FilingSystemProfiles,
 ) -> Result<Vec<CanonicalFinding>, FindingError> {
-    let model = analyze_project_filing_system(observed_paths, profiles);
+    let model = if standard_edition == crate::standard::CONTENT_EDITION {
+        crate::filing::analyze_filing_structure(observed_paths, profiles, FilingGrammar::Universal)
+    } else {
+        analyze_project_filing_system(observed_paths, profiles)
+    };
     findings_from_model(&model, standard_edition)
 }
 
@@ -60,6 +65,14 @@ pub fn evaluate_module_grammar_with_profiles(
 pub fn findings_from_model(
     model: &ProjectFilingModel,
     standard_edition: &str,
+) -> Result<Vec<CanonicalFinding>, FindingError> {
+    project_findings(model, standard_edition, &BTreeSet::new())
+}
+
+fn project_findings(
+    model: &ProjectFilingModel,
+    standard_edition: &str,
+    uncertain: &BTreeSet<&str>,
 ) -> Result<Vec<CanonicalFinding>, FindingError> {
     let definition = RuleFindingDefinition::new(
         REPO_MODULE_RULE_ID,
@@ -73,6 +86,11 @@ pub fn findings_from_model(
     )?;
     let mut findings = Vec::new();
     for violation in model.violations() {
+        if violation.kind() == crate::filing::FilingViolationKind::UnestablishedContent
+            && uncertain.contains(violation.module())
+        {
+            continue;
+        }
         let discriminator_material = format!(
             "{}:{}:{}",
             violation.kind().as_str(),
@@ -102,10 +120,24 @@ pub fn findings_from_model(
 
 pub use crate::filing::is_lexical_name;
 
+/// Applicability determined from the complete observed inventory and bound intent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ExecutionScope {
+    /// Source or an executable obligation exists. Ordinary checks remain mandatory.
+    Executable,
+    /// Every governed payload is accounted for by supported content checks.
+    ContentOnly,
+    /// Classification cannot support an execution waiver.
+    Unresolved,
+}
+
 /// Structural evidence for one declared set of governed files. No execution,
 /// certification or independent factual determination follows from this result.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ContentAssessment {
+    /// Independent of physical filing success and certification status.
+    pub execution_scope: ExecutionScope,
     /// Canonical physical structure, including terminal Module eligibility.
     pub filing: ProjectFilingModel,
     /// Exact per-file conclusions and missing declarations or inputs.
@@ -158,7 +190,7 @@ pub fn assess_governed_content(
     files: &BTreeMap<String, Vec<u8>>,
     graph: &ContractCoherencyGraph,
 ) -> Result<ContentAssessment, String> {
-    if graph.standard_edition() != "1.0.0-draft.4" {
+    if graph.standard_edition() != crate::standard::CONTENT_EDITION {
         return Err("governed content requires Standard 1.0.0-draft.4".into());
     }
     if !graph.modules().values().any(|m| {
@@ -205,9 +237,65 @@ pub fn assess_governed_content(
         }
     }
     Ok(ContentAssessment {
+        execution_scope: execution_scope(&filing, &observations, graph, files),
         filing,
         observations,
     })
+}
+
+fn execution_scope(
+    filing: &ProjectFilingModel,
+    observations: &BTreeMap<String, ContentObservation>,
+    graph: &ContractCoherencyGraph,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> ExecutionScope {
+    let inventory = filing.inventory().entries();
+    if inventory.iter().any(|entry| entry.element() == "code") {
+        return ExecutionScope::Executable;
+    }
+    let pending = graph.modules().values().any(|module| {
+        let contract = module.contract();
+        !contract.features().is_empty()
+            || !contract.behavior().is_empty()
+            || contract.semantic_policy().is_some()
+            || !contract.provides().is_empty()
+            || !contract.requires().is_empty()
+    });
+    if pending
+        || !filing.is_valid()
+        || observations.is_empty()
+        || observations.values().any(|fact| {
+            matches!(
+                fact,
+                ContentObservation::Unresolved { .. } | ContentObservation::Invalid { .. }
+            )
+        })
+    {
+        return ExecutionScope::Unresolved;
+    }
+    for entry in inventory {
+        let path = entry.path();
+        let accounted = match entry.element() {
+            "data" | "info" => match observations.get(path) {
+                Some(ContentObservation::Record { .. } | ContentObservation::Schema { .. }) => true,
+                Some(ContentObservation::Substantive { .. }) => {
+                    path.strip_suffix(".md").is_some()
+                        && crate::documentation::passive_markdown(&files[path])
+                }
+                _ => false,
+            },
+            "docs" | "module" => {
+                path.rsplit('/').next() == Some("contract.json")
+                    || crate::documentation::passive_markdown(&files[path])
+            }
+            "control" => path == "__fortress/.fsconfig",
+            _ => false,
+        };
+        if !accounted {
+            return ExecutionScope::Unresolved;
+        }
+    }
+    ExecutionScope::ContentOnly
 }
 
 fn inspect_collections(
@@ -344,5 +432,49 @@ fn inspect_payload(
         Err(PublicationError::Invalid(reason)) => ContentObservation::Invalid {
             reason: reason.into(),
         },
+    }
+}
+
+impl ContentAssessment {
+    pub(crate) fn findings(&self) -> Result<Vec<CanonicalFinding>, FindingError> {
+        let uncertain = self
+            .filing
+            .inventory()
+            .entries()
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    self.observations.get(entry.path()),
+                    Some(ContentObservation::Unresolved { .. })
+                )
+            })
+            .map(FilingInventoryEntry::module)
+            .collect();
+        let edition = crate::standard::CONTENT_EDITION;
+        let mut findings = project_findings(&self.filing, edition, &uncertain)?;
+        let definition = RuleFindingDefinition::new(
+            REPO_MODULE_RULE_ID,
+            1,
+            FindingCategory::Repository,
+            "Restore the governed content or review the declared collection obligations and authoritative inputs.",
+        )?;
+        let evaluator =
+            EvaluatorProvenance::new("fortress-core/governed-content", env!("CARGO_PKG_VERSION"))?;
+        for (path, fact) in &self.observations {
+            if let ContentObservation::Invalid { reason } = fact {
+                findings.push(CanonicalFinding::failure(
+                    definition.clone(),
+                    FindingOccurrence::new(Vec::new(), FindingLocation::at_path(path)?, reason)?
+                        .with_discriminator(format!(
+                            "CONTENT:{:x}",
+                            Sha256::digest(reason.as_bytes())
+                        ))?,
+                    evaluator.clone(),
+                    edition,
+                )?);
+            }
+        }
+        findings.sort();
+        Ok(findings)
     }
 }
