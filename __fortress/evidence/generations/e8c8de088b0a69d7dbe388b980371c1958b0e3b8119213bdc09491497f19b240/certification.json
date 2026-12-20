@@ -1,0 +1,4099 @@
+{
+  "$schema": "urn:fortress:schema:v1:certification-result",
+  "schema_version": 1,
+  "profile": {
+    "id": "CERT-FULL-SNAPSHOT-V1",
+    "version": 1
+  },
+  "subject": "sha256:9341637326c8952695374a8673efd41ea24ffa3cb71735d8c414df3f024cbd1c",
+  "status": "PASS",
+  "certification_digest": "sha256:497385e61811711ba2d57a308d3293a032b373b75fe9cc691e700554a4bee9c4",
+  "evidence_graph_digest": "sha256:101fc5b65bee239d7d3eddc58496dc1f14ee71c51b4b4460c7a406fa0a3667e8",
+  "obligations": [
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "ARCH-DEPENDENCY-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:254c57c8f82d2f103bc03e9a06ba339da74b63826a4d313ae4886c4d49b77f7b"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "ARCH-OWNERSHIP-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:a6f64ee531a7451a21fed02edc925c7be071601edcc084e0fba4ad2e715c7f2c"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "ARCH-REALIZATION-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:4993eee43394dfe2b59383026126a4464aa2366932f14b5c84450006a5e247b8"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "ARCH-SEMANTIC-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:004da75583e97b3caa04c54e09af62163ecef7c1f1428f58290537abe897b3a3"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "BEHAVIOR-BYPASS-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:d8597ad86b56159798e71b5ae2b54f1e6fa80de417abeb6d7b4e8955ed220347"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "BEHAVIOR-FLOW-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:1dded24ac535da12bad28c3382b3652731441c5f12d44c741a085e820636b017"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "BEHAVIOR-REALIZATION-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:40cda551a4c43d734a8af810c74d22c69644d3302210ec1d1c28b516efcd2a91"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "CONTRACT-COHERENCY-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:3be00518e792ee23c1876fee3376339dc46e7ea49da771cf677eb11c06216fc7"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "PROGRAM-DOMAIN-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:0b64d5f85f6ecdd6daf7db0a1bfce36ab162f0a7bfe5f3bab73762999191801c"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "PROGRAM-EFFECT-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:4c890abc1b373e873efed15047f0fc7cf360fe540b606c2b6eb889fcfae91800"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "PROGRAM-ENVIRONMENT-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:7e76ebce78d93dc68bedee19e313c03ea9a4b73fc9bdfec205d944523d29e44c"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "PROGRAM-RECOVERY-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:8a3bfe28a4458c1a5d0c9a0c1c8af28624a162d464400cff6a25421886ce0cce"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "PROGRAM-RETRY-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:602cfe7309581ab03e62e0b8e6ed726870c1a971c6c5e07cab462199320f46c7"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "PROGRAM-STATE-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:a609e1635cd86245fae6c0c83794473f1b3438d5bc69d54d2cb6d16e78655713"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "REPO-DOCS-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:cc8d9472924a7b1ffb35ae5b218f2ecd1044d1c6540f888af1057616431e1be5"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "REPO-MODULE-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:5b2ead3dd83a174a355bd4cf17be4c8616d089a67270ea2a3eb40cf2e0378049"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "REPO-REFERENCE-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:d2f903d432050e2fea08d064cacb7b0f6bb1f5b637746ff66c2812f13342e40f"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "SOURCE-ARTIFACT-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:1cff06567e33ae7dd67ea8858bf95897b1b20cb773ee555e9bb2747ac277e292"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "SOURCE-PROFILE-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:5461bdd2ccc6177679ac83222a1b893c53c6d660618576530ee181fb32136879"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "STD-ID-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:d025f38332f0458f91124e3c855a2fba52ef16c2e5762394502b1f7a3386ef26"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "TEST-BOUNDARY-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:285ea8501c4c03f0ad57dbc8652d894daff7cb7a490ba54668a944ea064c00a2"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "STANDARD_RULE",
+      "subject": "TEST-TRACEABILITY-001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:abad2fd68a998fa065923b19484169710cddda0349595fd07fd682a86713facb"
+      ],
+      "status": "PASS",
+      "reason": "applicable rule has current PASS proof"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-AFFECTED-ANALYSIS-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:631adde1d393b4bf7faadffce111c0c13c5da7b983faa497aaf160db4ca59db2",
+        "sha256:1a06e78fc1c99ad478c9f138ac0e727e54937fbea2a8cf151ce60bb28f60e874",
+        "sha256:ff750daea5ea1a51022b7c3a16f7a65f375a7d336487eee424722824aeae0028"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-AFFECTED-ANALYSIS-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3c54055c06183edaf5bca1856495bc47025f97b55b3e955b82a3ee2130ad595f",
+        "sha256:9bf99e67a6e91a638dbdd144940eb4d33a0dbd34039ffbc0c9978adeeaa9b879",
+        "sha256:4ab5020485dd37523b5b0c2c15c8bd3231c22d31053a2ec4ca0f797b9649108f",
+        "sha256:f6b0295bfa1182ccbdd7f1065016fa97b7a7af4803f2db7c3f662f872683b5d2"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-AFFECTED-ANALYSIS-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:349573557ee4490c1b46771f0b92d598a3b0667e0fc6c37cd6bd54ef9c3b297e",
+        "sha256:74023f8c2248b135370bfb81cd3c2fa57306431b624fb99ea185f791d7b5f6d6",
+        "sha256:31c80b994b0cb388a2c9c6313735f59b6ff7914ba046151f1aaa36be258899a0",
+        "sha256:12ef8b775881f77b5a4250ca8c26f46e0ba3c32e06e50158129a902d56b20c68"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-AFFECTED-ANALYSIS-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:88272e22a28d9a87327ba010ef7cba335188868ff8e6d8191ac08d188c703acd",
+        "sha256:28c9bd3a4de56a1993b2df0d104dbb316404cd9f9b9fb431d8d39a4dbf01ac28"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-AFFECTED-ANALYSIS-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:dd0a1347005d2c86603d0ae762e2d87a7f9524499369b6c4d3ea4e7c51626492",
+        "sha256:6e6dcaee37b8c4c552e65009d259e0713c6af40ad57717a1fa731cccf26af7ef",
+        "sha256:9b3599a36e4df17424bf5b7632f4622b1481503364ae7f652fb6efbbdb3b18f9",
+        "sha256:cbbdd52f3160ff620e236693b0d6eeafd4f0b9719907aa60500c097589256fb1",
+        "sha256:c7d892cb43ea14b40c49025bd587cb3e4d91f5560ab802be3874a0b436a6f1be",
+        "sha256:f1095c7c49d95b2b86837bcfb2371a486c466a014183ac30c67b8e205e78ee54"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:06905e129c56a3b6b315da6a166758cf2825444a8ed9d0f5a8ef3bda18486624"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:21f86c32fcae7c8d05220568c7c712771993caf0c3ab8c37f7a9a5c8885f0501",
+        "sha256:a3fa15be5d372b48c4a8476ed13491867d4fff1bbb17e076eb2cfe289e3347d4",
+        "sha256:4f38cb7c9694878d1dc9af35a276dd937428205e171cefe6d85fcbbf9c90fe0c",
+        "sha256:a3f205011e84438842f0d6f1627b09bc7916d8239a459e96df22f0772ea70e73"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:30676695c1afd07e20b8c57089fa76c4297bb9daa6999052309a8611c33769d0",
+        "sha256:a054980f57826e2f28eb05d50c443870a13cb2ea489af21ea20e5d54eb962871",
+        "sha256:697845c7aeaeb873890639e0bda54ab9900ca9c46851f3f15498cf3578962314",
+        "sha256:135b046c4d7f5d700ae445742c657c44d38931947a9f13c6b5136dfc8b57ff15",
+        "sha256:e98f7b62cfc00fb2a2b5285f0d5f94dbe15f68f254892d30ed1fd9fbd0c87313",
+        "sha256:c93ef449ab772e3ae86c643f5ad406b8161a724ffb2345bd3472e55f297d2536"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:39c368c9692ddd354b7d322ad53d7157a865bded34bde134f624b52cdc4aece1",
+        "sha256:d80b24231203b6bc06017473d0a83ccffb1bf68971ac30e13dff2de08741e695",
+        "sha256:90fdac89fe36c6deff0d2dc02600a2552642123eb8b8bc531109faf87b832ba7",
+        "sha256:9ced584997ee141e9eea0ee367182450986b5678db2b5c922d186bdf2b21d556",
+        "sha256:3053d0bbb2bb4a89c932ed33bfe275068a303a21901373c9ba7ed9ad200eef31",
+        "sha256:86acdba0b0af5e1b7b390b5cf20f7e864d52ca788dc34b2cff0f114b1b7b2302"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:b649e33e94b8ec985d536be12866643b05dcb1501cf5e82a487328c405ebfab3",
+        "sha256:a3fd5a0456d5189bd98313ccc99ce61b464d955d8f8208a287987e930094fe27",
+        "sha256:b0c8b5bb3fd2ef302f63e91e25274594f8b882ebbaff317646bc31a51de62bca",
+        "sha256:dd0ba88ca2255eb579e1e7bf6c4ca1f22097f7a635b6a1d2ece20cc43d175aa6",
+        "sha256:b5c78987357ef5dd2181839e80c38c686fdf246436bc8f61ac4dca92022a94d9",
+        "sha256:f4a65ce6d57234f1c338b9ac63c1e406d7d7c7a070e11b59a0d17317df8aa300",
+        "sha256:ae007c0820e17f9137b604f1d805a2f0aad0bc1d8308ad912ff19b3d498f49bb",
+        "sha256:e9f022c8cde7de54968fa9f50b04b393cb6d1673aaecff4ae400a7ce97daa4aa",
+        "sha256:2b007a60b948f298d9b0ec951ee955347cbbdf1c706ac600af5a67bec4dca6b4"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a7a99e74f50211cde9ce1ce8ed20112442d34dd0097f89f7b4872640d3c17cf1",
+        "sha256:4ec38aae9af7d0022a4099c81a61769946d395262a2ac41d4c265651f0ecafc7",
+        "sha256:243ac75678a368e2ec0353a2289c3826971b5b44ecfaae3c81f906c8d779b2dd",
+        "sha256:391ffe3f7a527d36e6a0b459554751e61af12f49d974d416f1d8580f5e1ed2e2",
+        "sha256:fedd3c7e5be8b6d58e1bccffddb3a900078d1d89daf910334c7d0b529ccab02d",
+        "sha256:3f42e458991c713dfa1e8e135fff2a1fa98404378f5938f052d580e01902c37d",
+        "sha256:b063ff340a6f1616be456c9ed9ce1da06e4cc84431cdc7fd466317533fda81de",
+        "sha256:929b0444fcf76b7d4d68022cf0c781aab74ff30450ecd79aac2e9394ddeadd19",
+        "sha256:16a968135b72a6618aa221e6ed288f7fd0edafe817c27482e95d3c75fcd993a9",
+        "sha256:ed683e3e7f29df0c8f409b14799533fe86d5489e25954e99988523e098348ce1",
+        "sha256:c0d1af7b51b308e13c47a64fcb6339b4b7602b9d485883d768b52e5f30229020",
+        "sha256:1791ab337ec0a34cce65c64fa0188e1f7f8dbbcbf2ac5ad9333286621bb100d9",
+        "sha256:2fea45d4bb87e8f010240e5c4df8281a3bc6078cb2af445cf444791c7d8f9c77"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:b44a4eb8b82644d0db2c55e0b0464fb0781060e3e9f427e91826308d583ba72b",
+        "sha256:391076355af3691ae8dcd4dca29cd6dfed6d0534025d7ed803d43f8b36634017",
+        "sha256:7af0c67d0ab7d84721096d53241c1e360c1362a218781b60d5b33808e4229d39",
+        "sha256:463adbc8bb145f7c5f2f40ae8d1dac5538bcfd07ec0baac981396c43652f9581",
+        "sha256:74d65914250cc9a88d374523b7a596b90fa6b6fc218684a4ade6ae64a7421608"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ARCHITECTURE-EVALUATION-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4b3492ec716b8b1ba23c0e8a631bf046bbd8e9e3ffd1a831543ec7fcdbe5814b",
+        "sha256:8dfba9db628a40a7bcb5335f33bb8a20d6fb6a108b07e8aa627901a6f2077654",
+        "sha256:90688ba8c7dc2b1cd79e5cf16acb12b7e83d23d2c9e4a36b4770d8f2251b66a6",
+        "sha256:6d66bfdd25da9ec2e8c122c31b1b4166b19d88fc46555373cefb413dafc59d9e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BEHAVIORAL-REALIZATION-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3cf5a86a1ecdcd4b6dbfb6dc9cf742c210817b8615995aa1064786dd761a2b1a",
+        "sha256:73544bf3eb62f08e23cd4f8f9255164a277c6e0be1bab97bdaa56291a670bbfd",
+        "sha256:8a12d46f3950720a7481e861f89929894cf5281adfcd9b62a3189d6d667d985d",
+        "sha256:1350643354f472f4c1968850fbf2ea20ad950738bf50260f5afe394aab68bbb9",
+        "sha256:ada3d8e7aa77e3341b9289cf0e726033ce35e89b759288312fe63e9ae97c36ec",
+        "sha256:496c0c2bdf6b0e30329b7f9e08d989f15bd6185f71931786676bade84639f20f",
+        "sha256:d8100589301a42b655a35c05a7dd595aa28d9308ed96fe3629506a4314bdc683",
+        "sha256:694c47e311407ca1f79844c46527d24075c766eb7be9579a6a7d845e87307877"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BEHAVIORAL-REALIZATION-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:252ef0f3957c9b301048fb60c0c061ef3504ba7c755d8388fa53d91304b00194",
+        "sha256:07550da5861b39c995ea32703ec8f619be1ccfa7bfbb728fc538086c85583791",
+        "sha256:c0d2ea819b596d04303de22dc614864830635b611059f856e221734f771de5e8",
+        "sha256:44735833dc6572bc916188606cb43f746adbf1ef1b5f2b602ef1fd3eaa56d798",
+        "sha256:368a331e1786aa36e737e70059e7f4a34d3f5a0efb5df1e526bc435030bd12e8",
+        "sha256:e2698c8ff8f563f5c2e8705a459ee5f904ff667d5e501b1044fcd8892f3eab47",
+        "sha256:28f58644c43a62743a8ba97aedd17f2bfc9b72a795f72bcb2cc4b9a61b588abf",
+        "sha256:c872f55c996a3565596ecf23fe8ab50a5b25d8f8880868ee2c5bdf9aef4fd5c4",
+        "sha256:ae9745c8f5ce7b4a89d1439affab52c732b917889a098c6223ddf63082863af5",
+        "sha256:a195e305f4e0544ebbb1b1714cede245d54e039a5b1b7c91f0c480bfbd55a0d4",
+        "sha256:d29448eb7f7b9b4e6b3165cbbaceb8e40054632903511da64ab7a2560a3c0920"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BEHAVIORAL-REALIZATION-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:93edb4c7e1c8a64250ebdbd0ef8e98ee9c4f5c187e3b1714eb0266a712d3aa83",
+        "sha256:38b973366c047cfa8c409c416023dc1d8101db716acb3201a9b61ae22819aaa7",
+        "sha256:7805c3a2acbc0b34c0b8385987007bba04e74785bcc38b298df5fc4e4e255077",
+        "sha256:fa9c108d9efdb8585a0d93f22fbda4a4ce4c0deb74d19a95025b05a01a097370",
+        "sha256:57bfcd2951e51d1d28c27c058fd25f2512bebc98ad8a4138e2dfa7c634a25f7b",
+        "sha256:5138de13900513bbee562a0de7d11f08837d4c21fecc6277a723c451488a2876",
+        "sha256:d72c87aa00d1f498b628edb75f8c94ad6cd9030804cab9cc4cd5ad2d7c816c33",
+        "sha256:27ca576a5ab0ab5449c99fb2ee5629b6e2428a8eaf52da25650530caef0b220a",
+        "sha256:8a6eec66f3a7ccf7cfe799bbd18b116138f785ab5006e0df88748aca130cb8f4"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BEHAVIORAL-REALIZATION-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a04d7ffa4ce40b84b561c5e97dc65cfb214b5f7f089290e693e2b33d9e8f27cc",
+        "sha256:3da465b1b49bf61c6174828f545c5b9111c40d5017952a5fd9b356312c9bd487",
+        "sha256:2c5e3af4415ab7d69dae2b90690ab856c771b6042324c57184e2a5efa08da987",
+        "sha256:2fa49078d8bc6075d86579a1a8dbab2983dcad6609a67d9be7723635a9eb9436",
+        "sha256:ef96ff0032f7fae8d096b86d9366f3a7d8f4b13b9db85a5a5150012ee90c33ab",
+        "sha256:a112c2e8b037d3ba3f95cc25a81cbecd61c224c644fd4d768f8c48c96e2cc2a4"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BEHAVIORAL-REALIZATION-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:72602d783f913941997c25d6474a06afac9c50057da44cd354488de910509f96",
+        "sha256:ba4930b60ff46bc2a8b483af9f036d8efff0e0b57af2d1e036627a06fa7efb85",
+        "sha256:05ca894a837a37041fac72aac8f013d602cc1b15fc73c6018d86d0147bfaf5ee",
+        "sha256:b3c04800b24fb2be896b1a028c276dc7e0e515ebf5f23914d77be0b67d3a40ca",
+        "sha256:76425583a0847259191d07d20231971ca7116a7edc687090df3c2b33d925c564",
+        "sha256:d609f5f87d1574b2dc55bd2fc789adbd4aa89109b3f81af42cb41ece40061883",
+        "sha256:9c97f493e81ad6e801af675264363101afc9a88d0a9938647e91e9b419297ff1",
+        "sha256:3a682e43db5824f467f64441b5fc23cedadf2adb88ae13a64060021e2e18e4ba",
+        "sha256:71173dc2f0550400d12b37abe94b55714ec426ad6d9738de7c04bffd9434ead1",
+        "sha256:18680bcc1b936f44d76548f0430ced308bd995f5bf64b317b50c15a19fc1634c",
+        "sha256:542e23baa17b17063b8dbcb912576ae6d924ac01d8c3d7914c5a3458ceb505d0",
+        "sha256:c0a2ff6efa255c89cbf907bc93544fad6c3f52ec11aebdad376f283a9ff432d9",
+        "sha256:a15ecb8c131c16753303e507b8eb5a3d6b6578737e64d8a8cf5a0fbf66ea676b",
+        "sha256:8a7eef6007b8fbfad8850002931b00c1c904868577080657a0d5eab20b7ecc2f",
+        "sha256:4892582bc4df9cd9f4a26b79bf822048d1fd78caca297047cc6e10ce1d236f9c",
+        "sha256:0c14b11d855b67201472bc96a25e4a9242ef151bfa46aee3329b806f415ca225",
+        "sha256:97f981307b53b0a8acdab054a6c12878fd067ed1258929be6af7413fc48c022e",
+        "sha256:cee67421cdddcce28f353f477ca36b28f7eab940b93d796a06019847a1297861",
+        "sha256:29b24da9da8ed9d1f7eac5a6f7a25c404967f91448100695fcd325538f388ccc",
+        "sha256:5e552b65f9d6952fdda1bcd946feca18dedcc7158779cb42051cde2aeb58a517",
+        "sha256:0603d34e15219405f440d32e33efe28e51e9d7a5e4b0fc719add8f6f2355d527",
+        "sha256:118d88ce3369f36051fd18c4349d185ee4ffd33e6e144215a8bd804de93afb81",
+        "sha256:aaedc709cc265e8859a39387e4a01e251412bdb716ac5d049e53580d8eb28ec7",
+        "sha256:f17765f6058511255a9237109aa63833fc8a7e980d354630b4cf5649400d46b6",
+        "sha256:602c36ebdf8bf928932e04b0ff8eb8991053443b7598d00a6ac5302ad0197559",
+        "sha256:e676bd59013f98c9237c030af5e925d0b66875f819d2bb0afa787997174074e7",
+        "sha256:d531821248d582525c21a6475161ea619e38bc4c61e10a7ecd1f13b5ebaae0c2",
+        "sha256:720586dd49038f03aab04e38c4e74cbd524f53c3189da102ef2d5b9d0df4b3be",
+        "sha256:a36e91dbcce0733bac97f39544e5b8c18eada77a9bbd7be8227f1b180e4a474a",
+        "sha256:2da36621dc5152556a661912d10706981ad90754cd890eb1f2b628aa6f6dc422"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BEHAVIORAL-SEMANTICS-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:37569abbf9d6d32662ef9d116dd64346a24ea0ff9d7aa4cdb7e70a3b12a8eb1b",
+        "sha256:8d83258273fb1014d53416ab0a68acbf287256edf94d3db73b52b88c43559880",
+        "sha256:5833416b20d6a320badb3ef0634f94a6559802e9ec49825da5cfaca562ee83ac",
+        "sha256:666f0cc03cf43c15867860c29774e874278950997897e8b2c8fba5ff3b2a88f9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BEHAVIORAL-SEMANTICS-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:735dea5840c62a3248097c6899d4c8d1769932297798840549d4e7df47856376",
+        "sha256:05c767d75e8ba4fc76bd4753eb8c3b2677448514adc72d494bf6cc5d6cc74b92",
+        "sha256:379d8964ab89ce871a8bc5e01d8ff2c36f9f4b16b056ed5b9d17f80f72193354",
+        "sha256:8b4e22bb9f87f8a18e6349f4899dbd928cad245370de728c445dacddc9a2ea7a"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BOOTSTRAP-GOVERNANCE-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:5365fda954d7b7c0be0ae4732c337e3985c9bf0df84fdd2471344075247e5350",
+        "sha256:886db78ed9b365d9075c80c66b69b7f728d322564832cb155aee92dda6f79f5b",
+        "sha256:6a3ef8d3fa72d08f92d19b9ae1e141bb66b2fd1da8664304b1b520c486279828"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-BOOTSTRAP-GOVERNANCE-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:5e6af7bc7a99174992753523f2f4f056801c978142d01f7e4b520fb2b96747ef",
+        "sha256:fa9e8f9f202266b6e622c4e5747ba84756fae24c80173f860bec916ff761a3de"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:7fbec7bd53dd5b01188533bf7dbe1ed11fc88721a8fba2be8081d428e22b3185",
+        "sha256:48d0225a348de7b6c118af577d2910f251e6ebfdc20a17c007fbbf421d15ea58",
+        "sha256:2dd58ba9311c53502a8caef9912e2c73d85bf75024510e76b6b1e54c3f799653",
+        "sha256:40ffd7b4c48fbb99c3c1fe5c0ff401a984f6dce389b9e6c20df08bd809fdaa3b",
+        "sha256:1bc2f0aae4ca96721d28d8f1bd2b5dfcebf367aeafbee237a11872e723607b22",
+        "sha256:4d25e0f67e0388ba46b33dac3b69ae756dd8f157b18016700c9e5bb9008ef3ae",
+        "sha256:92e1bca6441035b132a2d299cb917f36751fa9fd0828bfe62039576329ee426d"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:689a3fb13e5af3f6f3194aa41a281b5dc102a230f0d0628687237437ee48e2e2",
+        "sha256:ec7265dfcc7dcbe5a73cc4a1ee60e70b174a38bdf3158a26d7285520408e6f8b",
+        "sha256:8426bd5a29dd2679d25c53da00108a30065b62948896c1968d392f92d7768eaa",
+        "sha256:067d833e01be792a76c830ddc15cfbcb12591e24f5c92bbd40ffd40585e9b19d"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:82f8fd01c74544a4eddd5603d99702959fcfa0e84f6e7b59bc31a03f17432636",
+        "sha256:338cd88cb287152b62704d62bbf4f043f89b6ae451329bb0d8ecb4182e79a456",
+        "sha256:054f19311688b0391da1ac0cdacade5e4f9521d6d12419c46baa6e09dccaf5d0"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:efd0eb4c5175d4e1a402d44f4c9caf27dcf388e04e0c3dcaa76be7c596516cd5",
+        "sha256:ff44ffc44ca3c3b781ede4e5dcf80a9f488eaef88bbfb40fbcf37e60ad87a8c9",
+        "sha256:4938480335d3b1b68be1aa7e590e29e07d11344fa417f360d0bb0de5e7bf24bb"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:f981547681b29412771931334e7254fc1df15a28bf637cead8be629aea05ae2a",
+        "sha256:bae43a77b5f7516a652e83ccb1e51754d5892df8f4a7114690c28d1455c3ce75",
+        "sha256:35ec5446ee3ba98b0747876c143ebfb583b8e0917b67f2fe271c1ef3bf0f38ea",
+        "sha256:f277dab35777efa95d9f265163c1addeb3e0aada16759d3c2dacddf640d217d9",
+        "sha256:30ff801237c433a34847ff51ccd393eb1251e020f6bc1973c72894cdbed8b37c",
+        "sha256:af7ae427e5808179b6b992b36100dc20daa26750bd6918f3b5537c7a7d618094",
+        "sha256:96d82308b20ca09d7d7b687a09ece8c7d2438315b3678e90a25f287a672c4f4a",
+        "sha256:783394619ba55d1710ccf9c45046082ec73d0417b438d385b5383cb6a4e08615"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d5a5355f1d15dd95a8a75fdd6b970da5fc09879d0eb06b041507ebc723f4cd17",
+        "sha256:684cf8bcbc62561e8b6c7ba97cde0b76fe55c56cfcdb4d16460c73d78578184b",
+        "sha256:c7dadd6156480bbe91bd61c3087fcb6b6e0fda92513a30d788f5e5f46c1a694d",
+        "sha256:fea32767c0de0ea58b6c881a9a4eed19f8974e48a063cd3a3dc3329e71ba4df3",
+        "sha256:fb40cbcffd301cee3d2e955cc7c4b7667c0ec97ba0ad47e3d99134ac56ef40ba",
+        "sha256:7250571464d69b991ca75f93cae27fc77f45f5e3df346c18aac551f6bbf93fd4",
+        "sha256:2df025fa7b5408005f8145979dfe22bf18aac9d4dffd8cf5e2fe5c5032202b84",
+        "sha256:2f95d6ba1bcc1da4fef01e6d9ac93ec9df36e9835d388223ea7cbf599fc30515",
+        "sha256:9251c6482ef24ee6d7465f4c16c95b9e560dcabbd8cd60c99a3c239bce820b96",
+        "sha256:cf9766b37290076d665a0e82c47cf87bde5c8792dfe913ee2d9f89adb9d31b20",
+        "sha256:b7ef0fbf86c9ae2cf7330334ebd8379b23522a97f641ea37852cc813fe3a5a47",
+        "sha256:a817cfa6814e729e62a815a8987ee6d6676aaa6b68b62b47a49ff68da7077512",
+        "sha256:71bcedeb6ceda839c5261e01f200ee55b74c5037bcfad5e23dad5d34fc075e77",
+        "sha256:224a6c874f16cb53f8240d2ad5e04d1b3e50d3145617c5704e2f4e1a06d98f61",
+        "sha256:91dca6debcd2794be37df6a157247922189e7f7a35f4a5ba44e3b7079e7aff3c",
+        "sha256:f9d6dbbed3142c31b0b37ee52ac4dbf433fd90bf614763ff7b0c037581382787",
+        "sha256:b4a09f5112fc03a63cc77dee0a6343208937ae57778638478a2628afbee0af0f",
+        "sha256:a4356fd0c7e74f38432cd87ec8b60ae3ad04fc2a491733af4ae017cb4946bc98",
+        "sha256:4ce16fbffb5559adfa571d51638933561c617d80a32964d32341e45a8a98b51e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3e2b15e28bd7c2d27044bb3b6534b140adbd8c8e331da10625b0df760b70de96"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CERTIFICATION-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:86108246067fa5ef535eaaea8e6789d092d1b20f872e065c6f815ae08050bda5",
+        "sha256:e7e70a044d0116cf5dc63c51e4fc1d0e90a5a9a6e67ec302c9398cc2b32ee3d5",
+        "sha256:df53fcc9063376880ffc67fbd6156494b94ea0d48d7decad4eec27162c322e13"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CONTRACT-COHERENCY-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:1834cdb6f4dd980863ba3838a44ba0846b6d575417a75d126e2a5ac88fff4e0b",
+        "sha256:cf7bc2ccfb1e5c34a48d6a0ed3f26d5c1d7109e1aba30015efd08f0df11130bc",
+        "sha256:862b361a8d183f14c84b864dff04f80131b665b9c3e06287fa582d8437ead111",
+        "sha256:a5d8bac470febbf2a37f15614411451cfe3739de312531c02fedad971121a217",
+        "sha256:95e5ba1d40e9aae632601efcbefa85d02b25d75524503ef24a45c049098d1015",
+        "sha256:0f32f80a7a6a1c9eab060e3d15fed7e4fe288b969c8e9745d110fd67c88bf4fe",
+        "sha256:4447eef9d0ebcb8d8a11543d908be1b1251d0f985b1d95bfec3e44b2d50cf747"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CONTRACT-COHERENCY-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:fb95d00cc2ee599f0d121184e681372b3e1f43c01124e2348945bac854d63674",
+        "sha256:2d2c91ff5542f2f2bc1ba8bae82c9320b1789b31503405070700b714b7a43774"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-CONTRACT-COHERENCY-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:fde33f91621a299858927cd2a8a6c75b0809bd31e09d350134e2dd744de225a6",
+        "sha256:57ebf1af90d144f5b64a605602b7d6a520e2a55123d9df8acf2ffeadeb1f0a9c"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-DEVELOPMENT-GOVERNANCE-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:23558e97dc771ddaf9682996f51866187767c418e16a1a737777a349bf4f6f3c",
+        "sha256:e65e889aa4fc54144ae5d8cf699e9daca4df755a44c878b77f189ffa014de449",
+        "sha256:e3f1ea497176b1a554a34905d141182bc28196f4eb13ffd98f2521418d4e723d",
+        "sha256:273f99ab9de103f7d09476f5b1c2e8046ca995a0df4cf876163df6ce2e271513",
+        "sha256:8a176d3e880112b50f751313f12220a7e51507440ccf618b3cca1b6e53d454ec",
+        "sha256:6785fe97a15c68f98d54c084e297f0880787d3506ae5910674eb6f9a7eb02bb3",
+        "sha256:4e7d7de691f5b0522d42d0436b4e27058ed81a28d489c039c436af59b7740ac9",
+        "sha256:a63a483a48fd282bb66dc6d5099bbff83cedecf9bbfa57712312ba24c82c46ee",
+        "sha256:baccb8c1c5290e2e7915e6e20d1e8afa6079f054dbc65e798ff496f6d8d550c8",
+        "sha256:463c39a8e2a709705e08d9e586f1df133af0c477c1f69479782b07ee5589ea39",
+        "sha256:67eb48a1cff23e504bac5e8d3671cb212c136b030d7f04c9b2e3ec141d493278",
+        "sha256:9d1d1a7c64c59b005c41be533b357a26588b7e9e7d178a5125f8977e3d39b354",
+        "sha256:f1842a18e0ca3aa70246c8b1b6d9ab6251ad27a58a118ec469e7c3043e397002",
+        "sha256:ea0073e19a2ac2128e963431964eab50aba2c6f32c675e113785fc6ef961c4f1",
+        "sha256:a0d2567f495f0e3e8db30c3edef592ec742432141bee233a190e2a98491592ac",
+        "sha256:8853371c0c7d6221cc67c8f8f21ae7b1176f7a32befdfd5d6e697511ac22e260",
+        "sha256:62995ad2e6bba8b4f15e3662bf9b8e260825309a9bbf3205b3d418c2e65af622",
+        "sha256:7dbd8b171c86e4d7ebfdb301d3bdc6a327ac1e39798d85701f58712c84e0af23",
+        "sha256:8fd52c5b87f00cefecc38238c8cfcdaaf1f0db2090ba8ba7e904faa9c509d676",
+        "sha256:4b287fb5d1a429d5c54842f1106ee9b7c8adeac921df5b85f0844852a11199b0",
+        "sha256:a5b4d8cd68738e6895c3ea54c2e6dcabfd6c4205213a6384e3af097836c7cf3c",
+        "sha256:2c3f27549f768ea477f4e17fcc5beff9ca5e55661ba603130f026077091747ae",
+        "sha256:faf83f1bda7a900093a64d74db272ce19e0c7df1286f2a8750df686902f6a904",
+        "sha256:b644a9a3cf91158233286a58f525d403d76d35b4102925d39912fe941d9cccb2",
+        "sha256:eb3739613ebe833e3d611abc400d02504363f3413be780e62fb520a68e58cf17",
+        "sha256:ef09460a55ea6631501aade85e52ca1b8b0785eaef20fb00c6b2804097eb8fbd"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-DEVELOPMENT-GOVERNANCE-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:649803dbc2b8b596ab35b1f57e154376d1ca049a1de053be2aab7c340310d0f0",
+        "sha256:00d94ba1399c3cf41b5b198ec7c78157e5517a9703b1b5178373b7e3dd8c3fc9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ENVIRONMENTAL-SEMANTICS-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:8eab8ea7ddc4c680915ef81df7e4a743a9ec359ce5ed9dc815ec08db262f38be",
+        "sha256:5dc396e7280bf8b9bfa87a5c977ef0c064bd53abee2f5e42668ed5725f0ecfaa",
+        "sha256:7ef30f8ec1f23537c7e2ca0e861b65bd775a602c973ef1ed1272d8e7f48d16fd",
+        "sha256:e5cba9fc437a58636461ab04aec385ba2381ef9704957e356ace75c39acd7dd5",
+        "sha256:92659db9ac7abc7e739dddf90c15170b2753fa9474e738c84d1615408ae043f7",
+        "sha256:1fc5dae7db071cf3efadfe1ba8c08df04f61c73cc5cbc973f168c96eed403cb6",
+        "sha256:aa44797ae33ed3b87facd30c2f4f41436745fa0f83addf1e143a0ee8e00bdcf3",
+        "sha256:035c196d2e1b227bf6f068f61e3c9f0a31e56a2afb9c8f7c3a86edf1f5414529"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ENVIRONMENTAL-SEMANTICS-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ac53a820bfa9e8a9d4177ec043998d919576ad89c76f7ad25870019c07da9f1c",
+        "sha256:cf36e53b803660a6217fcb0494ef20b9e74f19e21f07468f097cec5d9b802fc5",
+        "sha256:0f770968c952d09e8b616751e477369981ca128c5a9bb012d541029ea5c239aa",
+        "sha256:1a39c95f299a1dee52296b2cd3a60a01c9093249bd0a3fb2fdff2a18081a59ab",
+        "sha256:454b241175d33a62400158fe6a59bda3f94cff04f543519377b4b45621119d97",
+        "sha256:5ac544e73c5d5a7d14f18025e8249cfc2b4430c618ad9face7c9b1aa13859a70",
+        "sha256:bd7c248d402da5d17852d4ea79f7b9345d2b6df935fd06943b463fdc466f4b71",
+        "sha256:08c4d15849b1d529aae06d2e27deaac96c6873f9b58e791632dbc380342ece6d",
+        "sha256:0615a9af21b1ce150bfe33ef7037984c283ec1ce75077cfd27ee7053be8b0df4",
+        "sha256:e5fec1656117d5e88dc0feee761275b0e75e37309fa6047f40abdcfa9f38cf01"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ENVIRONMENTAL-SEMANTICS-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:119796649d33463bacbd4c29352581c6790957ddbdd39e07c2a80afbf8d2f363",
+        "sha256:85c968909f9f1af59e7c141dd3f1b9a4780bca170c99c1573f6981214c37e183",
+        "sha256:1c306f0cc8f01525470c4e732fecb640206bee75c5df5bc4029068ad9edea281",
+        "sha256:50c3b1e6ceadfe8c8cfe032757a78162a6993ef3606ece7e085818e1599df0ab",
+        "sha256:fd658267d432af957eecffe6335efbc3235d19fab804e168ecaf018af878ba52",
+        "sha256:8def5dc8469b453d3cbe4f637de98332e6c9a5abe7111d2bebba50c2f38a27ef",
+        "sha256:83310fe6f6a9a770935246ae33e3c713a31b657dfbb23370474d2e31004f7190",
+        "sha256:46cd10ae7c993079c91f13b0c66f47e73fa8596636ff1a3dc9eddbd0d4f7311d",
+        "sha256:af8b3dfdf256a3c94491317f1e484fd3931ebac01c66e4072e9dd2258200244c",
+        "sha256:550ca7f2edccecd21e3d89726720455ecaf27054d1af4af1367e604bb0842092"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-ENVIRONMENTAL-SEMANTICS-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4aee08b04c544427643143353594429e23302c211c8ea42861c964acf379aa6f",
+        "sha256:ee0684a61a9ff63b1b7b243413d7c0cf2e8cc7e1055a36e45624ff60da408a09",
+        "sha256:92b742d4c8d6610977ca785ecb8330670060056fffbc2ce76e86ea7f023a8b90",
+        "sha256:8adc744e1707a06175032f1e89c72b69e09d229b01e1e9292b8dca745347291a"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-FINDING-MODEL-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:2783119acbe25c02a4e453b660cb93bfda72b76ba581588297c2663214999cd5",
+        "sha256:b7e11153a838e35da918b8a0b397334cef7b0f8b17bdadd5c0762c241ff4086d",
+        "sha256:7e67f5bbad4bb48c6ffb282fbb589d27c695409f2b4a7e4636ad07fee9ad1614",
+        "sha256:20e898e251dab0c899e33cba0dd284135051a53069eb441d4edae464af993a86"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-FINDING-MODEL-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a3341a737622727ab926f5da2f34c311eae8b45a465ccea78d0adee71e2041a2"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-FORTRESS-AUDIT-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:070ccaf85e494a0a0e317c3bb90047dd4af2a1ca8185758b7b0adcd9cf4b5825",
+        "sha256:64662388935ad7c52b1ce750cd3470c733557bf2c86777d2c9a79f1b9230713e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-IMPLEMENTATION-OBSERVATION-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:feffff55c572c28bf257bc8b4c03f511330fb8130b7e576bc6f5fadab0e10589",
+        "sha256:1055dcd0c8ac7bcb38fc59e5cb3ee69f056730a8ebca34bd3620aaa1806194ca"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-IMPLEMENTATION-OBSERVATION-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:8ea510363ff2353f816c6c63a9b97e2ecc55c8d2eb282c3db785a7403086db06",
+        "sha256:264ca3d08e8e7e2083fb6d7e4825290ec59884654320e939a200d045527335f8"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-IMPLEMENTATION-OBSERVATION-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:272282a6814c5299d0eb3652f9608642415c42551cc4590b9545045396d614c0",
+        "sha256:098978ebe6b997cb9d65f18def3e08ebe53e99320b1139752ce0155bd22a4e9a",
+        "sha256:8a19c203cf55e620ba23a0663b936eaeb3d7ec93f4aab078e4dc2f11040236b6"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-INFORMATION-FLOW-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:e40f60624d36db3f1144b8938d88a53be3fd985d9c6b23a1af19af05b936e182",
+        "sha256:19d4e532dd8613a7d9522aa5946cf4accd148f69ba294bdac6546255a8a7cf68",
+        "sha256:2573a0b69b1c0c574e3408ae08169aad5799e68471d35509566ac4bf6e283c95",
+        "sha256:e782a95bc81b1541f51243e9bd78c96f6faa4c60a320795238c57b94029e557b",
+        "sha256:fb239406f783385e03be06bdfb6d3a01900b9ca321e8f85ce50768f777b70675"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-INFORMATION-FLOW-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:45cc8a1d512f9e7632d373d79be5383554e4471b5a1c8f4ff57056df02ac3b18",
+        "sha256:0dc424ebe846b2eb122905f5d2946f23ee920ec40afa0f9e2a0674625365d74a",
+        "sha256:4f10891873c523baa7c86e7f2d151bac128be3366df7219b0bfb24f0a3899282",
+        "sha256:c615c3a2c98168efafc09fa35c1ec5a3c2427f2f63be7907cea390873d32d0a1",
+        "sha256:fa39600c8732ce104595a5674f23ce4b55d1dd422e708b8ab75fe89cfebfe783",
+        "sha256:1a88b27504a50ca27eff559c7a058928834588b88e81ba0e1216e2012f6742c4",
+        "sha256:92c4eb56edc2baa867f32babaf0847e3395b414b9b4f572ea043bf307d64ae0e",
+        "sha256:2b8bafc7505f24e7cff870aeedc0386cc2d1bccefcac4ab01a28a35901efcbed",
+        "sha256:cc23c72276a745393b3a049330770b144e116622c16ef7d844df288ab326d64f"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-INFORMATION-FLOW-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:92de05a1bc7fbfb2869150e4b52bbdf6582e33f3ba017b12ad2c2bca55d34c26",
+        "sha256:acd29d1d42af37d50c285658b4c3130b9ac9feb0cecb6cb9ca86b7d7a87e9a4d",
+        "sha256:8bc24436bba18e353354b4d7335cb3d3b089a45a102721872d9d1af1a38b0aea",
+        "sha256:d97ecb5288a274ff578dea9d98529c8bbce8b181e2020e121516f3ae9c51790e",
+        "sha256:7124da12c1cba7ae7bf401156958cb5d9766a82cb068e7e008fdd302d735c12e",
+        "sha256:938bbd3265f7951de16a2e243c017deb5436e273530c67773aeb922897e53860",
+        "sha256:ace969236bff5dd1cdacde5ce21e7dae12253fa6300f4bb4a26d3b787b4855f1"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-INFORMATION-FLOW-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:8bb4bd456519e943a6c6fe334849416aff145e58fd0ccdbb23a19a4b16486c96",
+        "sha256:04e014fc5102234928ea97e1341f57ca63f0bedc14f96ec8543cc6f97ef7e57e",
+        "sha256:5c94477b610e1e07bdf4ccff51502240b4da83fb7d0f9b76e0c1de2064a9cd75"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-INFORMATION-FLOW-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:2315e8997a4dfddac7c60a9b4ad8377acfd3cac0d8c42d30490880c6cbbfc363",
+        "sha256:32457ccda35eab2c0c88947db58fc195d279e1e42bf3d0658338b63790f71e87",
+        "sha256:1e26e30989db9af54b1a487e67cb46e1b9643604a112e06cbd48eeef6cc5316e",
+        "sha256:3476e782e146530755814ef52408a34d5832980e1f026e32d2516770dc1d5dc1",
+        "sha256:a9b4a498abd97b44884f0a06144ca10a317fb46d39cfe36a1be51df7cc3c4a73",
+        "sha256:b523d526809cf05df7df3c2b3b70b78828e92a0c7a2aefbcc17160230483e20d",
+        "sha256:bc4f2459221ec53a452b5bfa37d253bf0e8de1066b90eb15ff028be1d9bd08f8",
+        "sha256:be7aa9643cf141c3ef7edf30711cd0f2939f4d4bba19fe358c07d677a5c4c71c",
+        "sha256:657939ba67436ead29427b2685d3daf364a99e4901ab06ff075b0d20dfd6d38f",
+        "sha256:b4f473ecc1a933008f8156ac6609814303765df7781191f8363f1dae448d0b96",
+        "sha256:b11ac085f7bb6f68212f371e4909ee1be3300f01f1c95a4d2dc78aab49ee6694",
+        "sha256:f22ec75e62cceb1b19a88950276ec792aa2d3707c40f2c99c102a8080da58b39",
+        "sha256:61214682b2f4e34eecdf6b728231549556980e3c04b2e4c419c559e8c251499f",
+        "sha256:7c7e7f16922f9f80736acb54937493e35d5bef9bef376db357e4270105c386ea",
+        "sha256:2db1f183ed4012d50d1d4c1c1d157fd573519aa3793f7140de866e3869d604fa",
+        "sha256:8fc631acbf30d838c5cd57bba6606db4a5de288e760b571f5a597fcfbaf1955c",
+        "sha256:59def44e20d71b3c47e01b3edf8bb964d9bbc74cef3230c4c7420f60372f908f",
+        "sha256:14094b960b4000a8bd5842fd8a93692078475db9d4fa97cd3be355f6b15c09de",
+        "sha256:419f6118915b4a6492f9c2307f8eede8f80325a1d353a0f48553267008b1df56",
+        "sha256:5543ce0ce358f3130dfdd31ede1791d81b3420b7bcc2cfeade805cfabd07b11d",
+        "sha256:66e8b688d00d27b0fef335236b365fad6f0c81b10dc161f9258c77e057e3fbf1",
+        "sha256:20c6c2ae7dc4bb3b91e1faf5d95048f662ce8466342bb65dbbbd3c4c64b8a570",
+        "sha256:befa13fd07d056edc04e2781bc209f9f376b36522610bae5ac09a5ac5e93d3a0",
+        "sha256:cdb1f60899c37ac9684c4a9d8e08bae3f6940c9d0085b8b4946e64f1bdfed4c2"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-INFORMATION-FLOW-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:64c72c09abef5a74b11195bd7bae5c2a282fbf419912e7e6253886fff1040b60"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-INFORMATION-FLOW-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:94a19f686d08a886dbb7c964b898254368cc922148a83c5dfe31c8ac28d38348",
+        "sha256:6e70f6987d59dc15ac15d5912dadd622191e4672c7c48615700c99b91824eff9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4297946524638ceae7f9f5de4eb5b0b676458c86d448e3fccc8119ac4de62f23",
+        "sha256:f07ff30f09aeb1257ea09362da39c46fce76b877ebaa1ad9aea2c927ce49c320",
+        "sha256:db504dde638d6702051742f6ed3aa381f87e5dc7bceaa1e394d1b0caf4676ecf",
+        "sha256:937c98744711681ce8bf78516c668f1d10a9dbf973f9aac6703ff6d13fa7d36e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ea563ae40952c7ab2c7e712806750e1a08639cafcb6e89d66cd161b87985ac8f",
+        "sha256:df08e23651f813a5029f3a566b88501970ae1f61d179f0d39ca8b39c241917d8",
+        "sha256:d0aab879ea29e057e91da8d55e908093b8bc7b07f6408008d4dac9afa8dc28a1"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:9ee18056a8847e9bda6d18774b28aa40afa09c4749741fc8809b83e5cb650ea0",
+        "sha256:ff4f1d1c840f54f7763a37fe0a52acac568dd96cd825425de5b51b5923168c5c",
+        "sha256:9a4525e5376f65d65fb65502d6f4d7c208af1f6bd78b57f00adffcf3fb4a8a31",
+        "sha256:306248f2ca430875d3ebfd07f1b7718085758cd2e3be86397d3e2c00e9b0f61d"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:12aa5696c03c8ccc591cd59a3e97f47729f033bf0557ad3f20fab13c0cc12374",
+        "sha256:6a1f5530a12e5b593282ea6347eb8dd959e867263ae862c0875ecc0894f8406a",
+        "sha256:c34e723bb12b7f486acc896a81cf3dcae5d1701564c828ed137015a10228d69c",
+        "sha256:ae1dc0c10ad4666a78f38c819177f74ac67fc47ff93d7eeb1c7b7b8bcbd4ba71",
+        "sha256:d2a6422d2c2c515a6e33c4dd06008772f8a9f4c0d510b0c14a02a36e02c387cc"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:2b6a43752000931705a08293506710d0ddeaf056197c2cfc2eda699a615e0331",
+        "sha256:4f5da13411018e13155b248a853c5780d4f6035b9d69bee6812a1b38d1dc1e2c",
+        "sha256:00474ca982b2c5e6b52a3ef6e13b0cbc13c7686de74e58e59abd66a2238568c9",
+        "sha256:8f88c5e305c12984a8ce98363a5bb95dfaafe923906149e8687bdc433e3c7e29"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:7d4b68920c6e655945a207efc7fe741fde227b0c8f4d59154d18e49b2abaab59",
+        "sha256:c750a279268cbcd5406185469350caa5c55f4f818c55f4cbd6bd4b32bfc83799",
+        "sha256:4a6c8045237303972bcfac4f77462651edb849886f6a5d96cbe1617b54893ff7",
+        "sha256:d288c547fdde013bda99133a523a629245eadf86a35c846c67c5caba52fb30d6"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:435e1377dc3c4070f91144b8b82d7e932540099bd40479d6d2a49736a4150e96",
+        "sha256:af9e90727b2930cbbede7afc8f4397a00b83cba50284bd53429ade7e150ebc06",
+        "sha256:1a5dec04b6181cad770fcb2dece3507d7b3d732f7d368a1c151d975e08a39044",
+        "sha256:ce9f9228424b083f32cc86bbc1f88bbd1b032b85d696c0ed287d4b9510fc04d0"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-MIGRATION-GOVERNANCE-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:bd92372a1c68f503482ee46c157a38c7021db200e548d349afedf41822a054b1",
+        "sha256:263e7b78175ae0ed5cee155ab254efa9105072f7ddd2833e851326a1bcd98fec",
+        "sha256:c9d9f8fa82c536af9b2634be4d783525ad4e6b9d7266596a752cfdfcaf3c4c4d",
+        "sha256:18d5eb7802a57cab989d6d9d3be8cda22e9268cd9aac3dfc12b62169c3cf37bf",
+        "sha256:c11ffd4be9dbffc68fc1d0e9a598421fb336329987b0213cb7e3d0fbc570b60b"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:0c8600d3dff8e7d4f03b4f415195ff57b1364b14de7d48f8324f82a14b87af84",
+        "sha256:9bc28943a35f72d67add97f88d76b78ce812adfd0c4341331f3334fbc4353609",
+        "sha256:155d9b2f5f5af7cc0085e5b3421733a7024281aeb3fe55a7f6f530a10b6694c4",
+        "sha256:8f373e4c8c28ad75d3e56c47c5dcfa25d16b5c047bfcb55bb17d1d59e1cae044",
+        "sha256:8bb1865ca3af52bb55695d581af49dbfee4026dbabdaa27253baa32599d9b2a7",
+        "sha256:aac9536e8b5e144b5712e3c270f9b191298d5b22e59e69dd00a689403f16b92e",
+        "sha256:ca4a2e97b79226cb925e0e8565fdd713381d098f95eecf7e71413efe914bee0e",
+        "sha256:cf2ce2d196025459f4dbd1b0a09ba89ddb9c1e020e72b8bbbd70379b1b635dce"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:7fe15da45dd70dfeb8305489c47878c742748c32d6b46473800fe275596e957b",
+        "sha256:e6932810d353eb08ff3bb4cf2b8d6ef7477681ca99683540e786d5c677f0a4f9",
+        "sha256:e0e8e81854675e61aa32710067f23f3d45d4c38f32aed517b7108e9433ddd134"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3bc097d13af2bd92b9cbe50a4cee08093ef51b40096084f4ca2a2f3326580021",
+        "sha256:d943afea520d084855934b36de118ba9676e48b2a86a7bedc189e6b44812ce49",
+        "sha256:780c1119dfb8d3c58a35f8c016b15423a1c4966f7a3bf53922133e3d1f863531",
+        "sha256:9fb0e93407a5d3f8528dfcfef315dae4611ecef6a2f44844610c087e41d279d3",
+        "sha256:c1be29bd223865975822aae37d877e432db0f9b2dc1e3ace8d977bb31f017595",
+        "sha256:b3f231f35743a73c860796bda3f06e39967dd3fd681cd64f279e1f93d9daad4b",
+        "sha256:fdce904c0491744f9abc9c21ff4f9325a6a2495c78a1ab237ec732ff847511ac"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ae7c65be05c0463ac2e4ec6e3a7ee3910dc7c865ba94b91a2dd6969d1fc22837"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:6cc7b2ebb33be115a5ce3b3802c91b1a8b38669e99766261d24255af32a5823b",
+        "sha256:6c352df1de5ce5ef66cae2b40a894c8f476f0f3c4d1a8f65eb666723259f61d2"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d30a3dd9fcdd4e4d75957e54e76b232e423cfe9ef78351cb605b1e78bf273424",
+        "sha256:c777fda872ed8a47cbff2121f6fc93478e12a4d7fcc8a280b693c1509de5fba1",
+        "sha256:3126f84a747e192798cc93df4186a816882a4226ea5db6a8933aefd5d52bd605",
+        "sha256:f20bc1f43e4e10fc3a1046f4b18c86a1a820e5f3cdc4f69282c77074aa4c9117",
+        "sha256:3e21df9b6d376fd5db83221436b9619b03b7261696196355bc8b134ed96f7686",
+        "sha256:22ea286312bd5b753bb1391bc175123c3bb89a05d4bce113a6b421cdd46ab898",
+        "sha256:3923dbe1c1fd560c64ef5036f0da1f2fd0093c019df1370ff6a90630b52713be",
+        "sha256:f8e4767e985020401faab1a34f782427b6b39afae62a59623c01cbefbf3d980c",
+        "sha256:cf81bf873e293e1e1dbb7dfa6fc4f4d7b5058d7bf845cb5e64507c1d8efdfb36",
+        "sha256:83ec7d4704808fa02120410cd75aa8c932189f7ed252112a645dd475aba9e386"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3a8939f5a7971da90e776e26b389e2f45233785bc7a2c9b9dda31e2f841abc58",
+        "sha256:7d9902c307914d1aefc3d9206dc7e5486615f2308227a562ade6124cf357d507"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:67ca2a4cb10fca43a7ada6269f15f0d58c3faa74a61e911b8c3ec067a37e1152",
+        "sha256:6901a0c8ca566d47e169331cff3da997b756856479ed8a4799e343b6b5563e81",
+        "sha256:adae0dd0f6e52543ee80400a3fbae7f3df37856b481cbb9fdee979110e60f91c",
+        "sha256:c2fc2e6f0a4b95168d38a3918d7c4f4b14aee6a5516f0543b5b554bf607d4ca2",
+        "sha256:90d2ecd7036eb8760a03a91b2c6b4b595fc34951cfc9d4ec43ba2103d0b53157",
+        "sha256:75a2f80038ac339221b4c79368ee5f6acbe6e7f8e63e643156d0b987d0d475fa",
+        "sha256:5fd3b7115794bfc021cde583655483a2aa5db9ceb258894d2c8bece73cd0e086",
+        "sha256:ab702db2fde405c7f154f878acfc5e914155643b879f99478f48607206de515c",
+        "sha256:e167a96332d681e0dd414d42072f4d5b9aaf0e83ae3139ce05afb79537a06c11",
+        "sha256:320ab85b2d15d0e746f70bb6f08996a087e121d421fa1b3f31962912af223f37",
+        "sha256:728a016018847a53df9575cb6fd0250f9cf699eb096095302e12cbc7e38e0b50",
+        "sha256:051675599bdda8131b946f80042b3d7f21ae45c76f7e8096be3cc5ececb056e3",
+        "sha256:29619b500011bf4b6731d0cb6dd2fc9605c41988f0c9e0f8b77212664fdeaa2a"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R09",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4115f716bdfed7f77a4a577f59f64c4a5cd6964691aa3f584f5c6ad3a0ff28f2",
+        "sha256:95ab838826224e4423077040e854dabd8cb7aaf9955fbe371d192a94e53d76ae",
+        "sha256:9996d56d028bfd3be64c6d088358f5b90bbe3f46f636be6fb85fff4881c6f540",
+        "sha256:5043fc21e0c1881311779229343a2618397397f2f7961203bc65d88fd8be442d",
+        "sha256:d8278069103fe81d2278243af8e004363daca5de3853202f8df39a828c36ec1a",
+        "sha256:7de7493117fc7d0aa20eb61feb2dbb2bb3c8b3ee8221ee2385d3f393259d9f83",
+        "sha256:24aee86bcb131a9bdcf42c649a5171605a2ff68a7addd9fb5d2ad135911a7454",
+        "sha256:9f6b4aedb1c5755bc393c0600237910dcd38ab837eadffe1f054f94bdf116d50"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R10",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:270d9ede7ecbc303ae25fef9ec9e049440cd78427f7435de1e45df121fa2e68b",
+        "sha256:515526da394cd464bd6d7fb1bb03be7fe558cef5bf0f810fc445ac6c589fe309",
+        "sha256:b2c69b11266b9578517ae18084a843da18e68d77367dbe23a0ffc36492630a54"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R11",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:c2125a9b804f483e0191bd318d653fd4d7bfb776686153b56e972e47a9e8d82c",
+        "sha256:9be67adbb7b8c855c00ed356ac41d00d0f5554d98c8d89c25ae596dced9c6051",
+        "sha256:a61ef69635f8461b861306d4be1b9c499b233c3c7ace1c2e6f3f4dd3c5a20821",
+        "sha256:d608c492cf26711b4a782920172ee20c40900723ddd64410b32ca41416b30613",
+        "sha256:92baba72b1599b8cdf25a5345b7a420217417661e5e209aa471b4d4850a37571",
+        "sha256:44b40c54281f3a48da30012e8821f132f6d379d96bd4065b5a03d054cac0c105"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R12",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3101d66b160a217670f39604400d486aa70a09403e11df7064566b5da11937e0"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROGRAM-SEMANTICS-0001-R13",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a3dc90361dc8537e3196efaa2ade193b8d2d12e9193e09fb9e3673180f1b8dab"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROJECT-MODEL-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a64acf2a3f94dd5e47e7e87c96cf5a496af35606747cdd6d932833f46d006106",
+        "sha256:a10f1995ceffc7c35cf4575415fbeff55572b333a807670413aaa5ba13c1f8bf",
+        "sha256:3553284eae09aa5c56454831dad9c487eea34692e6e823f3e85e1ed7071e2429",
+        "sha256:452567c5c98560a17a08b26d68365640a2af28c4f18a1fa6f1e8b132fbc0aa10",
+        "sha256:ad2009b6990bf83cb6cef243d84850c8a388fd7075e53a0b8283dc82dbe54dab",
+        "sha256:e0dd226a0f877b549c922894d319e6aa0ea810869fcc1da998364ca6ca3bc342",
+        "sha256:9d90c0cdc9e67441277cbd8414b8614ea0600ef1c806024b58499b65148792b9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROJECT-MODEL-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:99d0307d43756591c2e4c8d00b21be394127f313aad9e7646835fbeee80ac5ba"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROJECT-MODEL-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:e46c51fa8846a32ba5e3b4f29a752be80179c4433602bd8d9bd29c5892650728",
+        "sha256:601194318b3c57291f370ada934069f08a94612b4b2373555a4b6addc7c156ee",
+        "sha256:52c28d80ec128764a401c920770247fe507a66952678079aa236075ae84644b1",
+        "sha256:847b9c57f3b74b7c9c196ff422ec1ece52ac8d238b98f4e1e1e666fe76c33bdb",
+        "sha256:3692d1c5fe3d5c2c81b283ad9c9afa1fc1c3b7fada1befabd709dc867bc878b9",
+        "sha256:107ace6a93c96bf0118648da9399c0698df632f5090fe341daf568d3a9d5650f",
+        "sha256:a8db0681c59ad27badd4a772ba9a4b155c4e0ab84d4d3d6637bdbd6e32419c77",
+        "sha256:5e8595a9e304ffde43d6d607f1c69c7576931185d17940fb5bf65e98bfa23e79",
+        "sha256:ef3cf16d3199f4ba5e9d3c8b39da44d8c1fcac70367e031f8d4f14fb2a75271d",
+        "sha256:0de5163048acaebc0f457c74c24170970e5040107129763070e7565f8ee06764",
+        "sha256:fc35c6d1a2579c0660725b2c6e335ad30c4f2b00c6ad3b1e552cbe75fc5ba01f",
+        "sha256:0b5c7faf638d0b5b4f308ffe913a60aff3369ca0b1260bc3e0d3f3d1fac71ebb",
+        "sha256:b136476acc27c25a1cdd658fa9d3b5b5ea47fc2af01bfabd62fa43315aeb3bba",
+        "sha256:b3e26a765f444e3db1ea1afb20cb74af6bbab3fd9cedb1d8e547b28e88c93ef5",
+        "sha256:ca8034b8ad693005dfb22313e104aae583e257ce43aca9fc2fb5c1b13bd0e3a2",
+        "sha256:04d09161783ae5c1f6d924836ec580ed5685d300e8179f8e707f03fc4d607ab2",
+        "sha256:7911bea71c36186db0504f438baddea373cf72e23f91862a2d5546aeb76000e8"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROJECT-MODEL-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:01c173bd72219e5ae9ac7b2a12b8a596c574cdb9d85287307d046fb33222bb01"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-PROJECT-MODEL-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:cdd3d34d379e60d117029ea8e11cd3bc506605a7c03235acdc69e3dba0472a09"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REFERENCE-RESOLUTION-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ca84ca98c9ed25ad32bebe9ff556d140424d4682adb192be210c951de0aa26db",
+        "sha256:719c4bf5c649ab9e4937d159a261f57827f2d066dfe8d3476b4ce9e08bdce705",
+        "sha256:c025d8b0b69807509bf82ee59f1d783845b4621dcbb770b72cb7fde2b38c35fa"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REFERENCE-RESOLUTION-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:022c02906294cdafe7c45725e393938f9cd4400470eac7169b2ec56f78b92758",
+        "sha256:7b99c91ac54cb55c057db7da7e39a1ae88ff154608c15bf2ab883fa9b66d8eac",
+        "sha256:5a6e6cf2c54e8a002eedf395be467c4e752b48af300e0f57ae07487d12752f3a",
+        "sha256:f097a2c2fc3f856b27a931d20f607d3726f59a7e5ae25921502730df628c0eac",
+        "sha256:8297a32ca631037feb5c506ff28375f0ad6658fa7a59c84caabddb20269b218c",
+        "sha256:28fea91eb6cff6b6772f7d1ccfd7f4478a91814f59863907ce46f95d81662b93",
+        "sha256:d01af1c7e1a0fb34ba1c191eb83cc15f3f945b918dd474a9f63642dad9bf8d88"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REFERENCE-RESOLUTION-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a0f4380c4aaf0a86e3cb303a7e20bb175eb9516aa1e378ecd46b2d9c4efeebb7",
+        "sha256:5af16c2abc06b4076cce5620b9dd3e5caaf5040ad817435457918dec0823e5bc",
+        "sha256:011d084af668809c8b4e78d230f619d77b5f6f80edadb4d632244d993f3995d8",
+        "sha256:e8603f10fcfdaabe34061b2b2e3649169089281e618e4ef9f6367cdff8adedc5"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REFERENCE-RESOLUTION-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:761a1510061af61e19f29de928896ce5b40671f2f4cff4d3c15bacdd153a5022",
+        "sha256:455b1e9d1220e2eeb835b5dabb58712f8507fca6f773203e746189ebbec2da97",
+        "sha256:1a9887cf6c4d0e55114cfcd09cfcfc357eed63c3e42b44df62e81f4a3c030519",
+        "sha256:0c232158967d3264a16ac100122951838e8e99a85a82288c6d0bed81290c4355",
+        "sha256:251a5c325799764b7ad6f0790fac1c94c38020d3540899871999f2666d9c3bda"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REPOSITORY-OBSERVATION-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:503eb854b3827d82a40002a6afea093f60abc390935f7789c2e93c83529d396c",
+        "sha256:98a1c0a8059b738d500f8ceb9a0f3338c19a33d09468221aa2dcd0f605b16a03",
+        "sha256:48b522a8eaf3fb26414ab7c369879d39c27f074e124b882ab07c6e77546b4461",
+        "sha256:8e58598601d4e056e3cef396be1827d61b71ff4a9970aa1698571c04eee90149"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REPOSITORY-OBSERVATION-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:2b431461fb32279233575bc4e8697ab60c6402ef78e6e32e3cfcdcfdca899594",
+        "sha256:59941a7b4e00bab100de625a9f8f74bc0068c08ade949982bc8532894d5d873e",
+        "sha256:1f1d24c9946bd8a469ce5bf9e2c1684f936216c01157d3db8e6bdc87f908f747",
+        "sha256:e479fee3ef79f9e46206772d75bd69f45b304d3b6f2ce976a18cc13af2ab1f91",
+        "sha256:020f627ee857f70c561b2fddf6c3aa1cd258989a40244949bb495985467bf83d"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REPOSITORY-OBSERVATION-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:59bac7d0a3af7b77f85f726ee0ab47bae041bdbc92f290ea6626ed52b47b4bc2",
+        "sha256:273ccc8421f413d99150e553e00349ddb1ab161792147348955059e3a254a958",
+        "sha256:f7ffb2f9655edb721cf15cc88dbefb8f7c86c5e9bff470c9bdb536f7486e6fdd",
+        "sha256:d5196f63d420eec695f550a9fb48e353adea982f3ad3d7bad4d299b93c66f855",
+        "sha256:15203546a916fe89f6408b513f9d0c6ff82b87918a0c72dc302a5fb84737841d",
+        "sha256:d9cb3b84a11975abddc52b485e5e1d2d6d967ba8e357c79f54ed047bc1d85f7a"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-REPOSITORY-OBSERVATION-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:fe0ca7d7c9ebf3688e520e7039d4811a043792511763330d50cc288ff1807b2c",
+        "sha256:660237a2ff880000c90dace61b96d99d0d635d666bde8d180ea9afd8410100cc",
+        "sha256:9499fe13293a8524e007298a9b0a074851f422a9e5b2237202f0da3cff18d04a",
+        "sha256:9add5259a00b3c7272d42eae25ebdac8c5b2e428ebaa6a759d0db2de9fc1511e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:e544574c80cd15c1a7972e965eaf0da490c135c9ffc0ddb6dfb471329ba2ac58",
+        "sha256:99bcab11ea74c637cd09a93648b1498bd8b2154b29df113ced4cd4af80407024",
+        "sha256:70d0b6dee145f3a9bb2caf1308f55f9618aad873e6a4e320d7f62d67cd8c3323",
+        "sha256:9b2ad70fa5924d7f76f23834bf20297f746a619f9a1bcce4c3fe46aef791b180"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:33ef57443961285ed157763b18da98f644a8ea35f74653b2514014fb327c7d24",
+        "sha256:6370f52f5603be7f38055a8c6bc8ba92dda65e1a69b265c739c5ce399cf5dac7",
+        "sha256:143f5a99cff540356096ce327aae32351e9582a54adc784b5efb4ee10905070d",
+        "sha256:6eb6d5e6e5b4e60b416165ef94ceedc188606e5974aba0b9d22c65dc9fc772a5"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:1840a863aeb9cd6342628af57d4e8492bad26727ce8a6f86b933361ab16942a1",
+        "sha256:e979407959449c7159b587e27df5f69d49080f1aaad170c4875005d34a10920a",
+        "sha256:a0c2a188d8e0ca8cb4294f0cf721c2fa99c6365c68beb97fd8cd328e02cadd63",
+        "sha256:d24cc97397528b15467f4463730037a74952bc495ca54e20b3cc22e05c6389ac",
+        "sha256:465147485be76e4e6cd069225cf0f1e324af704e313b94cd5ecbc964d7f2e919",
+        "sha256:f4462acc8c970da3891deed8c9090dfdebf02b144fedee68d640077693637897"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a2f1fa0e74aa77cff693d179e85f0fd5376b1d346041170c03f00dc34836f595",
+        "sha256:b576f567949c7b57a528da196a11ea7b437d5523638c8b667bd66c8947a4f576"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:604ed42bdb288a90b1bbcef0c3303259ae140effddfa207ab8617bf1e19a193f",
+        "sha256:cca49905bcf76ecc93a9e79fbe5932d6bdb029fd5f34b7b445a23df5a9235f26",
+        "sha256:8ab76419502f5dec34bc341c053011791380dfa3da3f5cefe49124f81f505685",
+        "sha256:43a7445d0cbb1b8eb9eddc4958e03d09377cc9a02e14db1b1168d968151cb794",
+        "sha256:530de0585c3dba0a9bb512e67fb9af0608dcc4edde194aecefd0adf9540ca3b2"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:8504c6ddd19a42d6959f12d602ff3487a51d75b40c16d81400b944ccd1ac0cfd",
+        "sha256:ec57de9d9b3b7829ff0ab71130f42383b37fab7669cc5fcc21863164a61f6e16",
+        "sha256:849ede82c9b498326b990c52ca365db0434ca17c8ce16028536a0bcfe63c5749"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:0e9e2c1df45babdf8158c66e0a9ce475150b84607e619d5f3423aa76d3094ede",
+        "sha256:546e18e64964bde68f48d34dbab0d9f5448b1905e537bd9f02434bb8dae221a7"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ANALYSIS-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:7a640bb275494eefc02b1fbb2626e2ca68019a2006beb4ba031a7a39632d82cf",
+        "sha256:d470a3e23ac30661c81c1d345b12ba5a9bb1d9d2f5b2dda7ada2af95c47b5d19",
+        "sha256:345ab9be56953989e9a02c3a83d6c73d51c4023088871a1a6f49b1997bf3f747"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SEMANTIC-ORACLE-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:78ad31cfc5a6fe299de8b3bcc9cafb2272b779ec445b359777678ada14658f0a",
+        "sha256:e6533a5d9e563ade3c8ff2fec435ba0b1bb21aa1c0bec26c460349efa141c47e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:c8049fb450354fd6f55b37697206b7d20eff5e584319bc1835df5c2a523a8424",
+        "sha256:5da176e72bbe90785e3e84fb7a95196f08caece53f3b4cf14ab289c75bcb4795",
+        "sha256:1bc350dc291e990ec4328eef4bdb240de2abb47f905e301f5864801c0a240a40",
+        "sha256:77bf147c856e7a0659b5000b7f4bdaca8edacb3125ef97901f6fa63d3f0d4072"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:5fd4b8b924ef85dbf90b3be4c4c901d1537b5b8d3df795e96eb875a6622ae9aa",
+        "sha256:dca4e503b19a7e08e14c919fc932392987686bb83104d34fb574f68f638bcdc5",
+        "sha256:4fbb12cc32c0c8f0b8747f61623aefef50a6becb85c50d98010e8eb5d944d0fc"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:86216e90668f65e536c3f8eee09f84cc5de604016df3daaf981861567357dcb0",
+        "sha256:ce6bb4c4df4680017dc8bc24ea9cf2585f690b6b0c639ab3984e52a80e3a2f5d",
+        "sha256:a080876fea15e186aa42a288c10e79de97a97a4ea41dadab8e926aeb88e9b2ff"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:e26eb8b2c58ce8bd7655bc7f6cfc597d184f5cf7a9d01fea6a7f3c80d1bc5a88",
+        "sha256:152b2424dc6a406dfd88423036aff5999b55724a6f8c03cc6586dfe960548eb6",
+        "sha256:584b075488184c17143149e33017596cab06aef1a750313ff3cd91e3518c4583",
+        "sha256:8546e7931078848d9df42350315b52b46d718249e235e5b029fb5948d7d223fc",
+        "sha256:b59f607471a67159a4e73a603936d5606ccecbbeb99197f12e0e595aa3cecb0f"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a1da31120e2cb0eaf531eb926deb8335f471923ddecfdd2306dd403b2be0756f",
+        "sha256:e843306aee03e265b4b2db78a91c578dc64620b6593d63e19cfa35cf70c49d92",
+        "sha256:585c057e5d7db04aa84ec11d6c07297b9b1019275104e478d1e44f689513daa0",
+        "sha256:1bcd0a44c5040ca9b3f020755f0d17a64447a0f94780e331f414634ac01a865a"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:f0ab1a46c49316ca000fa6c60610a407a195762ad7b9d50f69bf0cfb617d1d9e",
+        "sha256:5a94dfa9311e1fb782ee522ca087ca1bb6a9e4fb5ea891e43572966204facb36",
+        "sha256:c59aba40f5fa2c797fdddec21ca4ce143eacaa837700fd8a548a18a98816828e",
+        "sha256:2d65d2dcfb8ea1af3b26f020eca2eca1f85028aa81652b8e3dbdd98abf73a881",
+        "sha256:28c6c60644577fac0ed0422b8c9f6c48205d2bdbcbc5cb2c3d5bd38b6ce9ab09",
+        "sha256:1ca3c28044182962753615ddd8fe66ee73a6c5e42a84c8a4b6c441c6885b5498",
+        "sha256:08f10d12e24e69f6e00f2829235b99ed6f74d79413add3c72fcdc7e4d34990e9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d0b76826b1e8ae9a1927085339be982d69a9058a412d4f056ffbbb5141d8503f",
+        "sha256:99c9f7306a408c098cdf2540cc395c719e1bd5cda99bb503974c6c0557100004"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R09",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d2c814972a0b1a918be2f3326c8bb26fb7e61f7a9b8a2047d25c33933afa872a",
+        "sha256:a57e1c47048bfa64d4706fe0f84f9a66310cadfcb64900e73e18b459140b398c",
+        "sha256:02797ea005abb07f348b45a70856339f43cd1e7af66c61f1449244f8a6ee92d6",
+        "sha256:839e21358d1f4580577f5dbac45a213311371e7f75e9f303bb562260e4f048a5",
+        "sha256:1faae430198c8c3f2cd986f568aeffafabbb77dae86abebd3006c9fc8afa7b12",
+        "sha256:3bef7150c725784126d9543310778643688c438f8d4c5ee55bdcb3f7fdc11fe2",
+        "sha256:c629ee66081ed9c53078a95c9f0b21e42f163a9f40a69eb6e5b95bea9176fcd7",
+        "sha256:22be575143179f13e6b610f9da6e37ae0cca210e604ff8198640fbfbbd5facce",
+        "sha256:185a84f20592589697d771262f299bd63dd771bdb0a37d312be996a400a2f7fa",
+        "sha256:6a740e77bab753fa3baf51ab0e09825f9b0f627e8c7774cf323de57bd3d87dab",
+        "sha256:89a6af342fbaccec01d0b93d512ef964ce1641156d5670cd6f96cbaa91eca452",
+        "sha256:d0c7a3001e8a1d2c71ad0f89d1b97e2546ea6ec91a3d862f92fc1d5b6b0fd258",
+        "sha256:f1083f988b9ee28ce863e48c238f3a94628fc27ff0c4fbb5a254b0a53235bc69",
+        "sha256:6f918beaa3db2a44dc09fdc77502bb87f17ed84031748c36f16fd6912cb74983",
+        "sha256:31e13de91b997ead21a642b64e07cda875e0b64fe0f5e6ea11f8ee83cfbd9038"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R10",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:7fe936c94ab5600e6bb794a81d4724b74a26537198d11c2eaee413fb8190ba42",
+        "sha256:93fb0b663e68aabd907d784e4455c109364bc8f2168a7884aa47403ab28edb21",
+        "sha256:a8140a21a55307c64c3f679798d74c8686afdf32a2b6d69859fd75e439caf73d",
+        "sha256:db1c71c3c1bd55aad1addbb8432562e926e183d9a4a38f6b1e83ddf4f8219e65",
+        "sha256:3d988fcf53aeea037374a0ad21fcfcdd20a706eabc7eec2d05a58739a6a5b3fd"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R11",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:619ec421b847c350b1241f9687014f01eea5c3869e5f9e043140af90b25a712a"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R12",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:0eedd2bea11e2ab6143bd0accf59a2e7bc2e49296470a42f483b11cfe8c0590d",
+        "sha256:60f3b2e643db649333bd9fd7b8de708ec70b3434cd82c0239e7b1710aa004d30",
+        "sha256:366d547fe37cc0d1f711096d7888b0a54c6957c5a378280ff03a6b5898514c70",
+        "sha256:7ac1fecfdd4762ac7fcd49136c5b005a006a92036028864f03b8cfc75e69ea41"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R13",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:be0eecb99a3dfcac616b84e5f8b558ff78862fa06e7b7c33856f330aafddac4d"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R14",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:582246719edbc9bdd40d7d69501e60d355d248a346e3abe4affbbce3254ccb6e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R15",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:bb5725ee4106d45db45a7953a66d1d787dedd89f6658cea1e353450204aaf098",
+        "sha256:47949aea712bf4074fc2f1fe37788d7dff2d2b5c9d37fbd18f89a7d6e4301481",
+        "sha256:dc088594bf8b63db845d3dbbc71763673965df1bdf6024aeec5c1d4e8a5a3379",
+        "sha256:e1437ae8fa7fb8a78434ca4af97e4812d43c947866b36958e83a360e76d151a1",
+        "sha256:538932084dcd03587688518b0d9fc37556df5819d9e74c76374e8d18ad5a74eb",
+        "sha256:963638dca290eba8070cdb2783287f81a39c3f553b55caf7791ad8cd8be793af",
+        "sha256:7c65876242a8e19b0ba0ff3a8de92d89cc37c4625cdb8744b08c35b8d25e9d95",
+        "sha256:530b28a92cc8794975ca60b415b93be150921c9871dbb67872dfcec7cc3caedf"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R16",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:0c46e9b42df867dc3b579b02547938f29bdeae65be14361ee09ca986809e38ce",
+        "sha256:ecddcc864a862d969792856529552bbcf7169b52fd548661b0b9110b3281e635",
+        "sha256:65e955d630fc08e2652049ea290f50c715099c08fcb9274eb3aa211ffda2858b",
+        "sha256:fcee7d2304df55c313cd310927a4a9967c283e2c5359f5a7f3c7b37fbab842f7",
+        "sha256:eac220518ac7b0a7e168f11f8787a4a2193fdbd59c1368948dae38c315816e73"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R17",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ef4b621f0b985e350d8c74a9a090d8be06ad7b58725fdf7dfd8c3b2579650e9f",
+        "sha256:8934bed31b9c3de57a71f33b74345ec38b0597d1c544d14160b1abd782aa1726",
+        "sha256:5a015cff78c3f9f41d01fd1ad54ff36b337ea2c91866aedd79c50a39f65dfbbc",
+        "sha256:acb523b4c75f282ba1d6c863906c04fb6c4dfe0bf13552de4ba80da2fff071eb",
+        "sha256:5b6f7ce0c9f7214588ecfdb3a3a5976f04a5869b1d4bd03faabd916eaab530ae",
+        "sha256:3e197750a954dc40c244a85c6f60d2730c3dcaeb6ce045578c74f4a5bbd38d64",
+        "sha256:70e66b93ced8f70c8c344704acd94cf0f278ac9f8280b63e9f987f6e011e21a0",
+        "sha256:cdfca677d15d66620c03999101aae8e5c4ec3083fca5b676dcced0e5098862e4",
+        "sha256:00f2c752e91e30b1bdd0822736e0230f96105d149d7cf7b39801a7fa31feca44",
+        "sha256:352c64464b8a710a104c233ed959a3d491e2f0a5fb49ca99b599125d1048d160",
+        "sha256:3e1997a8e290d679747f21e4a44e52a87bfa12293b35cced6531e33a2835f5d8",
+        "sha256:3a0310853a079c7b5ba8a7ed618b529a4ffa2a8d2ee13b4a7b52b6706fb9d357",
+        "sha256:4dbf12076436f96e7055c205352a9acf4da6e540f32da86a559659d30e29c83c",
+        "sha256:93adc5a7cbe02231de9c54583bdccd9639ee17c480a0d939519a4b7e46a01b13",
+        "sha256:97fdfa42a648e28a7db9f51b3df6e839b9ffa000bfe9b32b5b8472bd401fb6c9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R18",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:f9dc1a613ea922bd55424c7485deac0c1c01ddea7d32b9128d21ae38e0f1f3ad",
+        "sha256:134fae82cca7dbac5874682cd3e3444adb351877746a8dc76a6f904d64bc17e0",
+        "sha256:3a7df968ffcf4f51f1e6449eafe6d7c06e1324fac783afc9cee2eae83fae02cb",
+        "sha256:b3c2be5d83e993ce86a3388a38052590565eb3d5df4493d3030593ec49ec4802",
+        "sha256:dc2dd9f083eacbe1fec32b262ddfc815c8fa62090b7f5f7caf11f9c5bfc315e8",
+        "sha256:7072b03209cb65c3e61e7bfae588e866d39d0460adba820fc036be069d3b4780",
+        "sha256:f1cc69e139b8a8ddc4533ff998d408c5b1156ad24790a428ba45b734d4200027",
+        "sha256:f720f896641fd55999862cc48055199e367ee18bfab9ebdbc56899523bd37f6a",
+        "sha256:97eb67f296da056151243a3f57ad04bc921da3761cb190aa91fc48cc2d175e8b"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R19",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:fc36ebac9a5eda7fbb787117d79b605aaf8572fc02aa46ea5c6babe6026ea252",
+        "sha256:530bd49a7acc9bfc65076eff062856e75a0e019978982e0f8067e636bc696169",
+        "sha256:95b63434e17c13f4c814000466bcf1a38481d4887736c9a666d6376194c7ed12",
+        "sha256:f583f7b39639d06cb1713913b8ce20b2e618c7cf1612d052fe086282ef9257bd",
+        "sha256:601f9141f78cd3f8ec7a157332e498aebd780a392a07dfde3e5b7873e16734af",
+        "sha256:a74b323e9590efad0a561cd81bd99de0cd1958ef510817122e9327854b681e65",
+        "sha256:3b5f60840839927825cc9eebf0040ff606d414da1a2b6f86536dd572eaceaeca",
+        "sha256:98c883c5adea88801e2f99ec38804cdfd2d86dad2d1ea9a2e7d8a2d606a3d864",
+        "sha256:521767d7051ed7ffdedbf4c7ca59c004b0246d1bfb9b020e34fd077ce1f2dcf8",
+        "sha256:b09bcf238c470c0a167bfd8261da9b5db62882285879bc1eccf4ab62c9b7cda3",
+        "sha256:010a5770eccc82f2b8a52015f95ce329d9871f362f5bbd90cba4983060349407",
+        "sha256:4ecf3aed767be4de0c896ddb5f51a5912eeace063b0bfcebf968026622a841a9",
+        "sha256:dcd7fb6c93bd045ab119157dfa1bbce7d2f822e0162b4fef4a1199952371b973",
+        "sha256:82a04fa474d80f52f33f4d2e6a2ddb8854bad56aa5bdfd8d5a2f9806904c0cf3",
+        "sha256:ea0b0ca04caf0d8436a9c78b83884f112aab4c3b3ac16094e85b8f79003a18fa",
+        "sha256:c323bfec4c0d71f52c49e3b12500294c9009e2839b9cb3299b77eda44d500f0c",
+        "sha256:6fbbfa68def6e62eaab120f8ac619bda83ec480b7eeba474955153f6247556ae",
+        "sha256:bdd95910db1154c8e92052db256f633ff593ac332a36eb2136a8b9fb12565fd8",
+        "sha256:3c60b467385b3aa0247dad700f08722e0f21dba71efaf58976b731158b3e0b18",
+        "sha256:e7678d364dc9f383dfad04aef45c08ae0c28e3c5f0d4ebc98955734a3534f868"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R20",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:daa3630024774e09e81f41676d1152f3a38e166fe0ed058e952704f61ec794b8",
+        "sha256:e58ec7d15b81db30084d3d91a69a0597da0484ef24eaf3dcd4ca8634e9ccf881",
+        "sha256:0d77e3c604a515fae7bc4efcfbc7c8bdd6e804cc923491f71085713e5174eaf0",
+        "sha256:21fa09abd2c6e9962ff913d04006d381e92266fa34baae51f60d765a2cf01b70",
+        "sha256:ade18f916a3ea21ee412f8905bb0ecd4a7a94e7d9ce1a9c3bdc1c9221abe1d75",
+        "sha256:31948068f86f22a09e49acb93d4fee390628e1480d0b671c0bb85af761965ac3",
+        "sha256:00eb4a8646fac3d0b0319fd2e7aa51fefffd8ced4c5e2ccb9b03c1fb73337b19",
+        "sha256:3922a8b8f8a75c841082bb746749d6cf72dfefc1e83347b1922c921ece13b82e",
+        "sha256:f133db6ab0aa65d660b18a904f13d36cbca3bb7fd68267475166b93edb7539fd",
+        "sha256:98a92a82c07ae88fa5851111968ca5e28bcc55fcd73402120c3e9b6e2d0751cc",
+        "sha256:635db1db80461ce553f61c068e8dd1d4498eaee4869c2dc8b058005753df1ee7",
+        "sha256:68849c8551c125f28b10eb0f4e044d1b823ce2081d14db17b099a44763dee382"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R21",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:bb1a4d28fce4d23a35c1e3b94240f775127d1e3652632d43bbe12f525f350517",
+        "sha256:2c215b7001919590587ca713ea4ca1009209aabb4d266a1b7d07e00dd6c04eb2",
+        "sha256:1eda6b3f0d643a813606efa67245e77922e547e4e4716a4aaadde7548bd7fcb7",
+        "sha256:7c536149c04ba0709a38510b4977b40480d599312ca702fefb2cc5a97c98a9bb",
+        "sha256:64f5b7eab6014fa97fb43e3c424ad08dd6aa3688f62497d8d856d2855d3d586a",
+        "sha256:f0dac14fbedd52799f1f5f054c34b60838d33e1d642c576066c3ea992145dcd0",
+        "sha256:6d55f862b4a0993023e22e63f05cc41bac0ac232e6406c883aae0feae9b2d167",
+        "sha256:ab80128a369b76962f8f58a5e08518072f10d3323f0e0ac4badf7f8a21c98b53",
+        "sha256:e6157e33e2e937b068b4783cd54871aeae71ff42fa0e95ffb760d273fc6820c6",
+        "sha256:8f5f74d065b5d17e060b6e2c171d1c7bcb0056c69a23a4fc60caf5c4a4ea03f7",
+        "sha256:9f57c917a85e3703e205ca8e502c8ef2361bcf95a1185bdceb8962e57f540142",
+        "sha256:f28ef77c2fe56205a36775085073588c51c20df27c4f21cadb701381c2675a37"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R22",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:28e618486833ee39143b436bad641b3bff71d92061bbc70e3e32fa487a2d12f4",
+        "sha256:5416ababf3f6091c6940e22e566fa529ddf3035d9058f76b0e665b75bc79ed5d",
+        "sha256:54fbd21f47129ed8d37a15591de8d64b9384e50cf43ac96cd8968eca4d855f7a",
+        "sha256:1cc4aab9235b2df2c8304e48c2d0f72e8f0f0fa66f931bbe19708ceeb88184a1",
+        "sha256:9af4be081dfa696940c2ff26ac7d93082798659f771b5423625dbc4e16c50a9b",
+        "sha256:2d936c41ca05e12d0dd386e3174f9f9afac6e8f78bcf60a6d92329f983cb324a",
+        "sha256:55e56572f598f7f59af837ab543dedb69c686dbc091c978e94434f5692684af4",
+        "sha256:cab7e31103502b356e95a1b0626a4d958637fbffe6d7a4b18d3ff7e72e96d18c",
+        "sha256:1e5f3c721ba9a6a9eec002652a5ecdb396f64a548004367d1a3452523801195d",
+        "sha256:90a6d110dc9e6e6e9080f15f561b5e8707279ff7a88874f04628a7a1cf625dda",
+        "sha256:cf1020623954f35628c544a2eaa8e14dd1083590cf00b110a705f18d9d43a244",
+        "sha256:18f81eb10a637c07f41520ff622717a58259652ecaf917bfe8c83777063cafc4",
+        "sha256:5c4745743334799797ca3aee2ad29bb70a2aefa343a0265a2476ad16b9ff85cb",
+        "sha256:f7e96d4528f13da071597849de63a3ca5ce96f459217ed7042857169ef2f0716",
+        "sha256:4d84457ba8127453f5318c73a19e07f47bd1f4b3a3281379b2e279acfefae30d",
+        "sha256:0e2435c58b20ce54a200dde03fe77f274b010f06992d562db3a55edee0f8a2c4",
+        "sha256:5dcd520ebc347ff8090931ba42327c683e0187da847d77cc8b028f79a31bef0d",
+        "sha256:adc95a142c3d1be6b01b486c85cdc6e1ffc1b3df5179207cf5726a97f5846523",
+        "sha256:2e2bd2a0a128a059fd154d2246d88f79419c43c18d8aa28effdc0a72ef5c981f",
+        "sha256:e01a83bebdb893e6ea7a58864b0b348350f0e9a02e372721f1d5ca6161e481d1",
+        "sha256:9bc4702557a6eb078b65ca6a942f8214c2cb06d3dbac8cd4e212b7d7445983cc",
+        "sha256:73f93ddf584edc6898cd9d6393e9825bcf86a9610760508dab75b3be59f774a6",
+        "sha256:c64ea430b34e74a27b1e718aa2a39a831385f8463277da097f5141ba533739a7",
+        "sha256:4f8b80da13b79186bb4e22e5396cb10f9ffc47f5287414ba1ca112bab3655452",
+        "sha256:ca4d0cfa0b135f254eb28923661a8b8dcb5a1e4190bf727f0d7adb96fae13bb2",
+        "sha256:f1f179317560b324dafd9a9339795a556a78ca58294419657db5a72e234fd8c2",
+        "sha256:3c4f4ef8430098411ff625adf0d2eff8ca90f286751fdb4b2c64b9eea44f289d"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3dc515396af253123811d90d13d9efe9d75a70167c66b59dd45012d8caba638a",
+        "sha256:e1af8ebf571284a7507b8c00b26449ce15f0f610fd33c720a7ed7121ce80d51b",
+        "sha256:ce70265c97d236a9c3cd1d9ead9de99d29f75044a1fde1630a664e1c73fe50b0",
+        "sha256:bfe1f704c5de7d0f1fbc8e9240851e608badafe10a5fda9bc01bd2f0dfe28887",
+        "sha256:d742c7eb8824fa49131484154b7d4d34a72b6fd2f23ae70da1b0716b96c63da0",
+        "sha256:9229fdb3b05873abd2dea664d90b6a3f4d0504c41c84c070531c16e53dd3a2f6",
+        "sha256:bb216ebc956e94ea6c9a44011f9d2e05c763c0197e3d5e2380bce815b0fc6f77",
+        "sha256:29deed6bb9259c5ec67b2ae1af934532efa4b5daee8b41a25064c41a05784b0c",
+        "sha256:1d0876c0e57fc3d810b8433edf123cfc77c9d7e12a1912ac777996024a89ad18",
+        "sha256:fad19bd6f914735f504a5941c953c7ecd9d2e13139162dc623036da9e7d4ff1b",
+        "sha256:55e38f22066bb80b4c2cce9ced32eec8f487e9164822e6f48cfc0a24f431cce5",
+        "sha256:92e8652e96caf983429ade7ec21b57f3de2adab36ec2b97f5bd5e2aceee5930d",
+        "sha256:20d90323284e9bcf066f432f21567ff9e11d0dd621c86abee912541882d54916",
+        "sha256:f66bd23190f740981be6e9a48dadb2fd9268b56cd160fd84b8832ed26a0c6958",
+        "sha256:19ebb41448c36b8d3d0414cf7504d7a44e737b4ad35715c31244f431d6453807",
+        "sha256:b3fdee5314aed101e986fee2bc63377dc1fa7a89bf894e8dca8f6a14570e9c71",
+        "sha256:14b47a89f21c65ccde6b580bd0ee90982a937efdbecd6fca8e96de436e5887d8",
+        "sha256:ff4311299b843a88e5af8748dcabea9a390eedad8372768ce57aef89d901fbd7",
+        "sha256:80119c18211a5582b62a0b29268ac5247fbe1849a7191d5b888a45ad1a0fee53",
+        "sha256:b50a5f43e579091c0cccc8b905cc1ccf642e3f51c271f3a8788440a3975331a7",
+        "sha256:6def37628c8b66af6d0416ef1ef14fe03c90f313fa65fa8970b6570dd3e85e8d",
+        "sha256:84843ac4cfee639cc2d9715d0c17aa48a985036d4219ec4ddd6d69a3c32fa85d",
+        "sha256:414a981cc1c41956d31eb86c67174ab4c7a0c4213fcc00defcc1d575b0523ec4",
+        "sha256:f2034a06acf72c90d72b9d67409e9cfc767d8d4120b3461e1340a64a4590a8da",
+        "sha256:3685ed07dfd17e19a394d8b96d3de36a9feb5a7755cc7917a570cf37c9e2cba0",
+        "sha256:d984314f38bba0191fff53d8832ea3f47cc7f81be46a9d15e5877b0e9810070e",
+        "sha256:c8d2046d629d10e49037495b9d0d2d142e4336b7321eb1dfacde1bdf43c698cf",
+        "sha256:cc2a8d64a7967bf7dff94dd61739e50c219980452ea39e6407d20222a609d283",
+        "sha256:1342ccc5a5b7133395c6502d2a39c3ae1582dd09624a7e7375c3303685df3d1b"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R24",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:32c7a925f329a751f79e07aa025893f38a158699aac17c5d68c145ee9fe2d100",
+        "sha256:fd746ee044acd78142f467662b010440aa899e00ca415ea05b8f076e66dd62ca",
+        "sha256:6c7e0bc9fda43b57c367d00f1cd7d3a6e23142541d15d15d3543ebdc0b28364d",
+        "sha256:cea924e0977544b5aca810bdd34bae39a6afeadb90f846b406259385ae4dbafd",
+        "sha256:245e4f6463f87bbd0d0d0327d9d054860e18e2bd393962c24fabf40ffdddbbb0",
+        "sha256:b93066fe6240f163805794bc77df8f465f4e55854b6c40d4a810fb9f6129e965",
+        "sha256:1b9a443a262790a75fe505dbe9742fedef127f8bf591570beee957bfac9582a9",
+        "sha256:b591a8050640d2b81892c1cf85e738eba6c1c890bd7a088d5af91f7f79c7c633",
+        "sha256:26b5c0421f23b76158a0ad8398e4b340ba934af003be4aa17c7dd55d6f901b7c",
+        "sha256:2b4dabdbc57e95d2edf34d38cd07a974a764bcd4618a6903da37839d0a59228a",
+        "sha256:41eacc7cc34bc1d4df0ef590b26379ac9ee75a117da173e83d63ef2e843f08dd",
+        "sha256:0d739c8db187c2a1793ef3dc9aef2188d5f7f893666ccbcc4094ae740226dcd5",
+        "sha256:0a438775b6a36589da07a6d17a40e8c5b10b8673760b46a6fdb29e4677440a45",
+        "sha256:0caf70ba645c7baf169bf4df3dbc8c414d2d131cba386050188577df71bbf444"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R25",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:fed5f0a9b14aacea62e8965dcbdcbad1095e6e3ec41e31e0364a1547d6edbad1",
+        "sha256:5107f5a456490f9671d3ae3d825dabd3dd2b12ba12fe1a0b4314abf1e57db227",
+        "sha256:dc20b8bf5a1fc627eeca663f38f396159f56ca18b4687e16460062dc49e5d596",
+        "sha256:1faa08258d4cf24b7425272ceef04e7efd5f8b2a89847375063872ad9b63385d",
+        "sha256:b09be888035e44402c25da539847d2e740e6234af39e025896a127882eeef25d",
+        "sha256:9a8fe2e09463c211917a59e4b4278f7d5be3c51beacfd2c0b5b4f189a089ece6",
+        "sha256:50a9e23286a6596040a845f37c1772a45b81190cc521cf731b2cafaeaa2ab4d0",
+        "sha256:729842ad4152898eb6c71ad456571fa7b7e120de2867542fbc012b725c5be8f1"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R26",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:adc1b3820f7903918893db73f70577d83036e079a16cfe7db0e78fafa3fe02d8",
+        "sha256:3499170a62060b355f687249a1bce0e0bf3b9200a8aff8f9dd312f8253d9fac9",
+        "sha256:6c17cb87b9f69a51ae09916107b9299a45002eae9af1fbb0861f872a40a1ab6d",
+        "sha256:4453a6de201f7645807da7ecfeecea400ca9cf1c41a6d8e54ab2a755136f9ca3",
+        "sha256:69a5b32401145c2e1cf35977b085c8867adc12aac4c88ac0e14f29106531a379",
+        "sha256:0e0b24199fceb3093b72997c500c86d42646b4f794ab99142a97d520621b3e08",
+        "sha256:10c26486fa0a5bf698265385191e60fd17ca956b43badfffe74806e41d23d3c7",
+        "sha256:a3e5a588c18bf2a5e7ab18eeb6f10e6e30d0738e0e16f22f7188e3ca226db6c2"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R27",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:c9f87cdc678a0d74e14d057aa0e06906b23c6498a1cef00b24f1421746cecf10"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R28",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:46aaecde623aa0f53d600e6954c8669919950e826906a6a9e2a8925083568306",
+        "sha256:f4d4e1ca2f8b9ed7c63b6797f692738bb936a8ad3fdc6626141f32cb21fdee70",
+        "sha256:b61c2e85b4c40cd6dd633e544791f322a5a230b3cd91a44f45a0b407d5f427a2",
+        "sha256:871111202faa3b926a56ac3f99eff1b6dea07d88df742f5692a8df899995a40f",
+        "sha256:53c026a50f643ef9254d993854265e509a298270e297adb1f904a7c1e9c37484",
+        "sha256:874f2da02d13a6f03248128dfa60a82af0059f711825f02eba6763804bc3b30c",
+        "sha256:3d7d88faa5a3941eed28ad0b44149ea4fe1b939409a0a16cae0a284bd63954f7",
+        "sha256:163e28e21047cd21f92664e852d3b1f72b0cd45bec732d3657c2528a40cafd28",
+        "sha256:ae9fd2401046cc3add54a701f160f3b093e7d28a6ffdcd2124cac23ba585f1c8",
+        "sha256:9dfc53695e66dc38a338c7703179089e91708d2031b2cc13255a1e81272853f6",
+        "sha256:5d54fa3f68a85f964db19bb5ad9694d85c8d7de80fa2059f6cb3daa58633201c",
+        "sha256:558a5d60fb5ba83e77745c620d1426481f8b05f31291fb580f3ab598eb9d0999",
+        "sha256:3718cd9cb1a8035f636bf65ca0788ccaaae1e5ac138f6835abe545c65b7d98b5",
+        "sha256:3bc20e231b55514921becabf8fa5035e1e4cbb43e41692cbc88ef5e221826461",
+        "sha256:766f1dd6b975f470017da42e4f1c341be8542e85c0a58db7551f01b2cf4092d3",
+        "sha256:ab4e034a5f325b18f983f58f9582b6f1d6bd73da66790a6ffdaff568ee9c0fde",
+        "sha256:952177d9a114e532afe2f23254068e4fd0abd8be8153c5ef50c8d0a71f4c9760",
+        "sha256:1b38522508c78da596de40372a3983b424a55f3aafc996d95504f135e619c93b",
+        "sha256:244d6ecd6286c0dce554001d2dc8766736d0a9eaebb39fc2ce4cbb2cf3912821",
+        "sha256:146481195f0a2c4636bd775637bed1cba1513dd90925ad44d880425c7250623e",
+        "sha256:c2cf6c4344fb33e30580b00ed779b933f91362b36f385521bf95bd8cd6015157",
+        "sha256:e450896e20a5cc37f4463d60b14f82ef8814a8ea0a51997501412a9097bb9f09",
+        "sha256:b67a1cddea62135300fbbdc6bbbd9b62658124e84e8bc90d46d1e9cf6539b7a2",
+        "sha256:840c536ebbf028effbde5ab47642322ccff2b9696b0f77828cfd96b0244e2bba",
+        "sha256:cae82add27c9829990ed9fed72b9ffbbf5245b52854eeac05623b05cc6513a46",
+        "sha256:ddf39b27c869420b617ba9800121192ad7f58be2dfb13ecd7a85706ae1801360",
+        "sha256:3a97778aeea99a3e22704c3e220b2a6262603653607c995ec3fd7622889e27c3",
+        "sha256:e410697598fcbc23e3ac17a6938400cb742f41981046db95d97b30e95d995473",
+        "sha256:04f3458f4f6b7097fa88d55f5da0e5a61212b045480cc26c1617bdd409b6868b",
+        "sha256:319314d3dc36cc36a355ed7ae06ea65e66c1a91b0d0a6d7c9a31e8167e204a08",
+        "sha256:01caed695f61c8480f966ebb753abf79b7cb05ec375bcd95c1a1ed4ad04749c6",
+        "sha256:bf447cb088fe02651e7c89f6b6021aa280e74e064b1120869bae9982bcbf3864",
+        "sha256:76e7c02525d6d396680229b89b1f0081028dd61e1709d2f414965f912d29ec89",
+        "sha256:741f0960e637a9a5d5e36c3e2c57e80d6fa60dbf9012faf1119a591b99d6e4ba",
+        "sha256:1fb88bd7f869b85b18b5e0dd01a5d2ad4cccd4ed80c32bee61aff9a198645337"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R29",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:08c17b70373ed156093fec9f03f71591c0999b7c30b420c75229b8322bd46317",
+        "sha256:11d95fe66c715e0444b098e68383edc1d725fd34c8419c055558b74b5db21e93",
+        "sha256:f518010306b612ed6eee4273d17e178e20b52a36d3186a973569e196a5aa7408",
+        "sha256:0f8306e57f28b2ace9fb69e747e8be451c7adfa0989145ffdda6b21e882f92a8",
+        "sha256:0905f1798d7fa116fce7cfa9d8c1857fdcc0b25d1f80c08bbbc453953570fc84",
+        "sha256:e8fcbb265cd5d1eae21253657fa60fa3ba7a51272b3fcb0b6f2692b19c0ef781",
+        "sha256:a97889330072d182e2e457b89354618b930d94c99462ae56d6e54135ffbc6931",
+        "sha256:c23d2ac79c3cd5b7523089fc4da887285754ae1336405a281e24b1a56769f3c6",
+        "sha256:964692b8854b16b4253530144e25387e6b6fbe13132db2c84b220ad4b1020516",
+        "sha256:c46e925dfcfb6baad5c1e412b8dc7cf1a2dc913895ec8dc72df80ccdcacc6712",
+        "sha256:64037dcd87553299ce359d3f6802ae3b1daea245c674a23e356f1b17764022af",
+        "sha256:6ca9d08d588db9b2325fbb378310f4bc4b0d771a1e6551007f1e401bd3634289",
+        "sha256:c181927af3c27b07b1fc86e243dd7bb74a419a9e5c18e862b4ebb7b81c4605f9",
+        "sha256:d9fa3f0ca85997fc818d6cbba867ab5a3226539826e9fe59f0d9c5c18f9c777a",
+        "sha256:e79d61f9f625bf52d102890db5148de81b310e253d7b73e8a2cec848ce8d4956",
+        "sha256:c3796464f2c6f1eae7e5cff4b8530bacfed62ba3de7eea8ce27baed0c229505a",
+        "sha256:e918f70700e7cb56db8d70d25c43f1ca06ae89e311260a063b9776ce5600df4d",
+        "sha256:c2ee83baf5813c30a8bd2ef7df5cebc6d8ebbc5e30412a3b3923085771524482",
+        "sha256:f6e71dba4314a89fca981bee5634aeb3452dcf92d49311707127f6a61f33c861",
+        "sha256:f1bc43e8ba04b891912366de524d6883810f8556b2a85683fee6520f9ef84c8a",
+        "sha256:f10bdd82bdbba25a8efb18c11e72759b66f1efac82cc57a2eff53b27308b6c01",
+        "sha256:4481fec524b2aa3e7c03b30e6284742cf33035870124d3a5a6190461946cee46"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R30",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:2c7653a237cd16973052a19f6fa8a2c91addb1fb38895a93332dc0ca83c4effa",
+        "sha256:df1a53c12301d9c45f098c0e6321b3a5289ca51f773705f00506a9d2126ae013",
+        "sha256:5fb0b0d6fbacdc7a17e9bf232173d0feafa886cfa951a55e99f535532660cb5d",
+        "sha256:ed6caaf1068259df1ef551cb4ec54dd4d5a62668a3d90db36e53bb053549bff1",
+        "sha256:85aa3f4a4273d650e1d8028f4d4603b77e796554176ebb52382831b115d48fad",
+        "sha256:f23b68ba69ff144ce863e5fd7db74e424c5cf1eef2fd054c098bb60dc493e23e",
+        "sha256:030664a9244fdf3d2157a8b0f17237e2e9d43658e92c0438e2ad00a5f87a308a",
+        "sha256:355ae0d53366aa5b6f3427e814fb0314713f1d944f59a7d8a0e5937f0b0ebe89",
+        "sha256:15bdaee8fed653006ee9c53d3ab07d86805acf4cfe4511b0c94e9168b4f95da8"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R31",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:c16c2108938dee0e71712f6823d03e668f91a0852ddf011c3226ed0dddbf9ae4",
+        "sha256:2ac9738d1a5280e59c7c24db867ab0bca52e0cf8f9549d273c7fc7a212307acd",
+        "sha256:93a9717d1a8a2f5ed1a2b9e3ccbe2952baa7226df53af17cfa6eea1ca9502cff"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R32",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a022226ffa2b24ec3f03685e3867d6afd93c1f205d00c108ce224aa912aae192",
+        "sha256:9d88384e8d16d0bacec53961e979b05fa62410611861e7592034a5a375fedb56",
+        "sha256:6c5bd8fac0b6acc4a5ff257efc9521156a86784f3f4ca7a3f591cc18432c4e7b"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R33",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:22c0b8af65e392428600abbda12e81fca9daec110f600d4f61eab7d889f06de3",
+        "sha256:91b2a19dd25134e2ab763660e8aad9b5f024e41d828b1fdc9fe48c6109a05b57",
+        "sha256:e9d349d7da468888d953b15a69b499d09cf7ab1a559f0f99081161e0dd0f350f"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R34",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:48f2747df8c73c5a95db784c61fae706a63fdf0fd7062b9223863aa42e865f78"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R35",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:1e024e307c578c3dc1a3b9e3ca845322ba790a8850ef4ffaf32601c795773803",
+        "sha256:38efd835bd833593fcd3c7b8f5edebf6fdbbad30f8adcd0701adb4a8916e3fc3"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R36",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:780fab210a3798bfd1a8450f1ef19c144515c4bed0a8e09a4d3c3c5497b8dfee",
+        "sha256:4b66071024e80d42a47a0a5f7f29062de58a272e07d9feb956f1065d763c626a"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R37",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:6b0656681034652fdf35897dd1740f93a7561fb592497cd9f0d0dffa5715998f",
+        "sha256:f4db58c282597d2de929cb712050f23f733f6d9de6c50d98e80a2d003460dc4c"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R38",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:53ef34b90d006b5c909a888f7d1395ac31dca8110b39a70302c30a00b6721b35",
+        "sha256:484cf7aa5c20e110c4445570ea864625fc2e148e6e6e68b10ce956af99546845"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R39",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d79db653182cf094fba6d3acd76c2cf2b4f6fba69652be24745aa444567d281f",
+        "sha256:1fafa803c937fca8d775934e48da9fdff4304226c40777b94dca14b4e8694da5"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R40",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:72d96c59850baf748565e8ac8ca55a899b4e5782ccb792f56bb4e2d31b4cb1f2",
+        "sha256:94dd3db187b8e5da0eef4f9310a0b8e6a8f0b4548c5b3852236635e9a4a5f43b"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R41",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:0b2a621f976f30ecac81d2983efc1fb7a177a44634ddbd56442ea91572a924d1",
+        "sha256:88ec1aa32155cd06851e35238d91ef305078a19ef2af30a19ece0a25f1eb74fc"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R42",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:0c0040a41b3bf756db9320f4114bdb8d91cf0e42dd04479cfa012cfc638f1879",
+        "sha256:0728a1558e31b0aec69469429395dca19ed3dd0e6d8c59fceac10b3c3c32e758"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R43",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:9cfd82098b72d2e4e8a396916ad6a860e3741492a417c90ca937b5ac2836c510"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R44",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d9a4c9e76646e6739040e2ddbf633c76933a2ac088eea9b4a14be997412b73e1",
+        "sha256:0303bc7f6e495ccc8006c57a7aec031bc779ffb6db8131c91060604622608738"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R45",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:f294d02a7e2eb18a1f8e1680439b2acfa2c0637464330e9307e2c55712493303",
+        "sha256:33e77239fe9e405bc66cca67b0086ec030d13aad9d339bc139311160402ab782"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R46",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:e129c8f630214663fe51e18177d1e2af752e0d9b39f97491a196373bfdd0bbcb",
+        "sha256:169b21c7ed3e5bcfc98faa58670b5b78d5865032ef66cd976ffd5013156d4254"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R47",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:1b0a7870840c0f130a32af738f3b3f82ae620265bb8e541b3d77c2369c109375",
+        "sha256:1e6fe9d18f00caf16b2837c26cfac9e79e2e53e043bff6f11f9e8e0c078ef0d7"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R48",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:9f62840f01e243d8dfb607cfb34f4b19d88a517bf01aaf140e6fa458c7822c6e",
+        "sha256:ccc2d92d6515f4254fe52ca8064783af2c55e59213e06658c7278d23201d8698"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SNAPSHOT-GOVERNANCE-0001-R49",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:6d432a9b9c67b5652070271d57e2a1d3dafdbbfae4af3a3155d76a6a460db605",
+        "sha256:fb0b560f47a146462552257c316ef8a813881e7df085bfeb831dd53b55ae9236",
+        "sha256:c6d9a53596704cd1dbc54c6221e7bafe7dbbfe93d2db2bbbd5be343ffd8f8c32",
+        "sha256:c3940dbde7d7e927ca3b82c6a51064b07d24e8ed24654dba01a5683b51691124"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SOURCE-ARCHITECTURE-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ef859dfcdaad529a5595ae15f2d7117559ff1d78326831d47440a65b6383ee9d",
+        "sha256:89628156379665f8c4192c20ce5e8f8c2f569888f24c66aa0d968331e5b526b0",
+        "sha256:8d0dc4c078def3752d3fbbe09a81d22f03b55ed1cfa0d723688dc9b585997322"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SOURCE-ARCHITECTURE-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:2f1cd4cf79c02fc8050f6fbbf69419b02f7547544323ed5decd57ba4fe50a820",
+        "sha256:0074c1322fb2ea50d32dc911c56873e1a7b012ac370e60445c225446eef23f11",
+        "sha256:0643fe345f61733dcf8467b65b9591fb34676a098f70c6464bcab928bc7cb3ef",
+        "sha256:43232a238b55584b0cbe97d3bc6b59b43b01099f1ff2a17a972df1e5f754ef9e",
+        "sha256:f9f66d4272833e5f3a9e8640a0dfe3a5b5fb728ac9f472017616b0d3c0391d7b",
+        "sha256:043a88f39bccec747a78e40a7b65cc707453647c920d8c611dea102cf9a36443"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SOURCE-ARCHITECTURE-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4c34e36f621692e2e0a2fcabe32ceb6d27ed0428b34a042869769ca8526a2119",
+        "sha256:e5614104c8b3d6a9ce91b8d2039a5e3d84d1751176eabe7b4dd24e8c6ecd7b46",
+        "sha256:a2fbf55aad0d5c3044029e20a97d965f9148a9be403e4e57326d2f9aa3293666",
+        "sha256:7249eea05996b40b522ccf4dc34eebf222fd43a0e9024b8806d033cb09e57812"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SOURCE-ARCHITECTURE-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:43ee0226760981ba184d57943ad7f8bbf6946255d0215d36e8661b291b9fe463",
+        "sha256:79a71f776870bd5064b8583af82526cbc24559c9ac4c4e560c3a1c8052c3468f",
+        "sha256:ebd688eea4920b0426816f30371acfc8bc19fab1a10bc2a8999cefab38de07d3",
+        "sha256:489685620ec8c3da4a8fcfbb90c0d4dde5c3116bb15d14feafa82e3a6b934a21"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SOURCE-ARCHITECTURE-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:5cf2fdd12769f7db7843a352cadb88da896a8c4f9420029000e9318065a6300b",
+        "sha256:34e0bd58b99ee7f9c93dbc81f870b8d8aa38c9cccdbc805c3d09db5d65eb55df",
+        "sha256:39978e785d799910727a06c817c39c02d9b2cef090f3c33baddd20e5f01c0bc0",
+        "sha256:efecc0cb4a3a82400e39993563d8cc1d49a76a79bbdd12cdcece4f0444241a93",
+        "sha256:61ec7aa998078c262eca193f09363265c9bf678e070587efceb2ae20dcec3388",
+        "sha256:78963ded5f4309ccaea8f688f001b1c4c7aba2e8aecf221d3d5e82e05baf6c8b"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-SOURCE-ARCHITECTURE-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:c353f12db4c9a59b38d10f7491434e5101f14cf9d49eb3c289211b8a76bc73e1",
+        "sha256:bb9b4004c635216f3b7d742034fb40654eebd216f6d9e20f91775d3fc6c45bca",
+        "sha256:a5d760b8591a7a1167d26f03893be9790b325505d4321c7497c8b740ee03c83f"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STANDARD-REGISTRY-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:5f9771cb0ecf9fb68ca754ecfaeff99749925c7472d3b8379f29272f6602193a",
+        "sha256:641d5e32717069a4ae281fd265263b36cf8e77dce78eb297f4130672973a2fa8",
+        "sha256:62fb2cac7ab7a1940aeb6d8d1a5a1d07e0c3adb1a71d02b7a346b1acca042f9f",
+        "sha256:e56e7bcb92c26128a398a79c3947b20d592061d66298178e020bc0fcb048e4aa",
+        "sha256:0c9f1c0b7ec080b52b7556217e813cdcfb212fe552d8716d43b092e08993c4f2",
+        "sha256:c9e4d31f527a6dad75a41706b89920d5526d6d4da11cb4c4ac1ee45e7ed92559"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STANDARD-REGISTRY-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:7ccdce4966e82cf3b399dc09bf2441bd100ac49e27ffbb94b21c6838f596dd7e",
+        "sha256:134a323fc37866d393870a4009adceafe564051143e1760230034f85a4107caa"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STANDARD-REGISTRY-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:80f85bd1ca728c2c6fd81efcdb73aadba7727206f1638f474c83f32541d9c8f4",
+        "sha256:f1e52f954603e61423332899f91ade8fc0038399793451398d48fd901b82eb42",
+        "sha256:dc59f0b006484dc56b940c627ea1aed8f29f1acfcb69b029fb6225d5a9582d34",
+        "sha256:334c67a28acd61aa07d7767d24da33c07c4f1d31b0909646d41cc85bba5472af",
+        "sha256:d91a250f18913b247ca9042da24ba1d8659f4caa21f40df2c0e32b55b008053d",
+        "sha256:e833edd1b1b7e566bab652c6bd0adc61c457fd2ebcd8c2eefe576fd96a071f32",
+        "sha256:2e5091d1655549299fb919636a6a5688fbe047450f886dd0c313f90c3b6c889e",
+        "sha256:0bd59fc43352451a60df4f8e08636a93d44a9b1be08829a4c12e9594a8f644ed",
+        "sha256:fed20a484bde345e7d9402801b49619c0b6cf2c295e765564284eb9af50b6a0d",
+        "sha256:041ae64c3bfc3db9b31891d16d8ad562f0907a534bad96012717725a972f427a",
+        "sha256:e47971dd6443cb14a58be25770ac380008884f4e0c767b62504842853556f756",
+        "sha256:4952aa6d68f25e110612c6f877667216d402e7516c520a65cbfa7c69245aef8b",
+        "sha256:2feb3843b69bf33b4b0ac5bd78cdcc7f3db0bedcc273a3ea0e7d04ccac7384cd",
+        "sha256:858e52bbc5dc376581aa0c89540f78a144d9a0887eb8aebb87d10b33698528f1",
+        "sha256:179bcb3d18aaefa36812de04cbd487a2a26484aa6d8c0506715c1840c04f1441",
+        "sha256:32b76e4fbcebda49751ec7473c98f9017d32d9fc76ea730ea96edfed0eb885cb"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STANDARD-REGISTRY-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:42615c45f8bf4e9aa743543f28edeac57113918c54592ba7702310c521c4f46c",
+        "sha256:fe8c535a6dc5795fe7befb2df7e27e4c4ceff8440abcfd5aeab0af4003998765",
+        "sha256:b7afab61c2c748f08252ceeaefa5d0e916f5b84fec3ad633d944a5d16fa48c3b"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STANDARD-REGISTRY-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:9c1598f67409caf42b1f6292140b9b4726b2af9cd626b94d8e2831c197f1bf8e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STANDARD-REGISTRY-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a06a99653f1ff1f11506a8bd52cd2c1dd68e53e3c07e1cbcb0966a510dee6969",
+        "sha256:fea6d288973fee97086f84ed6c44b0a68b174e2b11edc37ac5bd2dc6335326d2",
+        "sha256:cb4ae1c453f38d05d49bea800fa8974bc5de9707b665a86bff015c1a4f930737",
+        "sha256:a2043c77f7516c515d9a83e6f86a4a55d1d4980ae2ce123982786bce6b9155ff",
+        "sha256:3aea225651a5af3631fcfe97e1098e5c5f9575f4c1dd86042ce6b62c5a1048e1",
+        "sha256:dfa7181a52606548b6b01e5c6ab8552a34769eb0a6f4ba8101dabb879e221a7b",
+        "sha256:5b2ee354ce5427a688355e6c1788726501a24f40889cf7a2b9170f0b0bed270f"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STANDARD-REGISTRY-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:f2b0fa6b116a4efb3aa55dc99bd46cd9ed123831484927bad7f346ac48f482b3",
+        "sha256:a10870e5bef2557f4e16b8c450673104703fd9ae7cd8f83bb81a8bd137337080",
+        "sha256:697f14a652c3206e05f7c83e3954c5aa14e23d08ace1b115b587b5b18f9a14a9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:8ed6dab6d646fece05cdae5063fcb4c71ddb59f087b58b7d2ff6bf62c4653e08",
+        "sha256:42a3178349b47059def64ada2905b0a2cec11d930e706ac6b4508667e31acb34",
+        "sha256:cdea5d83f6212d41617ccdb9fd691c17f1711ecf93c7d9f288daccdf50b92dd3",
+        "sha256:bd4324c038bf7240ace32b87fc3bc4b75eafee95296bfded916d4abfc26a93f5",
+        "sha256:2f27f98527aad6139d12882b6c18ae2a12ee6e5e77bb781d93b15b22c11fb8d5",
+        "sha256:92242416a5a786fcf2cf401ef0eff433294255feb9561b5dd44a63d934c04c65"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ae79cc1b982cdb843c8ec90b819e4ed6b8cbd4adc9d14ef63a5256f9a5ec0313",
+        "sha256:b1ff54f9f8f77e9f058a0ee574603376f686ffcd1624f7709c343556bc102e23",
+        "sha256:f2fab879b766ff959b86cdca48da4a638bb0b74fe161f1741f5a7a1e3a4d7404",
+        "sha256:23658f804d0be324b3b7983fab8cf36d60fc27ad1611803d3a541883f8349f0f",
+        "sha256:ee0d0d0582467d94da7aaf75eba9cbe7354eeb3599799c3c9d6cd79ed15569b1",
+        "sha256:7188a8afa4f09941fe36265c9fe669b90733c641173877aed28247e7c62746ff",
+        "sha256:81d3dc4930417ff58ade93751eca18f3a0dc83f24ceab6236fe976c57e2f6c8b",
+        "sha256:2599a07d431c3f69d178a229eef3d3977054ca04d28cd422ac8f05a018631c6b",
+        "sha256:1fc59cba6e7c1abc3fa14c7bfd197e4e07a1608f5506171c95a09c67713d8e55"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:806f4e91064bdf6f9479ceafda84ecc809852d1babf0f0570fba04c96cab21b2",
+        "sha256:17960919401f8a519c45034d26e65724dddb8a7cc9929332ffec910df2fadce0",
+        "sha256:75478dfbe945b81b100b47bf811233ad24a2c7e7b6acb2d114ce17007a6dd0cd",
+        "sha256:aa4eb387a98b07f8dcd79bdfd4fd3d73aa9ac9df126f46715db4dd99e6b91a2b",
+        "sha256:d9e5f228e56af04972aefa962274b4194213f0a98864e81963d536f0d3a112a7",
+        "sha256:cb940d128ee197eb093cfebe00f216fcc618fb64e7783e3e92e233c1a7b652bb",
+        "sha256:beb42ed359199ab7709f2fe4477cd6cb5a106dddf4d9d8ed529827ac1e412553"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:65810ec8ec6617f5dbef3a34fafb0cca1c7e953ebfe139abe86b9260e12f73ca",
+        "sha256:34f5c90fd939c910582570b06ead64bf5fb52044a390a3d2ea18a33008d9bc40",
+        "sha256:2bd447f3b06fabd731f1b23bdd54b30d005620448ac96434f37651c2f0006397"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:021392ec7473bbf35914aaf3d08ba3198c0436f4acf4674c908c6e651507c422",
+        "sha256:f46a1c37fef1b4cd341f462714ec790d0ca1759ce8e8152448a23e05cd17b109",
+        "sha256:998c4a4b7583faf011e100e39c550cc7174bbeae5a7322039b28da399880b26e",
+        "sha256:4af7b747f76e8dfd4247a2f06608578854fb03bbe2d782230987c0d447e74e2b",
+        "sha256:eeb648db13ce34a92a8bbe815f6710909b3932fca7586870acb00e7ba379317d",
+        "sha256:521f6706b5041bb14d157675cbdd8753391f380aea6ebf5b44e5dc0d229bd3f8",
+        "sha256:da0a121f1b9eec19770232f880f1af48ab8c8a56287a8994e1b670ded44f2879",
+        "sha256:15234b148f3574b30210e307f9b5d07b945ed54108f0d6c15293b0b9bf32eaf9",
+        "sha256:edf94db5a02d8797cf038d944e6cbcd0afba983fa152755ad4fd243878752eb8",
+        "sha256:d863ffa74c58a42ae4ca33090d911e3ddda291063e8586b08d0f9ebf67ce15e9",
+        "sha256:94c31d3efa1a068fa5da19bcaa56662d02a722610e3516078160d591478516e9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4b0e982cee23fb0573c290b5fa8ea6619708e06a8821680db82aebde97375cb9",
+        "sha256:2656fc587bbf143ce49c97688a11c4b2a80dc1454a61cb02bf59b1155e09402d",
+        "sha256:92027ddc9fdcf1fa2a221d4ca415f604637d53b2c16300f7b304900554de4c46",
+        "sha256:0fadd775824c12d172f6c1126e7d4d48480ba43bd252c5e8e615f5b71472511f",
+        "sha256:9492848760d82f6790d2cb0d8f7552802ffb8d2f2b4c9b2478dfd63ec667f7a6",
+        "sha256:40c2dd0672cc115897fe97a465f14a2bdde4f7c786ab9480847d92a57daa2de5",
+        "sha256:44fb0f10df8325c0ead819f929e5a5e46ac37248d353d4fcf42a5249235f85d4",
+        "sha256:8531a72fc9eb7a9fa7a37d2281d0f88cdb78c7bb2e6baab7ca7393db2f264889",
+        "sha256:a6673e0e58f5158298d9de2442963407f223a6b7e9af1fcaa78649488ccb6b4f"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:260f7a9e7d5b6941d7fe4923aead8cd46d4bc7e187730890a7a8fd35db97c298",
+        "sha256:0eeaa5e6681dfabec2245cf8e292098b1623b4460fa383cf695abf555cd2ed9e",
+        "sha256:17dd65d5940379ee11a8259e344f0b8f7bba2aa52bff261ea356d59dccef43f5",
+        "sha256:9276e08fb307e509edaa2e44269411e4f47ed4c467bd9edf50eaf9242d7525f9",
+        "sha256:f132311f9fe738fb6c4a331607573e85e3b6312660866d4d706fd2de1de57b52",
+        "sha256:70d998457782c62b609cbcc6ce7624083c5957b085e2311f5c5259e2b8e36135",
+        "sha256:92706ee423fff923e49602239ccbf55a87bdb0da1d6fb1ec9fd0cdcc1a585b04",
+        "sha256:e1dde31d1e4f81749a754fb864d5a02200036aac53be0cacb82e5fc691235116"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-EFFECT-ANALYSIS-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a8836ecc939c3bc0b6b83199dd6e488acf2cd4d9df4779c84a2956107fe24a4c",
+        "sha256:2dbbaa80fdba3562e41fd8ae0298def72f3ce0ccd6e31a9d486d8014951afeb9",
+        "sha256:d932fb21fb2eb83f771642127e8a112f53db19b5f1460c2e41e3ea019322f6e5",
+        "sha256:2df6f6c8a7c17450f770bf476b278b8b805d5c9ca554e95b1408fc45e54b5345",
+        "sha256:8624475be393ab6769acd50de40f7fee48663ae0e1cac2da4375adb0c9444f9c",
+        "sha256:16a11e587568c91f6c4e86f1259bb103cb8430167f442f50fe4083e537fa5667",
+        "sha256:27e6b1cf7b552a1081cab6065f68abcd29c6d5a56729d5602abe05b080956f64"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-GOVERNANCE-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:99da33991009924c40209a33e53861014faeab57a1e89b09e2e746471d101526",
+        "sha256:cfb7d394d3fff532c5213889c1e02117ff9d362a35130e722289f45d3e1527ee",
+        "sha256:2c5f08d4679b9f1e0f45900ee33a7b58c8dbf356d83694f081cca2b42fcb40b9",
+        "sha256:f16eedd0ebd8b90d78c117b0540ec4f58b7b2682957370b1df92b1c5e321593b",
+        "sha256:1852bbadfafc3991649c240fed109e38c842813ce8791865798d1e4541a46865",
+        "sha256:0d54939317d5828b7b70478ca513abdd2ba74b3c572e53f12c03ec6022851e88"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-GOVERNANCE-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:ac7bd03dc266336f020831287163e496bca8575c1509ceacc32550fc7bd05aac",
+        "sha256:50369911706a92d600c28897bc82ff95cd8ffddb4bbedc239ec7e6779d35442a",
+        "sha256:dd2d36eb144601c2b02de41a3cb04d577b277d12996b893d218631f785004549",
+        "sha256:f58e74f73a7910d7b060f0380aa3d06c5e8f994662fc8c92f960e09a9243d066"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-GOVERNANCE-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:23d4176348401847b30b2604dd5175ccf517748dc7bd2eb3d7729dfdb302bfd5",
+        "sha256:589f7e7518ccb9486de478ef13ba2f49c7bd8bbc68bc7cd8352a5ebca9611dba",
+        "sha256:5e890112e6cf42ffcd6c64d755c02a643a3fff6509583a338d54d51297fb0cb4",
+        "sha256:032c693165a0e00a6fefe84d01a8eb979f88647ca3afa2a4149257045743e43a",
+        "sha256:a26848baa49c305251058bc8196fd6270581f546c357aafd77a681dd1cb83601",
+        "sha256:c1727ba354914c56b38d1304f4d0f1de188062215e05a4aa97a0a9b36d37c7db"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-GOVERNANCE-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a452aa959fae3313a5bd67668cad3b34da1ae329f2dab4aa2174ac0c7be9fefe",
+        "sha256:d2642f664a0ea4cf60c06f362fb135a2d5dfc9d98f3eef0fd64beeed404f194c",
+        "sha256:0db776ba677b12242a132181dc9b41301ac59f08c1b1c1d21c21438b6f3e0b74",
+        "sha256:7987680b1b4d0470b4b10e03195b568872af7424880c8665ceee65cc8d81ffd0"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-GOVERNANCE-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:eaf1aae246ea1241f09e8b19ba24553e51ed16791ae4451b33b5099cb3e19692",
+        "sha256:b922d4574f97f5a180ebc603bf5e3be299f759abcba352e78dc0136644858ae8",
+        "sha256:83dc244b4d5fd3cd2dcfa11e8fa72ca24f5027e6954fd0becac8f921d20b0a6c"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-GOVERNANCE-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a192b469ebe11817d177b572e0caa64583f9ec227537adac87acf69d32d84129",
+        "sha256:003a89e0945c345d276c6faaa1bc2a62e4da347939673b818e48adeb135f7080",
+        "sha256:895eb26a4c1ec0801fd67fd7d288ea9a9021658457766b1916b6acdc3832dcc7",
+        "sha256:15218f8f6a355c1f71b6bc73907d3fce1724e958777f55a005fdbd0e58999e5e",
+        "sha256:d65c7d1350a572edfa610d3f02da37d78104bd88f992219afb0634629f25553c"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "AF-STATE-GOVERNANCE-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:956a2cf3571bb5f7ec5618903fb7df825e25bec14dbb7c621b7cdacf302f6616",
+        "sha256:74125f55c7e9964f9f8f8797e0f7e32f56a2d1a3641a251fd06248121448161a",
+        "sha256:e369faf44addd306d3ec982440ddffc526617ade98daabcfb79429818ea02230",
+        "sha256:772edbc8212ceed1829d8eadf1e61e1fb32420444122c6f92c34ad1e3953262d",
+        "sha256:0bb7928b7e0928bcf1275cc7e98324fa17593c5da6a489804a6d66b625136b58",
+        "sha256:835bcee2cc067332c5ddcf05791d558f66f13fb9108340952ec85aa94bb51c77",
+        "sha256:21988a6be0555c058f1e563ce4a7054ec3587927c1ecba238694ba9f5792494e",
+        "sha256:ea48eb98173efd625c155d6ee83e40a85a9547bb803a7d44ca083edbe58b7f2c",
+        "sha256:6fcbc257c1da89fc4eb109b95c849f8137f34e22c39be7cba901569262187886",
+        "sha256:29fc9dce775408680ee0be9256f61fb6e098fc4b9e2134fbad3e8ed2ddd46389",
+        "sha256:48d8d5ae164b1f59d0b3417ba866bf9fe7cb1ecac34ef4b44ce402f2031c488f",
+        "sha256:c04a9ba70f561dafb34e615028dbe7fee58f323b60fd4e90ceb2a03d3386d16a",
+        "sha256:21c6307d72bcc9b214e0f80df9c9de342fe3f5289c3b59bdfc88839dfb62ec33"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-AGENT-INTEGRATION-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:454ed3a507e03541989850d9548dbdba0fa8cdb6912e3ced0f136ab78f71c51c",
+        "sha256:bbe43fe1689f1d8ab24443e682f4ff9e60fa8847742ecb415de403f7dd6518cb",
+        "sha256:0cc8cf1fe2beed1d4e7677bd10cfdcf4ebd52f3ddf6ad87fe224423012effb51",
+        "sha256:0d8ea6698140383eb8b5fab566cb8fdc44c39c84d103cba16a5ea6beb70b5638",
+        "sha256:477d364ba6402b9e80e5190543f9014b5b27b946db96e65589de8e505a116328",
+        "sha256:325f767fb3f188022e66c5c78eec05683cfda99e98334ba24a0a6f0fe139c377"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-AGENT-INTEGRATION-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:9f14bc55e3432511325fac3a89bb93c99c6c18410fa92d7c83f07ab2bc60da2c",
+        "sha256:3f85ce0c7f91ae5052f687949936a3aea8028d1168c4d3893429853e7e639bea",
+        "sha256:bc5b42c11fcb2b91ecd161e9ee82b115418cab1196237d8b947358b08d2c515d",
+        "sha256:d284590f08986dbd4ad361563e2aa17b26451324ceae5de2cc43118563e8286c",
+        "sha256:b3454478d2916066e480f7c9974cf7d22cf7348f373e46ebc5c7b47855107947",
+        "sha256:4a36e62b8bb46a3e1f7c76509e97a02a89ebd6cae22a898946474ade6b87128a",
+        "sha256:c5fbd9da9ced8f7a2dc9621bb02d93fd5cf5e09cd26346eab0b3dbf193b28b86"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-AGENT-INTEGRATION-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:dff2675087fdc91c6e77f139d58c825f57934b816f828784fd4be11d8ec38768",
+        "sha256:11ca929b74653ed3496f4be2584974426e0c26e7ca6266e451bf1f288b04be51"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-AGENT-INTEGRATION-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:48dc7138801a03cb682e091bbe5c867963ebfa40117cf3810b8d87697b4ecd9e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:c4ba3251b5f2ba7427b6da1708f44b7aca3729bcf76ff33b51391b329dd39546",
+        "sha256:d6dd7b6c8b89c4d7a02586e9928c266b1589764491ba5096da14be5b732e3584",
+        "sha256:c62cfb78319c07df4987137a2b12f5eb5a613c306dec6694068b2467ebc0bcaa"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R02",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4f029880649f97e58baf95af8b005d1aaf57de64c6389fa9101b255a7eb9b6c3",
+        "sha256:57c4a523be88aeaad42d98acc33dd77d86b5458136312b8c7d3bd87eb37edbf5"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R03",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:526ebeb6f6664591b8509815c457f1cebe1a5e3b8cd18d39921a315a3e6fdc76",
+        "sha256:e52be4a760df8f6c2e4d9d12deb85b81bca2f40949bb07d20ba1f9361ce3e1da",
+        "sha256:3b9dc222c898a66a2ff7033fc1935d15b303468f519641e6dc677bd468e2705e",
+        "sha256:af2984640af03e9dabbccee28749c5bd6a445fef1224f4102e2f3bf9707d4082"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R04",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4476921dae051b86fd249b17b22d0871f7260ce862830ec0cc6d3d15c4528ccd",
+        "sha256:76dc863e8af22b36cf6d43f8610b63280e1e57f1aafb3ed48f86b667a1c3e1af",
+        "sha256:e758961944c10af62b0b02750da24fcc626ee0e3a9953db9878c2db03e69016f",
+        "sha256:7dcbaa0d1ceb2c016100aa1138e65c0c55f3fe50419bb270aa4ba3ac13bb9c6c",
+        "sha256:41cdfe4e2068c8fe0fd7d9481171b188d9d90977cb3138f5f710db9c78024897",
+        "sha256:cca4c6f4ca21eb691b00e9a00af8920b5f4f98de000ac5dc7125c30e8d44c3cf",
+        "sha256:870ff96073d85dd2424fb7e567548757d9dbef4e2c70cbcd67c7ad40bf273b41"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R05",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:b343570f88c2e4a40b53e6007fa0d900b06057a0db00c0a2b4745a3bfb356470",
+        "sha256:b680f6817bea674674e7485a6e9d3dc550d35e14dee16a08f1384b106d04dde4"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R06",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:c21588733cb9c688f538164c48533603c2c1e63e0cda1139f0303d9aa3ac5b41",
+        "sha256:da6bd0023e6b83ca25c0a99534dd81ef1293c314f6ff78a04666a89b80d940c3"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R07",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:11849a9d7a17836f2b6ed8d2293d93d83e30f2f90c2b7413453c79458aeb5301",
+        "sha256:ffbe19be23be40cdb26012b63a17d284722fc15670ae9b4d4d2dc8ffef65b237",
+        "sha256:6391c0ddbb626ec438c617fabc1c9ca9d6b2c2d5f2669a254ccef4034f65e51e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R08",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:f6d074690550d4318dbcab49fded7f9f4edb88a6795b7807cefc243ab27239d9",
+        "sha256:51874d64b9960867d07a0dceb9b437d1a798fa5cc8c904fd9360f643c11fb3a8"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R09",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d2c47f39acb8233b3b8cfac105fba3a907390babcfea52418a57212287767b67",
+        "sha256:8ceed941569e6cf705172fa50fd0f3ef0ef671c41a173567bac89ed0a15c5b20"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R10",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:1c68f90dedbac2aaf66d8b2b61a1020c8f8c6a5aeddefd59508e365032879c1d",
+        "sha256:8926575461d39d2e4a91c0e39c20a1f110f5f795c3ea90e2667ea5a09d434d76",
+        "sha256:189cbc0f45b3bad83da0d49b69df499de931f9e32ba8cdbd79cf43e256976d41"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R11",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:5b665d1634beb4d3fa57c48003c3434c615beba5472879a126abe6947331ee70",
+        "sha256:66fb79b7ea34b6d355de644844212dd1f37cdeadab356e48f503bc4779aab4cb"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R12",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:cb2f4b389264b6e374c64bc352d444a2e7ca1a0c5cd5e53784362ce10f43cc46",
+        "sha256:35b61e879f0e74ff486e44834724f0c458a031c37ca1e5da2120fe90660c9d55"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R13",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:96919d6c8e4aa40bc37597597f906ba4d62af22be3a0c2860067cff0c1575583",
+        "sha256:ac3eef095bdf632e4d2ba6feee573ff35360146543b2ce6350c585cfe86b8274"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R14",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:50e735b86af49f08d1d5ccdd7b1d5c296b9dfe5efbe0b969db204c2ed72599fc",
+        "sha256:a2f504b559d1b53b71578e15c90df86abdb6e5340b11427297177edb3cae68e2",
+        "sha256:995a6fe5634fe2a99ab1c3a193db314d2ae9ad59ed24dc1d01621ce277f9f8f9"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R15",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:63e8656e13854b6c58ff8a9c6364c24dfea17cc1808dba2700765fa87583018b",
+        "sha256:810310b421e752c819db243f9adc8da7379416a076d692b13c146b1f18b6f3c7",
+        "sha256:90f06d8a1a7462015a4b5a91545d89321a4e230b5364ee5977d62b25c9df3b44",
+        "sha256:7fca3b8cb684a8574a741628e05dd509d7eb6af5e0cd44a7b9e68c9924196848",
+        "sha256:40dac307e05248923a969abd6c00671cf6512c619b32799dc9c93b3630abbe09",
+        "sha256:ab8276d70a7889d700c427cdd631725019eb96d31f962cec14c3f0ddcd95410e"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R16",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:cc7d583621a19f7f64505033dee81cdcaed5a2e122bac2173ba89d95417e55d8",
+        "sha256:adc4a3221ab863991dbc1823c390b11c4c59b5594f667db6da6cb25f0f5181e3",
+        "sha256:ac6ec5bdffb2e1d1a27f9d6ecea5d09d1e0ffb8a466548dbdc16da64a1b2b2de"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R17",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4d1d243d3e441268070b0d86af94ab623d398f5aa7f0c45326dba3a6ea2e9860",
+        "sha256:5cc6a6abcca68289b05c9fbcd36c795672d02b006e322988377120148a443419",
+        "sha256:2ae2003f66fc59f0cae838bb839eba40b4b55b33fed92917c9d4e84c5c0b2255",
+        "sha256:7632d1fea5831e01c24755cc7a355310b88dac9dbd11047ac58e261d2670f9d0",
+        "sha256:b756895f7a80a65a8c091ae0fd40c63f4cb46a1f0859a5a28ea1bc7bc652f03a",
+        "sha256:9b72a43ba61e0d51922f9922d9d7edea551ecb9966133efa451bb7418a39f624",
+        "sha256:ed96a575e919d6c36654f54282f7512da541284a60c36967fa22a412442f7707"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R18",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:cfcdca99dbec271ec7a323f6d1e5e1c1f568db9126bb298819a76d58c1142f4a",
+        "sha256:b48895deb8540235ce852d1af6a9f23a51f1d25ed300049f8628f93a27950f47"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R19",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:84212d4d1d6b2875f8345c689f09922e7de8275aa2d549278d7e8ccc2e4e668f",
+        "sha256:403a4baeea1326f51860be278ea9a7ccdb4b83d72bfc7750e96b0fdac35192c1"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R20",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:3a9edfc395cfb0563ec0a48b14f9205e1bb544ca7103aaa2d04d9032384a0a65",
+        "sha256:ab50866e12cc842f1df55c6a78b53c5d119570d9b3f362c6961fef65c50fab14",
+        "sha256:63d51ecd903164edde2e26016149132d82a99ffb8a7759f03ca2f4c47823f786"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R21",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:98791ca2d17e2b63b205cd9a43bcabdda6e72dc3af341dbb846623cb6edb7f7c",
+        "sha256:c3dc8da4fe4f1e3771f7a706de4f2351c7a5639d1eaee848ec88bfa7b05b5f41",
+        "sha256:6cbc0cb6f31da0dcd46bce3e28808d7d7f52a1162b7eb1768e09f615da498625",
+        "sha256:e8442a31f0861347d334b185dbb3d026ddb1e045f83fa060452e619d12d59c5f",
+        "sha256:8294fcfa37e7b786d6f00549e4feca07d71def82a30b88afe6227f3ffcdbfb54"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R22",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:d56d9168af39a13c15b276404c07444ef6515c3f1727ab31d5a2cf7a4035d93c",
+        "sha256:05be689c9c3892f3ff16ffa2bc69fb9bc648b2aa4c68a38e3a71ecc32ccd79f1"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R23",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:dbb91043139b784cfadb32f0949cc5ae97f9174ea080073296a088ba41913d82",
+        "sha256:597e71245ea8ad98b0547c6a3004d60ab0eaee80c2a6b4d7950232cc0ae45a49",
+        "sha256:77fb8cfc0d3f7258d20395f41b77f3f1d4ceb16407386489b0abc6e272a8c8c7"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R24",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:e6f91907587201cfd67756838a791dd4848f80ea80e09d546a97dc46fe74faa0",
+        "sha256:250abe39feb6876bb4cfa46ea92e5d21204d610fcfcb8bdd0180cd6ce899c1f1"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R25",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:1322aef1d868b5c63e3cac099d875cf57f2fdc7b39b0223aca588c84d62dc621"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R26",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:59fa38a7e439b2c023e1df00b96c1bcd2e6f1ab64b8b2f45f9990b190c1d4a60",
+        "sha256:3c147356bf255b96640a71e4098b4cd382115ed4a31e9fe81eb2106be615a643"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R27",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:73f0ed00575d0ae5ebd26be2753a4d1a4bd07d7e1eab9fd3fb40cf1fe35896ca",
+        "sha256:482f73f7afbb23c71d7a2d0dfafcd194d5a03c950c03d71a9409880127f297cd"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R28",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:7bc2b2bdf7d1f42393cc168fa7c1af2c21e0a6e2e2436111832d822b7eebfc88",
+        "sha256:aa15ca90ab873d4cb2ecaff6f0d50cc687c396fab0cb264c09b621b94a67ceed"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R29",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:4636a06e23dfc7ee6121f2a249d9d8f850e03f168d7774a40b4f854fa16004aa",
+        "sha256:6d78644145dec60e950ca47b731471f05c96ae04de35312693fa1ab99b19d211",
+        "sha256:a85b0d0e6f7aa3fe718f51ecee24539651d287c30caffa94e5c72c28e4441f99",
+        "sha256:a4174921055d40da43c79f4438a2101d3565088309f051b23b4385899954f3d6",
+        "sha256:53c3e6ce350b87e7946d76d659becf17e0f2069447d32dfd9bee0199997acb5c",
+        "sha256:27d6f062b6650548e29a4300799fc6bd830a657ad494d5c86152d80cca86f537"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R30",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:945f863efa0775f40f3871e3b62b66d55603b9525ddd6a6e151792cbd5570bba",
+        "sha256:72145c0ac8be81a13cacaf3dd7a021182062c1a3ce16d563af5f869949de0b5d"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R31",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:a024c936501ef7f3d5f8b11682040132990a0cdf228af9267261499c9f1a013c",
+        "sha256:5a1c37bacace348c99ff8c49242e0f69c1305a3cc553ead11257026c9db86620",
+        "sha256:a828f3f291fef1e70cee78d87b94099a46c1fa234e46d70bdc8ce7ca8478ccd0",
+        "sha256:ac1c5daba4052ce1de3db38d7d42b7f60ccad129081e48610e03983519659f0b",
+        "sha256:82599b53ed4f785c3aa0169e91c073fc2fcc4e078fb51ca48c880d3614b81e9a",
+        "sha256:3d8a787d432f9a7495655384e61bdb8318acd8e8ce61a2722c6602276b07d8b2"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-CLI-0001-R32",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:581fd723f82331be5d3c2bc20906c4c3b769021f3b4702a0c861bea6c0e0de47"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "FEATURE_REQUIREMENT",
+      "subject": "TF-EDITOR-0001-R01",
+      "required_evidence_classes": [
+        "EXECUTED_TEST"
+      ],
+      "evidence_refs": [
+        "sha256:e37bc19e9c217178937ffbbf9382cbc99380b35c34c560bb89ada1d60b3bd69f"
+      ],
+      "status": "PASS",
+      "reason": "every declared required test is eligible and covered by the successful canonical suite"
+    },
+    {
+      "kind": "BEHAVIORAL_REALIZATION",
+      "subject": "AF-FORTRESS-AUDIT-0001",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:ea162434abf89d2b9618f93ba21259915573f709689ed023e0b5500843d31daf"
+      ],
+      "status": "PASS",
+      "reason": "opted-in Feature has coherent current behavioral realization"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-1AC080772AEA802C",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:6ca9f257db3750b50b00a4758575fade0530181c9966a27abec358c6daf74359"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-1C035AD4D23684BF",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:cccc62e7b9d083629fff21a956462c4a12d1d2fa0ae4ec18bd39561b8daa3c5a"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-42EC91CC4B98DDD4",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:1cb42dbf037052a4275c678587ccd3e16b178b81beab8686cc330785ee312180"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-45F60F945F555B48",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:1b425de13f5817cb3ed7e03d74452d7f2c1c3e7f34c84ad890a3ca782dd6ff3d"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-46140C2450E0D8AB",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:6d26c782ec64e54d177e916be4d3a820efaeaa6badf609d62d821148726c279b"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-756B7A45BE36AD97",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:5856203d772a9f2f95cd6109244ac2219f99fd382e7d1256a1d3100dbb9ac931"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-7719C7D5BB2BD276",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:8cd953b69fb5cbe1e3223cb469431ff4672461a66016ba0cc703d2df6d8d6818"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-77664014FFE44C78",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:ec22520e632ca62a5d3f01aa30122ed05538c217047bda6a53917d589bfcad3f"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-A51E538AC74F8A3A",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:3956329c8a4908020fa65f4ff73290175607a710eb5a7a28d53a3b5fe5d7a31d"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-AA4327DC8E984034",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:ec89bb2f095fd138c00143ce864f239914cd9445d2444dcbf58cca134f255370"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-C524D3D9955F405C",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:90fa9c8bb4b63036798c2a1f63d46b05d7743b4b1993fb1a6b047846aa17f719"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-C5738BFEC1324500",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:7295d8e701daf939a2bfe0fee437c3443b0d1983b0611dbebe1b859d898737e7"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-CF4975582712E7EB",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:573964945bade9ccdb8dab71282ea45b2da10bc1267c4b4a592ab95696232141"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-DC171ECDF9D24918",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:c25113a1192445eebd813bc5fdefb32b5833787fb798373831cdb6317adf6841"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-E4214F59A19E4B55",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:35f0c7da4bf1d590fdd6df8f398c4ed907ba5cbf61f8d8a79292e222dca76f1d"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-E6662ECB0525C4F7",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:de2b6015f31cd947caa503c4b1ff46ade1cb6a28efb2f31bf22292a47a2e57d9"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-F396979FFE0025FA",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:0b3a05467a5f7915c54bd525b47fc98be266fa8452f18e5b3d2549f41ac25196"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "BEHAVIORAL_VERIFICATION",
+      "subject": "OBL-BEHAVIOR-F60CC95D4C8F6DA7",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:e29518b39d7bbab267ee9366c98756c8f54d25e86365db0441dead823ff5bee2"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "ENVIRONMENTAL_VERIFICATION",
+      "subject": "SCN-5A016EDD618E626E",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:2ca7574a88726efbfc436d35f6fbb22341864469a3cc351e4a947fb8d632e8c2"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "ENVIRONMENTAL_VERIFICATION",
+      "subject": "SCN-E881A0DBF2A76CE4",
+      "required_evidence_classes": [
+        "EXECUTED_SCENARIO"
+      ],
+      "evidence_refs": [
+        "sha256:d50773121f7317004130e5c727ccaffca6e68209a865c658d1e3aff6d6be3147"
+      ],
+      "status": "PASS",
+      "reason": "distributed verification binding is covered by current executed tests"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "ccg",
+      "required_evidence_classes": [
+        "AUTHORITY"
+      ],
+      "evidence_refs": [
+        "sha256:a682d863470f1f584403db2ae93143d64d43d0b0c46d4628832d8bcbe65606ec",
+        "sha256:920076e30721de9c4bdc0d6cc3e12370d500d184f9226c8612e2696efdb26913"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "environmental_analysis",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:3701fb53976ce6eea652e7517b619d1a9a58c2290f3ec6bc066c0205c1caa96e",
+        "sha256:00922e0edc104c6acbc0d2a64f607e5185eca58df4ce87cfdcd07553350c1418"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "information_flow",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:bbaf865f87df8d922da89cb2b09f47ab24fd7f8420e529a7fa1dd1148d27ff07",
+        "sha256:7ae47b5e5a9f8a4909126f2c4d423f50e752df2f6bf0c4fcb09267dd9a6a28bd"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "intended_bfg",
+      "required_evidence_classes": [
+        "AUTHORITY"
+      ],
+      "evidence_refs": [
+        "sha256:fff6521155d434e5111c65aa4795f466723576a8c6e7765f870a5e5ab0766e73",
+        "sha256:1e9f287df1f2f3c695d8730c598392fe3a3ac6e4d35aa66e0bc68ae46be4a2f1"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "psm",
+      "required_evidence_classes": [
+        "OBSERVATION"
+      ],
+      "evidence_refs": [
+        "sha256:6dd17c3430254d0e33c257b52dd8a602e0b9878c0f7067ef86b952511e1741ab"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "realized_bfg",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:ea162434abf89d2b9618f93ba21259915573f709689ed023e0b5500843d31daf",
+        "sha256:615b3404e47986b2617b47df7ed743a910d6014dfc026ff0b0aa12a3baee02ee"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "reference_resolution",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:9d0a890e81d35f67378b270ce56fbdb7487b266450266e96869a3cb0abfc4c40"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "semantic_analysis",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:093fd5ab891b31445e8dca000bbad78b023b7c661863671f79256df21d86f92e",
+        "sha256:f40e6836c1622d770e82445d36373c3507e2c1e3a01b7dde80a2e0a1bbd730e1"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "semantic_conformance",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:bb710db636bd263efe4df5616cbe3c7f15d77b67fbb402252085829028bb81de",
+        "sha256:3041e8cb817e7036c353e027c067a75d772e4bee2dc2ada4f2c8cd14f657c3a2"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "source_artifact_model",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:9d80d26e1cf45f44b25c50711c027f3980ddb5d3b350d40b96f3f1db90c5620d",
+        "sha256:a240ebf01933ed341b911b2b702de8cf0dc63bc81afe4ad8847d036b877e595f"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    },
+    {
+      "kind": "ARTIFACT_FRESHNESS",
+      "subject": "state_effect",
+      "required_evidence_classes": [
+        "STATIC_PROOF"
+      ],
+      "evidence_refs": [
+        "sha256:766f331e7a842ee8bd9df598eb08bab3451f31c8be4cac6af47fbea5c08ebe35",
+        "sha256:31b819bacc5b348986492b0163cefd813ca15e5954cc547eef76e757df73de4f"
+      ],
+      "status": "PASS",
+      "reason": "artifact was regenerated from the current certification source"
+    }
+  ],
+  "summary": {
+    "obligations": 262,
+    "pass": 262,
+    "fail": 0,
+    "missing": 0,
+    "stale": 0,
+    "invalid": 0,
+    "trusted_assertions": 0
+  },
+  "trusted_assertion_dependencies": []
+}
