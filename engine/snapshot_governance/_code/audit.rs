@@ -8161,6 +8161,22 @@ fn build_affected_snapshot(
         )?);
     }
 
+    let mut content_evidence = Vec::new();
+    let mut owned_content = BTreeMap::new();
+    if prepared.standard.bundle.edition() == crate::standard::CONTENT_EDITION
+        && prepared
+            .profiles
+            .rule_applicable(crate::placement::REPO_MODULE_RULE_ID)
+    {
+        add_content_dependencies(
+            prepared,
+            &standard_id,
+            &mut units,
+            &mut content_evidence,
+            &mut owned_content,
+        )?;
+    }
+
     if let Some(ccg) = prepared.ccg() {
         // A declared capability dependency can cross a process or language
         // boundary even when neither compiler observes a direct call.
@@ -8176,6 +8192,9 @@ fn build_affected_snapshot(
         for (module_id, module) in ccg.modules() {
             let contract_path = module.contract_path();
             let mut dependencies = providers.remove(module_id.as_str()).unwrap_or_default();
+            if let Some(observations) = owned_content.remove(contract_path) {
+                dependencies.extend(observations);
+            }
             if prepared.observed_files.contains_key(contract_path) {
                 dependencies.push(format!("authority:{contract_path}"));
             }
@@ -8336,6 +8355,7 @@ fn build_affected_snapshot(
         let bindings = authored_verification_bindings(&prepared.observed_files)?;
         add_verification_dependencies(ccg, &bindings, &mut units, &mut evidence_dependencies)?;
     }
+    evidence_dependencies.extend(content_evidence);
     evidence_dependencies.push(standard_id.clone());
     units.push(affected_unit(
         "evidence:repository",
@@ -8852,6 +8872,88 @@ fn go_source_manifest_dependencies(
         }
     }
     dependencies
+}
+
+// Use the same observations as Snapshot. Content evidence does not become
+// executable source or introduce fabricated edges into the program model.
+fn add_content_dependencies(
+    prepared: &PreparedAnalysis,
+    standard_id: &str,
+    units: &mut Vec<AffectedUnit>,
+    evidence: &mut Vec<String>,
+    owned_content: &mut BTreeMap<String, Vec<String>>,
+) -> Result<(), AuditError> {
+    use crate::placement::ContentObservation;
+    // Inventory and applicability can change even without any recognized
+    // payloads. Never reuse the whole verdict on an unclassified change.
+    evidence.push("evaluation:input-key".to_owned());
+    let Some(graph) = prepared.ccg() else {
+        return Ok(());
+    };
+    let Ok(content) = crate::placement::assess_governed_content(&prepared.observed_files, graph)
+    else {
+        return Ok(());
+    };
+    let owners = content
+        .filing
+        .inventory()
+        .entries()
+        .iter()
+        .map(|entry| (entry.path(), entry.module()))
+        .collect::<BTreeMap<_, _>>();
+    for (path, fact) in &content.observations {
+        let id = format!("evidence:content:{path}");
+        let mut dependencies = vec![standard_id.to_owned()];
+        if prepared.observed_files.contains_key(path) {
+            dependencies.push(format!("authority:{path}"));
+        }
+        if let Some(owner) = owners.get(path.as_str()) {
+            let contract = if *owner == "." {
+                "contract.json".to_owned()
+            } else {
+                format!("{owner}/contract.json")
+            };
+            if prepared.observed_files.contains_key(&contract) {
+                dependencies.push(format!("authority:{contract}"));
+                owned_content.entry(contract).or_default().push(id.clone());
+            }
+        }
+        if let Some(originals) = content.source_dependencies.get(path) {
+            dependencies.extend(originals.iter().map(|p| format!("authority:{p}")));
+        }
+        match fact {
+            ContentObservation::Substantive { references } => {
+                for reference in references {
+                    if reference != path && content.observations.contains_key(reference) {
+                        dependencies.push(format!("evidence:content:{reference}"));
+                    } else {
+                        dependencies.push(format!("authority:{reference}"));
+                    }
+                }
+            }
+            ContentObservation::Record { schema, .. } => {
+                dependencies.push(format!("authority:{schema}"));
+            }
+            ContentObservation::External { manifest, .. } => {
+                dependencies.push(format!("evidence:content:{manifest}"));
+            }
+            ContentObservation::DerivedIndex { inputs, .. } => {
+                dependencies.extend(inputs.keys().map(|p| format!("evidence:content:{p}")));
+            }
+            ContentObservation::Invalid { .. } | ContentObservation::Unresolved { .. } => {
+                dependencies.push("evaluation:input-key".to_owned());
+            }
+            ContentObservation::Schema { .. } => {}
+        }
+        units.push(affected_unit(
+            &id,
+            AffectedUnitKind::Evidence,
+            serialized_digest(fact)?,
+            dependencies,
+        )?);
+        evidence.push(id);
+    }
+    Ok(())
 }
 
 /// Track the inputs to a verification obligation separately from reusable

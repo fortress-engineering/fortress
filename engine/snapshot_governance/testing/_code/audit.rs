@@ -1261,6 +1261,7 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
         audit(valid, RuleExecutionState::Passed).rules()
     );
     assert_eq!(digest, check_book_certificate(&repository));
+    check_publication_impact(&repository, publication, valid);
     check_disguised_programs(&repository, publication);
     let embedded = audit(
         "# Chapter\n\nMaterial.\n\n<script>run()</script>",
@@ -1290,6 +1291,56 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
             .iter()
             .any(|rule| rule.rule_id() == "SOURCE-ARTIFACT-001" && rule.applicable())
     );
+}
+
+fn check_publication_impact(repository: &TestRepository, publication: &str, valid: &str) {
+    use fortress_core::affected_analysis::analyze_affected;
+    use fortress_core::audit::compile_repository_affected_snapshot;
+    let snapshot = || compile_repository_affected_snapshot(repository.path()).unwrap();
+    let referenced = "_data/document/details.md";
+    let unrelated = "_data/document/other.md";
+    repository.write(
+        referenced,
+        "# Sources\n\nThe original edition was printed in April.",
+    );
+    repository.write(
+        unrelated,
+        "# Notes\n\nPrinting history is recorded separately.",
+    );
+    repository.write(
+        publication,
+        "# Origins\n\nSee [details](details.md) for sources.",
+    );
+    let before = snapshot();
+    repository.write(
+        referenced,
+        "# Sources\n\nThe original edition was printed in May.",
+    );
+
+    let impact = analyze_affected(&before, &snapshot());
+    assert_eq!(impact.affected_modules(), ["PF-BOOK"]);
+    for id in [
+        format!("evidence:content:{referenced}"),
+        format!("evidence:content:{publication}"),
+        "certification:full-snapshot".into(),
+    ] {
+        assert!(impact.affected().iter().any(|unit| unit.id() == id), "{id}");
+    }
+    assert!(
+        impact
+            .reusable()
+            .contains(&format!("evidence:content:{unrelated}"))
+    );
+    fs::remove_file(repository.path().join(referenced)).unwrap();
+    let removed = analyze_affected(&before, &snapshot());
+    assert!(
+        removed
+            .affected()
+            .iter()
+            .any(|unit| unit.id() == format!("evidence:content:{publication}"))
+    );
+    fs::remove_file(repository.path().join(unrelated)).unwrap();
+    repository.write(publication, valid);
 }
 
 fn check_disguised_programs(repository: &TestRepository, publication: &str) {

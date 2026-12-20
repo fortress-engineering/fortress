@@ -167,7 +167,7 @@ impl Records<'_> {
     }
 }
 
-fn owned(owner: &str, relative: &str) -> String {
+pub(super) fn owned(owner: &str, relative: &str) -> String {
     if owner.is_empty() {
         relative.into()
     } else {

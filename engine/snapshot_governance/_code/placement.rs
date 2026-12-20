@@ -142,6 +142,9 @@ pub struct ContentAssessment {
     pub filing: ProjectFilingModel,
     /// Exact per-file conclusions and missing declarations or inputs.
     pub observations: BTreeMap<String, ContentObservation>,
+    /// Original files required by each declared provenance record, even when stale.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_dependencies: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Scoped evidence for filing. Unsupported content remains distinct from invalid bytes.
@@ -226,6 +229,7 @@ pub fn assess_governed_content(
     }
     let paths = files.keys().cloned().collect::<Vec<_>>();
     let mut observations = BTreeMap::new();
+    let mut source_dependencies = BTreeMap::new();
     let filing = analyze_filing_inventory(
         &paths,
         &FilingSystemProfiles::standard(),
@@ -236,6 +240,7 @@ pub fn assess_governed_content(
                 files,
                 graph,
                 &mut observations,
+                &mut source_dependencies,
             ))
         },
     );
@@ -254,6 +259,7 @@ pub fn assess_governed_content(
         execution_scope: execution_scope(&filing, &observations, graph, files),
         filing,
         observations,
+        source_dependencies,
     })
 }
 
@@ -333,6 +339,7 @@ fn inspect_collections(
     files: &BTreeMap<String, Vec<u8>>,
     graph: &ContractCoherencyGraph,
     observations: &mut BTreeMap<String, ContentObservation>,
+    source_dependencies: &mut BTreeMap<String, BTreeSet<String>>,
 ) -> BTreeSet<String> {
     let mut groups = BTreeMap::<(&str, String), Vec<&str>>::new();
     let mut dependent = Vec::new();
@@ -410,6 +417,12 @@ fn inspect_collections(
     }
     // Resolve record dependencies after all schemas and collections, regardless of scope order.
     for (owner, declaration, paths) in dependent {
+        if let ContentRepresentation::External { manifest } = &declaration.representation {
+            source_dependencies
+                .entry(content_records::owned(owner, manifest))
+                .or_default()
+                .extend(paths.iter().map(|p| (*p).to_owned()));
+        }
         if content_records::verify_dependents(owner, declaration, &paths, files, observations)
             && terminal_scope(declaration)
         {
