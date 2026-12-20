@@ -31,7 +31,7 @@ pub const RESOLUTION_INDEX_SCHEMA: &str = "urn:fortress:schema:v1:component-reso
 /// Current resolution projection schema version.
 pub const RESOLUTION_INDEX_SCHEMA_VERSION: u16 = 1;
 /// Semantic version of the resolver's interpretation.
-pub const REFERENCE_RESOLVER_SEMANTIC_VERSION: &str = "1.1.0";
+pub const REFERENCE_RESOLVER_SEMANTIC_VERSION: &str = "1.1.1";
 
 const REMEDIATION: &str = "Replace cross-Module physical coupling with the target's stable Fortress identity or native package surface, keep unavoidable paths inside a registered resolution boundary, and regenerate derived navigation from the current CCG.";
 
@@ -983,20 +983,22 @@ impl MarkdownInspection<'_> {
                     "Cross-Module Markdown path `{destination}` is outside a registered generated projection boundary."
                 ),
             )?;
-            if self.source_owners.contains_key(resolved.as_str()) {
-                // Distinct forbidden references to logical sources can share
-                // the same module pair and catalog. Keep each independently actionable.
-                let catalog = self
-                    .ccg
-                    .modules()
-                    .get(source_owner)
-                    .and_then(|module| path.strip_prefix(module.path()))
-                    .unwrap_or(path)
-                    .trim_start_matches('/');
-                let key = Sha256::digest(format!("{catalog}\0{resolved}").as_bytes());
-                occurrence =
-                    occurrence.with_discriminator(format!("LOGICAL_SOURCE_LINK:{key:x}"))?;
-            }
+            // A stale logical link falls back to physical containment. The
+            // module pair alone cannot distinguish several broken links.
+            let catalog = self
+                .ccg
+                .modules()
+                .get(source_owner)
+                .and_then(|module| path.strip_prefix(module.path()))
+                .unwrap_or(path)
+                .trim_start_matches('/');
+            let (kind, link) = if self.source_owners.contains_key(resolved.as_str()) {
+                ("LOGICAL_SOURCE_LINK", resolved.as_str())
+            } else {
+                ("PHYSICAL_LINK", destination)
+            };
+            let key = Sha256::digest(format!("{catalog}\0{link}").as_bytes());
+            occurrence = occurrence.with_discriminator(format!("{kind}:{key:x}"))?;
             self.findings
                 .push(reference_violation(self.edition, occurrence)?);
             return Ok(());

@@ -302,6 +302,35 @@ fn rule_rejects_stale_semantic_markdown_projection() {
     assert!(result.findings()[0].message().contains("is stale"));
 }
 
+/// Fortress requirement: AF-REFERENCE-RESOLUTION-0001-R02
+#[test]
+fn stale_cross_module_links_remain_distinct_after_reordering_and_partial_repair() {
+    let findings = |links: &str| {
+        let mut files = fixture_files();
+        files.insert(
+            "consumer/_docs/code_docs.md".into(),
+            links.as_bytes().to_vec(),
+        );
+        let result = evaluate_reference_resolution(&fixture_ccg(&files), &files, "1.0.0-draft.1")
+            .expect("stale links produce findings");
+        result
+            .findings()
+            .iter()
+            .map(|f| (f.finding_id().to_owned(), f.message().to_owned()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let a = "[source](../../provider/old.go)\n";
+    let b = "[test](../../provider/old_test.go)\n";
+    let both = findings(&format!("{a}{b}"));
+    assert_eq!(both.len(), 2);
+    assert_eq!(both, findings(&format!("{b}{a}")));
+    for single in [a, b] {
+        let remaining = findings(single);
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining.iter().all(|(id, msg)| both.get(id) == Some(msg)));
+    }
+}
+
 /// `T-REPO-REFERENCE-001-R01-003`
 /// Fortress requirement: AF-REFERENCE-RESOLUTION-0001-R02
 #[test]
