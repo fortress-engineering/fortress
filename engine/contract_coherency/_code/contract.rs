@@ -1,4 +1,4 @@
-//! Canonical Fortress Module Contract v2/v3/v4 loading and CCG compilation.
+//! Canonical Fortress Module Contract v2 through v5 loading and CCG compilation.
 //!
 //! Canonical physical containment remains authoritative for colocated Modules.
 //! Project-authorized logical contracts supply only stable contract location and
@@ -24,7 +24,10 @@ use crate::identity::{RuleId, StableId};
 use crate::module_index::CanonicalModuleIndex;
 use crate::standard::StandardBundle;
 
-/// Exact current Module Contract schema identity.
+/// Schema for Modules declaring governed content under the universal grammar.
+pub const CONTENT_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v5:module-contract";
+
+/// Schema for ordinary policy authoring without a content declaration.
 pub const MODULE_CONTRACT_SCHEMA: &str = "urn:fortress:schema:v4:module-contract";
 
 /// Retained Module Contract v3 schema identity.
@@ -33,7 +36,7 @@ pub const MODULE_CONTRACT_SCHEMA_V3: &str = "urn:fortress:schema:v3:module-contr
 /// Exact legacy Module Contract v2 schema identity.
 pub const MODULE_CONTRACT_SCHEMA_V2: &str = "urn:fortress:schema:v2:module-contract";
 
-/// Current Module Contract schema version.
+/// Policy authoring version paired with `MODULE_CONTRACT_SCHEMA`.
 pub const MODULE_CONTRACT_SCHEMA_VERSION: u16 = 4;
 
 /// Returns current schema metadata for readable Module policy authoring.
@@ -43,7 +46,7 @@ pub const fn module_contract_schema() -> &'static str {
     include_str!("../_data/module_contract_schema_v4.json")
 }
 
-/// A validated canonical Module Contract v2, v3 or v4 document.
+/// A validated canonical Module Contract from v2 through v5.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleContract {
@@ -63,10 +66,12 @@ pub struct ModuleContract {
     behavior: Vec<BehaviorCheckpoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     semantic_policy: Option<ModuleSemanticPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<Vec<ContentCollection>>,
 }
 
 impl ModuleContract {
-    /// Parses, validates, and byte-checks one canonical v2, v3 or v4 contract.
+    /// Parses, validates, and byte-checks one canonical v2 through v5 contract.
     ///
     /// # Errors
     ///
@@ -82,7 +87,7 @@ impl ModuleContract {
             .get("schema_version")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u16::try_from(value).ok());
-        if !matches!(version, Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION)) {
+        if !matches!(version, Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION | 5)) {
             return Err(ModuleContractLoadError::UnsupportedSchemaVersion(version));
         }
         let contract: Self =
@@ -110,6 +115,12 @@ impl ModuleContract {
             value.push('\n');
             value
         })
+    }
+
+    /// Returns authored collection obligations. Their presence supplies no verification evidence.
+    #[must_use]
+    pub fn content(&self) -> &[ContentCollection] {
+        self.content.as_deref().unwrap_or_default()
     }
 
     /// Returns the stable Module identity.
@@ -184,6 +195,7 @@ impl ModuleContract {
             2 => MODULE_CONTRACT_SCHEMA_V2,
             3 => MODULE_CONTRACT_SCHEMA_V3,
             MODULE_CONTRACT_SCHEMA_VERSION => MODULE_CONTRACT_SCHEMA,
+            5 => CONTENT_CONTRACT_SCHEMA,
             version => {
                 return Err(model_error(format!(
                     "schema version {version} is unsupported"
@@ -195,6 +207,11 @@ impl ModuleContract {
                 "`$schema` must be `{expected_schema}` for schema version {}",
                 self.schema_version
             )));
+        }
+        if self.schema_version == 5 {
+            validate_content(self.content())?;
+        } else if self.content.is_some() {
+            return Err(model_error("content requires Module Contract v5"));
         }
         if self.schema_version == 2 && self.semantic_policy.is_some() {
             return Err(model_error(format!(
@@ -540,6 +557,126 @@ impl ModuleSemanticPolicy {
         self.capabilities.validate("capabilities", CAPABILITIES)?;
         self.effects.validate("effects", EFFECTS)
     }
+}
+
+/// One governed set of direct files, including mechanical partitions of a collection.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContentCollection {
+    /// Module-relative Element, role or collection.
+    pub scope: String,
+    /// Required only when the Element has no physical role directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The declared deliverable or supporting responsibility.
+    pub responsibility: String,
+    /// Obligations apply uniformly across this scope.
+    pub representation: ContentRepresentation,
+}
+
+/// Authored content semantics independent of a filename or media type.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContentRepresentation {
+    /// UTF-8 documentary material with local reference integrity.
+    Markdown {
+        /// Required heading text in canonical sorted order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sections: Vec<String>,
+    },
+    /// Literal text for which Markdown processing would change the deliverable.
+    LiteralText {
+        /// Why literal preservation is required.
+        reason: String,
+    },
+    /// Structured records validated against an owned JSON Schema.
+    Records {
+        /// Exact Module-relative schema path.
+        schema: String,
+        /// Required stable top-level identity field.
+        identity: String,
+        /// Optional complete, sorted set of required record identities.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        members: Option<Vec<String>>,
+    },
+    /// Original bytes pinned by an independently governed provenance manifest.
+    External {
+        /// Module-relative manifest mapping source files to provenance and digest.
+        manifest: String,
+    },
+    /// A reproducible output does not become an independent source of its inputs.
+    Derived {
+        /// Module-relative paths of authoritative inputs.
+        inputs: Vec<String>,
+    },
+}
+
+fn validate_content(content: &[ContentCollection]) -> Result<(), ModuleContractModelError> {
+    if content.is_empty() {
+        return Err(model_error(
+            "v5 requires at least one content responsibility",
+        ));
+    }
+    strictly_sorted("content.scope", content.iter().map(|item| &item.scope))?;
+    let reference = |path: &str| {
+        if !crate::filing::is_portable_repository_path(path)
+            || !matches!(path.split_once('/'), Some(("_data" | "_info", _)))
+        {
+            return Err(model_error(format!(
+                "invalid governed content reference {path}"
+            )));
+        }
+        Ok(())
+    };
+    for item in content {
+        nonempty("content.responsibility", &item.responsibility)?;
+        let role = crate::filing::governed_content_role(&item.scope, item.role.as_deref())
+            .ok_or_else(|| {
+                model_error(format!("invalid content scope or role at {}", item.scope))
+            })?;
+        match &item.representation {
+            ContentRepresentation::Markdown { sections } => {
+                if role != "document" {
+                    return Err(model_error(
+                        "authored Markdown requires the document Data role",
+                    ));
+                }
+                strictly_sorted("sections", sections)?;
+                for section in sections {
+                    nonempty("sections", section)?;
+                }
+            }
+            ContentRepresentation::LiteralText { reason } => nonempty("reason", reason)?,
+            ContentRepresentation::Records {
+                schema,
+                identity,
+                members,
+            } => {
+                reference(schema)?;
+                nonempty("identity", identity)?;
+                if let Some(ids) = members {
+                    if ids.is_empty() {
+                        return Err(model_error("declared membership cannot be empty"));
+                    }
+                    strictly_sorted("members", ids)?;
+                    for id in ids {
+                        nonempty("members", id)?;
+                    }
+                }
+            }
+            ContentRepresentation::External { manifest } => reference(manifest)?,
+            ContentRepresentation::Derived { inputs } => {
+                if inputs.is_empty() {
+                    return Err(model_error("derived content requires authoritative inputs"));
+                }
+                strictly_sorted("inputs", inputs)?;
+                for input in inputs {
+                    reference(input)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Root-only ecosystem and standard interpretation.
@@ -2175,6 +2312,16 @@ impl<'a> Resolver<'a> {
 
         let mut id_to_path = BTreeMap::<String, String>::new();
         for (module_path, (contract_path, contract, _)) in &loaded {
+            if contract.schema_version == 5
+                && (self.standard.id != "STD-FORTRESS-ENGINEERING"
+                    || self.standard.edition != "1.0.0-draft.4")
+            {
+                self.violation(
+                    contract_path,
+                    "/content",
+                    "content requires Fortress Standard 1.0.0-draft.4",
+                );
+            }
             if let Some(first_path) = id_to_path.insert(contract.id.clone(), module_path.clone()) {
                 self.violation(
                     contract_path,

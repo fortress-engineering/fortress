@@ -1653,6 +1653,39 @@ fn violation(
     });
 }
 
+/// Resolves a declared flat Element, role or collection under the universal
+/// grammar. A partition never has its own contract. Structured paths already
+/// identify the role, so a second declaration would be ambiguous.
+#[must_use]
+pub fn governed_content_role(scope: &str, flat_role: Option<&str>) -> Option<String> {
+    let mut path = scope.split('/');
+    let roles: &[&str] = match path.next()? {
+        "_data" => &UNIVERSAL_DATA_ROLES,
+        "_info" => &INFO_ROLES,
+        _ => return None,
+    };
+    let Some(segment) = path.next() else {
+        return flat_role
+            .filter(|role| roles.contains(role))
+            .map(str::to_owned);
+    };
+    let (role, version) = parse_versioned_name(segment)?;
+    if flat_role.is_some() || !roles.contains(&role.as_str()) {
+        return None;
+    }
+    if let Some(collection) = path.next() {
+        let (name, revision) = parse_versioned_name(collection)?;
+        if path.next().is_some()
+            || !is_collection_name(&name)
+            || is_redundant_collection(&role, &name)
+            || (version.is_some() && version == revision)
+        {
+            return None;
+        }
+    }
+    Some(role)
+}
+
 fn parse_versioned_name(value: &str) -> Option<(String, Option<u64>)> {
     if let Some(index) = value.rfind("_v") {
         let base = &value[..index];

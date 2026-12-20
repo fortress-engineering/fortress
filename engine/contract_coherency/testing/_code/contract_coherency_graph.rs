@@ -1545,3 +1545,73 @@ fn ccg_reports_native_authoring_without_invented_observed_execution() {
     assert_eq!(support["observed_tests"], json!([]));
     assert_eq!(support["complete_declared_support"], false);
 }
+
+/// `T-AF-CONTRACT-COHERENCY-0001-R01-007`
+/// Fortress requirement: AF-CONTRACT-COHERENCY-0001-R01
+#[test]
+fn collection_contracts_are_canonical_and_edition_bound() {
+    let mut value = contract("PF-INDEX", "Index", true);
+    let edition = "1.0.0-draft.4";
+    value["ecosystem"]["standard"]["edition"] = json!(edition);
+    value["$schema"] = json!("urn:fortress:schema:v5:module-contract");
+    value["schema_version"] = json!(5);
+    let schema: Value =
+        serde_json::from_str(include_str!("../../_data/module_contract_schema_v5.json")).unwrap();
+    let current = ContractStandardIndex::new(STANDARD_ID, edition, [RULE_ID]);
+    let doc = json!({"scope":"_data/document/history","responsibility":"History of computing","representation":{"kind":"markdown","sections":["Timeline"]}});
+    let records = json!({"scope":"_data/dataset/languages","responsibility":"Language entries","representation":{"kind":"records","schema":"_data/schema/language.json","identity":"id","members":["go","rust"]}});
+    let flat = json!({"scope":"_data","role":"document","responsibility":"Publication","representation":{"kind":"markdown"}});
+    for content in [json!([flat]), json!([records, doc])] {
+        value["content"] = content;
+        jsonschema::draft202012::validate(&schema, &value).unwrap();
+        let wire = canonical(&value);
+        let parsed = ModuleContract::from_json_str(&wire).unwrap();
+        assert_eq!(parsed.to_canonical_json().unwrap(), wire);
+        assert_eq!(
+            parsed.content().len(),
+            value["content"].as_array().unwrap().len()
+        );
+        let compiled = compile_contract_coherency_graph(
+            &files(&[("contract.json", value.clone())]),
+            &current,
+            None,
+        );
+        assert!(compiled.graph().is_some(), "{:?}", compiled.violations());
+    }
+    let mut old = value.clone();
+    old["ecosystem"]["standard"]["edition"] = json!(STANDARD_EDITION);
+    assert!(resolve(&[("contract.json", old)], None).graph().is_none());
+    for version in 2..=4 {
+        let mut prior = value.clone();
+        prior["$schema"] = json!(format!("urn:fortress:schema:v{version}:module-contract"));
+        prior["schema_version"] = json!(version);
+        assert!(ModuleContract::from_json_str(&canonical(&prior)).is_err());
+    }
+    for invalid in [json!([]), json!([doc, doc]), json!([doc, records])] {
+        value["content"] = invalid;
+        assert!(ModuleContract::from_json_str(&canonical(&value)).is_err());
+    }
+    for scope in [
+        "_docs",
+        "_data",
+        "_data/document/history/part_000001",
+        "_data/document/document",
+        "_data/document_v2/history_v2",
+        "_data/dataset",
+        "_info/document",
+        "_data/../escape",
+    ] {
+        value["content"] = json!([doc]);
+        value["content"][0]["scope"] = json!(scope);
+        assert!(
+            ModuleContract::from_json_str(&canonical(&value)).is_err(),
+            "{scope}"
+        );
+    }
+    value["content"] = json!([doc]);
+    value["content"][0]["role"] = json!("document");
+    assert!(ModuleContract::from_json_str(&canonical(&value)).is_err());
+    value["content"] = json!([records]);
+    value["content"][0]["representation"]["schema"] = json!("_data/../out.json");
+    assert!(ModuleContract::from_json_str(&canonical(&value)).is_err());
+}

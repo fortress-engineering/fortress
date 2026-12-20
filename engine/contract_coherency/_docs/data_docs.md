@@ -38,6 +38,10 @@ Defines Module Contract v3 by adding explicit, closed capability/effect policy w
 
 Adds explicit native verification intent for real Feature Requirements. Empty legacy Test ID lists require that new intent; v2/v3 retain their original mandatory Test ID semantics. Intent neither observes execution nor establishes success.
 
+### [`module_contract_schema_v5.json`](../_data/module_contract_schema_v5.json)
+
+Adds collection responsibilities and representation constraints for governed content. Physical roles remain authoritative for structured Elements. A flat Element requires an explicit role. The declaration does not establish observed coverage or provenance.
+
 ### [`graph_schema_v2.json`](../_data/graph_schema_v2.json)
 
 Projects authored external verification intent separately from declared Fortress Test IDs and source-observed support. A native intent alone never completes observed or executed coverage. The historical graph v1 schema is retained unchanged.

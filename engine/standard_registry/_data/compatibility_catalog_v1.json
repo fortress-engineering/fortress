@@ -4139,6 +4139,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:schema:v5:module-contract",
+      "schema_path": "engine/contract_coherency/_data/module_contract_schema_v5.json",
+      "version": 5,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/contract_coherency/_code/contract.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "literal-authored-identity-fields",
+        "source": "engine/contract_coherency/_code/contract.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "no-model-level-content-hash-algorithm",
+        "source": null
+      }
+    },
+    {
       "schema_id": "urn:fortress:schema:v2:contract-coherency-graph",
       "schema_path": "engine/contract_coherency/_data/graph_schema_v2.json",
       "version": 2,

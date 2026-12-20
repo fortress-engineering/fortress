@@ -20,7 +20,7 @@ Invalid authored facts produce sorted typed CCG violations; supported logical co
 
 ### [`contract.rs`](../_code/contract.rs)
 
-Defines canonical Module Contract v2/v3/v4 syntax and the single repository-wide semantic compiler. Native execution intent is explicit in v4; v2/v3 retain their original mandatory Test IDs. Behavioral, semantic-policy and verification intent remain authoring facts rather than observed execution or downstream conformance conclusions.
+Defines canonical Module Contract v2 through v5 syntax and the single repository-wide semantic compiler. Draft.4 admits v5 collection declarations on both physical and logical Modules. Native execution intent is explicit from v4 onward and v2/v3 retain their original mandatory Test IDs. Behavioral, semantic-policy and verification intent remain authoring facts rather than observed execution or downstream conformance conclusions.
 
 ### [`graph.rs`](../_code/graph.rs)
 
