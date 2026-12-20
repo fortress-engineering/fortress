@@ -9,6 +9,8 @@ use fortress_core::contract_coherency::{
 };
 use fortress_core::observation::{ObservationPolicy, observe_repository};
 
+const LIVE_EDITION: &str = "1.0.0-draft.3";
+
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -31,7 +33,7 @@ fn live_ccg() -> (ContractCoherencyGraph, Vec<String>) {
         &files,
         &ContractStandardIndex::new(
             "STD-FORTRESS-ENGINEERING",
-            "1.0.0-draft.2",
+            LIVE_EDITION,
             [
                 "ARCH-DEPENDENCY-001",
                 "ARCH-OWNERSHIP-001",
@@ -89,7 +91,7 @@ fn declared_self_architecture_is_acyclic() {
     let architecture = ArchitectureManifest::from_ccg(&ccg, &paths);
     assert!(
         architecture
-            .evaluate_acyclic_dependencies("1.0.0-draft.2")
+            .evaluate_acyclic_dependencies(LIVE_EDITION)
             .expect("finding normalization must succeed")
             .is_none()
     );

@@ -299,6 +299,7 @@ fn invalid_observation_is_a_hard_finding_while_unsupported_coverage_is_explicit(
 /// Fortress requirement: AF-ARCHITECTURE-EVALUATION-0001-R03
 #[test]
 fn live_fortress_has_no_unauthorized_or_transitive_bypass_rust_edges() {
+    const LIVE_EDITION: &str = "1.0.0-draft.3";
     let root = repository_root();
     let observation = observe_repository(
         &root,
@@ -319,7 +320,7 @@ fn live_fortress_has_no_unauthorized_or_transitive_bypass_rust_edges() {
         &files,
         &ContractStandardIndex::new(
             "STD-FORTRESS-ENGINEERING",
-            EDITION,
+            LIVE_EDITION,
             [
                 "ARCH-DEPENDENCY-001",
                 "ARCH-OWNERSHIP-001",
@@ -362,8 +363,8 @@ fn live_fortress_has_no_unauthorized_or_transitive_bypass_rust_edges() {
             .collect(),
     );
     let observed = observe_rust_implementation(&input).expect("live Rust observes");
-    let realization =
-        reconcile_implementation(ccg, &observed, EDITION).expect("live reconciliation succeeds");
+    let realization = reconcile_implementation(ccg, &observed, LIVE_EDITION)
+        .expect("live reconciliation succeeds");
     let unresolved: Vec<_> = realization
         .records()
         .iter()

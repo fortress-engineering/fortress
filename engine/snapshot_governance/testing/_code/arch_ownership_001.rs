@@ -11,6 +11,8 @@ use fortress_core::contract_coherency::{
 use fortress_core::ownership::evaluate_file_ownership;
 use serde::Deserialize;
 
+const LIVE_EDITION: &str = "1.0.0-draft.3";
+
 #[derive(Deserialize)]
 struct Fixture {
     ownership: ArchitectureWire,
@@ -141,7 +143,7 @@ fn fortress_self_inventory_has_exactly_one_declared_owner() {
         &files,
         &ContractStandardIndex::new(
             "STD-FORTRESS-ENGINEERING",
-            "1.0.0-draft.2",
+            LIVE_EDITION,
             [
                 "ARCH-DEPENDENCY-001",
                 "ARCH-OWNERSHIP-001",
@@ -165,8 +167,8 @@ fn fortress_self_inventory_has_exactly_one_declared_owner() {
         .graph()
         .unwrap_or_else(|| panic!("self contracts resolve: {:#?}", resolution.violations()));
     let architecture = ArchitectureManifest::from_ccg(resolved, &paths);
-    let result = evaluate_file_ownership(&architecture, &paths, "1.0.0-draft.2")
-        .expect("evaluation completes");
+    let result =
+        evaluate_file_ownership(&architecture, &paths, LIVE_EDITION).expect("evaluation completes");
     assert!(
         result.findings().is_empty(),
         "self ownership findings: {:#?}",
