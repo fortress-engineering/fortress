@@ -36,6 +36,49 @@ def cell(truth="NO_SUPPORTED_VIOLATION", predicate="CONFORMANCE", authenticated=
 
 
 class PortableControls(unittest.TestCase):
+    def test_governed_content_is_independent_of_execution_and_bound_to_the_rule(self):
+        standard = dict(id="STD-FORTRESS-ENGINEERING", edition="1.0.0-draft.4")
+        root = dict(subject="book", payload=dict(certification_source_digest=D, governed_content_digest="content"))
+        entries = [dict(path="_data/book.md", element="data")]
+        assessment = dict(execution_scope="CONTENT_ONLY", observations={"_data/book.md": dict(status="SUBSTANTIVE")},
+                          filing=dict(violations=[], inventory=dict(entries=entries)))
+        content = dict(id="content", kind="governed_content", subject="book", result="OBSERVED",
+                       producer="fortress-governed-content", producer_semantic_version="1.5.0",
+                       evidence_class="OBSERVATION", inputs=["source", "standard"],
+                       payload=dict(standard_edition=standard["edition"], certification_source_digest=D,
+                                    assessment=assessment))
+        proof = dict(id="proof", kind="standard_rule_evaluation", subject="REPO-MODULE-001",
+                     inputs=["content"], result="PASS")
+        nodes = [dict(id="source", kind="certification_source_snapshot"), dict(id="standard", kind="standard"),
+                 content, proof]
+        rules = [dict(kind="STANDARD_RULE", subject=name, status="PASS", evidence_refs=["proof"]) for name in
+                 ("REPO-MODULE-001", "REPO-DOCS-001", "REPO-REFERENCE-001", "CONTRACT-COHERENCY-001")]
+        check = consumer.governed_content_nodes
+        self.assertEqual(check(nodes, root, standard, rules), {"content"})
+        for target, key, value in [
+                (root["payload"], "governed_content_digest", "other"),
+                (content, "inputs", ["source"]), (content, "producer_semantic_version", "unknown"),
+                (content["payload"], "certification_source_digest", "other"),
+                (content["payload"], "standard_edition", "1.0.0-draft.3"),
+                (proof, "inputs", []), (rules[0], "evidence_refs", []),
+                (assessment, "execution_scope", "EXECUTABLE"), (assessment, "observations", {}),
+                (entries[0], "element", "code"), (assessment["observations"]["_data/book.md"], "status", "INVALID")]:
+            before = target[key]
+            target[key] = value
+            with self.assertRaises(consumer.Invalid):
+                check(nodes, root, standard, rules)
+            target[key] = before
+        with self.assertRaises(consumer.Invalid):
+            check(nodes, root, standard, rules + [dict(kind="FEATURE_REQUIREMENT", subject="test")])
+        with self.assertRaises(consumer.Invalid):
+            check(nodes[:2], root, standard, rules)
+        root["payload"]["test_execution_digest"] = "suite"
+        with self.assertRaises(consumer.Invalid):
+            check(nodes, root, standard, rules)
+        assessment["execution_scope"] = "EXECUTABLE"
+        self.assertEqual(check(nodes, root, standard, rules), {"content"})
+
+
     def test_native_authority_summary_and_required_edges_are_consistent(self):
         def fixture(omit_edge=False):
             def node(kind, subject, category, inputs, payload):

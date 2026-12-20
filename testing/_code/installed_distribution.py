@@ -85,6 +85,38 @@ def snapshot(root):
             for p in root.rglob("*") if p.is_file()}
 
 
+def publication_evidence(run, exe, slot, results, environment, predicate):
+    """A real installed publication requires no Cargo workspace or invented execution."""
+    subject = results / "governed publication"
+    chapter = subject / "_data/document/origins.md"
+    chapter.parent.mkdir(parents=True)
+    chapter.write_bytes(b"# Origins\n\nThis chapter describes the first edition.\n")
+    request = results / "publication-request.json"
+    request.write_text(json.dumps(dict(mode="CANONICAL", project_id="PF-BOOK", display_name="Book")), encoding="utf-8")
+    proposal = results / "publication-proposal.json"
+    run(exe, "init", subject, "--request", request, "--output", proposal, environment=environment)
+    actual = json.loads(run(exe, "init", "apply", subject, "--proposal", proposal, environment=environment))
+    assert actual["reconciliation"]["status"] == "EXACT_MATCH_UNVERIFIED"
+    output = results / "publication-bundle"
+    graph = results / "publication-graph.json"
+    certificate = json.loads(run(exe, "certify", subject, "--format", "json", "--evidence-output", graph,
+                                 "--bundle-output", output, "--predicate-type", predicate, environment=environment))
+    assert certificate["status"] == "PASS"
+    evidence = json.loads(graph.read_bytes())
+    root, = [n for n in evidence["nodes"] if n["kind"] == "certification_root"]
+    assert "test_execution_digest" not in root["payload"] and "governed_content_digest" in root["payload"]
+    checked = json.loads(run(sys.executable, "-I", "-B", slot/"share/verify_bundle.py", output,
+                             "--predicate-type", predicate))
+    cli = json.loads(run(exe, "bundle", "verify", output, "--predicate-type", predicate,
+                        environment=environment | {"FORTRESS_VERIFIER_PYTHON":sys.executable}))
+    assert checked == cli and checked["integrity"] == "VERIFIED" and checked["authenticity"] == "UNVERIFIED"
+    chapter.write_bytes(b"# Origins\n\nThe [next chapter](absent.md) is missing.\n")
+    audit = json.loads(run(exe, "audit", subject, "--format", "json", environment=environment, success=(1,)))
+    assert any(f["rule_id"] == "REPO-MODULE-001" and f["location"]["path"] == "_data/document/origins.md"
+               for f in audit["findings"])
+    return {"content_only": "PASS", "independent_replay": checked["integrity"], "broken_reference": "DETECTED"}
+
+
 def selected_external_evidence(run, exe, slot, results):
     """Exercise a real explicitly selected import and the standalone public consumer."""
     root = results / "external evidence project"
@@ -1019,6 +1051,7 @@ def execute(package, results, history=None, go_tool=None, command_cases=None):
     run(exe,"init",native,"--project-id","PF-DISTRIBUTION-FIXTURE","--display-name","Distribution Fixture","--output",proposal)
     # The system temp directory can be on a different volume from the fixture.
     storage = env | {"FORTRESS_EXECUTION_STORAGE_DIR": str(results / "migration-storage")}
+    publication = publication_evidence(run, exe, slot, results, storage, predicate)
     observed_bootstrap = json.loads(run(exe,"init","apply",native,"--proposal",proposal,environment=storage))
     assert observed_bootstrap["certification"] == "NOT_ESTABLISHED"
     assert all(snapshot(native)[name] == digest for name,digest in native_bytes.items())
@@ -1028,7 +1061,7 @@ def execute(package, results, history=None, go_tool=None, command_cases=None):
     (results/"result.json").write_text(json.dumps({"status":"PASS","manifest_sha256":expected,
         "source_commit":m["source_commit"],"target":m["target"],"installed_executable_sha256":distribution.hash_file(exe)[1],
         "fixture_source_ref":edition["source_ref"],"runtime_path":"isolated empty working directory",
-        "source_unchanged":True,"bootstrap_preserved_source":True,"mcp":"PASS","optional_verifier":evidence_state,
+        "source_unchanged":True,"bootstrap_preserved_source":True,"publication":publication,"mcp":"PASS","optional_verifier":evidence_state,
         "extension_kits":extensions,"external_evidence":external_evidence,
         "python_lexical_worker":python_worker,"python_scalar_worker":python_scalar,
         "python_environment_worker":python_environment,"go_environment_worker":go_environment,

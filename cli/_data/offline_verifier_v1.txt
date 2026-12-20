@@ -495,6 +495,76 @@ def external_certification_check(artifacts, nodes):
                 "INCONSISTENT_RESULT", "external execution verdict differs")
 
 
+def governed_content_nodes(nodes, root, standard, obligations):
+    """Verify retained observations and their edges without asserting factual truth."""
+    content = [n for n in nodes if n["kind"] == "governed_content"]
+    payload = root["payload"]
+    selected = standard == {"id": "STD-FORTRESS-ENGINEERING", "edition": "1.0.0-draft.4"}
+    native = "test_execution_digest" in payload
+    if not content:
+        require("governed_content_digest" not in payload and (native or not selected),
+                "MISSING_REFERENCE", "content support absent")
+        return set()
+    require(selected and len(content) == 1, "BINDING_MISMATCH", "unexpected governed content")
+    node = content[0]
+    ref = node["id"]
+    require(payload.get("governed_content_digest") == ref and node["subject"] == root["subject"]
+            and node["result"] == "OBSERVED" and node["evidence_class"] == "OBSERVATION"
+            and node["producer"] == "fortress-governed-content"
+            and node["producer_semantic_version"] in {"1.0.0","1.1.0","1.2.0","1.3.0","1.4.0","1.5.0"},
+            "BINDING_MISMATCH", "content observation identity differs")
+    closed(node["payload"], "assessment certification_source_digest standard_edition")
+    authority = {n["id"] for n in nodes if n["kind"] in ("certification_source_snapshot", "standard")}
+    require(len(authority) == 2 and set(node["inputs"]) == authority
+            and node["payload"]["certification_source_digest"] == payload["certification_source_digest"]
+            and node["payload"]["standard_edition"] == standard["edition"],
+            "BINDING_MISMATCH", "content source or edition differs")
+    assessment = node["payload"]["assessment"]
+    require(isinstance(assessment, dict) and assessment.get("execution_scope") ==
+            ("EXECUTABLE" if native else "CONTENT_ONLY"), "INCONSISTENT_RESULT", "content execution scope differs")
+    facts = assessment.get("observations")
+    require(isinstance(facts, dict) and facts and all(isinstance(f, dict) for f in facts.values()),
+            "MISSING_REFERENCE", "empty or malformed content observations")
+    proof = [n for n in nodes if n["kind"] == "standard_rule_evaluation" and n["subject"] == "REPO-MODULE-001"]
+    rule = [o for o in obligations if o["kind"] == "STANDARD_RULE" and o["subject"] == "REPO-MODULE-001"]
+    require(len(proof) == len(rule) == 1 and ref in proof[0]["inputs"] and proof[0]["id"] in rule[0]["evidence_refs"],
+            "MISSING_REFERENCE", "content evaluation edge absent")
+    if not native:
+        required = {"REPO-MODULE-001", "REPO-DOCS-001", "REPO-REFERENCE-001", "CONTRACT-COHERENCY-001"}
+        require(required <= {o["subject"] for o in obligations if o["kind"] == "STANDARD_RULE"}
+                and not any(o["kind"] in {"FEATURE_REQUIREMENT", "BEHAVIORAL_REALIZATION",
+                                         "BEHAVIORAL_VERIFICATION", "ENVIRONMENTAL_VERIFICATION"} for o in obligations),
+                "MISSING_REFERENCE", "content-only scope conflicts with obligations")
+    if rule[0]["status"] == "PASS":
+        filing = assessment["filing"]
+        entries = filing["inventory"]["entries"]
+        paths = {entry["path"] for entry in entries if entry["element"] in ("data", "info")}
+        kinds = {"SUBSTANTIVE", "SCHEMA", "RECORD", "EXTERNAL", "DERIVED_INDEX"}
+        if native:
+            kinds.add("NATIVE_BUILD_INPUT")
+        else:
+            require(any(f.get("status") in {"SUBSTANTIVE", "RECORD", "EXTERNAL"} for f in facts.values()),
+                    "MISSING_REFERENCE", "content-only inventory has no substantive observation")
+        require(proof[0]["result"] == "PASS" and not filing["violations"] and paths == set(facts)
+                and all(f.get("status") in kinds for f in facts.values())
+                and (native or not any(entry["element"] == "code" for entry in entries)),
+                "INCONSISTENT_RESULT", "content scope does not support the filing verdict")
+        for fact in facts.values():
+            if fact["status"] == "EXTERNAL":
+                require(facts.get(fact["manifest"], {}).get("status") == "RECORD",
+                        "MISSING_REFERENCE", "external original lacks a record binding")
+            if fact["status"] == "DERIVED_INDEX":
+                require(fact["inputs"] and all(facts.get(path, {}).get("status") == "RECORD"
+                                               for path in fact["inputs"]),
+                        "MISSING_REFERENCE", "derived index lacks observed inputs")
+            if fact["status"] == "RECORD":
+                require(facts.get(fact["schema"], {}).get("status") == "SCHEMA"
+                        and all(facts.get(path, {}).get("status") == "RECORD"
+                                for targets in fact.get("references", {}).values() for path in targets),
+                        "MISSING_REFERENCE", "record schema or reference absent")
+    return {ref}
+
+
 def graph_check(graph, certification, graph_bytes, binding):
     closed(graph, "$schema schema_version subject standard profile nodes root_obligations coverage provenance")
     closed(graph["standard"], "id edition")
@@ -542,6 +612,7 @@ def graph_check(graph, certification, graph_bytes, binding):
             "BINDING_MISMATCH", "native root authority differs from graph")
     profile_node = native_authority_nodes(nodes, graph, root, binding)
     suite_roots, native_failed = native_execution_nodes(by_id, root, binding, certification["obligations"])
+    content_roots = governed_content_nodes(nodes, root, graph["standard"], certification["obligations"])
     states = []
     obligation_ids=set()
     for obligation in certification["obligations"]:
@@ -569,7 +640,7 @@ def graph_check(graph, certification, graph_bytes, binding):
     trusted = root["payload"]["trusted_assertion_dependencies"]
     require(len(trusted) == len(set(trusted)) and all(ref in by_id and by_id[ref]["evidence_class"] == "TRUSTED_ASSERTION" for ref in trusted),
             "MISSING_REFERENCE", "trusted assertion dependency differs")
-    require(set(root["inputs"]) == {n["id"] for n in wrappers} | set(trusted) | suite_roots
+    require(set(root["inputs"]) == {n["id"] for n in wrappers} | set(trusted) | suite_roots | content_roots
             and certification["trusted_assertion_dependencies"] == [by_id[ref]["subject"] for ref in trusted],
             "MISSING_REFERENCE", "certification trust closure differs")
     summary = {state.lower(): states.count(state) for state in ["PASS", "FAIL", "STALE", "MISSING", "INVALID"]}
