@@ -1888,12 +1888,28 @@ pub(crate) fn passive_markdown(bytes: &[u8]) -> bool {
     {
         return false;
     }
-    !Parser::new_ext(source, Options::all()).any(|event| {
-        matches!(
-            event,
-            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::CodeBlock(_))
-        )
-    })
+    // Markdown also parses complete programs as paragraphs. Unquoted
+    // source delimiters make a passive reading uncertain. Inline code
+    // spans are literal examples, never evidence of execution.
+    let mut open = false;
+    for event in Parser::new_ext(source, Options::all()) {
+        match event {
+            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::CodeBlock(_)) => {
+                return false;
+            }
+            Event::Text(text) => {
+                open |= text.contains('{');
+                if (open && text.contains('}'))
+                    || text.contains("!(")
+                    || text.trim_start().starts_with("#!")
+                {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 pub(crate) enum PublicationError {

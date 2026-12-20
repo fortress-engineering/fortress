@@ -17,8 +17,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fortress_core::affected_analysis::{IncrementalCacheState, ProjectionKind};
 use fortress_core::audit::{
-    RepositoryProjectionCache, audit_repository, compile_repository_affected_analysis,
-    compile_repository_bfg, compile_repository_ccg,
+    CertificationPreparation, RepositoryProjectionCache, audit_repository,
+    compile_repository_affected_analysis, compile_repository_bfg, compile_repository_ccg,
     compile_repository_certification_bundle_with_evidence,
     compile_repository_environmental_analysis,
     compile_repository_go_certification_bundle_with_evidence,
@@ -26,8 +26,8 @@ use fortress_core::audit::{
     compile_repository_realized_bfg, compile_repository_reference_resolution,
     compile_repository_semantic_analysis, compile_repository_semantic_conformance,
     compile_repository_source_artifact_model, compile_repository_state_effect_analysis,
-    inspect_repository_modules, prepare_repository_certification_source,
-    prepare_repository_projection_cache, prepare_repository_rust_test_inventory,
+    inspect_repository_modules, prepare_repository_certification,
+    prepare_repository_certification_source, prepare_repository_projection_cache,
 };
 use fortress_core::bootstrap::{
     BootstrapDiscoveryOptions, BootstrapProposal, apply_repository_bootstrap,
@@ -1198,7 +1198,7 @@ fn run_certify<O: Write, E: Write>(
             return Ok(EXIT_USAGE);
         }
     };
-    let selected = selection.as_ref().map(|inputs| (inputs, &mut policy));
+    let mut selected = selection.as_ref().map(|inputs| (inputs, &mut policy));
     let (bundle, go_review) = if let Some(host) = request.go_host.as_ref() {
         match compile_go_certification_request(&request, host, selected, error) {
             Ok(value) => value,
@@ -1213,7 +1213,7 @@ fn run_certify<O: Write, E: Write>(
             }
         }
     } else {
-        let inventory = if let Some(command) = &command_host {
+        let preparation = if let Some(command) = &command_host {
             command
                 .run(&request.root, |host, launch| {
                     fortress_core::audit::go_commands::prepare_rust_suite(
@@ -1222,77 +1222,89 @@ fn run_certify<O: Write, E: Write>(
                         launch,
                     )
                 })
-                .map(|(before, tests, bytes)| (before, tests, Some(bytes)))
+                .map(|(before, tests, bytes)| {
+                    (CertificationPreparation::Rust(before, tests), Some(bytes))
+                })
         } else {
-            prepare_repository_rust_test_inventory(&request.root)
-                .map(|(before, tests)| (before, tests, None))
-                .map_err(|e| e.to_string())
+            prepare_repository_certification(
+                &request.root,
+                selected
+                    .as_mut()
+                    .map(|(inputs, policy)| (*inputs, &mut **policy)),
+            )
+            .map(|outcome| (outcome, None))
+            .map_err(|e| e.to_string())
         };
-        let (before, tests, fixture) = match inventory {
+        let (outcome, fixture) = match preparation {
             Ok(value) => value,
             Err(message) => {
                 writeln!(error, "certification source preparation failed: {message}")?;
                 return Ok(EXIT_USAGE);
             }
         };
-        let execution = match controlled_cargo(
-            &request.root,
-            &before,
-            &tests,
-            None,
-            fixture.as_deref(),
-            error,
-        ) {
-            Ok(Some(execution)) => execution,
-            Ok(None) => return Ok(EXIT_USAGE),
-            Err(cause) => {
-                writeln!(error, "Rust certification execution failed: {cause}")?;
-                return Ok(EXIT_USAGE);
-            }
-        };
-        let after = match prepare_repository_certification_source(&request.root) {
-            Ok(value) => value,
-            Err(source_error) => {
-                writeln!(
-                    error,
-                    "post-execution certification source preparation failed: {source_error}"
-                )?;
-                return Ok(EXIT_USAGE);
-            }
-        };
-        if before != after {
-            writeln!(
-                error,
-                "certification source or test inventory changed during local execution"
-            )?;
-            return Ok(EXIT_USAGE);
-        }
-        let compilation = if let Some(command) = command_host {
-            command.run(&request.root, |host, launch| {
-                fortress_core::audit::go_commands::certify(
+        match outcome {
+            CertificationPreparation::Content(bundle) => (*bundle, Vec::new()),
+            CertificationPreparation::Rust(before, tests) => {
+                let execution = match controlled_cargo(
                     &request.root,
-                    host,
-                    launch,
-                    execution,
-                    selected,
-                )
-            })
-        } else {
-            compile_repository_certification_bundle_with_evidence(
-                &request.root,
-                execution,
-                selected,
-            )
-            .map_err(|e| e.to_string())
-        };
-        match compilation {
-            Ok(value) => (value, Vec::new()),
-            Err(certification_error) => {
-                writeln!(
+                    &before,
+                    &tests,
+                    None,
+                    fixture.as_deref(),
                     error,
-                    "certification compilation failed: {certification_error}"
-                )?;
-                return Ok(EXIT_USAGE);
+                ) {
+                    Ok(Some(execution)) => execution,
+                    Ok(None) => return Ok(EXIT_USAGE),
+                    Err(cause) => {
+                        writeln!(error, "Rust certification execution failed: {cause}")?;
+                        return Ok(EXIT_USAGE);
+                    }
+                };
+                let after = match prepare_repository_certification_source(&request.root) {
+                    Ok(value) => value,
+                    Err(source_error) => {
+                        writeln!(
+                            error,
+                            "post-execution certification source preparation failed: {source_error}"
+                        )?;
+                        return Ok(EXIT_USAGE);
+                    }
+                };
+                if before != after {
+                    writeln!(
+                        error,
+                        "certification source or test inventory changed during local execution"
+                    )?;
+                    return Ok(EXIT_USAGE);
+                }
+                let compilation = if let Some(command) = command_host {
+                    command.run(&request.root, |host, launch| {
+                        fortress_core::audit::go_commands::certify(
+                            &request.root,
+                            host,
+                            launch,
+                            execution,
+                            selected,
+                        )
+                    })
+                } else {
+                    compile_repository_certification_bundle_with_evidence(
+                        &request.root,
+                        execution,
+                        selected,
+                    )
+                    .map_err(|e| e.to_string())
+                };
+                match compilation {
+                    Ok(value) => (value, Vec::new()),
+                    Err(certification_error) => {
+                        writeln!(
+                            error,
+                            "certification compilation failed: {certification_error}"
+                        )?;
+                        return Ok(EXIT_USAGE);
+                    }
+                }
             }
         }
     };

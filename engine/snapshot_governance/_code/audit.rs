@@ -4560,6 +4560,77 @@ pub fn compile_repository_certification_bundle(
     compile_repository_certification_bundle_with_evidence(root, suite_execution, None)
 }
 
+/// Ordinary certification either needs controlled execution or has proven
+/// that the subject has no executable responsibility.
+pub enum CertificationPreparation {
+    /// Execute and recheck the exact source inventory before compilation.
+    Rust(
+        CertificationSourceIdentity,
+        Vec<crate::rust_test_analyzer::RustTestFact>,
+    ),
+    /// Complete products from verified content obligations.
+    Content(Box<RepositoryCertificationBundle>),
+}
+
+/// Prepare ordinary certification from one observed repository.
+///
+/// # Errors
+/// Refuses ambiguous content scope, unverified authority and invalid projections.
+pub fn prepare_repository_certification(
+    root: impl AsRef<Path>,
+    selection: Option<ProviderSelection<'_>>,
+) -> Result<CertificationPreparation, AuditError> {
+    let mut measurements = EvaluationPhaseRecorder::new();
+    let prepared = prepare_audit(root.as_ref())?;
+    measurements.record("source_preparation");
+    if prepared.standard.bundle.edition() != crate::standard::CONTENT_EDITION
+        || !prepared.ownerships.is_empty()
+        || !prepared.native_source_ownerships.is_empty()
+        || !prepared.rust_tests.is_empty()
+    {
+        let (source, tests) = prepared_rust_test_inventory(prepared);
+        return Ok(CertificationPreparation::Rust(source, tests));
+    }
+    let stack = compile_transient_certification_stack(prepared, &mut measurements)?;
+    let source = certification_identity_from_tests(&stack.observed_files, &stack.rust_tests);
+    let assessment = stack.evaluation.content().ok_or_else(|| {
+        AuditError::ContractState("content-only applicability is not established".into())
+    })?;
+    // Physical Code also requires execution when no tests or explicit
+    // ownership claims were discovered during initial preparation.
+    if assessment.execution_scope == crate::placement::ExecutionScope::Executable {
+        return Ok(CertificationPreparation::Rust(source, stack.rust_tests));
+    }
+    if assessment.execution_scope != crate::placement::ExecutionScope::ContentOnly
+        || assessment.observations.is_empty()
+    {
+        return Err(AuditError::ContractState(
+            "content-only applicability is not established".into(),
+        ));
+    }
+    if !stack.rust_tests.is_empty()
+        || !source.eligible_test_ids.is_empty()
+        || !source.ignored_test_ids.is_empty()
+    {
+        return Err(AuditError::Certification(
+            CertificationError::InvalidSuiteExecution,
+        ));
+    }
+    let mut bundle = certification_bundle_from_stack_with_suite(
+        &stack,
+        assessment,
+        &source,
+        selection.map(|inputs| (root.as_ref(), inputs)),
+        |input, _, _, pending| {
+            crate::certification::compile_content_certification(input, pending)
+                .map_err(AuditError::Certification)
+        },
+    )?;
+    measurements.record("certification_products_and_serialization");
+    bundle.phase_measurements = measurements.finish();
+    Ok(CertificationPreparation::Content(Box::new(bundle)))
+}
+
 /// Use the same explicit input selection and host admission as State View.
 /// Native suite coverage remains independently mandatory.
 ///
@@ -5433,12 +5504,26 @@ fn certification_bundle_from_stack_with_suite<S: Serialize>(
     let verification_bindings =
         certification_verification_bindings(&stack.ccg, &stack.observed_files)?;
     let trusted_assertions = certification_trusted_assertions(stack)?;
-    let profile_bytes = stack
+    let supplied = stack
         .observed_files
-        .get("engine/standard_registry/_data/cert_full_snapshot_v1.json")
-        .ok_or_else(|| {
-            AuditError::ContractState("missing CERT-FULL-SNAPSHOT-V1 authority".into())
-        })?;
+        .get("engine/standard_registry/_data/cert_full_snapshot_v1.json");
+    let profile_bytes = if stack.standard.edition() == crate::standard::CONTENT_EDITION {
+        let installed = crate::standard::INSTALLED_CERTIFICATION_PROFILE;
+        if stack.standard.digest() != installed_edition(Some(CONTENT_MANIFEST))?.bundle.digest()
+            || supplied.is_some_and(|bytes| bytes.as_slice() != installed)
+        {
+            return Err(AuditError::ContractState(
+                "content Standard or profile differs from installed authority".into(),
+            ));
+        }
+        installed
+    } else {
+        supplied
+            .ok_or_else(|| {
+                AuditError::ContractState("missing CERT-FULL-SNAPSHOT-V1 authority".into())
+            })?
+            .as_slice()
+    };
     crate::wire::reject_duplicate_json_keys_bytes(profile_bytes)
         .map_err(CertificationError::Json)
         .map_err(AuditError::Certification)?;
@@ -10418,6 +10503,53 @@ fn selected_manifest(files: &BTreeMap<String, Vec<u8>>) -> Option<&'static str> 
     }
 }
 
+fn installed_edition(selected: Option<&str>) -> Result<LoadedStandard, AuditError> {
+    let mut sources = INSTALLED_STANDARD_RULE_SOURCES.to_vec();
+    let (path, manifest_source) = if let Some(selected) = selected {
+        for rule in &mut sources {
+            if rule.0 == "engine/architecture_evaluation/_data/realization_rule.json" {
+                *rule = (
+                    "engine/architecture_evaluation/_data/realization_rule_v2.json",
+                    crate::architecture_realization::COMMAND_REALIZATION_RULE_SOURCE,
+                );
+            } else if selected == CONTENT_MANIFEST
+                && rule.0 == "engine/snapshot_governance/_data/module_rule.json"
+            {
+                *rule = (
+                    "engine/snapshot_governance/_data/module_rule_v2.json",
+                    crate::placement::CONTENT_MODULE_RULE_SOURCE,
+                );
+            }
+        }
+        if selected == CONTENT_MANIFEST {
+            (CONTENT_MANIFEST, crate::standard::CONTENT_STANDARD_MANIFEST)
+        } else {
+            (COMMAND_MANIFEST, crate::standard::COMMAND_STANDARD_MANIFEST)
+        }
+    } else {
+        (DEFAULT_MANIFEST, installed_standard_manifest())
+    };
+    let manifest = LoadedDocument {
+        path: path.into(),
+        bytes: manifest_source.as_bytes().to_vec(),
+    };
+    let rules = sources
+        .iter()
+        .map(|(path, source)| LoadedDocument {
+            path: (*path).into(),
+            bytes: source.as_bytes().to_vec(),
+        })
+        .collect::<Vec<_>>();
+    let bundle = StandardBundle::from_json_documents(manifest_source, &sources)
+        .map_err(AuditError::Standard)?;
+    Ok(LoadedStandard {
+        manifest,
+        rules,
+        bundle,
+        subject_bound: false,
+    })
+}
+
 fn load_standard(
     observed_files: &BTreeMap<String, Vec<u8>>,
     subject_authority_enabled: bool,
@@ -10436,50 +10568,7 @@ fn load_standard(
         _ => manifest_path,
     };
     let Some(manifest_path) = manifest_path else {
-        let mut sources = INSTALLED_STANDARD_RULE_SOURCES.to_vec();
-        let (path, manifest_source) = if let Some(selected) = selected {
-            for rule in &mut sources {
-                if rule.0 == "engine/architecture_evaluation/_data/realization_rule.json" {
-                    *rule = (
-                        "engine/architecture_evaluation/_data/realization_rule_v2.json",
-                        crate::architecture_realization::COMMAND_REALIZATION_RULE_SOURCE,
-                    );
-                } else if selected == CONTENT_MANIFEST
-                    && rule.0 == "engine/snapshot_governance/_data/module_rule.json"
-                {
-                    *rule = (
-                        "engine/snapshot_governance/_data/module_rule_v2.json",
-                        crate::placement::CONTENT_MODULE_RULE_SOURCE,
-                    );
-                }
-            }
-            if selected == CONTENT_MANIFEST {
-                (CONTENT_MANIFEST, crate::standard::CONTENT_STANDARD_MANIFEST)
-            } else {
-                (COMMAND_MANIFEST, crate::standard::COMMAND_STANDARD_MANIFEST)
-            }
-        } else {
-            (DEFAULT_MANIFEST, installed_standard_manifest())
-        };
-        let manifest = LoadedDocument {
-            path: path.into(),
-            bytes: manifest_source.as_bytes().to_vec(),
-        };
-        let rules = sources
-            .iter()
-            .map(|(path, source)| LoadedDocument {
-                path: (*path).into(),
-                bytes: source.as_bytes().to_vec(),
-            })
-            .collect::<Vec<_>>();
-        let bundle = StandardBundle::from_json_documents(manifest_source, &sources)
-            .map_err(AuditError::Standard)?;
-        return Ok(LoadedStandard {
-            manifest,
-            rules,
-            bundle,
-            subject_bound: false,
-        });
+        return installed_edition(selected);
     };
     let manifest = observed_document(observed_files, &manifest_path)?;
     let manifest_source = manifest.source()?;

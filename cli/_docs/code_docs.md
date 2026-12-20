@@ -113,6 +113,13 @@ draft.3 named-file commands without running tests. The same selection on
 files and simultaneous workspace selection. Use the workspace hosts for
 governed Go test execution. A command observation supplies no test result.
 
+For a Draft.4 publication or dataset, ordinary `certify PROJECT` uses the
+installed Standard and full Snapshot profile. When the complete inventory
+establishes supported content without executable responsibilities, the
+Evidence Graph records `governed_content_digest` and omits test execution.
+This establishes scoped engineering checks only. Unresolved classification
+cannot grant an execution waiver. Hybrid projects retain native obligations.
+
 The external host pins the analyzer, compiler, SDK and exact build record.
 Its independent inventory pin covers the compact, recursively key-sorted UTF-8
 JSON object containing `groups` and `tools_archive`. The host must establish

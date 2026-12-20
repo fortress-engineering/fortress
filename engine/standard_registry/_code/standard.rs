@@ -15,6 +15,8 @@ use crate::identity::{RuleId, RuleIdError, StableId, StableIdError};
 #[path = "compatibility.rs"]
 pub mod compatibility;
 
+pub(crate) const INSTALLED_CERTIFICATION_PROFILE: &[u8] =
+    include_bytes!("../_data/cert_full_snapshot_v1.json");
 pub(crate) const CONTENT_EDITION: &str = "1.0.0-draft.4";
 pub(crate) const CONTENT_STANDARD_MANIFEST: &str =
     include_str!("../_data/standard_manifest_v4.json");

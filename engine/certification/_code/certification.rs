@@ -1210,7 +1210,7 @@ pub fn compile_certification(
         input,
         None,
         &ExternalRequirements::new(),
-        &NativeSuiteFacts::from_rust(&input.suite_execution),
+        Some(&NativeSuiteFacts::from_rust(&input.suite_execution)),
         None,
     )
 }
@@ -1227,7 +1227,7 @@ pub fn compile_certification_go(
         input,
         None,
         &ExternalRequirements::new(),
-        &NativeSuiteFacts::from_go(&input.suite_execution),
+        Some(&NativeSuiteFacts::from_go(&input.suite_execution)),
         None,
     )
 }
@@ -1282,7 +1282,7 @@ pub(crate) fn compile_certification_go_with_pending_native(
         input,
         provider.map(|(_, _, envelope)| envelope),
         pending,
-        &NativeSuiteFacts::from_go(&input.suite_execution),
+        Some(&NativeSuiteFacts::from_go(&input.suite_execution)),
         None,
     )
 }
@@ -1341,7 +1341,7 @@ pub(crate) fn compile_certification_go_with_reconciled_provider(
         input,
         Some(envelope),
         pending,
-        &NativeSuiteFacts::from_go(&input.suite_execution),
+        Some(&NativeSuiteFacts::from_go(&input.suite_execution)),
         secondary.as_ref(),
     )
 }
@@ -1400,7 +1400,7 @@ pub(crate) fn compile_certification_with_pending_native(
         input,
         provider.map(|(_, _, envelope)| envelope),
         pending,
-        &NativeSuiteFacts::from_rust(&input.suite_execution),
+        Some(&NativeSuiteFacts::from_rust(&input.suite_execution)),
         None,
     )
 }
@@ -1540,19 +1540,45 @@ pub(crate) fn external_requirements<'a>(
     Ok(result)
 }
 
+/// Only the shared snapshot evaluator establishes positive content-only scope.
+pub(crate) fn compile_content_certification<S: Serialize>(
+    input: &CertificationInput<S>,
+    pending: &ExternalRequirements,
+) -> Result<CertificationProducts, CertificationError> {
+    if input.standard.edition != crate::standard::CONTENT_EDITION
+        || !pending.is_empty()
+        || !input.requirements.is_empty()
+        || !input.behavioral_realizations.is_empty()
+        || !input.generated_verification.is_empty()
+        || !input.verification_bindings.is_empty()
+        || ![
+            "REPO-MODULE-001",
+            "REPO-DOCS-001",
+            "REPO-REFERENCE-001",
+            "CONTRACT-COHERENCY-001",
+        ]
+        .iter()
+        .all(|id| input.applicable_rules.iter().any(|rule| rule == id))
+    {
+        return Err(CertificationError::InvalidSuiteExecution);
+    }
+    compile_certification_internal(input, None, pending, None, None)
+}
+
 #[allow(clippy::too_many_lines)]
 fn compile_certification_internal<S: Serialize>(
     input: &CertificationInput<S>,
     provider: Option<&crate::provider::EvidenceEnvelope>,
     external: &ExternalRequirements,
-    suite_facts: &NativeSuiteFacts<'_>,
+    suite_facts: Option<&NativeSuiteFacts<'_>>,
     cargo: Option<&(&RustSuiteExecution, crate::provider::EvidenceEnvelope)>,
 ) -> Result<CertificationProducts, CertificationError> {
     input.profile.validate()?;
     if !input.applicable_rules.is_empty() && !is_strictly_sorted(&input.applicable_rules) {
         return Err(CertificationError::NonCanonicalApplicableRules);
     }
-    let suite_current = suite_facts.certification_source_digest == input.source_digest;
+    let suite_current =
+        suite_facts.is_some_and(|facts| facts.certification_source_digest == input.source_digest);
 
     let profile_identity = ProfileIdentity {
         id: input.profile.id.clone(),
@@ -1777,66 +1803,91 @@ fn compile_certification_internal<S: Serialize>(
     }
 
     let mut test_refs = BTreeMap::new();
-    let suite_ref = append_native_suite(
-        &input.project_id,
-        &source_ref,
-        &input.suite_execution,
-        provider,
-        suite_facts,
-        &mut nodes,
-        &mut test_refs,
-    )?;
-    let mut passed = suite_facts.passed;
-    let mut eligible: BTreeSet<&str> = suite_facts
-        .eligible_test_ids
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let mut ignored: BTreeSet<&str> = suite_facts
-        .ignored_test_ids
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let suite_ref = if let Some((execution, envelope)) = cargo {
-        if execution
-            .eligible_test_ids
-            .iter()
-            .chain(&execution.ignored_test_ids)
-            .any(|id| eligible.contains(id.as_str()) || ignored.contains(id.as_str()))
-        {
-            return Err(CertificationError::ContradictoryTestEligibility);
-        }
-        eligible.extend(execution.eligible_test_ids.iter().map(String::as_str));
-        ignored.extend(execution.ignored_test_ids.iter().map(String::as_str));
-        let rust_ref = append_native_suite(
+    let (suite_ref, content_ref, eligible, ignored, passed) = if let Some(suite_facts) = suite_facts
+    {
+        let suite_ref = append_native_suite(
             &input.project_id,
             &source_ref,
-            *execution,
-            Some(envelope),
-            &NativeSuiteFacts::from_rust(execution),
+            &input.suite_execution,
+            provider,
+            suite_facts,
             &mut nodes,
             &mut test_refs,
         )?;
-        passed &= execution.passed;
-        let collection = EvidenceNode::new(
-            "native_suite_collection",
-            &input.project_id,
-            if passed {
-                EvidenceResult::Pass
-            } else {
-                EvidenceResult::Fail
-            },
-            vec![suite_ref, rust_ref],
-            "fortress-certification",
-            CERTIFICATION_SEMANTIC_VERSION,
-            EvidenceClass::Aggregate,
-            json!({"certification_source_digest":input.source_digest}),
-        )?;
-        let id = collection.id.clone();
-        nodes.push(collection);
-        id
+        let mut passed = suite_facts.passed;
+        let mut eligible: BTreeSet<&str> = suite_facts
+            .eligible_test_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut ignored: BTreeSet<&str> = suite_facts
+            .ignored_test_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let suite_ref = if let Some((execution, envelope)) = cargo {
+            if execution
+                .eligible_test_ids
+                .iter()
+                .chain(&execution.ignored_test_ids)
+                .any(|id| eligible.contains(id.as_str()) || ignored.contains(id.as_str()))
+            {
+                return Err(CertificationError::ContradictoryTestEligibility);
+            }
+            eligible.extend(execution.eligible_test_ids.iter().map(String::as_str));
+            ignored.extend(execution.ignored_test_ids.iter().map(String::as_str));
+            let rust_ref = append_native_suite(
+                &input.project_id,
+                &source_ref,
+                *execution,
+                Some(envelope),
+                &NativeSuiteFacts::from_rust(execution),
+                &mut nodes,
+                &mut test_refs,
+            )?;
+            passed &= execution.passed;
+            let collection = EvidenceNode::new(
+                "native_suite_collection",
+                &input.project_id,
+                if passed {
+                    EvidenceResult::Pass
+                } else {
+                    EvidenceResult::Fail
+                },
+                vec![suite_ref, rust_ref],
+                "fortress-certification",
+                CERTIFICATION_SEMANTIC_VERSION,
+                EvidenceClass::Aggregate,
+                json!({"certification_source_digest":input.source_digest}),
+            )?;
+            let id = collection.id.clone();
+            nodes.push(collection);
+            id
+        } else {
+            suite_ref
+        };
+        (Some(suite_ref), None, eligible, ignored, passed)
     } else {
-        suite_ref
+        let content = EvidenceNode::new(
+            "governed_content",
+            &input.project_id,
+            EvidenceResult::Observed,
+            vec![source_ref.clone(), standard_ref.clone()],
+            "fortress-governed-content",
+            "1.0.0",
+            EvidenceClass::Observation,
+            json!({"certification_source_digest":input.source_digest,
+                "standard_edition":input.standard.edition,"assessment":input.suite_execution}),
+        )?;
+        let reference = content.id.clone();
+        nodes.push(content);
+        (
+            None,
+            Some(reference),
+            BTreeSet::new(),
+            BTreeSet::new(),
+            false,
+        )
     };
 
     let expected_rules = input
@@ -1857,6 +1908,9 @@ fn compile_certification_internal<S: Serialize>(
     for rule in sorted_rules(&input.rules)? {
         let mut refs = artifact_refs.values().cloned().collect::<Vec<_>>();
         refs.push(standard_ref.clone());
+        if rule.rule_id == "REPO-MODULE-001" {
+            refs.extend(content_ref.iter().cloned());
+        }
         if rule.rule_id == crate::semantic_conformance::ARCH_SEMANTIC_RULE_ID {
             refs.extend(semantic_defeater_node_refs.values().cloned());
         }
@@ -1951,7 +2005,7 @@ fn compile_certification_internal<S: Serialize>(
             CertificationStatus::Stale
         } else if !passed || external_result == Some(EvidenceResult::Fail) {
             CertificationStatus::Fail
-        } else if !suite_facts.canonical_unfiltered
+        } else if !suite_facts.is_some_and(|facts| facts.canonical_unfiltered)
             || requirement.test_ids.is_empty()
             || external_result == Some(EvidenceResult::Unsupported)
             || !missing.is_empty()
@@ -1973,7 +2027,7 @@ fn compile_certification_internal<S: Serialize>(
                 CertificationStatus::Invalid => "external verification assessment is invalid".into(),
                 CertificationStatus::Pass => "every declared required test is eligible and covered by the successful canonical suite".into(),
                 CertificationStatus::Fail => "the canonical required test suite failed".into(),
-                CertificationStatus::Missing if suite_facts.go_execution.is_none() && matches!(external.get(&requirement.requirement_id),Some(None)) => "this Rust-only qualification port lacks the required external native verification support".into(),
+                CertificationStatus::Missing if suite_facts.is_some_and(|facts|facts.go_execution.is_none()) && matches!(external.get(&requirement.requirement_id),Some(None)) => "this Rust-only qualification port lacks the required external native verification support".into(),
                 CertificationStatus::Missing if external_result == Some(EvidenceResult::Unsupported) => "required external native execution evidence is unavailable or insufficient".into(),
                 CertificationStatus::Missing if requirement.test_ids.is_empty() => "required declared test inventory is empty".into(),
                 _ => format!("missing tests: {}; ignored tests: {}", missing.join(","), ignored_tests.join(",")),
@@ -2194,9 +2248,22 @@ fn compile_certification_internal<S: Serialize>(
         CertificationStatus::aggregate(obligations.iter().map(|value| value.status));
     let mut root_inputs = root_obligations.clone();
     if cargo.is_some() {
-        root_inputs.push(suite_ref.clone());
+        root_inputs.extend(suite_ref.iter().cloned());
     }
     root_inputs.extend(trusted_refs.iter().cloned());
+    let mut root_payload = json!({
+        "certification_source_digest": input.source_digest,
+        "profile": input.profile.id,
+        "standard": {"id": input.standard.id, "edition": input.standard.edition},
+        "semantic_artifacts": artifact_refs,
+        "trusted_assertion_dependencies": trusted_refs,
+    });
+    if let Some(reference) = suite_ref {
+        root_payload["test_execution_digest"] = json!(reference);
+    } else {
+        root_payload["governed_content_digest"] = json!(content_ref);
+        root_inputs.extend(content_ref);
+    }
     let root = EvidenceNode::new(
         "certification_root",
         &input.project_id,
@@ -2212,14 +2279,7 @@ fn compile_certification_internal<S: Serialize>(
         "fortress-certification",
         CERTIFICATION_SEMANTIC_VERSION,
         EvidenceClass::Aggregate,
-        json!({
-            "certification_source_digest": input.source_digest,
-            "profile": input.profile.id,
-            "standard": {"id": input.standard.id, "edition": input.standard.edition},
-            "semantic_artifacts": artifact_refs,
-            "test_execution_digest": suite_ref,
-            "trusted_assertion_dependencies": trusted_refs,
-        }),
+        root_payload,
     )?;
     let certification_digest = root.id.clone();
     nodes.push(root);

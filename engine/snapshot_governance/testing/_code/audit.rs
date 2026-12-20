@@ -1182,6 +1182,7 @@ fn ungoverned_cargo_repository_reaches_semantic_observation_without_admission_fi
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
 #[test]
 fn audit_applies_the_selected_content_edition_without_inventing_execution() {
+    use fortress_core::audit::{CertificationPreparation, prepare_repository_certification};
     use fortress_core::contract_coherency::ModuleContract;
     use serde_json::json;
     let repository = TestRepository::new("published-content");
@@ -1225,11 +1226,19 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
 
     let initial = audit(valid, RuleExecutionState::Passed);
     check_content_only_rules(&initial);
+    let certify = || prepare_repository_certification(repository.path(), None);
+    let digest = check_book_certificate(&repository);
+    repository.write(
+        publication,
+        "# Origins\n\nRevised account of the first edition.\n",
+    );
+    assert_ne!(digest, check_book_certificate(&repository));
     audit("# Origins\n\nTODO\n", RuleExecutionState::Failed);
     audit(
         "# Origins\n\nSee [source](absent.md).",
         RuleExecutionState::Failed,
     );
+    assert!(certify().is_err());
     let script = audit("#!/bin/sh\necho hidden", RuleExecutionState::Unsupported);
     assert!(
         script
@@ -1242,6 +1251,8 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
         initial.rules(),
         audit(valid, RuleExecutionState::Passed).rules()
     );
+    assert_eq!(digest, check_book_certificate(&repository));
+    check_disguised_programs(&repository, publication);
     let embedded = audit(
         "# Chapter\n\nMaterial.\n\n<script>run()</script>",
         RuleExecutionState::Passed,
@@ -1253,9 +1264,11 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
             .any(|rule| rule.rule_id() == "PROGRAM-STATE-001"
                 && rule.state() == RuleExecutionState::Unsupported)
     );
+    assert!(certify().is_err());
     repository.write("_code/lib.rs", "pub fn index() -> usize { 1 }\n");
     repository.write("_docs/code_docs.md", "# Code\n");
     let hybrid = audit(valid, RuleExecutionState::Passed);
+    assert!(matches!(certify(), Ok(CertificationPreparation::Rust(..))));
     assert!(
         hybrid
             .rules()
@@ -1268,6 +1281,45 @@ fn audit_applies_the_selected_content_edition_without_inventing_execution() {
             .iter()
             .any(|rule| rule.rule_id() == "SOURCE-ARTIFACT-001" && rule.applicable())
     );
+}
+
+fn check_disguised_programs(repository: &TestRepository, publication: &str) {
+    for program in [
+        "fn main() { println!(\"hidden code\"); }",
+        "package main\n\nfunc main() { println(\"hidden code\") }",
+        "# Chapter\n\nAn introduction.\n\nfn main() {\n    unexpected();\n}",
+    ] {
+        repository.write(publication, program);
+        assert!(
+            fortress_core::audit::prepare_repository_certification(repository.path(), None)
+                .is_err()
+        );
+    }
+    repository.write(
+        publication,
+        "# Chapter\n\nThe notation `fn main() {}` illustrates an empty entry point.",
+    );
+    check_book_certificate(repository);
+}
+
+fn check_book_certificate(repository: &TestRepository) -> String {
+    use fortress_core::audit::{CertificationPreparation, prepare_repository_certification};
+    let certify = || prepare_repository_certification(repository.path(), None);
+    let CertificationPreparation::Content(book) = certify().unwrap() else {
+        panic!("unexpected native execution")
+    };
+    let graph = book.products().evidence_graph.to_json_pretty().unwrap();
+    assert!(graph.contains("governed_content_digest") && !graph.contains("test_execution_digest"));
+    assert_eq!(
+        book.products().certification.status(),
+        fortress_core::certification::CertificationStatus::Pass,
+        "{:?}",
+        book.products().certification.obligations()
+    );
+    book.products()
+        .certification
+        .certification_digest()
+        .to_owned()
 }
 
 fn check_content_only_rules(initial: &fortress_core::audit::AuditResult) {
