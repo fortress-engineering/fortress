@@ -1892,6 +1892,10 @@ pub(crate) fn substantive_payload(value: &str) -> bool {
 }
 
 pub(crate) fn passive_markdown(bytes: &[u8]) -> bool {
+    passive_publication(bytes, false)
+}
+
+pub(crate) fn passive_publication(bytes: &[u8], illustrative: bool) -> bool {
     let Ok(source) = std::str::from_utf8(bytes) else {
         return false;
     };
@@ -1908,8 +1912,16 @@ pub(crate) fn passive_markdown(bytes: &[u8]) -> bool {
     // source delimiters make a passive reading uncertain. Inline code
     // spans are literal examples, never evidence of execution.
     let mut open = false;
+    let mut example = false;
     for event in Parser::new_ext(source, Options::all()) {
         match event {
+            Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(language)))
+                if illustrative && matches!(language.as_ref(), "go" | "rust" | "text") =>
+            {
+                example = true;
+            }
+            Event::End(TagEnd::CodeBlock) => example = false,
+            Event::Text(_) if example => {}
             Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::CodeBlock(_)) => {
                 return false;
             }

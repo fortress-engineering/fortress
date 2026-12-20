@@ -42,6 +42,10 @@ Adds explicit native verification intent for real Feature Requirements. Empty le
 
 Adds collection responsibilities and representation constraints for governed content. Physical roles remain authoritative for structured Elements. A flat Element requires an explicit role. The declaration does not establish observed coverage or provenance.
 
+### [`module_contract_schema_v6.json`](../_data/module_contract_schema_v6.json)
+
+Adds an explicit `block` responsibility for Markdown collections containing code. Use `illustrative` only for literal examples and `executed` for material requiring execution. Neither grants authority to run tools or establishes execution.
+
 ### [`graph_schema_v2.json`](../_data/graph_schema_v2.json)
 
 Projects authored external verification intent separately from declared Fortress Test IDs and source-observed support. A native intent alone never completes observed or executed coverage. The historical graph v1 schema is retained unchanged.

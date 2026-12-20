@@ -1,4 +1,4 @@
-//! Canonical Fortress Module Contract v2 through v5 loading and CCG compilation.
+//! Canonical Fortress Module Contract v2 through v6 loading and CCG compilation.
 //!
 //! Canonical physical containment remains authoritative for colocated Modules.
 //! Project-authorized logical contracts supply only stable contract location and
@@ -46,7 +46,7 @@ pub const fn module_contract_schema() -> &'static str {
     include_str!("../_data/module_contract_schema_v4.json")
 }
 
-/// A validated canonical Module Contract from v2 through v5.
+/// A validated canonical Module Contract from v2 through v6.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleContract {
@@ -71,7 +71,7 @@ pub struct ModuleContract {
 }
 
 impl ModuleContract {
-    /// Parses, validates, and byte-checks one canonical v2 through v5 contract.
+    /// Parses, validates, and byte-checks one canonical v2 through v6 contract.
     ///
     /// # Errors
     ///
@@ -87,7 +87,10 @@ impl ModuleContract {
             .get("schema_version")
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u16::try_from(value).ok());
-        if !matches!(version, Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION | 5)) {
+        if !matches!(
+            version,
+            Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION | 5 | 6)
+        ) {
             return Err(ModuleContractLoadError::UnsupportedSchemaVersion(version));
         }
         let contract: Self =
@@ -196,6 +199,7 @@ impl ModuleContract {
             3 => MODULE_CONTRACT_SCHEMA_V3,
             MODULE_CONTRACT_SCHEMA_VERSION => MODULE_CONTRACT_SCHEMA,
             5 => CONTENT_CONTRACT_SCHEMA,
+            6 => "urn:fortress:schema:v6:module-contract",
             version => {
                 return Err(model_error(format!(
                     "schema version {version} is unsupported"
@@ -208,8 +212,19 @@ impl ModuleContract {
                 self.schema_version
             )));
         }
-        if self.schema_version == 5 {
+        if self.schema_version >= 5 {
             validate_content(self.content())?;
+            let blocks = self.content().iter().any(|c| {
+                matches!(
+                    c.representation,
+                    ContentRepresentation::Markdown { block: Some(_), .. }
+                )
+            });
+            if blocks != (self.schema_version == 6) {
+                return Err(model_error(
+                    "explicit block responsibilities require v6 and v6 requires a block responsibility",
+                ));
+            }
         } else if self.content.is_some() {
             return Err(model_error("content requires Module Contract v5"));
         }
@@ -574,6 +589,16 @@ pub struct ContentCollection {
     pub representation: ContentRepresentation,
 }
 
+/// Authored responsibility of fenced code in one publication collection.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockResponsibility {
+    /// Literal examples in a passive publication.
+    Illustrative,
+    /// Execution is required and must be independently established.
+    Executed,
+}
+
 /// Authored content semantics independent of a filename or media type.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -583,6 +608,9 @@ pub enum ContentRepresentation {
         /// Required heading text in canonical sorted order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         sections: Vec<String>,
+        /// Version six distinguishes examples from execution obligations.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        block: Option<BlockResponsibility>,
     },
     /// Literal text for which Markdown processing would change the deliverable.
     LiteralText {
@@ -635,7 +663,7 @@ fn validate_content(content: &[ContentCollection]) -> Result<(), ModuleContractM
                 model_error(format!("invalid content scope or role at {}", item.scope))
             })?;
         match &item.representation {
-            ContentRepresentation::Markdown { sections } => {
+            ContentRepresentation::Markdown { sections, .. } => {
                 if role != "document" {
                     return Err(model_error(
                         "authored Markdown requires the document Data role",
@@ -2312,7 +2340,7 @@ impl<'a> Resolver<'a> {
 
         let mut id_to_path = BTreeMap::<String, String>::new();
         for (module_path, (contract_path, contract, _)) in &loaded {
-            if contract.schema_version == 5
+            if contract.schema_version >= 5
                 && (self.standard.id != "STD-FORTRESS-ENGINEERING"
                     || self.standard.edition != crate::standard::CONTENT_EDITION)
             {

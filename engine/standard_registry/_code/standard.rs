@@ -18,7 +18,7 @@ pub mod compatibility;
 pub(crate) const INSTALLED_CERTIFICATION_PROFILE: &[u8] =
     include_bytes!("../_data/cert_full_snapshot_v1.json");
 // Independently bind the content evaluator in retained observations and caches.
-pub(crate) const CONTENT_EVALUATOR_VERSION: &str = "1.2.0";
+pub(crate) const CONTENT_EVALUATOR_VERSION: &str = "1.3.0";
 pub(crate) const CONTENT_EDITION: &str = "1.0.0-draft.4";
 pub(crate) const CONTENT_STANDARD_MANIFEST: &str =
     include_str!("../_data/standard_manifest_v4.json");

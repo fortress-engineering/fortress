@@ -516,3 +516,72 @@ fn publication_references_validate_sections_and_preserve_uncertainty() {
         ContentObservation::Unresolved { .. }
     ));
 }
+
+/// `T-REPO-MODULE-001-R01-010`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn publication_examples_require_bound_responsibility_and_inert_fences() {
+    use fortress_core::contract_coherency::ModuleContract;
+    use fortress_core::contract_coherency::{
+        ContractStandardIndex, compile_contract_coherency_graph,
+    };
+    use fortress_core::placement::ExecutionScope;
+    use fortress_core::placement::assess_governed_content;
+    let standard = "STD-FORTRESS-ENGINEERING";
+    let edition = "1.0.0-draft.4";
+    let index = ContractStandardIndex::new(standard, edition, ["REPO-MODULE-001"]);
+    let file = "_data/document/book.md";
+    let mut book = publication_files("_data/document", file, standard, edition);
+    let compiled = compile_contract_coherency_graph(&book, &index, None);
+    let graph = compiled.graph().unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&book["contract.json"]).unwrap();
+    let example = "# Origins\n\nThe entry point.\n\n```go\npackage main\nfunc main() {}\n```\n";
+    book.insert(file.into(), example.as_bytes().to_vec());
+    assert_eq!(
+        assess_governed_content(&book, graph)
+            .unwrap()
+            .execution_scope,
+        ExecutionScope::Unresolved
+    );
+    value["content"][0]["representation"]["block"] = serde_json::json!("illustrative");
+    let legacy: ModuleContract = serde_json::from_value(value.clone()).unwrap();
+    assert!(ModuleContract::from_json_str(&legacy.to_canonical_json().unwrap()).is_err());
+    value["$schema"] = serde_json::json!("urn:fortress:schema:v6:module-contract");
+    value["schema_version"] = serde_json::json!(6);
+    for (role, expected) in [
+        ("illustrative", ExecutionScope::ContentOnly),
+        ("executed", ExecutionScope::Unresolved),
+    ] {
+        value["content"][0]["representation"]["block"] = serde_json::json!(role);
+        let contract: ModuleContract = serde_json::from_value(value.clone()).unwrap();
+        book.insert(
+            "contract.json".into(),
+            contract.to_canonical_json().unwrap().into_bytes(),
+        );
+        let compilation = compile_contract_coherency_graph(&book, &index, None);
+        let bound = compilation.graph().unwrap();
+        for (source, scope) in [
+            (example.to_string(), expected),
+            (
+                example.replace("```go", "```go run"),
+                ExecutionScope::Unresolved,
+            ),
+            (
+                format!("{example}\n<script>run()</script>"),
+                ExecutionScope::Unresolved,
+            ),
+            (
+                format!("{example}\nfunc main() {{}}"),
+                ExecutionScope::Unresolved,
+            ),
+        ] {
+            book.insert(file.into(), source.into_bytes());
+            assert_eq!(
+                assess_governed_content(&book, bound)
+                    .unwrap()
+                    .execution_scope,
+                scope
+            );
+        }
+    }
+}

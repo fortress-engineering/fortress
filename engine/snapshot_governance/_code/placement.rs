@@ -307,8 +307,10 @@ fn execution_scope(
                         && crate::documentation::passive_markdown(&files[path])
                 }
                 Some(ContentObservation::Substantive { .. }) => {
-                    matches!(content_extension(path), Some("md" | "txt"))
-                        && crate::documentation::passive_markdown(&files[path])
+                    // Publication passivity was checked against the bound collection.
+                    content_extension(path) == Some("md")
+                        || (content_extension(path) == Some("txt")
+                            && crate::documentation::passive_markdown(&files[path]))
                 }
                 _ => false,
             },
@@ -489,8 +491,24 @@ fn inspect_payload(
     }
     let extension = content_extension(path);
     let result = match representation {
-        ContentRepresentation::Markdown { sections } if extension == Some("md") => {
-            inspect_publication(text, path, files, sections, anchors)
+        ContentRepresentation::Markdown { sections, block } if extension == Some("md") => {
+            use crate::contract_coherency::BlockResponsibility;
+            inspect_publication(text, path, files, sections, anchors).and_then(|references| {
+                if *block == Some(BlockResponsibility::Executed) {
+                    return Err(PublicationError::Unresolved(
+                        "document execution requires independently bound execution evidence",
+                    ));
+                }
+                if !crate::documentation::passive_publication(
+                    bytes,
+                    *block == Some(BlockResponsibility::Illustrative),
+                ) {
+                    return Err(PublicationError::Unresolved(
+                        "publication contains unclassified active material",
+                    ));
+                }
+                Ok(references)
+            })
         }
         ContentRepresentation::LiteralText { .. }
             if extension == Some("txt") && substantive_payload(text) =>
