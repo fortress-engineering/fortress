@@ -167,6 +167,20 @@ pub enum ContentObservation {
         /// Exact repository-relative dependency on the governing schema.
         schema: String,
     },
+    /// Original bytes matched the source identity of a schema-checked record.
+    External {
+        /// Exact digest of the preserved bytes.
+        digest: String,
+        /// Repository-relative record carrying the source binding.
+        manifest: String,
+    },
+    /// A record index reproduced from the selected authoritative inputs.
+    DerivedIndex {
+        /// Ordered repository-relative record dependencies with exact digests.
+        inputs: BTreeMap<String, String>,
+        /// Digest of the reproduced output.
+        digest: String,
+    },
     /// Required content is missing or structurally invalid.
     Invalid {
         /// Material reason that admission failed.
@@ -277,9 +291,17 @@ fn execution_scope(
         let path = entry.path();
         let accounted = match entry.element() {
             "data" | "info" => match observations.get(path) {
-                Some(ContentObservation::Record { .. } | ContentObservation::Schema { .. }) => true,
+                Some(
+                    ContentObservation::Record { .. }
+                    | ContentObservation::Schema { .. }
+                    | ContentObservation::DerivedIndex { .. },
+                ) => true,
+                Some(ContentObservation::External { .. }) => {
+                    content_extension(path) == Some("txt")
+                        && crate::documentation::passive_markdown(&files[path])
+                }
                 Some(ContentObservation::Substantive { .. }) => {
-                    path.strip_suffix(".md").is_some()
+                    matches!(content_extension(path), Some("md" | "txt"))
                         && crate::documentation::passive_markdown(&files[path])
                 }
                 _ => false,
@@ -298,6 +320,14 @@ fn execution_scope(
     ExecutionScope::ContentOnly
 }
 
+fn terminal_scope(declaration: &crate::contract_coherency::ContentCollection) -> bool {
+    !matches!(
+        crate::filing::governed_content_role(&declaration.scope, declaration.role.as_deref())
+            .as_deref(),
+        Some("log" | "manifest" | "index")
+    )
+}
+
 fn inspect_collections(
     entries: &[FilingInventoryEntry],
     files: &BTreeMap<String, Vec<u8>>,
@@ -305,6 +335,7 @@ fn inspect_collections(
     observations: &mut BTreeMap<String, ContentObservation>,
 ) -> BTreeSet<String> {
     let mut groups = BTreeMap::<(&str, String), Vec<&str>>::new();
+    let mut dependent = Vec::new();
     let mut owners = BTreeSet::new();
     for entry in entries {
         let owner = if entry.module() == "." {
@@ -340,6 +371,13 @@ fn inspect_collections(
                 );
                 continue;
             };
+            if matches!(
+                &declaration.representation,
+                ContentRepresentation::External { .. } | ContentRepresentation::Derived { .. }
+            ) {
+                dependent.push((owner, declaration, paths));
+                continue;
+            }
             if let ContentRepresentation::Records {
                 schema,
                 identity,
@@ -354,18 +392,28 @@ fn inspect_collections(
                     identity,
                     members: members.as_deref(),
                 };
-                if records.assess(&paths, observations) {
+                if records.assess(&paths, observations) && terminal_scope(declaration) {
                     owners.insert(owner.to_owned());
                 }
                 continue;
             }
             for path in paths {
                 let observation = inspect_payload(path, files, &declaration.representation);
-                if matches!(observation, ContentObservation::Substantive { .. }) {
+                if matches!(observation, ContentObservation::Substantive { .. })
+                    && terminal_scope(declaration)
+                {
                     owners.insert(owner.to_owned());
                 }
                 observations.insert(path.to_owned(), observation);
             }
+        }
+    }
+    // Resolve record dependencies after all schemas and collections, regardless of scope order.
+    for (owner, declaration, paths) in dependent {
+        if content_records::verify_dependents(owner, declaration, &paths, files, observations)
+            && terminal_scope(declaration)
+        {
+            owners.insert(owner.to_owned());
         }
     }
     for path in groups.into_values().flatten() {
@@ -376,6 +424,12 @@ fn inspect_collections(
             });
     }
     owners
+}
+
+fn content_extension(path: &str) -> Option<&str> {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
 }
 
 fn inspect_payload(
@@ -408,9 +462,7 @@ fn inspect_payload(
             reason: "possible executable or binary material".into(),
         };
     }
-    let extension = std::path::Path::new(path)
-        .extension()
-        .and_then(std::ffi::OsStr::to_str);
+    let extension = content_extension(path);
     let result = match representation {
         ContentRepresentation::Markdown { sections } if extension == Some("md") => {
             inspect_publication(text, path, files, sections)

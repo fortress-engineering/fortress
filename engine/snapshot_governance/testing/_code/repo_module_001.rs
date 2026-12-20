@@ -371,3 +371,84 @@ fn check_large_index(
     files.insert(key(2_000), prior);
     assert_eq!(assess_governed_content(&files, graph).unwrap(), original);
 }
+
+/// `T-REPO-MODULE-001-R01-008`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R09
+#[test]
+fn original_bytes_and_reproduced_indexes_have_independent_obligations() {
+    use fortress_core::contract_coherency::{
+        ContractStandardIndex, ModuleContract, compile_contract_coherency_graph,
+    };
+    use fortress_core::placement::{ContentObservation, ExecutionScope, assess_governed_content};
+    use std::collections::BTreeMap;
+    let standard = "STD-FORTRESS-ENGINEERING";
+    let edition = "1.0.0-draft.4";
+    let index = ContractStandardIndex::new(standard, edition, ["REPO-MODULE-001"]);
+    let entry = "_data/dataset/licenses/entry.json";
+    let schema = "_data/schema/license.json";
+    let notice = "_data/reference/notice.txt";
+    let output = "_info/index/licenses.json";
+    let contract: ModuleContract = serde_json::from_value(json!({
+        "$schema":"urn:fortress:schema:v5:module-contract","schema_version":5,
+        "id":"PF-INDEX","display_name":"Licenses",
+        "ecosystem":{"repository_grammar":1,"standard":{"id":standard,"edition":edition}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],"content":[
+            {"scope":"_data/dataset/licenses","responsibility":"Reviewed assessments",
+            "representation":{"kind":"records","identity":"id","schema":schema}},
+            {"scope":"_data/reference","responsibility":"Original materials",
+            "representation":{"kind":"external","manifest":entry}},
+            {"scope":"_info/index","responsibility":"Record lookup",
+            "representation":{"kind":"derived","inputs":["_data/dataset/licenses"]}}
+        ]
+    }))
+    .unwrap();
+    let mut files=BTreeMap::from([
+        ("contract.json".into(),contract.to_canonical_json().unwrap().into_bytes()),
+        ("README.md".into(),b"# Licenses\n".to_vec()),
+        ("_docs/data_docs.md".into(),b"# Data\n".to_vec()),
+        ("_docs/info_docs.md".into(),b"# Information\n".to_vec()),
+        (schema.into(),br#"{"type":"object","required":["id","revision"],"properties":{"revision":{"type":"integer","minimum":1}}}"#.to_vec()),
+        (entry.into(),br#"{"id":"sample","revision":1,"source":"bf3de42235b86b963e6f4c36532b9b77ae0a7ab0c1821c9d4289e7ae7642e023","assessment":"unresolved"}"#.to_vec()),
+        (notice.into(),b"Original notice.\n".to_vec()),
+        (output.into(),br#"["sample"]"#.to_vec()),
+    ]);
+    let compilation = compile_contract_coherency_graph(&files, &index, None);
+    let graph = compilation.graph().unwrap();
+    let assess = |input: &BTreeMap<String, Vec<u8>>| assess_governed_content(input, graph).unwrap();
+    let original = assess(&files);
+    assert_eq!(
+        original.execution_scope,
+        ExecutionScope::ContentOnly,
+        "{original:?}"
+    );
+    assert!(
+        matches!(&original.observations[notice],ContentObservation::External{manifest,..} if manifest==entry)
+    );
+    assert!(
+        matches!(&original.observations[output],ContentObservation::DerivedIndex{inputs,..} if inputs.contains_key(entry))
+    );
+    for (changed, bytes, failing) in [
+        (
+            entry,
+            r#"{"id":"sample","revision":1,"assessment":"unresolved"}"#,
+            notice,
+        ),
+        (notice, "Edited notice.\n", notice),
+        (notice, "Original notice.\r\n", notice),
+        (output, r#"["other"]"#, output),
+        (output, "[\"sample\"]\n", output),
+    ] {
+        let saved = files
+            .insert(changed.into(), bytes.as_bytes().to_vec())
+            .unwrap();
+        let altered = assess(&files);
+        assert_eq!(altered.execution_scope, ExecutionScope::Unresolved);
+        assert!(matches!(
+            altered.observations[failing],
+            ContentObservation::Invalid { .. }
+        ));
+        files.insert(changed.into(), saved);
+    }
+    assert_eq!(original, assess(&files));
+}

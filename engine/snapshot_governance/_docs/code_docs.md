@@ -176,6 +176,8 @@ The explicitly selected v4 Go workspace audit captures one verified native recei
 
 Checks JSON records against the exact local schema, with no external retrieval. Record identities must be unique across partitions of one declared collection. Where membership is declared, missing or extra identities fail that collection.
 
+For an external collection, the Module-relative manifest selects a schema-checked record. A single original uses its record's `source` (lowercase SHA-256 hex). Multiple originals use `sources` keyed by exact Module-relative path. Verification compares unmodified bytes and establishes neither authorship nor factual truth. A derived Info index selects record paths or collection scopes and reproduces one compact JSON array of sorted unique record identities without a trailing newline. Other derivations remain unresolved.
+
 ### [`contract.rs`](../_code/contract.rs)
 
 Projects CCG compilation, supported logical coherency, and README synchronization into canonical CONTRACT-COHERENCY-001 findings.

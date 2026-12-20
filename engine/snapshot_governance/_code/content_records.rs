@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 use super::ContentObservation as Observation;
+use crate::contract_coherency::{ContentCollection, ContentRepresentation};
 
 struct SnapshotOnly;
 
@@ -74,20 +75,8 @@ fn compile_schema(bytes: &[u8]) -> Result<(Validator, Observation), Observation>
 }
 
 impl Records<'_> {
-    fn owned(&self, relative: &str) -> String {
-        if self.owner.is_empty() {
-            relative.into()
-        } else {
-            format!("{}/{relative}", self.owner)
-        }
-    }
-
     fn record(&self, path: &str, validator: &Validator) -> Result<String, Observation> {
-        if std::path::Path::new(path)
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            != Some("json")
-        {
+        if super::content_extension(path) != Some("json") {
             return Err(invalid("record requires canonical JSON"));
         }
         let value = parse_json(&self.files[path])?;
@@ -107,8 +96,8 @@ impl Records<'_> {
         paths: &[&str],
         observations: &mut BTreeMap<String, Observation>,
     ) -> bool {
-        let schema = self.owned(self.schema);
-        let scope = self.owned(self.scope);
+        let schema = owned(self.owner, self.schema);
+        let scope = owned(self.owner, self.scope);
         let compiled = self
             .files
             .get(&schema)
@@ -176,4 +165,155 @@ impl Records<'_> {
         }
         valid
     }
+}
+
+fn owned(owner: &str, relative: &str) -> String {
+    if owner.is_empty() {
+        relative.into()
+    } else {
+        format!("{owner}/{relative}")
+    }
+}
+
+pub(super) fn verify_dependents(
+    owner: &str,
+    declaration: &ContentCollection,
+    paths: &[&str],
+    files: &BTreeMap<String, Vec<u8>>,
+    facts: &mut BTreeMap<String, Observation>,
+) -> bool {
+    let role =
+        crate::filing::governed_content_role(&declaration.scope, declaration.role.as_deref());
+    let mut substantive = false;
+    match &declaration.representation {
+        ContentRepresentation::External { manifest } => {
+            let binding = owned(owner, manifest);
+            let record = match facts.get(&binding) {
+                Some(Observation::Record { .. }) => parse_json(&files[&binding]),
+                Some(Observation::Unresolved { .. }) => {
+                    Err(unresolved("source manifest is unresolved"))
+                }
+                _ => Err(invalid("source manifest requires a validated record")),
+            };
+            let pins = record.and_then(|value| source_bindings(owner, paths, &value));
+            for &path in paths {
+                let bytes = &files[path];
+                let digest = format!("{:x}", Sha256::digest(bytes));
+                let fact = match &pins {
+                    Err(issue) => issue.clone(),
+                    Ok(map) if map.get(path) != Some(&digest) => {
+                        invalid("original bytes differ from the recorded source identity")
+                    }
+                    Ok(_) if bytes.is_empty() => invalid("external source is empty"),
+                    Ok(_)
+                        if super::content_extension(path) == Some("txt")
+                            && std::str::from_utf8(bytes).is_ok_and(|text| {
+                                !crate::documentation::substantive_payload(text)
+                            }) =>
+                    {
+                        invalid("source text lacks substantive content")
+                    }
+                    Ok(_) => {
+                        substantive = true;
+                        Observation::External {
+                            manifest: binding.clone(),
+                            digest: format!("sha256:{digest}"),
+                        }
+                    }
+                };
+                facts.insert(path.into(), fact);
+            }
+        }
+        ContentRepresentation::Derived { inputs } => {
+            let fact = match paths {
+                [path]
+                    if role.as_deref() == Some("index")
+                        && super::content_extension(path) == Some("json") =>
+                {
+                    reproduce_index(owner, inputs, &files[*path], files, facts)
+                        .unwrap_or_else(std::convert::identity)
+                }
+                _ => unresolved("no registered reproduction for this output set"),
+            };
+            for &path in paths {
+                facts.insert(path.into(), fact.clone());
+            }
+        }
+        _ => unreachable!("only dependent collections"),
+    }
+    substantive
+}
+
+fn source_bindings(
+    owner: &str,
+    paths: &[&str],
+    value: &Value,
+) -> Result<BTreeMap<String, String>, Observation> {
+    match (value.get("source"), value.get("sources"), paths) {
+        (Some(Value::String(pin)), None, [path]) => {
+            Ok(BTreeMap::from([((*path).to_owned(), pin.clone())]))
+        }
+        (None, Some(Value::Object(pins)), _) if paths.len() > 1 && paths.len() == pins.len() => {
+            paths
+                .iter()
+                .map(|&path| {
+                    let relative = path
+                        .strip_prefix(owner)
+                        .unwrap_or(path)
+                        .trim_start_matches('/');
+                    let digest = pins.get(relative).and_then(Value::as_str).ok_or_else(|| {
+                        invalid("source manifest does not cover the declared paths")
+                    })?;
+                    Ok((path.into(), digest.into()))
+                })
+                .collect()
+        }
+        _ => Err(invalid("missing or conflicting source identities")),
+    }
+}
+
+fn reproduce_index(
+    owner: &str,
+    inputs: &[String],
+    output: &[u8],
+    files: &BTreeMap<String, Vec<u8>>,
+    facts: &BTreeMap<String, Observation>,
+) -> Result<Observation, Observation> {
+    let mut identities = std::collections::BTreeSet::new();
+    let mut dependencies = BTreeMap::new();
+    for input in inputs {
+        let key = owned(owner, input);
+        let prefix = format!("{key}/");
+        let mut found = false;
+        let children = facts
+            .range(prefix.clone()..)
+            .take_while(|(path, _)| path.starts_with(&prefix));
+        for (path, fact) in facts.get_key_value(&key).into_iter().chain(children) {
+            let Observation::Record { identity, .. } = fact else {
+                return Err(unresolved("index requires verified record inputs"));
+            };
+            if !identities.insert(identity) {
+                return Err(invalid("duplicate or overlapping index input identity"));
+            }
+            dependencies.insert(
+                path.clone(),
+                format!("sha256:{:x}", Sha256::digest(&files[path])),
+            );
+            found = true;
+        }
+        if !found {
+            return Err(invalid("declared index input is absent"));
+        }
+    }
+    let bytes =
+        serde_json::to_vec(&identities).map_err(|_| unresolved("cannot reproduce record index"))?;
+    if bytes != output {
+        return Err(invalid(
+            "index differs from the reproduced record identities",
+        ));
+    }
+    Ok(Observation::DerivedIndex {
+        inputs: dependencies,
+        digest: format!("sha256:{:x}", Sha256::digest(&bytes)),
+    })
 }
