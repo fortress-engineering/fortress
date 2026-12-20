@@ -17,6 +17,7 @@ use fortress_core::observation::{ObservationPolicy, observe_repository};
 use serde_json::{Value, json};
 
 const EDITION: &str = "1.0.0-draft.2";
+const LIVE_EDITION: &str = "1.0.0-draft.3";
 
 fn contract(id: &str, name: &str, root: bool, capability: &str) -> Value {
     let mut value = json!({
@@ -299,7 +300,6 @@ fn invalid_observation_is_a_hard_finding_while_unsupported_coverage_is_explicit(
 /// Fortress requirement: AF-ARCHITECTURE-EVALUATION-0001-R03
 #[test]
 fn live_fortress_has_no_unauthorized_or_transitive_bypass_rust_edges() {
-    const LIVE_EDITION: &str = "1.0.0-draft.3";
     let root = repository_root();
     let observation = observe_repository(
         &root,
