@@ -302,6 +302,7 @@ fn rule_rejects_stale_semantic_markdown_projection() {
     assert!(result.findings()[0].message().contains("is stale"));
 }
 
+/// `T-AF-REFERENCE-RESOLUTION-0001-R02-004`
 /// Fortress requirement: AF-REFERENCE-RESOLUTION-0001-R02
 #[test]
 fn stale_cross_module_links_remain_distinct_after_reordering_and_partial_repair() {
