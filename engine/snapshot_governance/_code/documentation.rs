@@ -42,6 +42,36 @@ pub(crate) fn pending_explanation(finding: &CanonicalFinding) -> bool {
             .is_some_and(|id| id.starts_with("README_EXPLANATION_UNAVAILABLE:"))
 }
 
+/// Authored headings and prose remain outstanding during physical migration.
+/// Never extend this to missing files, invalid encoding, links or generated catalogs.
+pub(crate) fn authored_readme_debt(finding: &CanonicalFinding) -> bool {
+    if finding.rule_id() != REPO_DOCS_RULE_ID
+        || finding.standard_edition() != crate::standard::DOCS_EDITION
+        || !finding
+            .location()
+            .path()
+            .is_some_and(|path| path == "README.md" || path.ends_with("/README.md"))
+    {
+        return false;
+    }
+    finding.violation_discriminator().is_some_and(|value| {
+        let kind = value.split_once(':').map_or(value, |(kind, _)| kind);
+        matches!(
+            kind,
+            "CANONICAL_H1"
+                | "CANONICAL_H1_POSITION"
+                | "CANONICAL_H2_SEQUENCE"
+                | "README_SCOPE_STRUCTURE"
+                | "README_H3_PARENT"
+                | "PROHIBITED_HEADING_DEPTH"
+                | "EMPTY_REQUIRED_SECTION"
+                | "EMPTY_SCOPE"
+                | "PLACEHOLDER_CONTENT"
+                | "EMPTY_LIST_ITEMS"
+        )
+    })
+}
+
 const REMEDIATION: &str = "Converge the Module contract and canonical Markdown to the documented grammar, restore exact filesystem catalogs and child catalogs, resolve every relative link, and make README relationship projections exactly match typed outbound contract relationships.";
 const CANONICAL_DOCS: [&str; 4] = [
     "code_docs.md",

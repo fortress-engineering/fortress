@@ -263,6 +263,61 @@ fn automatic_rust_relocation_requires_a_closed_direct_module_graph() {
     }
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-034`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_migration_retains_existing_authored_guide_and_reports_missing_sections() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let guide = "# River archive\r\n\r\n## Getting started\r\n\r\nUse the sampling guide during field work.\r\n";
+    let source = "pub fn sample()->u8 {7}\n";
+    let fixture = Fixture::new(&[("src/sample.rs", source), ("README.md", guide)]);
+    let CanonicalDiscovery::Proposed(proposal) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected plan")
+    };
+    assert!(
+        proposal.is_ready(),
+        "{}",
+        json(&proposal)["unresolved_choices"]
+    );
+    let result =
+        serde_json::to_value(apply_repository_onboarding(&fixture.root, &proposal).unwrap())
+            .unwrap();
+    let outstanding = &result["inspection"]["outstanding_readme_structure"];
+    assert!(!outstanding.as_array().unwrap().is_empty());
+    assert_eq!(result["certification"], "NOT_ESTABLISHED");
+    assert_eq!(fixture.files()["README.md"], guide.as_bytes());
+    let CanonicalDiscovery::Unchanged(repeated) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected repeat")
+    };
+    assert_eq!(
+        repeated["outstanding_readme_structure"]
+            .as_array()
+            .unwrap()
+            .len(),
+        outstanding.as_array().unwrap().len()
+    );
+    assert_eq!(repeated["operations"], serde_json::json!([]));
+    let files = fixture.files();
+    assert!(fortress_core::documentation::review_readmes(&files, &files, None).is_err());
+    assert_eq!(files["README.md"], guide.as_bytes());
+    let links = Fixture::new(&[
+        ("sample.rs", source),
+        ("README.md", "# River archive\n\nSee [source](sample.rs).\n"),
+    ]);
+    let before = links.files();
+    let CanonicalDiscovery::Proposed(broken) = discover_canonical_migration(&links.root).unwrap()
+    else {
+        panic!("expected review")
+    };
+    assert!(!broken.is_ready());
+    assert!(apply_repository_onboarding(&links.root, &broken).is_err());
+    assert_eq!(links.files(), before);
+}
+
 struct Fixture {
     root: PathBuf,
 }

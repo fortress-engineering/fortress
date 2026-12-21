@@ -85,7 +85,15 @@ fn inspect_existing(
         .iter()
         .filter(|f| crate::documentation::pending_explanation(f))
         .collect::<Vec<_>>();
-    for (id, count) in [("REPO-MODULE-001", 0), ("REPO-DOCS-001", pending.len())] {
+    let authored = audit
+        .findings()
+        .iter()
+        .filter(|f| crate::documentation::authored_readme_debt(f))
+        .collect::<Vec<_>>();
+    for (id, count) in [
+        ("REPO-MODULE-001", 0),
+        ("REPO-DOCS-001", pending.len() + authored.len()),
+    ] {
         let expected = if count == 0 {
             RuleExecutionState::Passed
         } else {
@@ -107,7 +115,7 @@ fn inspect_existing(
     Ok(CanonicalDiscovery::Unchanged(json!({
         "state":"STRUCTURALLY_UNCHANGED","source_fingerprint":fingerprint,
         "audit_snapshot":audit.snapshot_fingerprint(),"operations":[],
-        "outstanding_readme_explanations":pending,"certification":"NOT_ESTABLISHED",
+        "outstanding_readme_structure":authored,"outstanding_readme_explanations":pending,"certification":"NOT_ESTABLISHED",
         "project_code_execution":"NOT_RUN"
     })))
 }

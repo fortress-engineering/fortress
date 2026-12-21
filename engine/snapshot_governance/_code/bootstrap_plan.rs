@@ -1744,6 +1744,12 @@ fn build_proposal(
             && facts.findings.iter().any(|f| {
                 matches!(f.rule_id(), "REPO-MODULE-001" | "REPO-DOCS-001")
                     && !crate::documentation::pending_explanation(f)
+                    && !(crate::documentation::authored_readme_debt(f)
+                        && f.location().path().is_some_and(|path| {
+                            source.files().get(path).is_some_and(|before| {
+                                graph.target().files().get(path) == Some(before)
+                            })
+                        }))
             })
         {
             body.unresolved_choices.push(choice("CANONICAL_FILING_REQUIRED","The proposed target violates mandatory current filing or documentation constraints. Review exact relocations or documents; baselines cannot waive strict canonical structure."));
@@ -2145,6 +2151,14 @@ fn inspect_authored_explanations(
         let report = crate::documentation::evaluate_documentation_files(
             actual.files(),
             crate::standard::DOCS_EDITION,
+        )
+        .map_err(invalid)?;
+        inspection["outstanding_readme_structure"] = serde_json::to_value(
+            report
+                .findings()
+                .iter()
+                .filter(|f| crate::documentation::authored_readme_debt(f))
+                .collect::<Vec<_>>(),
         )
         .map_err(invalid)?;
         inspection["outstanding_readme_explanations"] = serde_json::to_value(
