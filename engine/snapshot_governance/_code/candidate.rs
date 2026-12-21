@@ -148,7 +148,7 @@ struct TextChange {
 }
 
 /// Registered source-edit input schema for interface discovery.
-pub const SOURCE_EDIT_SCHEMA: &str = include_str!("../_data/source_edit_request_schema_v1.json");
+pub const SOURCE_EDIT_SCHEMA: &str = include_str!("../_data/source_edit_schema_v1.json");
 
 impl CandidateInput {
     /// Resolve precise edit coordinates on the pinned physical base. An edit

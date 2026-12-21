@@ -143,7 +143,7 @@ fn registered_schemas_are_unique_json_schema_documents() {
     let mut identities = HashSet::with_capacity(paths.len());
 
     assert_eq!(paths.len(), 186 + NATIVE_SCHEMAS.len());
-    let edits = "engine/snapshot_governance/_data/source_edit_request_schema_v1.json";
+    let edits = "engine/snapshot_governance/_data/source_edit_schema_v1.json";
     assert!(paths.iter().any(|entry| entry == edits));
     assert_eq!(
         read_json(edits)["$id"],

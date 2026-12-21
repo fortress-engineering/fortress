@@ -315,7 +315,7 @@ fortress overlay inspect --root <repository> --proposal <proposal.json> --format
 fortress overlay reconcile --root <repository> --proposal <proposal.json> --format json
 ```
 
-For a small edit to one UTF-8 file, supply a [source edit request](../engine/snapshot_governance/_data/source_edit_request_schema_v1.json) to the same evaluate command. Copy the base and context from the base command. Use the SHA-256 digest of the original file bytes, including line endings, for `file_ref`. For example, if the file begins with `pub fn value()`, the name starts at byte 7.
+For a small edit to one UTF-8 file, supply a [source edit request](../engine/snapshot_governance/_data/source_edit_schema_v1.json) to the same evaluate command. Copy the base and context from the base command. Use the SHA-256 digest of the original file bytes, including line endings, for `file_ref`. For example, if the file begins with `pub fn value()`, the name starts at byte 7.
 
 ```json
 {
