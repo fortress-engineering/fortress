@@ -72,7 +72,7 @@ fn query_argument() -> Value {
         "type":"object","additionalProperties":false,
         "required":["protocol_version","request_id","method","parameters"],
         "properties":{
-            "protocol_version":{"enum":[1,2,3,4,5]},
+            "protocol_version":{"enum":fortress_core::query::QUERY_PROTOCOL_VERSIONS},
             "request_id":{"type":"string","minLength":1,"maxLength":128},
             "method":{"type":"string","description":"Use native capabilities to identify supported methods."},
             "state_ref":{"type":["string","null"]},

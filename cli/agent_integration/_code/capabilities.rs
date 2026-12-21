@@ -41,7 +41,7 @@ pub fn mcp(candidate_preview: bool) -> HostCapability {
         host_version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        query_protocols: &[1, 2, 3, 4, 5],
+        query_protocols: fortress_core::query::QUERY_PROTOCOL_VERSIONS,
         request_schema: "MCP tools with native QueryRequest and optional CandidateRequest",
         intercepted_operations: &[],
         unmapped_routes: OTHER_ROUTES,

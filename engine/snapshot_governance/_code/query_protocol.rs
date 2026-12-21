@@ -5,6 +5,8 @@ use serde_json::Value;
 
 /// Supported read-only protocol edition.
 pub const QUERY_PROTOCOL_VERSION: u16 = 1;
+/// Editions accepted by the engine and advertised by its adapters.
+pub const QUERY_PROTOCOL_VERSIONS: &[u16] = &[QUERY_PROTOCOL_VERSION, 2, 3, 4, 5];
 /// Maximum request frame bytes, excluding the newline delimiter.
 pub const MAX_REQUEST_BYTES: usize = 65_536;
 /// Maximum serialized response bytes.
@@ -56,11 +58,23 @@ impl QueryRequest {
         Ok(request)
     }
 
+    pub(super) fn validate_version(&self) -> Result<(), QueryError> {
+        if QUERY_PROTOCOL_VERSIONS.contains(&self.protocol_version) {
+            Ok(())
+        } else {
+            Err(QueryError::new(
+                "UNSUPPORTED_VERSION",
+                "only protocol_version 1, 2, 3, 4 and 5 are supported",
+            ))
+        }
+    }
+
     /// Decodes the exact registered method parameters for a thin adapter.
     ///
     /// # Errors
     /// Rejects unknown methods, extra parameters and malformed typed values.
     pub fn operation_for_adapter(&self) -> Result<QueryOperation, QueryError> {
+        self.validate_version()?;
         if self.protocol_version < 5
             && self.method == "query"
             && self.parameters["kind"] == "findings"
@@ -91,28 +105,11 @@ impl QueryRequest {
                 "inline StateView v3 requires protocol v5; older protocols may use explicit preloaded state references",
             ));
         }
-        if self.protocol_version < 5 && self.method == "candidate" {
+        let minimum = minimum_version(&self.method);
+        if self.protocol_version < minimum {
             return Err(QueryError::new(
                 "UNKNOWN_METHOD",
-                "candidate requires protocol version 5",
-            ));
-        }
-        if self.protocol_version < 4 && self.method == "behavior_author" {
-            return Err(QueryError::new(
-                "UNKNOWN_METHOD",
-                "behavior_author requires protocol version 4",
-            ));
-        }
-        if self.protocol_version < 3 && self.method == "flow_author" {
-            return Err(QueryError::new(
-                "UNKNOWN_METHOD",
-                "flow_author requires protocol version 3",
-            ));
-        }
-        if self.protocol_version == 1 && self.method == "transition" {
-            return Err(QueryError::new(
-                "UNKNOWN_METHOD",
-                "transition requires protocol version 2",
+                format!("{} requires protocol version {minimum}", self.method),
             ));
         }
 
@@ -133,6 +130,16 @@ impl QueryRequest {
 
     pub(super) fn operation(&self) -> Result<QueryOperation, QueryError> {
         self.operation_for_adapter()
+    }
+}
+
+pub(super) fn minimum_version(method: &str) -> u16 {
+    match method {
+        "transition" => 2,
+        "flow_author" => 3,
+        "behavior_author" => 4,
+        "candidate" => 5,
+        _ => QUERY_PROTOCOL_VERSION,
     }
 }
 
@@ -461,7 +468,7 @@ impl QueryResponse {
     /// Selects a supported envelope edition while preserving the underlying result.
     #[must_use]
     pub fn for_protocol_version(mut self, version: u16) -> Self {
-        if [2, 3, 4, 5].contains(&version) {
+        if version != QUERY_PROTOCOL_VERSION && QUERY_PROTOCOL_VERSIONS.contains(&version) {
             self.protocol_version = version;
             self.schema = format!("urn:fortress:protocol:v{version}:query-response");
         }

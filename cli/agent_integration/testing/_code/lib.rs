@@ -171,6 +171,10 @@ fn installed_mcp_and_native_query_preserve_the_same_status() {
         advertised["result"]["data"]["protocol_versions"],
         json!([1, 2, 3, 4, 5])
     );
+    let versions = &advertised["result"]["data"]["protocol_versions"];
+    assert_eq!(&capability["query_protocols"], versions);
+    let schema = &tools[0]["inputSchema"]["properties"]["request"];
+    assert_eq!(&schema["properties"]["protocol_version"]["enum"], versions);
     assert_eq!(advertised["result"]["data"]["mutation"], false);
     let request =
         json!({"protocol_version":1,"request_id":"test","method":"status","parameters":{}});

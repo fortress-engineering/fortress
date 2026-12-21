@@ -316,9 +316,45 @@ fn request(method: &str, parameters: Value) -> QueryRequest {
 #[test]
 fn rpc_unknown_version_is_typed_error() {
     let mut req = request("status", json!({}));
-    req.protocol_version = 99;
-    let response = service().execute(&req, &AtomicBool::new(false));
-    assert_eq!(response.error.unwrap().code, "UNSUPPORTED_VERSION");
+    let service = service();
+    for version in [0, 6, 99, u16::MAX] {
+        req.protocol_version = version;
+        let response = service.execute(&req, &AtomicBool::new(false));
+        assert_eq!(response.error.unwrap().code, "UNSUPPORTED_VERSION");
+        assert_eq!(
+            req.operation_for_adapter().unwrap_err().code,
+            "UNSUPPORTED_VERSION"
+        );
+    }
+    for version in 1..=5 {
+        let mut discovery = request("protocol", json!({}));
+        discovery.protocol_version = version;
+        let response = service.execute(&discovery, &AtomicBool::new(false));
+        let result = serde_json::to_value(response.result.unwrap()).unwrap();
+        let methods = result["data"]["methods"].as_array().unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../snapshot_governance/_data/query_request_schema_v{version}.json"
+        ));
+        let schema: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(schema["properties"]["protocol_version"]["const"], version);
+        let declared = schema["properties"]["method"]["enum"].as_array().unwrap();
+        assert_eq!(declared.len(), methods.len());
+        assert!(declared.iter().all(|method| methods.contains(method)));
+        for (name, first) in [
+            ("status", 1),
+            ("transition", 2),
+            ("flow_author", 3),
+            ("behavior_author", 4),
+            ("candidate", 5),
+        ] {
+            assert_eq!(methods.contains(&json!(name)), version >= first);
+            discovery.method = name.to_owned();
+            let unknown = discovery
+                .operation_for_adapter()
+                .is_err_and(|e| e.code == "UNKNOWN_METHOD");
+            assert_eq!(unknown, version < first);
+        }
+    }
 }
 
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R21-002`

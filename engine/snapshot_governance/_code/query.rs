@@ -358,12 +358,7 @@ impl QueryService {
         request: &QueryRequest,
         cancelled: &AtomicBool,
     ) -> Result<QueryPayload, QueryError> {
-        if ![QUERY_PROTOCOL_VERSION, 2, 3, 4, 5].contains(&request.protocol_version) {
-            return Err(QueryError::new(
-                "UNSUPPORTED_VERSION",
-                "only protocol_version 1, 2, 3, 4 and 5 are supported",
-            ));
-        }
+        request.validate_version()?;
         check_cancelled(cancelled)?;
         let flow_context = if matches!(request.method.as_str(), "flow_author" | "behavior_author") {
             self.flow_context
@@ -423,7 +418,7 @@ impl QueryService {
             }
             QueryOperation::Doctor(_) => QueryPayload::Doctor(self.input.diagnostics.clone()),
             QueryOperation::Protocol(_) => {
-                let mut protocol = json!({"methods":METHODS.iter().filter(|m| (request.protocol_version >= 2 || **m != "transition") && (request.protocol_version >= 3 || **m != "flow_author") && (request.protocol_version >= 4 || **m != "behavior_author") && (request.protocol_version >= 5 || **m != "candidate")).collect::<Vec<_>>(),"protocol_versions":[1,2,3,4,5],"flow_authoring_context":self.flow_context.as_ref().map(|(psm,_)|json!({"context_ref":psm.program_context().digest(),"psm_source_ref":psm.source_identity()})),"comparison_states":self.comparison_state_inventory(),"max_request_bytes":MAX_REQUEST_BYTES,"max_response_bytes":MAX_RESPONSE_BYTES,"max_page_size":MAX_PAGE_SIZE,"framing":"one strict UTF-8 JSON request per LF-delimited line","mutation":false});
+                let mut protocol = json!({"methods":METHODS.iter().filter(|method| request.protocol_version >= protocol::minimum_version(method)).collect::<Vec<_>>(),"protocol_versions":QUERY_PROTOCOL_VERSIONS,"flow_authoring_context":self.flow_context.as_ref().map(|(psm,_)|json!({"context_ref":psm.program_context().digest(),"psm_source_ref":psm.source_identity()})),"comparison_states":self.comparison_state_inventory(),"max_request_bytes":MAX_REQUEST_BYTES,"max_response_bytes":MAX_RESPONSE_BYTES,"max_page_size":MAX_PAGE_SIZE,"framing":"one strict UTF-8 JSON request per LF-delimited line","mutation":false});
                 if request.protocol_version >= 5 {
                     protocol["finding_inventory"] = json!(true);
                     if self.native_control.is_some() {
