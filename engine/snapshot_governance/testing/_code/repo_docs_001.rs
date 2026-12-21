@@ -671,6 +671,44 @@ fn generated_companions_are_exact_and_cannot_author_their_inputs() {
     use fortress_core::documentation::generate_documentation;
     let mut files = authored_fixture();
     let original = files["README.md"].clone();
+    let mut pending = files.clone();
+    let path = "child/README.md";
+    let authored = String::from_utf8(pending[path].clone()).unwrap();
+    let unknown = authored.replace(
+        "Fulfill the boundary represented by this Module independently of implementation choices.",
+        "No comment.",
+    );
+    assert_ne!(unknown, authored);
+    pending.insert(path.into(), bytes(&unknown));
+    let generated = generate_documentation(&pending).unwrap();
+    assert!(generated["_docs/mods.md"].contains("No comment."));
+    pending.extend(generated.into_iter().map(|(p, t)| (p, bytes(t))));
+    let report = evaluate_documentation_files(&pending, GENERATED_EDITION).unwrap();
+    assert!(!report.is_success());
+    assert_eq!(report.findings().len(), 1);
+    assert!(
+        report.findings()[0]
+            .violation_discriminator()
+            .unwrap()
+            .starts_with("README_EXPLANATION_UNAVAILABLE:")
+    );
+    assert!(
+        fortress_core::documentation::documentation_operations(&pending)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(fortress_core::documentation::review_readmes(&files, &pending, None).is_err());
+    pending.remove("_docs/mods.md");
+    let repairs = fortress_core::documentation::documentation_operations(&pending).unwrap();
+    assert!(
+        matches!(repairs.as_slice(), [fortress_core::migration_governance::MigrationOperation::CreateFile {path,..}] if path == "_docs/mods.md")
+    );
+    pending.insert(
+        path.into(),
+        bytes(unknown.replace("### Excludes", "### Other")),
+    );
+    assert!(fortress_core::documentation::documentation_operations(&pending).is_err());
+
     let first = generate_documentation(&files).unwrap();
     assert_eq!(first.len(), 5);
     let mut info = files.clone();

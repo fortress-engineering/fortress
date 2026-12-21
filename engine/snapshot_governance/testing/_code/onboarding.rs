@@ -12,6 +12,105 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn initial_readme_is_creation_only_and_does_not_complete_authored_intent() {
+    use fortress_core::bootstrap::OnboardingAuthorityFile;
+    use fortress_core::contract_coherency::ModuleContract;
+    use fortress_core::documentation::documentation_operations;
+    let contract: ModuleContract = serde_json::from_value(serde_json::json!({
+        "$schema":"urn:fortress:schema:v8:module-contract","schema_version":8,
+        "id":"PF-ADOPTION-FIXTURE","display_name":"Adoption Fixture",
+        "ecosystem":{"repository_grammar":1,"standard":{"id":"STD-FORTRESS-ENGINEERING","edition":"1.0.0-draft.5"}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],"file_responsibilities":{"value.rs":"Return the stored value."}
+    })).unwrap();
+    let options = Fixture::options()
+        .with_mode(OnboardingMode::Canonical)
+        .with_authority_files(vec![OnboardingAuthorityFile {
+            path: "contract.json".into(),
+            content: contract.to_canonical_json().unwrap(),
+        }]);
+    let fixture = Fixture::new(&[("_code/value.rs", "pub fn value() -> u8 { 7 }\n")]);
+    let before = fixture.files();
+    let proposal = discover_repository_onboarding(&fixture.root, &options).unwrap();
+    assert_eq!(fixture.files(), before);
+    assert!(
+        proposal.is_ready(),
+        "{}",
+        json(&proposal)["unresolved_choices"]
+    );
+    let expected = "# Adoption Fixture\n\n## Purpose\n\nNo comment.\n\n## Responsibility\n\nNo comment.\n\n## Scope\n\n### Includes\n\nNo comment.\n\n### Excludes\n\nNo comment.\n";
+    let pending = |v: &Value| {
+        v["predicted_findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| {
+                f["violation_discriminator"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("README_EXPLANATION_UNAVAILABLE:"))
+            })
+            .count()
+    };
+    assert_eq!(pending(&json(&proposal)), 4);
+    let applied =
+        serde_json::to_value(apply_repository_onboarding(&fixture.root, &proposal).unwrap())
+            .unwrap();
+    assert_eq!(
+        applied["inspection"]["outstanding_readme_explanations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(applied["certification"], "NOT_ESTABLISHED");
+    let path = fixture.root.join("README.md");
+    assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
+    assert_eq!(
+        audit_repository(&fixture.root)
+            .unwrap()
+            .findings()
+            .iter()
+            .filter(|f| f.rule_id() == "REPO-DOCS-001")
+            .count(),
+        4
+    );
+    assert!(
+        documentation_operations(&fixture.files())
+            .unwrap()
+            .is_empty()
+    );
+    let authored = expected.replace(
+        "No comment.",
+        "Explain the reviewed scope of the value provider.",
+    );
+    fs::write(&path, &authored).unwrap();
+    assert!(
+        documentation_operations(&fixture.files())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(fs::read(&path).unwrap(), authored.as_bytes());
+    let existing = Fixture::new(&[
+        ("_code/value.rs", "pub fn value() -> u8 { 7 }\n"),
+        ("README.md", &authored),
+    ]);
+    let preserved = discover_repository_onboarding(&existing.root, &options).unwrap();
+    assert!(
+        preserved.is_ready(),
+        "{}",
+        json(&preserved)["unresolved_choices"]
+    );
+    assert_eq!(pending(&json(&preserved)), 0);
+    apply_repository_onboarding(&existing.root, &preserved).unwrap();
+    assert_eq!(
+        fs::read(existing.root.join("README.md")).unwrap(),
+        authored.as_bytes()
+    );
+}
 struct Fixture {
     root: PathBuf,
 }

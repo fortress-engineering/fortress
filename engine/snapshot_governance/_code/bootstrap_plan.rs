@@ -1736,10 +1736,10 @@ fn build_proposal(
             .collect::<Result<_, _>>()?;
         body.residue_summary = serde_json::to_value(facts.governance.summary()).map_err(invalid)?;
         if body.mode == OnboardingMode::Canonical
-            && facts
-                .findings
-                .iter()
-                .any(|f| matches!(f.rule_id(), "REPO-MODULE-001" | "REPO-DOCS-001"))
+            && facts.findings.iter().any(|f| {
+                matches!(f.rule_id(), "REPO-MODULE-001" | "REPO-DOCS-001")
+                    && !crate::documentation::pending_explanation(f)
+            })
         {
             body.unresolved_choices.push(choice("CANONICAL_FILING_REQUIRED","The proposed target violates mandatory current filing or documentation constraints. Review exact relocations or documents; baselines cannot waive strict canonical structure."));
         }
@@ -2008,7 +2008,7 @@ pub fn apply_repository_onboarding_with_ports<
         applied.receipt.digest(),
         &applied.transaction_ref,
     )?;
-    let inspection = onboarding_actual_inspection(root)?;
+    let inspection = onboarding_actual_inspection(root, proposal.mode, &actual)?;
     if CanonicalMigrationEvaluator
         .observe(root)
         .map_err(BootstrapError::Migration)?
@@ -2123,30 +2123,69 @@ fn observe_onboarding_target(
     }
     Ok((actual, evaluated))
 }
-fn onboarding_actual_inspection(root: &Path) -> Result<Value, BootstrapError> {
-    Ok(
-        match crate::query::load_repository_query(root, &crate::query::QueryLoadOptions::default())
-        {
-            Ok(service) => {
-                let response = |method: &str| -> Result<Value, BootstrapError> {
-                    serde_json::to_value(service.execute(
-                        &crate::query::QueryRequest {
-                            protocol_version: 5,
-                            request_id: format!("adoption-{method}"),
-                            method: method.into(),
-                            state_ref: None,
-                            context_ref: None,
-                            parameters: json!({}),
-                        },
-                        &AtomicBool::new(false),
-                    ))
-                    .map_err(invalid)
-                };
-                json!({"status":response("status")?,"doctor":response("doctor")?,"guidance":"Use status, doctor and explain against the actual repository. Retained historical certificates do not certify the newly established source."})
-            }
-            Err(error) => json!({"state":"UNAVAILABLE","error":error}),
-        },
-    )
+fn inspect_authored_explanations(
+    actual: &SourceView,
+    inspection: &mut Value,
+) -> Result<(), BootstrapError> {
+    use crate::contract_coherency::ModuleContract;
+    let Some(bytes) = actual.files().get("contract.json") else {
+        return Ok(());
+    };
+    let root = ModuleContract::from_json_str(std::str::from_utf8(bytes).map_err(invalid)?)
+        .map_err(invalid)?;
+    if root
+        .ecosystem()
+        .is_some_and(|e| e.standard().edition() == crate::standard::DOCS_EDITION)
+    {
+        let report = crate::documentation::evaluate_documentation_files(
+            actual.files(),
+            crate::standard::DOCS_EDITION,
+        )
+        .map_err(invalid)?;
+        inspection["outstanding_readme_explanations"] = serde_json::to_value(
+            report
+                .findings()
+                .iter()
+                .filter(|f| crate::documentation::pending_explanation(f))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(invalid)?;
+    }
+    Ok(())
+}
+
+fn onboarding_actual_inspection(
+    root: &Path,
+    mode: OnboardingMode,
+    actual: &SourceView,
+) -> Result<Value, BootstrapError> {
+    let mut inspection = match crate::query::load_repository_query(
+        root,
+        &crate::query::QueryLoadOptions::default(),
+    ) {
+        Ok(service) => {
+            let response = |method: &str| -> Result<Value, BootstrapError> {
+                serde_json::to_value(service.execute(
+                    &crate::query::QueryRequest {
+                        protocol_version: 5,
+                        request_id: format!("adoption-{method}"),
+                        method: method.into(),
+                        state_ref: None,
+                        context_ref: None,
+                        parameters: json!({}),
+                    },
+                    &AtomicBool::new(false),
+                ))
+                .map_err(invalid)
+            };
+            json!({"status":response("status")?,"doctor":response("doctor")?,"guidance":"Use status, doctor and explain against the actual repository. Retained historical certificates do not certify the newly established source."})
+        }
+        Err(error) => json!({"state":"UNAVAILABLE","error":error}),
+    };
+    if mode == OnboardingMode::Canonical {
+        inspect_authored_explanations(actual, &mut inspection)?;
+    }
+    Ok(inspection)
 }
 fn retain_onboarding_proposal(
     root: &Path,
