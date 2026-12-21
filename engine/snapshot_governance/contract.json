@@ -823,6 +823,16 @@
       ]
     }
   ],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define Snapshot rules, assessment formats, authority selections and review protocols.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "admission_load.rs": "Evaluates a proposed policy or profile change on exact immutable bytes through Snapshot Governance. It checks the independent role-partitioned subject, ownership and visibility constraints, and excludes active and historical governed identities. The existing trusted-base migration adapter requires independently selected history and grants bound to the entire reviewed postimage. Explicit in-process enforcement reobserves and compares the actual state and retains raw findings. Ordinary evaluations and query formatting have no admission side effects.",
     "application_assessment.py": "The application issuer builds the actual source-bound CLI, captures its canonical StateView and publishes only structurally usable application artifacts through existing RunWorkspace publication intents/preimages. It preserves all unrelated selections, publishes immutable members before the current index, rechecks source/tool/index preimages, and supports exact fresh replay without latest-green fallback. Negative and unknown reports are publishable; no canonical Rust suite is invented or required for application reporting. Use python -B engine/snapshot_governance/_code/application_assessment.py issue|verify <repository> with existing bounded storage/retention settings. The native fortress declare, assess, and state-view commands render the same Certification-owned artifacts. state-view succeeds when reporting succeeds; assess withholds a successful exit for unapproved endpoints.",

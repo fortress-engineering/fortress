@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Source Architecture Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "python_import_observation.rs": "Replays frozen CPython FileFinder expectations through immutable fixture bytes,\ntyped lexical admission and the production static resolver. The cases check\nsource and namespace selection, root and package precedence, scoped misses,\nrelative origin, attribute uncertainty and refusal to synthesize dynamic\nimports. Separate controls reject forged pins, source or authority drift,\nduplicate or unknown fields, protected paths, path ambiguity and oversized\ninventories. Tests run without invoking Python or loading a fixture.",
     "python_lexical_observation.rs": "Exercises exact SourceView, context, producer and mode correlation for compile-only Python lexical observations. Fixtures independently state scope and UTF-8 byte positions, and distinguish partial, invalid, unsupported and unavailable cases. Negative controls refuse mutated snapshots, contextual invalidity concealed by a later phase, noncanonical paths, control inputs, resolved target assertions, duplicate JSON fields, and byte, nesting, token count and token length budget exhaustion. Custody and output failures have separate allowed phase states. The controls admit retained reports only and launch no external process.",

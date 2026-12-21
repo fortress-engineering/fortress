@@ -106,6 +106,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define link resolution obligations and the format of resolved reference evidence.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "reference.rs": "Defines reference classes, the CCG-backed component index, Markdown/Rust/Cargo projection validation, stable native import inventory, semantic relationship deltas, normalized REPO-REFERENCE-001 findings, and indexed non-mutating relocation previews."
   }

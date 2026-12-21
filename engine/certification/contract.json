@@ -205,6 +205,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "schema",
+      "responsibility": "Specify the evidence, obligations and decision records needed for independent certification replay.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "application.rs": "Compose declarations and assessments at the selected application scope, preserving per-sink flow findings, assumptions and defeaters for independent replay.",
     "assessment.rs": "Traverses every trusted required obligation. SATISFIED, NOT_SATISFIED, NOT_EVALUABLE and INVALID are distinct. A caller supplies expected authority and independently admitted payload **and metadata** identities, authentication, assumptions and assessment time. Producer names and raw payload hashes alone confer no authenticity or semantic sufficiency. Shared ALL/ANY proof structure is evaluated after exact subject/context/scope/class/predicate/trust/freshness admission. Rule checks cannot discharge Module policies; ALLOW and nonapplicability cannot discharge evaluability or DENY. Canonical assessments bind the complete obligation manifest and explicit acceptance policy. Parsing an assessment validates shape; independent replay establishes its conclusion.",

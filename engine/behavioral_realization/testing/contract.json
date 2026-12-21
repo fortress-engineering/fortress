@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Behavioral Realization Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "behavioral_realization.rs": "Exercises complete realization authority, every semantic anchor class, event projection, next-checkpoint reconciliation, dominator bypasses, uncertainty, normalized findings, verification obligations, deterministic serialization, and live Fortress realization.",
     "bounded_profile.rs": "Qualifies explicit checkpoint selection, coherent and reordered workflows, early returns, missing checkpoints, incomplete control/call evidence, balanced direct calls, immutable preparation equivalence, unapproved readable authoring, and tamper-resistant owner projections. Frozen source expectations are independent of producer output. Instrumented Rust source controls adjudicate finite traces separately from application execution evidence.",

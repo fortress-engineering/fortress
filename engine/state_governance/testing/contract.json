@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for State Governance Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "retirement_cases.rs": "Exercises the seven RATCHET acceptance conditions, neutral model validation, legacy anchors, exact proof bindings, explicit review time, original history and reintroduction using fixed owner-produced state projections.",
     "transition.rs": "Prescribed temporal cases and independent exhaustive finite-order controls."

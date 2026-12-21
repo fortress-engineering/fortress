@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Development Governance Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "authority.rs": "Executable boundary controls."
   }

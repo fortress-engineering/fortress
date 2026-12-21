@@ -407,7 +407,10 @@ pub fn generate_documentation(
                     let _ = writeln!(
                         text,
                         "\nDeclared scope {} — {}. Representation: {}",
-                        plain(&collection.scope),
+                        plain(&collection.role.as_ref().map_or_else(
+                            || collection.scope.clone(),
+                            |role| format!("{} ({role})", collection.scope)
+                        )),
                         plain(&collection.responsibility),
                         collection_summary(&collection.representation)
                     );
@@ -557,6 +560,7 @@ fn collection_summary(value: &crate::contract_coherency::ContentRepresentation) 
                     "execution-required",
             }
         ),
+        Kind::EngineeringInputs => "supporting engineering inputs. Check JSON, JSON Lines, TOML or literal UTF-8 syntax and apply the owning consumer's validation rules separately".into(),
         Kind::LiteralText { reason } => format!("literal text ({})", plain(reason)),
         Kind::External { manifest } => {
             format!("external source with provenance in {}", plain(manifest))

@@ -36,6 +36,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Package the local extension and define its command and workspace integration.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "build.py": "Stages the development extension and locked TypeScript toolchain outside governed source. The VSIX contains runtime JavaScript and installation metadata.",
     "extension.ts": "Owns native status, diagnostics, menus, plaintext views, explicit preview commands, and per-workspace lifecycle registration.",

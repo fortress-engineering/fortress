@@ -54,6 +54,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define intended behavior graphs and the rules for composing them.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "behavior.rs": "Defines Intended BFG v1 types, compilation, graph algorithms, provenance, deterministic serialization and digesting, modeling states, and BEHAVIOR-FLOW-001 normalization."
   }

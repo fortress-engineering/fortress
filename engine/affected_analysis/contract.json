@@ -142,6 +142,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "schema",
+      "responsibility": "Define the evidence format for change impact and reuse decisions.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "affected.rs": "Defines the affected dependency model, exact input change classes, conservative invalidation closure, deterministic inspection output, dependency-complete projection keys, and verified machine-local reuse lifecycle."
   }

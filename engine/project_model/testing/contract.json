@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Project Model Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "filing_system.rs": "Exercises atomic and composite Modules, root profiles, Code flatness, the closed Docs set, bounded Data/Info roles and partitions, canonical versioning, complete inventory, relocation, small-project behavior, and a 300-Module/2,000-partition scale fixture.",
     "project_model.rs": "Verifies project configuration loading and rejects duplicate or unsafe observation exclusions, logical contract paths, source bindings, and unsupported schema identities."

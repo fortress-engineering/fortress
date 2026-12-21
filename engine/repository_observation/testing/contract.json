@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Repository Observation Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "bounded_observation.rs": "Verifies R04-001 through R04-003: bounded and ordinary canonical equality for admitted inputs, source/file admission rejection before unbounded reads, and total-entry/path admission including empty-directory inventories. Resident-enabled retained-input behavior is additionally exercised through the production composition lifecycle controls.",
     "native_inventory.rs": "Freezes complete Go and Python physical inventories under R01-004, R02-005,\nR03-006, and R04-004. Checks exact UTF-8 and CRLF bytes, nested portable\npaths, exclusion of a native source subtree, same-size drift and exact\nrestoration, and an independently known one-byte source quota excess.\nEach case exercises the ordinary file boundary in a disposable repository.\nThe existing R03-003 link control and Snapshot Governance R24-006 and\nR24-007 remain the filesystem link, reparse point, and collision controls.",

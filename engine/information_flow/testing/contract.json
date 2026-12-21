@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "information_flow.rs": "Exercises policy algebra, source/sink propagation, trusted transitions, field flow, uncertainty, rule findings, determinism, and live integration.",
     "native_scalar_flow.rs": "Replays independent Go and Python source-site expectations through the shared\nnative body admission and existing Information Flow derivation. Controls\ndistinguish direct assignment and return sites, overwritten bindings,\nconditional data, ineffective guards and unavailable calls. They check exact\nbinding and deterministic encoding, and require an explicit refusal when a\nbounded admitted body would produce an oversized observational report.",

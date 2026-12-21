@@ -127,6 +127,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "schema",
+      "responsibility": "Define repository state, transition and comparison records.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "admission.rs": "Classifies target findings through the existing four-axis comparison, established claim records, finite effective policy and original finding anchors. It requires exact implementation equality for admission and leaves ambiguity, unknown original history, unsupported policy changes and changed coverage visible. Earlier applicable scope slots foreclose reactivation as a new admission.",
     "claims.rs": "Original claim, coverage, proof, assurance and finding projections without verdict causation.",

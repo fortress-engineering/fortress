@@ -357,6 +357,16 @@
       "transitions": []
     }
   ],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define command interfaces, installation resources, offline verification and package requirements.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "application_inputs.rs": "Parses explicit evidence selections and optionally injected host admission outside the physical candidate repository. No implicit policy, authentication claim, freshness marker or project execution is accepted.",
     "authority_command.rs": "Read-only protected-authority composition and explanation; repository assertions cannot supply a trusted validator.",

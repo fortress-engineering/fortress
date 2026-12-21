@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "PF-FORTRESS",
   "display_name": "Fortress",
   "ecosystem": {
@@ -101,6 +101,16 @@
           "target": "CHK-AUDIT-INTERPRETED"
         }
       ]
+    }
+  ],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Bind workspace configuration, dependency resolution policy and audit realization to the declared project.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
     }
   ]
 }

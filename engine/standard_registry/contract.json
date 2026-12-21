@@ -120,6 +120,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Bind each Standard edition to its rule set, schema inventory and compatibility policy.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "compatibility.rs": "Loads the independently installed compatibility catalog with strict decoding and unique schema identities. A registered shape, runtime reader, exact historical identity algorithm and qualified transformation are distinct capabilities.",
     "identity.rs": "Validates canonical stable entity and rule identities under the registered Fortress namespaces.",

@@ -127,6 +127,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "config",
+      "responsibility": "Declare the Rust core package, dependencies and test targets.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "lib.rs": "Defines the warnings-denied provider-independent crate facade and composes child capability source, including Reference Resolution, Source Architecture, and State and Effect Analysis, through explicit crate-root resolution paths."
   }

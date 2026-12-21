@@ -59,6 +59,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Architecture Evaluation Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "arch_dependency_001.rs": "Verifies valid, cyclic, and minimum architecture graphs against ARCH-DEPENDENCY-001.",
     "arch_realization_001.rs": "Verifies every reconciliation state, exact transitive-bypass paths, declared-unobserved truthfulness, invalid observation failure, unsupported coverage, and deterministic conclusions for ARCH-REALIZATION-001.",

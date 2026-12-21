@@ -135,6 +135,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define language profiles, source architecture rules and per-file observation records.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "native_regions.rs": "Projects the shared source region vocabulary over a selected, already admitted\nGo or Python receipt. Go declaration entries contribute positive declaration\nfacts and only confirmed source bodies contribute positive implementation\nfacts. Python function scopes contribute positive lexical declaration facts.\nUnresolved Python import occurrences remain attached to unsupported dependency\ncoverage. Other regions remain unsupported. This output carries no inferred\nabsence, ownership, authored responsibility, semantic effects or verification\nrelationships. The canonical Source Artifact Model continues to use its\nestablished ownership and verification inputs.",
     "python_env_origin.py": "Checks the pinned interpreter's pristine import machinery before the frozen environment module has been loaded. The process receives no project input. It produces a fixed, versioned frame only for a supported origin.",

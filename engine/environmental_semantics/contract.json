@@ -110,6 +110,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Specify environmental boundaries, resource failure scenarios and recovery obligations.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "environment_contract.rs": "Owns canonical Environment Contract v1 parsing, local symbol/state/domain/flow resolution, ordering, and distributed digest identity.",
     "environmental.rs": "Owns outcome totality, retry/idempotency, duplicate delivery, bounded interruption/recovery, fault-scenario derivation, artifact serialization, and three rule-facing finding sets."

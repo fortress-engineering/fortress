@@ -54,6 +54,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Snapshot Governance Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "admission_cases.rs": "Runs canonical read-only and shared migration fixtures with independent expected results. Cases distinguish old violations, newly introduced effect requirements, mixed edits and unavailable history. Review and application controls preserve byte-exact input binding and exercise missing grants, expiry, semantic persistence and stale scope.",
     "arch_ownership_001.rs": "Exercises complete, orphaned, overlapping, required, and minimum ownership cases.",

@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "native_integer_operations.rs": "Verifies explicit integer-edition admission, signed int64 wrapping, Python\nrange limits, and preservation of the historical scalar admission boundary.",
     "native_sensitivity.rs": "Checks the exact typed Boolean scope against frozen native returned-value\ntables with independent expectations, including both direct and branch-driven\nchanges. It covers no-change results, deterministic witnesses, bounded counts,\nliteral guard overapproximation and absent residual returns.",

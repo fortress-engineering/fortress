@@ -15,8 +15,7 @@
     "constraints",
     "guarantees",
     "features",
-    "behavior",
-    "file_responsibilities"
+    "behavior"
   ],
   "properties": {
     "$schema": {
@@ -643,10 +642,49 @@
                   "uniqueItems": true
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "engineering_inputs"
+                }
+              }
             }
           ]
         }
       }
     }
-  }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "file_responsibilities"
+      ]
+    },
+    {
+      "required": [
+        "content"
+      ],
+      "properties": {
+        "content": {
+          "contains": {
+            "properties": {
+              "representation": {
+                "properties": {
+                  "kind": {
+                    "const": "engineering_inputs"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

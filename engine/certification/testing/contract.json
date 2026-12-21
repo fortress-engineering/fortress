@@ -34,6 +34,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Certification Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "certification.rs": "Exercises Certification v1 conformance.",
     "control_plane.rs": "Exercises the fixed control layout, exact required effect-summary authority and registered parent-directory admission, rejection of unregistered governance descendants, authority-exclusion boundary, safe immutable manifest identity, matching current and historical schema/layout pairs, historical digest separation, and exact selection lookup. Selection controls reject duplicate context keys and reverse key order while accepting empty bootstrap indexes and independent contexts sharing one generation.",

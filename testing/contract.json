@@ -35,6 +35,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Pin independent qualification scopes, reference outcomes and cross-system regression inputs.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "audit_flow.rs": "Compiles the live distributed Intended BFG and proves the root-owned repository audit lifecycle spans the correct Module scope and participates in truthful audit rule evaluation.",
     "build_distribution.py": "Builds locked native and editor artifacts from a clean exact commit under the existing storage owner. Produces a digest-bound portable development archive and a private desktop test driver outside the payload.",

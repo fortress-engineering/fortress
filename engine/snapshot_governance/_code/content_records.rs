@@ -358,7 +358,8 @@ pub(super) fn verify_dependents(
                 facts.insert(path.into(), fact.clone());
             }
         }
-        ContentRepresentation::Markdown { .. }
+        ContentRepresentation::EngineeringInputs
+        | ContentRepresentation::Markdown { .. }
         | ContentRepresentation::LiteralText { .. }
         | ContentRepresentation::Records { .. } => {
             for &path in paths {

@@ -45,6 +45,16 @@
       ]
     }
   },
+  "content": [
+    {
+      "scope": "_data",
+      "role": "config",
+      "responsibility": "Build the independent reference implementation without importing the production evaluator.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "oracle.rs": "Defines primitive effect bits and independent instruction, union, policy-truth and blocking functions. The no-write/no-spawn Module policy follows this deliberately pure responsibility."
   }

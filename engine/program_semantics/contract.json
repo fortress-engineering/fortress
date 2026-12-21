@@ -203,6 +203,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define portable source observations and the execution structure they can support.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "analysis_context.rs": "Defines machine-independent package and target context with explicit known and unknown feature, cfg, platform, and toolchain values.",
     "collector.go": "The separately selected command-source v1 mode reports physical import and declaration sites for one exact named-file command input. It cannot establish build membership, dependency resolution or test execution. Those require independent evidence.",

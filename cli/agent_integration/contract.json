@@ -84,6 +84,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "schema",
+      "responsibility": "Define the request and response contract for mediated agent interaction.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "capabilities.rs": "Reports the available interfaces and the limits of each route.",
     "github.rs": "Observes bounded GitHub branch rules for the independently selected target.",

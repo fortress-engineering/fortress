@@ -221,7 +221,16 @@ impl ModuleContract {
                 self.schema_version
             )));
         }
-        if (self.schema_version == 8) != self.file_responsibilities.is_some() {
+        let supporting = self.content().iter().any(|item| {
+            matches!(
+                item.representation,
+                ContentRepresentation::EngineeringInputs
+            )
+        });
+        if supporting && self.schema_version != 8 {
+            return Err(model_error("engineering inputs require Module Contract v8"));
+        }
+        if (self.schema_version == 8) != (self.file_responsibilities.is_some() || supporting) {
             return Err(model_error(
                 "file_responsibilities requires exactly Module Contract v8",
             ));
@@ -654,6 +663,8 @@ pub struct RecordReference {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ContentRepresentation {
+    /// Flat, nonterminal engineering resources. Syntax is independent of domain validation.
+    EngineeringInputs,
     /// UTF-8 documentary material with local reference integrity.
     Markdown {
         /// Required heading text in canonical sorted order.
@@ -726,6 +737,18 @@ fn validate_content(content: &[ContentCollection]) -> Result<(), ModuleContractM
                 strictly_sorted("sections", sections)?;
                 for section in sections {
                     nonempty("sections", section)?;
+                }
+            }
+            ContentRepresentation::EngineeringInputs => {
+                if item.scope != "_data"
+                    || !matches!(
+                        role.as_str(),
+                        "resource" | "schema" | "fixture" | "config" | "policy" | "reference"
+                    )
+                {
+                    return Err(model_error(
+                        "engineering inputs require a flat supporting Data role",
+                    ));
                 }
             }
             ContentRepresentation::LiteralText { reason } => nonempty("reason", reason)?,

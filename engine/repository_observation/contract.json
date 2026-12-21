@@ -95,6 +95,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "schema",
+      "responsibility": "Define stable inventory and source observation records.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "input_retention.rs": "Provides crate-local thread-local retained-input admission before tokenization, with exact input byte/count counters, fixed per-input metadata accounting, sticky exhaustion and rejection of active-budget reset. Early scalar Rust resource rejection also invalidates an enabled parser epoch without charging rejected bytes as retained allocations. The helper has no language, policy, job, model or publication authority and is inactive for ordinary callers. A dedicated caller-owned thread must end before its retained input lifetime is released.",
     "observation.rs": "Walks ordinary files, applies explicit exclusions, normalizes paths, hashes bytes, and emits the sorted observation.",

@@ -359,6 +359,9 @@ fn execution_scope(
 
 fn terminal_scope(declaration: &crate::contract_coherency::ContentCollection) -> bool {
     !matches!(
+        declaration.representation,
+        ContentRepresentation::EngineeringInputs
+    ) && !matches!(
         crate::filing::governed_content_role(&declaration.scope, declaration.role.as_deref())
             .as_deref(),
         Some("log" | "manifest" | "index")
@@ -505,6 +508,24 @@ fn content_extension(path: &str) -> Option<&str> {
         .and_then(std::ffi::OsStr::to_str)
 }
 
+fn engineering_input(text: &str, extension: Option<&str>) -> bool {
+    let valid_json = |line: &str| {
+        crate::wire::reject_duplicate_json_keys_bytes(line.as_bytes()).is_ok()
+            && serde_json::from_str::<serde_json::Value>(line).is_ok_and(|value| match value {
+                serde_json::Value::Array(items) => !items.is_empty(),
+                serde_json::Value::Object(map) => !map.is_empty(),
+                _ => false,
+            })
+    };
+    match extension {
+        Some("json") => valid_json(text),
+        Some("jsonl") => !text.is_empty() && text.lines().all(valid_json),
+        Some("toml") => toml::from_str::<toml::Table>(text).is_ok_and(|table| !table.is_empty()),
+        Some("txt") => crate::documentation::substantive_payload(text),
+        _ => false,
+    }
+}
+
 fn inspect_payload(
     path: &str,
     files: &BTreeMap<String, Vec<u8>>,
@@ -515,7 +536,9 @@ fn inspect_payload(
     let bytes = &files[path];
     if !matches!(
         representation,
-        ContentRepresentation::Markdown { .. } | ContentRepresentation::LiteralText { .. }
+        ContentRepresentation::EngineeringInputs
+            | ContentRepresentation::Markdown { .. }
+            | ContentRepresentation::LiteralText { .. }
     ) {
         return ContentObservation::Unresolved {
             reason: "representation needs independent verification".into(),
@@ -538,6 +561,9 @@ fn inspect_payload(
     }
     let extension = content_extension(path);
     let result = match representation {
+        ContentRepresentation::EngineeringInputs if engineering_input(text, extension) => {
+            Ok(Vec::new())
+        }
         ContentRepresentation::Markdown { sections, block } if extension == Some("md") => {
             use crate::contract_coherency::BlockResponsibility;
             inspect_publication(text, path, files, sections, anchors).and_then(|references| {

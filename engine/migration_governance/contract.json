@@ -140,6 +140,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define reviewable operations, transaction plans and recovery evidence.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "admission.rs": "Builds one exact reviewed finding-governance postimage from independently comparable evaluated endpoints. It passes the original and reviewed authority operations to the shared migration plan and verifies complete operation equality before authorization. Existing journaling, leases, recovery, actual-state reconciliation and immutable receipts remain the only write path.",
     "apply.rs": "Compare-before-replace application, exclusively staged cycles, final actual evaluation, last-publication receipts and explicit conflict-preserving resume or rollback.",

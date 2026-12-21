@@ -142,6 +142,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define flow policy, transformation assumptions and evidence for sink decisions.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "information_flow.rs": "Owns label propagation, interprocedural and field-flow derivation, sink checking, trusted-transition diagnostics, artifact serialization, and rule-facing findings.",
     "native_scalar_flow.rs": "Projects source-site data references for one admitted native scalar body by\nreusing the existing Information Flow body-edge and expression-source helpers.\nAssignment and return edges retain the exact enclosing occurrence identity\nand source position. Earlier assignments still have source sites after an\noverwrite. Condition records show which bindings occur in the guard, while\nactual control influence remains unsupported. The projection stays outside the\ncanonical operation lanes. Empty edge lists, partial coverage, missing\nbodies and resource refusals confer no classification, proof or policy result.",

@@ -22,6 +22,8 @@ Fortress does not take ownership of the build system, package manager, source ho
 
 An observation can show what an implementation does. It cannot independently establish what the developer intended. Module contracts carry machine-checkable intent, including file responsibilities. A developer explains why the Module exists, its scope and any reasoning that would be lost by inspecting the implementation alone. Fortress generates the companion Markdown from these inputs. Ordinary implementation changes should leave that explanation stable.
 
+Each owner declares the purpose of its flat engineering inputs once in the contract. The collection covers supporting schemas, build settings, fixtures or resources. Fortress checks structural syntax and the responsible consumer checks domain meaning. A collection of supporting files alone cannot make a terminal Module substantive. Publications retain the document role and its separate link and content checks.
+
 The reference oracle and qualification binary belong to Testing. Production code cannot import its expected answers. This separation lets independent checks detect disagreement between the evaluator and its specification.
 
 ## Semantics
@@ -40,7 +42,7 @@ For a historical conversion, prepare developer-reviewed contracts and READMEs in
 
 Use `_data/Cargo.toml` and `_data/cargo_config.toml` with `CARGO_RESOLVER_LOCKFILE_PATH` set to the absolute `_info/Cargo.lock` path and `CARGO_TARGET_DIR` outside the repository. Cargo produces the lock from the declared dependency constraints. Development and test optimization for the core, syntax parsing, hashing and JSON processing keeps debug assertions and overflow checks active. A profile change invalidates dependent binaries and qualification evidence.
 
-Run `python engine/snapshot_governance/_code/quality_certificate.py issue .` through the storage supervisor. Producers stage assessment artifacts under a lease. Certification validates their schemas before publication. Snapshot Governance publishes an immutable generation and updates `__fortress/evidence/current.json` last. Verification follows that selection exactly. The source fingerprint includes contracts, governance, documentation, workspace inputs and the lock, and excludes the generated evidence subtree to avoid self-reference.
+Run `python engine/snapshot_governance/_code/quality_certificate.py issue . --go-command-host REGISTRATION` through the storage supervisor. Producers stage assessment artifacts under a lease. Certification validates their schemas before publication. Snapshot Governance publishes an immutable generation and updates `__fortress/evidence/current.json` last. Verification follows that selection exactly. The source fingerprint includes contracts, governance, documentation, workspace inputs and the lock, and excludes the generated evidence subtree to avoid self-reference.
 
 ## Constraints
 

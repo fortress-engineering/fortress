@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "effect_preparation.rs": "Verifies R07-001 through R07-007: direct-seed and closure replay; exact witness and reverse-dependency rebuilding; cycles and witness budgets, including converging unequal paths, repeated call sites, source-order variants and production/test/unknown execution provenance checked against the independent unprepared producer; conservative topology/inventory fallback; bounded payload retention; current authority rebinding after unrelated catalog edits; and whole-PSM primitive-premise refresh with cold/prepared rejection of stale, malformed, absent, nonunit or nonempty reserved proof claims. Nonreserved caller-established references remain accepted under the ordinary summary authority boundary.",
     "field_projection.rs": "The integration target compiles the actual private aggregation helper source through the existing declared verification dependency. Fixture construction and public evaluations use the Core facade. Tests compare indexed and zero-admission assembly against the independent original scan, including duplicates, tuple fields, empty and absent symbols. They verify exact scratch admission and incomplete owner-inventory refusal. Complete public cold, freshly prepared and reused evaluations compare the entire canonical model and all findings for both a small admitted fixture and a fixture with 8,192 additional independent functions that naturally exceeds the fixed 16 MiB budget. Every resulting summary's fields are checked against independent full PSM scans. Production has no dependency on Testing and no public budget control is added. The prepared-effect tests also cover adding a formerly unresolved target, rebuilding its field effects, and restoring complete cold-equivalent baseline results without mutating prior preparation.",

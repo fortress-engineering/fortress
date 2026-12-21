@@ -29,6 +29,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Standard Registry Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "artifact_schemas.rs": "After issuance produces its exact candidate, validates every advertised artifact schema, including large local materializations, using the registered 2020-12 schemas. The issuer records this as a separate required gate.",
     "governance_profiles.rs": "Verifies immutable profile definitions, order-independent composition, explicit conflict rejection, stable Module-scoped overrides, native and strict filing applicability, assurance evidence holds, and policy-only invalidation boundaries.",

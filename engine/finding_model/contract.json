@@ -46,6 +46,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Define finding identity, retirement history and exception records.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "admission.rs": "Defines bounded comparison, review and retained residue records for newly governing requirements. It validates exact endpoint, finding, scope, evidence and review identities. Original admissions and subsequent comparable retirements remain separate from the initial baseline. A citation supplies no process-local permission.",
     "finding.rs": "Defines canonical findings and defeaters, normalized occurrence and provenance inputs, scoped limitation strengths and retirement conditions, content identity, deterministic ordering, and construction failures.",

@@ -39,6 +39,16 @@
   "guarantees": [],
   "features": [],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "fixture",
+      "responsibility": "Supply independent test inputs, counterexamples and acceptance criteria for Contract Coherency Testing.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "contract_coherency_graph.rs": "Provides the parent-local structural, logical, deterministic, provenance, and self-application CCG conformance suite, including native v4 authoring, preserved historical v2/v3 validation and refusal to infer observed execution from intent."
   }

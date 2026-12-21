@@ -166,6 +166,7 @@ fn fortress_self_inventory_has_exactly_one_declared_owner() {
     let resolved = resolution
         .graph()
         .unwrap_or_else(|| panic!("self contracts resolve: {:#?}", resolution.violations()));
+    verify_supporting_inputs(files, resolved);
     let architecture = ArchitectureManifest::from_ccg(resolved, &paths);
     let result =
         evaluate_file_ownership(&architecture, &paths, LIVE_EDITION).expect("evaluation completes");
@@ -175,4 +176,48 @@ fn fortress_self_inventory_has_exactly_one_declared_owner() {
         result.findings()
     );
     assert_eq!(result.assignments().len(), paths.len());
+}
+
+fn verify_supporting_inputs(
+    mut files: BTreeMap<String, Vec<u8>>,
+    graph: &fortress_core::contract_coherency::ContractCoherencyGraph,
+) {
+    use fortress_core::placement::{ContentObservation, assess_governed_content};
+    let report = assess_governed_content(&files, graph).unwrap();
+    assert!(report.filing.is_valid());
+    assert_eq!(
+        report.observations.len(),
+        report
+            .filing
+            .inventory()
+            .entries()
+            .iter()
+            .filter(|e| matches!(e.element(), "data" | "info"))
+            .count()
+    );
+    for (name, fact) in report.observations {
+        assert!(
+            !matches!(
+                fact,
+                ContentObservation::Invalid { .. } | ContentObservation::Unresolved { .. }
+            ),
+            "{name}: {fact:?}"
+        );
+    }
+    for (name, value) in [
+        ("bad.json", r#"{"a":1,"a":2}"#),
+        ("bad.jsonl", "{}\n{"),
+        ("bad.toml", "[unclosed"),
+        ("bad.txt", ""),
+        ("bad.bin", "data"),
+    ] {
+        let path = format!("_data/{name}");
+        files.insert(path.clone(), value.as_bytes().to_vec());
+        let result = assess_governed_content(&files, graph).unwrap();
+        assert!(matches!(
+            result.observations[&path],
+            ContentObservation::Invalid { .. }
+        ));
+        files.remove(&path);
+    }
 }

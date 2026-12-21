@@ -127,6 +127,16 @@
     }
   ],
   "behavior": [],
+  "content": [
+    {
+      "scope": "_data",
+      "role": "resource",
+      "responsibility": "Specify semantic contracts, supported domains and the evidence for individual claims.",
+      "representation": {
+        "kind": "engineering_inputs"
+      }
+    }
+  ],
   "file_responsibilities": {
     "domain.rs": "Implements deterministic value-domain subset, intersection, join, difference, bottom/top, and widening semantics.",
     "function_contract.rs": "Loads canonical distributed Function Contract v3/v4 sources, enforces symbol ownership and static-type compatibility for value domains, preserves state/effect and information-flow obligations for downstream owners, and computes their input digest.",
