@@ -1150,7 +1150,7 @@ mod project_metadata {
             "a/b",
             "a b",
             "café",
-            "K",
+            "\u{212A}",
             "a+b",
             &"a".repeat(2049),
         ] {
