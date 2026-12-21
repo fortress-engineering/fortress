@@ -83,7 +83,7 @@ fn fortress_documentation_is_complete_synchronized_and_deterministic() {
         first.summary().relationship_bijection().0,
         first.summary().relationship_bijection().1
     );
-    assert_eq!(first.summary().code_bijection(), (388, 388));
+    assert_eq!(first.summary().code_bijection(), (389, 389));
     assert_eq!(first.summary().relationship_bijection(), (250, 250));
     assert_eq!(first.summary().broken_or_stale_links(), 0);
     assert_eq!(first.summary().structural_markdown_violations(), 0);

@@ -339,6 +339,30 @@ fn assert_required_test_coverage(graph: &ContractCoherencyGraph) {
     }
     for (requirement, expected) in [
         (
+            "TF-AGENT-INTEGRATION-0001-R01",
+            "T-TF-AGENT-INTEGRATION-0001-R01-007",
+        ),
+        (
+            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030",
+        ),
+        (
+            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-031",
+        ),
+        (
+            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-032",
+        ),
+        (
+            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-033",
+        ),
+        (
+            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-034",
+        ),
+        (
             "AF-CERTIFICATION-0001-R06",
             "T-AF-CERTIFICATION-0001-R06-018",
         ),
@@ -385,7 +409,7 @@ fn assert_required_test_coverage(graph: &ContractCoherencyGraph) {
 }
 
 const REQUIRED_SELF_MODEL_TEST_COUNTS: &[(&str, usize)] = &[
-    ("TF-AGENT-INTEGRATION-0001-R01", 6),
+    ("TF-AGENT-INTEGRATION-0001-R01", 7),
     ("TF-AGENT-INTEGRATION-0001-R02", 7),
     ("TF-AGENT-INTEGRATION-0001-R03", 2),
     ("TF-AGENT-INTEGRATION-0001-R04", 1),
