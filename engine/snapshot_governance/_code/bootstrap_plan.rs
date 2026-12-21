@@ -929,7 +929,8 @@ fn proposed_modules(
         },
         selector: name.clone(),
         basis: "EXPLICIT_PROJECT_IDENTITY".into(),
-        rationale: "The owner supplied the project identity and display name.".into(),
+        rationale: "The request specifies a proposed project identity and display name for review."
+            .into(),
         uncertainty: vec![
             "No architectural or behavioral promises are inferred from the source.".into(),
         ],

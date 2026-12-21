@@ -20,7 +20,7 @@ pub enum CanonicalDiscovery {
 }
 
 /// Discovers a physical migration without an operator-supplied operation inventory.
-/// The initial source adapter accepts a standalone Rust crate. Reinspection
+/// Supports standalone Rust and passive Markdown collections. Reinspection
 /// applies to physical Draft.5 repositories regardless of implementation language.
 /// # Errors
 /// Refuses unsupported layouts, competing authority and unstable observations.
@@ -32,7 +32,14 @@ pub fn discover_canonical_migration(
     match observe_governance(&files).0 {
         BootstrapGovernanceState::Declared => inspect_existing(root, &files, &fingerprint),
         BootstrapGovernanceState::Absent => {
-            let options = standalone_rust(&files)?;
+            let options = if files
+                .keys()
+                .all(|path| Path::new(path).extension().is_some_and(|ext| ext == "md"))
+            {
+                documentary_collection(&files)?
+            } else {
+                standalone_rust(&files)?
+            };
             let proposal = discover_repository_onboarding(root, &options)?;
             if proposal.source_fingerprint != fingerprint {
                 return Err(invalid(
@@ -174,4 +181,99 @@ impl<'ast> syn::visit::Visit<'ast> for RelocationGuard {
     fn visit_attribute(&mut self, _: &'ast syn::Attribute) {
         self.ambiguous = true;
     }
+}
+
+fn publication_edges(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, Vec<String>>, BootstrapError> {
+    use crate::documentation::{PublicationAnchors, PublicationError, inspect_publication};
+    let mut anchors = PublicationAnchors::new();
+    files
+        .iter()
+        .map(|(path, bytes)| {
+            let source = std::str::from_utf8(bytes).map_err(invalid)?;
+            let references = inspect_publication(source, path, files, &[], &mut anchors).map_err(
+                |e| match e {
+                    PublicationError::Invalid(reason) | PublicationError::Unresolved(reason) => {
+                        invalid(format!("UNRESOLVED_REFERENCE: {path}: {reason}"))
+                    }
+                },
+            )?;
+            Ok((path.clone(), references))
+        })
+        .collect()
+}
+
+/// Relocate a single Markdown collection only if the same authored links
+/// still resolve to precisely the corresponding files and valid anchors.
+fn documentary_collection(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<OnboardingOptions, BootstrapError> {
+    let mut paths = BTreeMap::new();
+    let mut target = BTreeMap::new();
+    let mut moves = Vec::new();
+    for (path, bytes) in files {
+        let destination = if path == "README.md" {
+            path.clone()
+        } else {
+            if !crate::documentation::passive_markdown(bytes) {
+                return Err(invalid(format!(
+                    "UNSUPPORTED_TRANSFORMATION: {path} requires a reviewed content representation"
+                )));
+            }
+            let name = path
+                .rsplit('/')
+                .next()
+                .ok_or_else(|| invalid("Missing publication name"))?;
+            let new_path = format!("_data/document/{name}");
+            if *path != new_path {
+                moves.push(MigrationOperation::MovePath {
+                    source: path.clone(),
+                    destination: new_path.clone(),
+                    preimage: bytes.clone(),
+                });
+            }
+            new_path
+        };
+        if target.insert(destination.clone(), bytes.clone()).is_some() {
+            return Err(invalid(format!("AMBIGUOUS_DESTINATION: {destination}")));
+        }
+        paths.insert(path.clone(), destination);
+    }
+    if target.keys().all(|p| p == "README.md") {
+        return Err(invalid(
+            "UNSUPPORTED_TRANSFORMATION: no publication files identified",
+        ));
+    }
+    let before = publication_edges(files)?;
+    let after = publication_edges(&target)?;
+    for (source, links) in before {
+        let mut mapped = links
+            .iter()
+            .map(|path| paths[path].clone())
+            .collect::<Vec<_>>();
+        mapped.sort();
+        if after.get(&paths[&source]) != Some(&mapped) {
+            return Err(invalid(format!("REFERENCE_CHANGED: {source}")));
+        }
+    }
+    let display = "Documents";
+    let id = "PF-DOCUMENTS";
+    let contract:ModuleContract=serde_json::from_value(json!({
+        "$schema":crate::contract_coherency::CONTENT_CONTRACT_SCHEMA,"schema_version":5,
+        "id":id,"display_name":display,
+        "ecosystem":{"repository_grammar":1,"standard":{"id":"STD-FORTRESS-ENGINEERING","edition":crate::standard::DOCS_EDITION}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],
+        "content":[{"scope":"_data/document","responsibility":"Contain the observed Markdown collection.","representation":{"kind":"markdown"}}]
+    })).map_err(invalid)?;
+    Ok(
+        OnboardingOptions::new(Some(id.into()), Some(display.into()))
+            .with_mode(OnboardingMode::Canonical)
+            .with_source_operations(moves)
+            .with_authority_files(vec![OnboardingAuthorityFile {
+                path: "contract.json".into(),
+                content: contract.to_canonical_json().map_err(invalid)?,
+            }]),
+    )
 }
