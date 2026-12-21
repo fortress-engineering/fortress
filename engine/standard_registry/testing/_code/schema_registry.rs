@@ -142,7 +142,13 @@ fn registered_schemas_are_unique_json_schema_documents() {
         .expect("schema manifest must contain a schemas array");
     let mut identities = HashSet::with_capacity(paths.len());
 
-    assert_eq!(paths.len(), 185 + NATIVE_SCHEMAS.len());
+    assert_eq!(paths.len(), 186 + NATIVE_SCHEMAS.len());
+    let edits = "engine/snapshot_governance/_data/source_edit_request_schema_v1.json";
+    assert!(paths.iter().any(|entry| entry == edits));
+    assert_eq!(
+        read_json(edits)["$id"],
+        "urn:fortress:derived:v1:source-edit-request"
+    );
     let links = "engine/contract_coherency/_data/module_contract_schema_v7.json";
     assert!(paths.iter().any(|entry| entry == links));
     assert_eq!(
