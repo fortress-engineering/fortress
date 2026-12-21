@@ -1134,6 +1134,36 @@ mod project_metadata {
         let missing = observe(&fixture);
         assert_eq!(missing["metadata"], json!({"status":"MISSING"}));
         assert!(missing["manifest_sha256"].is_null());
+        for name in ["x", "9", "Mixed._-Case2", &"a".repeat(2048)] {
+            let manifest = format!("[project]\nname = '{name}'\nversion = '1'\n");
+            write(&fixture, MANIFEST, manifest.as_bytes());
+            let report = observe(&fixture);
+            assert_eq!(report["metadata"]["project"]["name"], name);
+            assert_eq!(report["manifest_sha256"], digest(manifest.as_bytes()));
+        }
+        for name in [
+            "",
+            "-pkg",
+            "pkg_",
+            ".pkg",
+            "pkg.",
+            "a/b",
+            "a b",
+            "café",
+            "K",
+            "a+b",
+            &"a".repeat(2049),
+        ] {
+            let manifest = format!("[project]\nname = '{name}'\nversion = '1'\n");
+            write(&fixture, MANIFEST, manifest.as_bytes());
+            let report = observe(&fixture);
+            assert_eq!(
+                report["metadata"],
+                json!({"status":"INVALID","reason":"INVALID_SELECTED_PROJECT_DECLARATIONS"}),
+                "{name:?}"
+            );
+            assert_eq!(report["manifest_sha256"], digest(manifest.as_bytes()));
+        }
         for (bytes, reason) in [
             (
                 &b"[project]\nname = 'one'\nname = 'two'\n"[..],

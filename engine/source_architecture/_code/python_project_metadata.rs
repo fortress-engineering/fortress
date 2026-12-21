@@ -87,6 +87,17 @@ fn selected_table<'a>(document: &'a Table, name: &str) -> Result<Option<&'a Tabl
 
 fn inspect_project(project: &Table) -> Result<PythonProjectFields, ()> {
     let name = selected_string(project, "name")?.ok_or(())?;
+    // Validate the distribution name before any normalization. Observations
+    // preserve the author's spelling, including repeated separators.
+    let bytes = name.as_bytes();
+    if !bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        || !bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        || !bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(());
+    }
     let version = selected_string(project, "version")?;
     let requires_python = selected_string(project, "requires-python")?;
     let mut dynamic = BTreeSet::new();
