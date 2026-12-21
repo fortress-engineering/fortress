@@ -1187,6 +1187,41 @@ fn installed_mcp_previews_exact_candidate_without_writing_or_claiming_authority(
     let proposed = &result["result"]["structuredContent"];
     assert_eq!(proposed["status"], "PROPOSED");
     assert_eq!(proposed["actual_state"], false);
+    let mut edits = json!({
+        "schema_version":1,"base_source_ref":base["base_source_ref"],
+        "context_ref":base["context_ref"],"path":"fixture.txt",
+        "file_ref":fortress_core::portable::digest(b"reviewed bytes"),
+        "edits":[
+            {"start_byte":9,"expected":"bytes","replacement":"only"},
+            {"start_byte":0,"expected":"reviewed","replacement":"candidate"}
+        ]
+    });
+    client.send(&call(
+        6,
+        "fortress_evaluate_candidate",
+        json!({"request":edits}),
+    ));
+    let edited = client.receive();
+    let preview = &edited["result"]["structuredContent"];
+    assert_eq!(preview["status"], "PROPOSED", "{edited}");
+    for field in [
+        "operations",
+        "predicted_inventory_ref",
+        "predicted_state_ref",
+    ] {
+        assert!(!proposed[field].is_null());
+        assert_eq!(preview[field], proposed[field]);
+    }
+    edits["file_ref"] = json!(fortress_core::portable::digest(b"unrelated"));
+    client.send(&call(
+        7,
+        "fortress_evaluate_candidate",
+        json!({"request":edits}),
+    ));
+    assert_eq!(
+        client.receive()["result"]["structuredContent"]["error"]["code"],
+        "STALE_BASE"
+    );
     request["base_source_ref"] = json!(format!("sha256:{}", "7".repeat(64)));
     client.send(&call(
         4,

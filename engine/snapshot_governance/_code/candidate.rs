@@ -115,6 +115,103 @@ pub struct CandidateRequest {
     pub comparison_context: ComparisonContext,
 }
 
+/// One bounded candidate input. Source edits have a separate schema and lower
+/// to the original exact-file request before any candidate evaluation.
+#[derive(Deserialize)]
+#[serde(transparent)]
+pub struct CandidateInput(InputForm);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum InputForm {
+    Operations(Box<CandidateRequest>),
+    Edits(EditRequest),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRequest {
+    schema_version: u16,
+    base_source_ref: String,
+    context_ref: String,
+    path: String,
+    file_ref: String,
+    edits: Vec<TextChange>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextChange {
+    start_byte: usize,
+    expected: String,
+    replacement: String,
+}
+
+/// Registered source-edit input schema for interface discovery.
+pub const SOURCE_EDIT_SCHEMA: &str = include_str!("../_data/source_edit_request_schema_v1.json");
+
+impl CandidateInput {
+    /// Resolve precise edit coordinates on the pinned physical base. An edit
+    /// requires prior knowledge of the entire file digest. No search, implicit
+    /// refresh, inference of ownership, or authorization occurs here.
+    ///
+    /// # Errors
+    /// Refuses mismatched versions, pins, file digests and ambiguous edits.
+    pub fn resolve(
+        self,
+        workspace: &CandidateWorkspace,
+    ) -> Result<CandidateRequest, MigrationError> {
+        let input = match self.0 {
+            InputForm::Operations(request) => return Ok(*request),
+            InputForm::Edits(input) => input,
+        };
+        if input.schema_version != 1 {
+            return Err(error(
+                "UNSUPPORTED_VERSION",
+                "Expected source edit request v1",
+            ));
+        }
+        if input.edits.is_empty()
+            || input.edits.len() > crate::migration_governance::MAX_MIGRATION_OPERATIONS
+        {
+            return Err(error(
+                "INVALID_PARAMETERS",
+                "Expected 1 to 1024 source edits",
+            ));
+        }
+        let base = workspace.physical_source();
+        if input.base_source_ref != workspace.base_source_ref()
+            || input.context_ref != workspace.context_ref()
+            || base
+                .bytes(&input.path)
+                .is_none_or(|bytes| crate::portable::digest(bytes) != input.file_ref)
+        {
+            return Err(error(
+                "STALE_BASE",
+                "Source, context or file identity differs",
+            ));
+        }
+        let edits = input
+            .edits
+            .iter()
+            .map(|edit| crate::migration_governance::SourceEdit {
+                start_byte: edit.start_byte,
+                expected: &edit.expected,
+                replacement: &edit.replacement,
+            })
+            .collect::<Vec<_>>();
+        let operation =
+            MigrationOperation::edit_source(base, &input.base_source_ref, &input.path, &edits)?;
+        Ok(CandidateRequest {
+            schema_version: 1,
+            base_source_ref: input.base_source_ref,
+            context_ref: input.context_ref,
+            operations: vec![operation],
+            comparison_context: ComparisonContext::default(),
+        })
+    }
+}
+
 /// A retained candidate selection for native inspection.
 #[derive(Clone, Copy)]
 pub struct NativeCandidateSelection<'a> {

@@ -1,6 +1,6 @@
 //! Local MCP stdio translation of immutable Fortress inspection and explicit previews.
 
-use fortress_core::candidate::{CandidateRequest, CandidateWorkspace};
+use fortress_core::candidate::{CandidateInput, CandidateWorkspace, SOURCE_EDIT_SCHEMA};
 use fortress_core::development_governance::{NoGrantValidator, UnmediatedHost};
 use fortress_core::migration_adapter::CanonicalMigrationAuthority;
 use fortress_core::query::{MAX_REQUEST_BYTES, QueryRequest, QueryService};
@@ -83,7 +83,7 @@ fn query_argument() -> Value {
 }
 
 fn candidate_argument() -> Value {
-    request_argument(&json!({
+    let operations = json!({
         "type":"object","additionalProperties":false,
         "required":["schema_version","base_source_ref","context_ref","operations"],
         "properties":{
@@ -94,7 +94,10 @@ fn candidate_argument() -> Value {
                           "description":"Native migration operations with exact preimages and postimages."},
             "comparison_context":{"type":"object"}
         }
-    }))
+    });
+    let edits: Value =
+        serde_json::from_str(SOURCE_EDIT_SCHEMA).expect("registered source edit schema");
+    request_argument(&json!({"oneOf":[operations, edits]}))
 }
 
 fn tool(name: &str, description: &str, schema: &Value) -> Value {
@@ -113,7 +116,7 @@ fn list_tools(candidates: bool) -> Value {
             "Call with empty arguments before evaluating a candidate. Use the returned base_source_ref and context_ref in fortress_evaluate_candidate. Preparing the physical base can run bounded Fortress analysis without executing project code.",
             &json!({"type":"object","additionalProperties":false})));
         tools.push(tool("fortress_evaluate_candidate",
-            "Evaluate a version 1 CandidateRequest with exact base identity, context and file operations. PROPOSED is a hypothetical result, with no permission to write or certify. For STALE_BASE, reconnect and obtain a fresh base before rebuilding the request. An oversized result requires the native overlay command and preloaded candidate inspection.",
+            "Evaluate exact file operations or version 1 source edits against a pinned base and context. Supply the original file digest and UTF-8 byte offsets for edits. PROPOSED is a hypothetical result, with no permission to write or certify. For STALE_BASE, reconnect and obtain a fresh base before rebuilding the request. An oversized result requires the native overlay command and preloaded candidate inspection.",
             &candidate_argument()));
     }
     if candidates {
@@ -297,7 +300,7 @@ fn candidate(
                 "Candidate request exceeds the MCP frame bound.",
             ));
         }
-        Some(parse_public_json::<CandidateRequest>(&body).map_err(|_| {
+        Some(parse_public_json::<CandidateInput>(&body).map_err(|_| {
             error(
                 "INVALID_PARAMETERS",
                 "Expected a valid native CandidateRequest.",
@@ -327,7 +330,13 @@ fn candidate(
             finding_proposal: None,
             identity_plan: None,
         };
-        let result = workspace.evaluate("mcp", "preview", request, &authority, cancel);
+        let result = workspace.evaluate(
+            "mcp",
+            "preview",
+            request.resolve(workspace)?,
+            &authority,
+            cancel,
+        );
         workspace.release("mcp", "preview");
         let bytes = result?.to_canonical_bytes()?;
         if bytes.len() > RESPONSE_BYTES / 2 {

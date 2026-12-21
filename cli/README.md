@@ -315,6 +315,23 @@ fortress overlay inspect --root <repository> --proposal <proposal.json> --format
 fortress overlay reconcile --root <repository> --proposal <proposal.json> --format json
 ```
 
+For a small edit to one UTF-8 file, supply a [source edit request](../engine/snapshot_governance/_data/source_edit_request_schema_v1.json) to the same evaluate command. Copy the base and context from the base command. Use the SHA-256 digest of the original file bytes, including line endings, for `file_ref`. For example, if the file begins with `pub fn value()`, the name starts at byte 7.
+
+```json
+{
+  "schema_version": 1,
+  "base_source_ref": "sha256:<exact base digest>",
+  "context_ref": "sha256:<exact context digest>",
+  "path": "src/lib.rs",
+  "file_ref": "sha256:<exact file digest>",
+  "edits": [
+    {"start_byte": 7, "expected": "value", "replacement": "amount"}
+  ]
+}
+```
+
+All offsets address the original bytes. Use empty expected text to insert and an empty replacement to delete. Overlaps, repeated starts, stale inputs and offsets inside a character fail. The proposal contains the original and replacement file contents. Review it accordingly. Literal edits do not search for callers or establish semantic safety. Use the full operation format below for changes spanning files.
+
 The base command explicitly evaluates and returns `base_source_ref`, `context_ref`, `base_state_ref` and `trusted_base_authority`. Copy exact base/context references into a request. Keep request files outside the compared repository; creating or changing an input request inside its physical inventory invalidates that base. Obtain exact preimage bytes through an admitted repository view; paths alone are insufficient.
 
 ```json

@@ -1,6 +1,6 @@
 //! Thin explicit read-only candidate evaluation and reconciliation commands.
 use fortress_core::candidate::{
-    CandidateRequest, CandidateWorkspace, HypotheticalEvaluation, NativeCandidateSelection,
+    CandidateInput, CandidateWorkspace, HypotheticalEvaluation, NativeCandidateSelection,
     NativeCandidateSubject, inspect_post_write_selected,
 };
 use fortress_core::development_governance::{
@@ -540,8 +540,9 @@ fn evaluate_proposal(
     let path = options
         .get("--request")
         .ok_or_else(|| error("explicit --request required"))?;
-    let request: CandidateRequest =
-        fortress_core::wire::parse_public_json(&load(root, path)?).map_err(convert)?;
+    let request = fortress_core::wire::parse_public_json::<CandidateInput>(&load(root, path)?)
+        .map_err(convert)?
+        .resolve(workspace)?;
     let selected = if let Some(path) = options.get("--base-selection") {
         let s: PreviewSelection =
             fortress_core::wire::parse_public_json(&load(root, path)?).map_err(convert)?;

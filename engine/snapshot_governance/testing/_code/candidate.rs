@@ -1135,6 +1135,40 @@ fn logical_non_rust_assessor_membership_preserves_protection_without_coverage() 
 fn malformed_tampered_and_context_mismatched_proposals_are_rejected() {
     let fixture = Fixture::new(false);
     let mut work = fixture.open();
+    let input = serde_json::json!({
+        "schema_version":1, "base_source_ref":work.base_source_ref(), "context_ref":work.context_ref(),
+        "path":"src/lib.rs", "file_ref":fortress_core::portable::digest(b"pub fn value() -> u32 { 1 }\n"),
+        "edits":[{"start_byte":7,"expected":"value","replacement":"answer"}]
+    });
+    let resolve = |value: &serde_json::Value| {
+        fortress_core::wire::parse_public_json::<fortress_core::candidate::CandidateInput>(
+            &value.to_string(),
+        )
+        .unwrap()
+        .resolve(&work)
+    };
+    assert_eq!(
+        resolve(&input).unwrap().operations,
+        vec![fixture.replace("src/lib.rs", b"pub fn answer() -> u32 { 1 }\n")]
+    );
+    for (field, value, code) in [
+        (
+            "schema_version",
+            serde_json::json!(2),
+            "UNSUPPORTED_VERSION",
+        ),
+        ("context_ref", serde_json::json!("other"), "STALE_BASE"),
+        ("base_source_ref", serde_json::json!("other"), "STALE_BASE"),
+        ("file_ref", serde_json::json!("other"), "STALE_BASE"),
+        ("edits", serde_json::json!([]), "INVALID_PARAMETERS"),
+    ] {
+        let mut wrong = input.clone();
+        wrong[field] = value;
+        assert_eq!(resolve(&wrong).unwrap_err().code, code);
+    }
+    let mut mixed = input;
+    mixed["operations"] = serde_json::json!([]);
+    assert!(serde_json::from_value::<fortress_core::candidate::CandidateInput>(mixed).is_err());
     let mut unsupported = request(&work, vec![]);
     unsupported.schema_version = 2;
     assert_eq!(

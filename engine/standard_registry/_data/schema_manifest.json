@@ -258,6 +258,7 @@
     "engine/project_model/_data/control_layout_schema_v6.json",
     "engine/snapshot_governance/_data/identity_migration_schema_v2.json",
     "engine/snapshot_governance/_data/candidate_request_schema_v1.json",
+    "engine/snapshot_governance/_data/source_edit_request_schema_v1.json",
     "engine/snapshot_governance/_data/hypothetical_evaluation_schema_v1.json",
     "engine/snapshot_governance/_data/candidate_reconciliation_schema_v1.json",
     "engine/snapshot_governance/_data/query_request_schema_v5.json",
