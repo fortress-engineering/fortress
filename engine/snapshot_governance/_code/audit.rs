@@ -10745,7 +10745,14 @@ fn installed_edition(selected: Option<&str>) -> Result<LoadedStandard, AuditErro
                     "engine/snapshot_governance/_data/documentation_rule_v2.json",
                     include_str!("../_data/documentation_rule_v2.json"),
                 );
-            } else if matches!(selected, CONTENT_MANIFEST | DOCS_MANIFEST)
+            } else if selected == DOCS_MANIFEST
+                && rule.0 == "engine/snapshot_governance/_data/module_rule.json"
+            {
+                *rule = (
+                    "engine/snapshot_governance/_data/module_rule_v3.json",
+                    include_str!("../_data/module_rule_v3.json"),
+                );
+            } else if selected == CONTENT_MANIFEST
                 && rule.0 == "engine/snapshot_governance/_data/module_rule.json"
             {
                 *rule = (

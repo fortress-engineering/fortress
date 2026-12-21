@@ -24,7 +24,7 @@
     "engine/snapshot_governance/_data/ownership_rule.json",
     "engine/snapshot_governance/_data/traceability_rule.json",
     "engine/snapshot_governance/_data/test_boundary_rule.json",
-    "engine/snapshot_governance/_data/module_rule_v2.json",
+    "engine/snapshot_governance/_data/module_rule_v3.json",
     "engine/snapshot_governance/_data/documentation_rule_v2.json",
     "engine/reference_resolution/_data/reference_rule_v2.json",
     "engine/source_architecture/_data/source_profile_rule.json",

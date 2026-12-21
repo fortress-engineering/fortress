@@ -416,17 +416,7 @@ fn exact_draft_standard_documents_load_as_one_validated_bundle() {
         fs::read_to_string(root.join("engine/standard_registry/_data/standard_manifest_v5.json"))
             .unwrap();
     assert!(StandardBundle::from_json_documents(&docs, &revised).is_err());
-    let replacements = [
-        "engine/snapshot_governance/_data/documentation_rule",
-        "engine/snapshot_governance/_data/contract_rule",
-        "engine/source_architecture/_data/source_artifact_rule",
-        "engine/reference_resolution/_data/reference_rule",
-    ]
-    .map(|prefix| {
-        let path = format!("{prefix}_v2.json");
-        let document = fs::read_to_string(root.join(&path)).unwrap();
-        (format!("{prefix}.json"), path, document)
-    });
+    let replacements = documentation_rules(&root);
     for (old, path, document) in &replacements {
         *revised.iter_mut().find(|entry| entry.0 == old).unwrap() = (path, document);
     }
@@ -438,4 +428,31 @@ fn exact_draft_standard_documents_load_as_one_validated_bundle() {
         StandardBundle::from_json_documents(&manifest, &[(paths[0], sources[0].as_str())]),
         Err(StandardLoadError::MissingRuleDocument(_))
     ));
+}
+
+fn documentation_rules(root: &std::path::Path) -> [(String, String, String); 5] {
+    [
+        ("engine/snapshot_governance/_data/module_rule", "_v2", "_v3"),
+        (
+            "engine/snapshot_governance/_data/documentation_rule",
+            "",
+            "_v2",
+        ),
+        ("engine/snapshot_governance/_data/contract_rule", "", "_v2"),
+        (
+            "engine/source_architecture/_data/source_artifact_rule",
+            "",
+            "_v2",
+        ),
+        (
+            "engine/reference_resolution/_data/reference_rule",
+            "",
+            "_v2",
+        ),
+    ]
+    .map(|(prefix, previous, current)| {
+        let path = format!("{prefix}{current}.json");
+        let document = fs::read_to_string(root.join(&path)).unwrap();
+        (format!("{prefix}{previous}.json"), path, document)
+    })
 }

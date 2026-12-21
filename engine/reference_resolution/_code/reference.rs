@@ -963,7 +963,7 @@ impl MarkdownInspection<'_> {
                 .contains(&(source_owner.to_owned(), target.clone()));
         let child_catalog_projection = path.ends_with(
             if self.ccg.standard_edition() == crate::standard::DOCS_EDITION {
-                "_docs/mods_docs.md"
+                "_docs/mods.md"
             } else {
                 "_docs/modules_docs.md"
             },

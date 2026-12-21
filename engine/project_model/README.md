@@ -16,7 +16,7 @@ Observation exclusions, explicit governance and assurance profile selection in `
 
 Data holds governed inputs and deliverables. Standard 1.0.0-draft.4 adds `document` to the earlier roles `config`, `dataset`, `fixture`, `migration`, `policy`, `reference`, `resource`, `schema`, `seed` and `template`. Info holds governed information and outputs under `report`, `snapshot`, `graph`, `index`, `manifest`, `evidence`, `metric` and `log`. Use the shallowest truthful form. Flat Elements declare the role in the collection contract. Structured Elements allow files directly beneath a role, a named collection when warranted and mechanical partitions within that collection.
 
-A publication belongs to Data. Fortress derives companions for each present Code, Data or Info Element. A Module with children or outbound architectural associations also has `_docs/mods_docs.md`. A terminal Module must own substantive governed content. Its README, contract, companions, operational logs and generated indexes alone cannot fulfill that responsibility.
+A publication belongs to Data. Fortress derives companions for each present Code, Data or Info Element. A Module with children or outbound architectural associations also has `_docs/mods.md`. A terminal Module must own substantive governed content. Its README, contract, companions, operational logs and generated indexes alone cannot fulfill that responsibility.
 
 Project-owned source files are flat beneath `_code/`. A registered language profile may admit mechanically required namespace paths, but not architectural grouping. Generated source compiled into the product remains Code; its generation provenance is future file-content authority rather than a reason to place source beneath Info.
 

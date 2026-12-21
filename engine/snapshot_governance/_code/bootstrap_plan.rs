@@ -700,7 +700,10 @@ fn validate_reviewed_artifact(
                         "code_docs.md",
                         "data_docs.md",
                         "info_docs.md",
-                        "mods_docs.md",
+                        "code.md",
+                        "data.md",
+                        "info.md",
+                        "mods.md",
                         "modules_docs.md",
                     ]
                     .iter()

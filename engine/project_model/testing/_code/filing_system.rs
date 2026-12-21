@@ -875,7 +875,7 @@ fn current_governed_content_contains_only_the_authoritative_filing_vocabulary() 
     .expect("repository observes");
     let retired = ["mo", "ds"].concat();
     let retired_title = ["Mo", "ds"].concat();
-    let companion = format!("{retired}_docs.md");
+    let companion = format!("{retired}.md");
     let mut violations = Vec::new();
 
     for file in observation.files() {
@@ -894,7 +894,12 @@ fn current_governed_content_contains_only_the_authoritative_filing_vocabulary() 
             continue;
         };
         // Draft.5 authorizes only the exact companion filename. Module remains the term.
-        if content.contains(&retired_title) || content.replace(&companion, "").contains(&retired) {
+        if content.contains(&retired_title)
+            || content
+                .replace(&companion, "")
+                .replace(&format!("{retired}_docs.md"), "")
+                .contains(&retired)
+        {
             violations.push(format!("retired filing vocabulary: {path}"));
         }
     }

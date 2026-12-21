@@ -39,23 +39,23 @@ fn fortress_documentation_is_complete_synchronized_and_deterministic() {
     );
     assert_eq!(first, second);
     assert_eq!(first.summary().modules_inspected(), 55);
-    assert!(files.contains_key("engine/information_flow/testing/_docs/data_docs.md"));
+    assert!(files.contains_key("engine/information_flow/testing/_docs/data.md"));
     for path in [
         "cli/agent_integration/README.md",
-        "cli/agent_integration/_docs/code_docs.md",
-        "cli/agent_integration/_docs/data_docs.md",
-        "cli/agent_integration/_docs/mods_docs.md",
+        "cli/agent_integration/_docs/code.md",
+        "cli/agent_integration/_docs/data.md",
+        "cli/agent_integration/_docs/mods.md",
         "cli/agent_integration/testing/README.md",
-        "cli/agent_integration/testing/_docs/code_docs.md",
+        "cli/agent_integration/testing/_docs/code.md",
         "engine/migration_governance/README.md",
-        "engine/migration_governance/_docs/code_docs.md",
-        "engine/migration_governance/_docs/data_docs.md",
-        "engine/migration_governance/_docs/mods_docs.md",
+        "engine/migration_governance/_docs/code.md",
+        "engine/migration_governance/_docs/data.md",
+        "engine/migration_governance/_docs/mods.md",
         "engine/migration_governance/testing/README.md",
-        "engine/migration_governance/testing/_docs/code_docs.md",
-        "engine/implementation_observation/_docs/data_docs.md",
-        "engine/semantic_analysis/testing/_docs/data_docs.md",
-        "engine/source_architecture/testing/_docs/data_docs.md",
+        "engine/migration_governance/testing/_docs/code.md",
+        "engine/implementation_observation/_docs/data.md",
+        "engine/semantic_analysis/testing/_docs/data.md",
+        "engine/source_architecture/testing/_docs/data.md",
     ] {
         assert!(
             files.contains_key(path),

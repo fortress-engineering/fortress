@@ -457,7 +457,10 @@ pub fn authorize_reviewed_initial_establishment(
                 "_docs/code_docs.md",
                 "_docs/data_docs.md",
                 "_docs/info_docs.md",
-                "_docs/mods_docs.md",
+                "_docs/code.md",
+                "_docs/data.md",
+                "_docs/info.md",
+                "_docs/mods.md",
                 "_docs/modules_docs.md",
             ] {
                 created.insert(format!("{prefix}{file}"));

@@ -1103,6 +1103,9 @@ fn evaluate_module_realization(
     }
 }
 
+/// Complete generated vocabulary in Code, Data, Info and Module order.
+pub(crate) const GENERATED_DOCS: [&str; 4] = ["code.md", "data.md", "info.md", "mods.md"];
+
 fn evaluate_companion_docs(
     module: &str,
     files: &BTreeSet<String>,
@@ -1111,11 +1114,13 @@ fn evaluate_companion_docs(
     grammar: FilingGrammar,
     violations: &mut Vec<FilingSystemViolation>,
 ) {
-    for (physical, document) in [
-        ("_code", "code_docs.md"),
-        ("_data", "data_docs.md"),
-        ("_info", "info_docs.md"),
-    ] {
+    let generated = grammar == FilingGrammar::Generated;
+    let names = if generated {
+        GENERATED_DOCS
+    } else {
+        CANONICAL_DOCS
+    };
+    for (physical, document) in ["_code", "_data", "_info"].into_iter().zip(names) {
         let element_path = child_path(module, physical);
         let document_path = child_path(&child_path(module, "_docs"), document);
         let element_exists = directories.contains(&element_path);
@@ -1143,12 +1148,7 @@ fn evaluate_companion_docs(
         }
     }
     // An atomic Module may have dependencies. REPO-DOCS-001 checks those against contracts.
-    let generated = grammar == FilingGrammar::Generated;
-    let companion = if generated {
-        "mods_docs.md"
-    } else {
-        "modules_docs.md"
-    };
+    let companion = names[3];
     let modules_document = child_path(&child_path(module, "_docs"), companion);
     let has_children = modules
         .iter()
@@ -1163,7 +1163,7 @@ fn evaluate_companion_docs(
             &modules_document,
             "every Module with child Modules has a canonical Modules document",
             if generated {
-                "_docs/mods_docs.md"
+                "_docs/mods.md"
             } else {
                 "_docs/modules_docs.md"
             },
@@ -1249,10 +1249,7 @@ fn evaluate_docs(
         .filter(|path| parent_path(path) == Some(root.as_str()))
     {
         let accepted = if grammar == FilingGrammar::Generated {
-            matches!(
-                file_name(file),
-                "code_docs.md" | "data_docs.md" | "info_docs.md" | "mods_docs.md"
-            )
+            GENERATED_DOCS.contains(&file_name(file))
         } else {
             CANONICAL_DOCS.contains(&file_name(file))
         };
@@ -1265,7 +1262,7 @@ fn evaluate_docs(
                 file,
                 "docs admits only canonical companion files",
                 if grammar == FilingGrammar::Generated {
-                    "code_docs.md, data_docs.md, info_docs.md, or mods_docs.md"
+                    "code.md, data.md, info.md, or mods.md"
                 } else {
                     "code_docs.md, data_docs.md, info_docs.md, or modules_docs.md"
                 },

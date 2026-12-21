@@ -182,6 +182,9 @@ pub fn migrate_documentation(
         .get("")
         .and_then(ModuleContract::ecosystem)
         .is_some_and(|e| e.standard().edition() == crate::standard::DOCS_EDITION)
+        && !before
+            .keys()
+            .any(|path| path.contains("_docs/") && path.ends_with("_docs.md"))
     {
         return Err("Draft.5 already selected. Use docs preview.".into());
     }
@@ -222,13 +225,13 @@ pub fn migrate_documentation(
             .take_while(|(p, _)| p.starts_with(&prefix))
         {
             let name = &path[prefix.len()..];
-            if !CANONICAL_DOCS.contains(&name) {
+            if !CANONICAL_DOCS.contains(&name) && name != "mods_docs.md" {
                 return Err(format!(
                     "Resolve unrecognized legacy path {path} explicitly"
                 ));
             }
             knowledge.insert(path.clone(),serde_json::json!({"original":std::str::from_utf8(original).map_err(|e|e.to_string())?}));
-            if name == "modules_docs.md" {
+            {
                 target.remove(path);
                 operations.push(MigrationOperation::DeleteOwnedFile {
                     path: path.clone(),
@@ -284,10 +287,7 @@ pub fn documentation_operations(
             .iter()
             .filter(|(p, _)| p.starts_with(&prefix) && !expected.contains_key(*p))
         {
-            if !matches!(
-                &path[prefix.len()..],
-                "code_docs.md" | "data_docs.md" | "info_docs.md" | "mods_docs.md"
-            ) {
+            if !crate::filing::GENERATED_DOCS.contains(&&path[prefix.len()..]) {
                 return Err(format!(
                     "Review unrecognized or historical documentation before sync: {path}"
                 ));
@@ -417,14 +417,14 @@ pub fn generate_documentation(
                 }
                 text.push_str(if attr=="info" {"\nProducer, source dependencies, generation policy and freshness are unknown where undeclared.\n"} else {"\nProvenance, consumers and lifecycle are unknown where undeclared. Presence alone does not establish validity.\n"});
             }
-            output.insert(child_path(&docs, &format!("{attr}_docs.md")), text);
+            output.insert(child_path(&docs, &format!("{attr}.md")), text);
         }
         if !children.is_empty()
             || !contract.requires().is_empty()
             || !contract.relationships().is_empty()
         {
             let text = module_catalog(contract, children, &contracts, files)?;
-            output.insert(child_path(&docs, "mods_docs.md"), text);
+            output.insert(child_path(&docs, "mods.md"), text);
         }
     }
     Ok(output)
@@ -1676,10 +1676,11 @@ impl EvaluationContext<'_> {
     }
 
     fn parse_markdown(&mut self) -> Result<(), FindingError> {
-        let mut names = CANONICAL_DOCS;
-        if self.standard_edition == crate::standard::DOCS_EDITION {
-            names[3] = "mods_docs.md";
-        }
+        let names = if self.standard_edition == crate::standard::DOCS_EDITION {
+            crate::filing::GENERATED_DOCS
+        } else {
+            CANONICAL_DOCS
+        };
         let canonical: Vec<String> = self
             .modules
             .iter()
@@ -1738,7 +1739,7 @@ impl EvaluationContext<'_> {
             if let Some(contract) = self.contracts.get(module) {
                 let code = contract.file_responsibilities().count();
                 self.summary.physical_code_elements += code;
-                if exact("code_docs.md") {
+                if exact("code.md") {
                     self.summary.documented_code_elements += code;
                 }
                 let children = self
@@ -1748,7 +1749,7 @@ impl EvaluationContext<'_> {
                 let edges = contract.requires().len() + contract.relationships().len();
                 self.summary.physical_child_modules += children;
                 self.summary.contract_relationships += edges;
-                if exact("mods_docs.md") {
+                if exact("mods.md") {
                     self.summary.documented_child_modules += children;
                     self.summary.documented_relationships += edges;
                 } else {
@@ -1761,10 +1762,10 @@ impl EvaluationContext<'_> {
                 element_catalog_entries(self.paths, &child_path(module, "_info"), "info").len();
             self.summary.physical_data_elements += data;
             self.summary.physical_info_elements += info;
-            if exact("data_docs.md") {
+            if exact("data.md") {
                 self.summary.documented_data_elements += data;
             }
-            if exact("info_docs.md") {
+            if exact("info.md") {
                 self.summary.documented_info_elements += info;
             }
             for path in self.paths.iter().filter(|p| is_descendant(p, &docs)) {

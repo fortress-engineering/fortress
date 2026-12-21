@@ -12,7 +12,7 @@ The root Module defines the project identity, selects the governing Standard and
 
 ### Includes
 
-The recursive Module hierarchy, workspace and toolchain policy, whole-repository audit, and the lifecycle of local assessment evidence. Use the [Module catalog](_docs/mods_docs.md) to find the owner of a narrower responsibility. The [Data](_docs/data_docs.md) and [Info](_docs/info_docs.md) inventories distinguish authored inputs from produced outputs.
+The recursive Module hierarchy, workspace and toolchain policy, whole-repository audit, and the lifecycle of local assessment evidence. Use the [Module catalog](_docs/mods.md) to find the owner of a narrower responsibility. The [Data](_docs/data.md) and [Info](_docs/info.md) inventories distinguish authored inputs from produced outputs.
 
 ### Excludes
 
@@ -20,7 +20,7 @@ Fortress does not take ownership of the build system, package manager, source ho
 
 ## Rationale
 
-An observation can show what an implementation does. It cannot independently establish what the developer intended. Module contracts carry machine-checkable intent, including file responsibilities. A developer explains why the Module exists, its scope and any reasoning that would be lost by inspecting the implementation alone. Fortress generates the companion Markdown from these inputs. Ordinary implementation changes should leave that explanation stable.
+An observation can show what an implementation does. It cannot independently establish what the developer intended. Module contracts carry machine-checkable intent, including file responsibilities. A developer explains why the Module exists, its scope and any reasoning that would be lost by inspecting the implementation alone. Fortress generates the companion Markdown from these inputs. Ordinary implementation changes should leave that explanation stable. The directory identifies the purpose of each companion, so its filename names only the subject. Repeat context only when it prevents a real ambiguity.
 
 Each owner declares the purpose of its flat engineering inputs once in the contract. The collection covers supporting schemas, build settings, fixtures or resources. Fortress checks structural syntax and the responsible consumer checks domain meaning. A collection of supporting files alone cannot make a terminal Module substantive. Publications retain the document role and its separate link and content checks.
 
