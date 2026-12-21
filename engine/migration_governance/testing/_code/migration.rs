@@ -1,11 +1,105 @@
 //! Transaction planning and recovery regression controls.
 use std::collections::BTreeMap;
 
-use fortress_core::migration_governance::{MigrationOperation as Op, OperationGraph};
+use fortress_core::migration_governance::{MigrationOperation as Op, OperationGraph, SourceEdit};
 use fortress_core::observation::SourceView;
 
 fn source(files: &[(&str, &[u8])]) -> SourceView {
     SourceView::from_bytes(files.iter().map(|(p, b)| (*p, b.to_vec()))).unwrap()
+}
+
+/// `T-AF-MIGRATION-GOVERNANCE-0001-R01-005`
+/// Fortress requirement: AF-MIGRATION-GOVERNANCE-0001-R01
+#[test]
+fn source_edits_use_pinned_original_coordinates_and_preserve_unrelated_bytes() {
+    for (path, original, updated) in [
+        (
+            "lib.rs",
+            "// π 1\r\nfn one() -> i32 { 1 }\r\n",
+            "// π 1\r\nfn answer() -> i32 { 42 }\r\n",
+        ),
+        (
+            "lib.go",
+            "package sample\n// π 1\nfunc one() int { return 1 }\n",
+            "package sample\n// π 1\nfunc answer() int { return 42 }\n",
+        ),
+    ] {
+        let base = source(&[(path, original.as_bytes())]);
+        let rename = SourceEdit {
+            start_byte: original.find("one").unwrap(),
+            expected: "one",
+            replacement: "answer",
+        };
+        let value = SourceEdit {
+            start_byte: original.rfind('1').unwrap(),
+            expected: "1",
+            replacement: "42",
+        };
+        let edit = |edits: &[SourceEdit<'_>]| Op::edit_source(&base, base.digest(), path, edits);
+        let op = edit(&[value, rename]).unwrap();
+        assert_eq!(op, edit(&[rename, value]).unwrap());
+        let graph = OperationGraph::compile(&base, vec![op], &BTreeMap::new()).unwrap();
+        assert_eq!(graph.target().bytes(path), Some(updated.as_bytes()));
+        assert_eq!(base.bytes(path), Some(original.as_bytes()));
+        let unchanged =
+            OperationGraph::compile(&base, vec![edit(&[]).unwrap()], &BTreeMap::new()).unwrap();
+        assert!(unchanged.operations().is_empty());
+        assert_eq!(unchanged.target().digest(), base.digest());
+        assert!(Op::edit_source(&base, graph.target().digest(), path, &[rename]).is_err());
+        for invalid in [
+            SourceEdit {
+                start_byte: usize::MAX,
+                ..value
+            },
+            SourceEdit {
+                start_byte: original.find('π').unwrap() + 1,
+                expected: "",
+                ..value
+            },
+            SourceEdit {
+                expected: "2",
+                ..value
+            },
+        ] {
+            assert!(edit(&[invalid]).is_err());
+        }
+        for offset in 0..3 {
+            let insert = SourceEdit {
+                start_byte: rename.start_byte + offset,
+                expected: "",
+                replacement: "x",
+            };
+            assert_eq!(
+                edit(&[insert, rename]).unwrap_err().code,
+                "AMBIGUOUS_SOURCE_EDIT"
+            );
+        }
+        let insert = SourceEdit {
+            start_byte: original.len(),
+            expected: "",
+            replacement: "// tail",
+        };
+        let remove = SourceEdit {
+            replacement: "",
+            ..insert
+        };
+        let appended =
+            OperationGraph::compile(&base, vec![edit(&[insert]).unwrap()], &BTreeMap::new())
+                .unwrap();
+        let target = appended.target();
+        let reverse = Op::edit_source(
+            target,
+            target.digest(),
+            path,
+            &[SourceEdit {
+                expected: "// tail",
+                ..remove
+            }],
+        )
+        .unwrap();
+        let restored = OperationGraph::compile(target, vec![reverse], &BTreeMap::new()).unwrap();
+        assert_eq!(restored.target().digest(), base.digest());
+    }
 }
 fn moved(from: &str, to: &str, bytes: &[u8]) -> Op {
     Op::MovePath {

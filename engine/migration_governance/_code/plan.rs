@@ -135,7 +135,83 @@ pub enum MigrationOperation {
         owner_ref: String,
     },
 }
+/// A literal change in original UTF-8 byte coordinates. No search or relocation is implied.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceEdit<'a> {
+    /// Zero-based start in the pinned file, including any byte order mark.
+    pub start_byte: usize,
+    /// Exact original text, empty for insertion.
+    pub expected: &'a str,
+    /// Exact new text, empty for deletion.
+    pub replacement: &'a str,
+}
+
 impl MigrationOperation {
+    /// Lower independently resolved source edits to one reviewable replacement.
+    /// Unselected bytes are copied literally. The normal operation graph removes
+    /// unchanged replacements and enforces aggregate budgets and path conflicts.
+    /// This neither validates language semantics nor authorizes application.
+    ///
+    /// # Errors
+    /// Rejects stale source identities, unsafe paths, invalid UTF-8 boundaries,
+    /// overlapping or coincident starts, mismatched text and excessive payloads.
+    pub fn edit_source(
+        base: &SourceView,
+        source_ref: &str,
+        path: &str,
+        edits: &[SourceEdit<'_>],
+    ) -> Result<Self, MigrationError> {
+        validate_path(path)?;
+        if base.digest() != source_ref {
+            return Err(fail("STALE_PREIMAGE", path));
+        }
+        let bytes = base
+            .bytes(path)
+            .ok_or_else(|| fail("STALE_PREIMAGE", path))?;
+        if edits.len() > MAX_MIGRATION_OPERATIONS || bytes.len() > MAX_MIGRATION_BYTES {
+            return Err(fail("RESOURCE_LIMIT", "source edit exceeds admission"));
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| fail("INVALID_UTF8", path))?;
+        let mut ordered = edits.to_vec();
+        ordered.sort_unstable_by_key(|edit| edit.start_byte);
+        let mut previous = None;
+        let mut cursor = 0;
+        let mut output = Vec::new();
+        for edit in ordered {
+            let start = edit.start_byte;
+            if start < cursor || previous == Some(start) {
+                return Err(fail("AMBIGUOUS_SOURCE_EDIT", path));
+            }
+            let prefix = text
+                .get(cursor..start)
+                .ok_or_else(|| fail("INVALID_SOURCE_RANGE", path))?;
+            if !text[start..].starts_with(edit.expected) {
+                return Err(fail("STALE_PREIMAGE", path));
+            }
+            if output
+                .len()
+                .saturating_add(prefix.len())
+                .saturating_add(edit.replacement.len())
+                > MAX_MIGRATION_BYTES
+            {
+                return Err(fail("RESOURCE_LIMIT", "source edit exceeds admission"));
+            }
+            output.extend_from_slice(prefix.as_bytes());
+            output.extend_from_slice(edit.replacement.as_bytes());
+            cursor = start + edit.expected.len();
+            previous = Some(start);
+        }
+        if output.len() + (bytes.len() - cursor) > MAX_MIGRATION_BYTES {
+            return Err(fail("RESOURCE_LIMIT", "source edit exceeds admission"));
+        }
+        output.extend_from_slice(&bytes[cursor..]);
+        Ok(Self::ReplaceFile {
+            path: path.to_owned(),
+            preimage: bytes.to_vec(),
+            postimage: output,
+        })
+    }
+
     pub(crate) fn original(&self) -> Option<(&str, &[u8])> {
         match self {
             Self::CreateFile { .. } => None,
