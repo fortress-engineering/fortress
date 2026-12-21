@@ -18,20 +18,22 @@ It includes exact positive and negative identity checks, all five anchor domains
 
 It excludes production capability ownership, source parsing, runtime tracing, automatic anchor generation, capability realization, presentation, evidence certification, and foreign Feature verification.
 
-## Relationships
+## Semantics
 
-### [Behavioral Realization](../README.md)
+Cargo invokes the explicit behavioral_realization target against canonical declarations, semantic-event and reconciliation assertions, and the live Fortress repository.
 
-**Types:** `depends_on`, `verifies`
+Seven controls were authored before native behavioral results; the supplemental controls were authored before compiler adjudication. Neither set derives its expected outcomes from Fortress output.
 
-Provides the exact parent capability and Feature boundary exercised by this Testing Module.
+The corpus distinguishes observed entry-probe traces, static bounded governance expectations, and unknown control evidence. Compiler probes do not prove authorization implementation, runtime coverage or whole-program safety.
 
-### [Engine](../../README.md)
+## Constraints
 
-**Types:** `depends_on`
+Fixtures use deterministic immutable semantic models and do not persist mutable test state.
 
-Provides the composed library surface and canonical upstream semantic models used by the verification executable.
+Any contract, event, checkpoint, edge, decision, terminal, bypass, coverage, obligation, determinism, freshness, or live-realization mismatch fails its mapped test.
 
-## Guarantees
+Each original UTF-8 source is SHA-256 bound. The independent pinned Rust source-control runner verifies expected traces from separately bound instrumented copies. Human adjudication and population accuracy are not claimed.
+
+Retain original fixtures and their digests; add separately labeled controls when scope expands. Diagnostic execution records remain separate from certification evidence.
 
 Fixtures remain deterministic, parent-local, mapped to one requirement each, and never treat incomplete semantic coverage as realization or bypass-freedom proof.

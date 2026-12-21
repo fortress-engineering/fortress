@@ -68,10 +68,17 @@ pub struct ModuleContract {
     semantic_policy: Option<ModuleSemanticPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     content: Option<Vec<ContentCollection>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_responsibilities: Option<BTreeMap<String, String>>,
 }
 
 impl ModuleContract {
-    /// Parses, validates, and byte-checks one canonical v2 through v7 contract.
+    /// Authored intent by Code-relative name or logical project path.
+    pub fn file_responsibilities(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.file_responsibilities.iter().flatten()
+    }
+
+    /// Parses, validates, and byte-checks one canonical v2 through v8 contract.
     ///
     /// # Errors
     ///
@@ -89,7 +96,7 @@ impl ModuleContract {
             .and_then(|value| u16::try_from(value).ok());
         if !matches!(
             version,
-            Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION | 5 | 6 | 7)
+            Some(2 | 3 | MODULE_CONTRACT_SCHEMA_VERSION | 5..=8)
         ) {
             return Err(ModuleContractLoadError::UnsupportedSchemaVersion(version));
         }
@@ -201,6 +208,7 @@ impl ModuleContract {
             5 => CONTENT_CONTRACT_SCHEMA,
             6 => "urn:fortress:schema:v6:module-contract",
             7 => "urn:fortress:schema:v7:module-contract",
+            8 => "urn:fortress:schema:v8:module-contract",
             version => {
                 return Err(model_error(format!(
                     "schema version {version} is unsupported"
@@ -213,7 +221,28 @@ impl ModuleContract {
                 self.schema_version
             )));
         }
-        if self.schema_version >= 5 {
+        if (self.schema_version == 8) != self.file_responsibilities.is_some() {
+            return Err(model_error(
+                "file_responsibilities requires exactly Module Contract v8",
+            ));
+        }
+        if let Some(entries) = &self.file_responsibilities
+            && (entries.is_empty()
+                || entries.iter().any(|(name, text)| {
+                    name.contains(['\\', ':'])
+                        || name.chars().any(char::is_control)
+                        || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+                        || text.trim() != text
+                        || !text.chars().any(char::is_alphanumeric)
+                        || matches!(
+                            text.to_ascii_lowercase().as_str(),
+                            "todo" | "tbd" | "fixme" | "placeholder"
+                        )
+                }))
+        {
+            return Err(model_error("invalid source path or responsibility"));
+        }
+        if self.schema_version >= 5 && (self.schema_version != 8 || self.content.is_some()) {
             validate_content(self.content())?;
             let blocks = self.content().iter().any(|c| {
                 matches!(
@@ -229,7 +258,7 @@ impl ModuleContract {
             } else {
                 5
             };
-            if self.schema_version != required_version {
+            if self.schema_version != 8 && self.schema_version != required_version {
                 return Err(model_error(format!(
                     "declared content responsibilities require Module Contract v{required_version}"
                 )));
@@ -2379,9 +2408,18 @@ impl<'a> Resolver<'a> {
 
         let mut id_to_path = BTreeMap::<String, String>::new();
         for (module_path, (contract_path, contract, _)) in &loaded {
+            if contract.schema_version == 8
+                && self.standard.edition != crate::standard::DOCS_EDITION
+            {
+                self.violation(
+                    contract_path,
+                    "/file_responsibilities",
+                    "file responsibilities require Draft.5",
+                );
+            }
             if contract.schema_version >= 5
                 && (self.standard.id != "STD-FORTRESS-ENGINEERING"
-                    || self.standard.edition != crate::standard::CONTENT_EDITION)
+                    || !crate::standard::supports_content(&self.standard.edition))
             {
                 self.violation(
                     contract_path,

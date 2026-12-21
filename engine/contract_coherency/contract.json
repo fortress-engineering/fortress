@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-CONTRACT-COHERENCY-0001",
   "display_name": "Contract Coherency",
   "provides": [
@@ -86,5 +86,9 @@
         }
       ]
     }
-  ]
+  ],
+  "file_responsibilities": {
+    "contract.rs": "Defines canonical Module Contract v2 through v7 syntax and the single repository-wide semantic compiler. Draft.4 admits v5 collection declarations on both physical and logical Modules. Native execution intent is explicit from v4 onward and v2/v3 retain their original mandatory Test IDs. Behavioral, semantic-policy and verification intent remain authoring facts rather than observed execution or downstream conformance conclusions.",
+    "graph.rs": "Defines CCG v2 semantic facts, derivations, logical closure, canonical serialization, digest calculation, and unsupported-semantics reporting. Native verification intent has its own projection and never invents Test IDs or completes source-observed support."
+  }
 }

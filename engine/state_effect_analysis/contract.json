@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-STATE-EFFECT-ANALYSIS-0001",
   "display_name": "State and Effect Analysis",
   "provides": [
@@ -162,5 +162,13 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "field_projection.rs": "Builds the optional bounded borrowed field-membership index and assembles sorted owned fields through either that index or the original complete scan. The source remains private to this owner. Its testing child compiles this same helper source in its own integration target through the existing declared verification dependency; production Code has no dependency on Testing, and no public budget control is added.",
+    "native_filesystem.rs": "Projects already admitted Go and Python filesystem call identities through the exact resolver owned by Operation Summary. A separate scoped catalog covers one independently witnessed standard-library write in each language. Resolution requires the exact source-side binding, native declaration evidence, library source digest, selected version, target, features, and type facts. Local, shadowed, indirect, and unsupported calls retain explicit dispositions. The receipt gives a positive effect for the reviewed operation and an unknown upper bound. Ordinary state/effect evaluation does not consume it.",
+    "operation_effect.rs": "Adapts exact Program Semantics external-operation identities to the installed summary catalog without using ambiguous source method names. Observed effects are positive lower facts and do not establish an exhaustive upper bound. Qualified OpenOptions chains distinguish literal read, write, and read/write modes. A nonliteral or otherwise unsupported mode retains an exact [unknown] operation identity and ExternalInteraction uncertainty rather than guessing read or write behavior. Construction, execution, callback invocation, and destructor execution remain separate boundaries; unchecked unwrap is unsafe execution rather than a panic claim.",
+    "state_contract.rs": "Defines, canonicalizes, validates, and resolves distributed State Contract v1 declarations against PSM nominal types and Semantic Analysis domains.",
+    "state_effect.rs": "Defines the effect ontology and capability consequences and derives direct/transitive effects, typestate classifications, policy checks, findings, coverage, canonical serialization, and artifact digests. Summary outcomes preserve actual context observations, selected authority, catalog binding, premise and assumption references, and unresolved reasons separately from observed positive effects. Actual unit syntax supports an empty destructor premise; other normalized types remain unknown because final-segment normalization can erase nominal identity. Local callback premises remain unknown until expansion and type authority are retained. Bound possibilities remain claim-relative uncertainty and never become positive violation witnesses.",
+    "summary.rs": "Defines and strictly validates the versioned operation-summary catalog, canonical catalog digest, exact-context selector, authority classes, callback and destructor premises, and per-site summary outcomes. Only complete qualified bounds with matching source, version, target, feature, and type evidence support negative effect claims. Assumed authority remains disclosed, unsupported or missing premises retain explicit opacity, and selector order never resolves a conflict."
+  }
 }

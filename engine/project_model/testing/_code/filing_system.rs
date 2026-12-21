@@ -847,8 +847,16 @@ fn live_fortress_filing_model_is_valid_and_deterministic() {
         .iter()
         .map(|file| file.path().to_owned())
         .collect();
-    let first = analyze_project_filing_system(&paths, &standard());
-    let second = analyze_project_filing_system(&paths, &standard());
+    let first = fortress_core::filing::analyze_filing_structure(
+        &paths,
+        &standard(),
+        fortress_core::filing::FilingGrammar::Generated,
+    );
+    let second = fortress_core::filing::analyze_filing_structure(
+        &paths,
+        &standard(),
+        fortress_core::filing::FilingGrammar::Generated,
+    );
     assert_eq!(first, second);
     assert!(first.is_valid(), "{:?}", first.violations());
     assert_eq!(first.modules().len(), 55);
@@ -867,12 +875,15 @@ fn current_governed_content_contains_only_the_authoritative_filing_vocabulary() 
     .expect("repository observes");
     let retired = ["mo", "ds"].concat();
     let retired_title = ["Mo", "ds"].concat();
-    let retired_catalog = format!("{retired}_docs");
+    let companion = format!("{retired}_docs.md");
     let mut violations = Vec::new();
 
     for file in observation.files() {
         let path = file.path();
-        if path.split('/').any(|segment| segment == retired) {
+        if path
+            .split('/')
+            .any(|segment| segment == retired || segment == format!("_{retired}"))
+        {
             violations.push(format!("retired directory segment: {path}"));
         }
         let Ok(bytes) = fs::read(root.join(path)) else {
@@ -882,10 +893,8 @@ fn current_governed_content_contains_only_the_authoritative_filing_vocabulary() 
         let Ok(content) = std::str::from_utf8(&bytes) else {
             continue;
         };
-        if content.contains(&retired_catalog)
-            || content.contains(&retired_title)
-            || content.contains(&retired)
-        {
+        // Draft.5 authorizes only the exact companion filename. Module remains the term.
+        if content.contains(&retired_title) || content.replace(&companion, "").contains(&retired) {
             violations.push(format!("retired filing vocabulary: {path}"));
         }
     }

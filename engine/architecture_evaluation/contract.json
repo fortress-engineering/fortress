@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-ARCHITECTURE-EVALUATION-0001",
   "display_name": "Architecture Evaluation",
   "provides": [
@@ -170,5 +170,12 @@
         }
       ]
     }
-  ]
+  ],
+  "file_responsibilities": {
+    "architecture.rs": "Derives physical Module ownership and component views from the canonical CCG, then evaluates its declared dependency graph without rebuilding semantic resolution.",
+    "diagnostics.rs": "Builds deterministic production Module profiles, computes physical lowest common ancestors, and derives non-normative scope, isolation, consumer-distribution, and facade-pressure diagnostics with content-addressed provenance.",
+    "native_filesystem_policy.rs": "The Python filesystem and environment views share the effect registry and authored precedence for typed closed hypotheses. Their scope stays conditional and supplies no evidence of actual binding or conformance.",
+    "realization.rs": "Reconciles independent observed Module dependencies with exact direct CCG authorization, preserves all realization states, and normalizes hard architecture findings. Finding text names Go for solely Go source evidence, Rust for solely Rust evidence, and source for mixed evidence.",
+    "semantic_conformance.rs": "Compiles Module Contract effect and capability entries against the pinned State/Effect catalog, preserving overridden authored entries while explicit effect policy wins. Binds disposition-independent claim slots to the current policy, context and governed universe; evaluates direct and transitive State/Effect witnesses with exact source coverage and relevant uncertainty. Raw semantic verdict, authorization and blocking eligibility remain separate. Findings retain operation-site identity across line drift and fan-in, with production-capable causal support preferred for enforcement. The stable-symbol-to-qualified-name index is presentation-only and does not change canonical machine identity. The PSM syntactic operation inventory records omissions and unsupported outcomes; claim coverage must account for its relevant barriers before a favorable result is issued."
+  }
 }

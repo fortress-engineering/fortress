@@ -18,44 +18,28 @@ This Module owns generic outcome algebra, exact boundary binding, handling total
 
 This Module excludes provider-specific API knowledge, source parsing, numeric real-time proof, arbitrary operating-system and hardware modeling, general distributed-system model checking, probabilistic failure reasoning, and certification claims.
 
-## Relationships
+## Rationale
 
-### [Finding Model](../finding_model/README.md)
+The parent separates environmental product semantics from its parent-local verification evidence.
 
-**Types:** `depends_on`
+Testing consumes synthetic and live semantic inputs without becoming environmental authority or owning provider-specific models.
 
-Provides normalized environmental, retry, and recovery findings.
+## Semantics
 
-### [Information Flow](../information_flow/README.md)
+Contract loading resolves exact PSM ownership and existing domain/state/flow identities before analysis. Analysis then evaluates each outcome independently, checks reachable continuations and supported effects, and aggregates only after outcome handling is established.
 
-**Types:** `depends_on`
+Maintainers author the schemas and draft rule records; analysis output remains derived Info outside this Module.
 
-Provides validated project flow vocabulary and the derived security classification result composed with external outcome payloads.
+The contract schema defines generic external nondeterminism and recovery declarations, the analysis schema defines deterministic derived conclusions, and three rules separate handling totality, retry safety, and interruption recovery.
 
-### [Program Semantics](../program_semantics/README.md)
+## Constraints
 
-**Types:** `depends_on`
+Execution is process-local and deterministic; all maps, closures, summaries, and scenarios derive from snapshot-bound semantic inputs.
 
-Provides exact boundary symbols, calls, interfaces, and provenance without external-behavior interpretation.
+Invalid authority returns typed errors, supported contradictions become rule-specific canonical findings, and incomplete external, timing, durability, or call semantics remain explicit coverage.
 
-### [Semantic Analysis](../semantic_analysis/README.md)
+Every Data file is canonical JSON, schema-valid, registered exactly once, and uses closed generic vocabularies rather than provider-specific assumptions.
 
-**Types:** `depends_on`
-
-Provides canonical value domains used by environmental outcome payload declarations.
-
-### [Standard Registry](../standard_registry/README.md)
-
-**Types:** `depends_on`
-
-Provides stable entity identities used to validate project-defined external operation and outcome declarations.
-
-### [State and Effect Analysis](../state_effect_analysis/README.md)
-
-**Types:** `depends_on`
-
-Provides supported state transitions and direct/transitive effects used to evaluate outcome and recovery obligations.
-
-## Guarantees
+Schema and rule changes are reviewed with analyzer semantics and conformance evidence; superseded representations remain only in Git history.
 
 Environmental Semantics considers every declared outcome possible, preserves unknown completion, treats atomicity as an explicit authority, derives deterministic fault scenarios, and never converts environmental uncertainty into safety evidence.

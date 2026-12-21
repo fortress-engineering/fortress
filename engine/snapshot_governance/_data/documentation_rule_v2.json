@@ -1,0 +1,37 @@
+{
+  "$schema": "urn:fortress:schema:v1:rule",
+  "schema_version": 1,
+  "id": "REPO-DOCS-001",
+  "title": "Canonical Module documentation and contract synchronization",
+  "status": "draft",
+  "statement": "Each Module MUST have one developer-authored README.md with substantive Purpose, Responsibility and Scope (Includes and Excludes), then Rationale for significant design choices, Semantics for non-obvious domain meaning and Constraints for material limits, in that order when applicable. Omit inapplicable sections. Authorized agents may act as developers. Only Fortress writes _docs. Generate code_docs.md, data_docs.md and info_docs.md exactly for present Elements and mods_docs.md for children or architectural associations, including dependencies. No mixed regions, extra vocabulary or sidecars are permitted.",
+  "rationale": "Separating filesystem containment, typed machine authority, and synchronized human explanation gives each architectural fact one authority while making the complete Module graph independently inspectable by tools and people.",
+  "failure_prevented": "Stale file or collection catalogs, leaf-file explosions in human documentation, undocumented child Modules, phantom documentation, broken links, Markdown-only architecture, invisible contract edges, duplicate relationship authority, placeholder prose, and documentation structure that silently diverges from the governed repository.",
+  "applicability": "Every Module in a governed repository using the canonical recursive Module grammar.",
+  "category": "documentation",
+  "integrity_tier": 1,
+  "evaluation": "Parse CommonMark, check links, and compare the complete generated set byte for byte against deterministic projections of contracts, authored child responsibilities and observed inputs. Code intent comes from contract file_responsibilities. Never consume projections as intent or proof. Distinguish declarations, observations, inference, verification, unsupported analysis and unknowns. Preserve collection scope. Review affected explanations when intent changes. Structural success cannot certify accuracy.",
+  "required_capabilities": [
+    "stabilized-repository-observation",
+    "canonical-markdown-parser",
+    "module-contract-loader",
+    "recursive-module-discovery"
+  ],
+  "logic": {
+    "implies": [],
+    "conflicts_with": []
+  },
+  "finding": {
+    "message": "A Module contract, canonical Markdown document, catalog, relationship projection, or relative link violates the synchronized documentation grammar.",
+    "location": "path"
+  },
+  "remediation": "Review README and contract intent, preview the complete generated difference, then authorize synchronization.",
+  "valid_example": "A dependent atomic Module has mods_docs.md with its required capability and provider.",
+  "invalid_example": "An edited generated catalog, missing responsibility, stale dependency or generated README region violates exclusive authority.",
+  "exception_policy": "Canonical Module Markdown and contract synchronization have no local exemptions. A future standard edition may change the grammar through a versioned rule contract, not repository-specific prose.",
+  "introduced": "1.0.0-draft.1",
+  "history": [
+    "Introduced after recursive Module convergence to establish machine contract authority and mechanically synchronized human documentation.",
+    "Draft.5 separates authored explanations and contract intent from generated documentation."
+  ]
+}

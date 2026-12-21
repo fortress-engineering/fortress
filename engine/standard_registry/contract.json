@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-STANDARD-REGISTRY-0001",
   "display_name": "Standard Registry",
   "provides": [
@@ -119,5 +119,13 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "compatibility.rs": "Loads the independently installed compatibility catalog with strict decoding and unique schema identities. A registered shape, runtime reader, exact historical identity algorithm and qualified transformation are distinct capabilities.",
+    "identity.rs": "Validates canonical stable entity and rule identities under the registered Fortress namespaces.",
+    "profile.rs": "Loads content-addressed Standard-owned governance and assurance profiles, validates exact project references, composes rule/layout/scope/evidence requirements without array precedence, rejects conflicts, and resolves Module overrides only through stable CCG identities. Readable authoring obtains an exact installed profile reference through this same registry without selecting it or granting authority.",
+    "qualification.rs": "Defines bounded strict qualification and supported-scope metadata readers. Exact independently supplied current identities, complete controls, mutations, witnesses and uncertainty are required. Parsing is not host admission or authenticity; automated scope never promotes defaults or proves application execution.",
+    "standard.rs": "Loads the exact draft manifest and complete rule-document bundle, validates canonical implication/conflict metadata, and rejects registry disagreement or inherently unsatisfiable rule logic. Supplies the directly owned installed operation-summary catalog bytes and digest through the public provider; State and Effect Analysis owns their interpretation, and the registry imports no evaluator.",
+    "wire.rs": "Applies byte, depth, global token and individual-token admission before typed decoding; escapes terminal/direction controls only in readable fields. Rejects duplicate JSON object keys before typed decoding, enforces exact public integer limits, emits RFC 8785 bytes for new public records, and resolves explicit reader-version support without altering historical model serializers."
+  }
 }

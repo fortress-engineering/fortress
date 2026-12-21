@@ -18,20 +18,22 @@ Exact axis truth tables, restriction implication, original evidence, ambiguity, 
 
 Workflow authorization, semantic evaluator accuracy and numeric performance certification.
 
-## Relationships
+## Semantics
 
-### [State Governance](../README.md)
+Run state_transitions through the canonical Rust workspace.
 
-**Types:** `depends_on`, `verifies`
+Expected meanings were assigned from the written finite partial order and temporal truth table before the production comparator existed.
 
-Verifies the parent's comparison capability and requirements.
+Nine policy vectors establish exact order labels. Twenty retained temporal axis vectors and all sixteen axis combinations are checked independently; parent-local regressions check their semantic boundaries, merge labels, missingness and controlled cells. An exhaustive test-owned model checks all 81 two-effect policy pairs without deriving expected answers from Fortress verdicts.
 
-### [Engine](../../README.md)
+## Constraints
 
-**Types:** `depends_on`
+Frozen temporal vectors and process-local comparison values; compared inputs are not modified.
 
-Provides the native public library exported by the existing crate.
+Any truth-table, binding, ordering, integrity, ambiguity or honesty mismatch fails its stable requirement-linked test.
 
-## Guarantees
+The protocol binds exact case bytes by SHA-256. Controlled mathematical classification does not establish empirical precision, human validation or whole-program equivalence. No missing-evidence or unsupported case is removed from its declared checks.
+
+Retain the original frozen bytes and protocol. Future semantic expansion needs independently specified vectors and versioned changes, preserving prior expectations.
 
 Expected temporal labels are frozen before comparator implementation. The exhaustive finite oracle never uses Fortress conclusions as expected answers.

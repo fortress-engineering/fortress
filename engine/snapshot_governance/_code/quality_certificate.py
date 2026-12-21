@@ -1300,7 +1300,7 @@ def _issue(root: Path, workspace: RunWorkspace, command_host: Path | None = None
     security_record = compose_security_qualification(
         source_fingerprint, [gate["id"] for gate in gates],
         read_ordinary(security_controls_path, 64 * 1024),
-        read_ordinary(root / "engine/snapshot_governance/_docs/code_docs.md", 1024 * 1024),
+        read_ordinary(root / "engine/snapshot_governance/README.md", 1024 * 1024),
     )
     security_record_path = security_directory / (security_record["record_id"].removeprefix("sha256:") + ".json")
     with security_record_path.open("xb") as stream:

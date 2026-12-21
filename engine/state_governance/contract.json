@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-STATE-GOVERNANCE-0001",
   "display_name": "State Governance",
   "provides": [
@@ -126,5 +126,16 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "admission.rs": "Classifies target findings through the existing four-axis comparison, established claim records, finite effective policy and original finding anchors. It requires exact implementation equality for admission and leaves ambiguity, unknown original history, unsupported policy changes and changed coverage visible. Earlier applicable scope slots foreclose reactivation as a new admission.",
+    "claims.rs": "Original claim, coverage, proof, assurance and finding projections without verdict causation.",
+    "comparison.rs": "Independent axes, finite authored implication, identities and common-authority/merge comparisons.",
+    "identity.rs": "Role-partitioned software and complete governing identities keep the original aggregate declaration binding intact. This allows controlled cells to vary authority without falsifying their full repository source identity.",
+    "model.rs": "Typed input, output, axis, evidence and authorization-citation records.",
+    "projection.rs": "Projects exact native comparison inputs, including historical identities, through a lossless public envelope. Bounded canonical UTF-8 chunks reproduce the native digest; separately projected public StateViews v1–v3 and owner assets must match those bytes exactly. No standalone native-frame schema conformance, producer authentication or new semantic evaluation is claimed.",
+    "retirement.rs": "Produces comparable retirement v2 from exact original/current state views, stable claim slots, complete source/authority inventories and the existing profile proof assessor. Absence, policy changes and coverage loss remain unresolved; there is no filesystem or grant validation.",
+    "transition.rs": "Public versioned facade and content-addressed canonical boundaries.",
+    "validation.rs": "Source, authority, vocabulary, path and resource admission checks."
+  }
 }

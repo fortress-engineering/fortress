@@ -1147,7 +1147,8 @@ fn installed_mcp_previews_exact_candidate_without_writing_or_claiming_authority(
     client.send(&json!({"jsonrpc":"2.0","id":5,"method":"tools/list"}));
     let listing = client.receive();
     let tools = listing["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
+    assert_eq!(tools[3]["name"], "fortress_docs");
     assert_eq!(tools[1]["name"], "fortress_candidate_base");
     assert_eq!(tools[2]["name"], "fortress_evaluate_candidate");
     assert!(

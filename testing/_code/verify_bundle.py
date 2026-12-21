@@ -499,7 +499,10 @@ def governed_content_nodes(nodes, root, standard, obligations):
     """Verify retained observations and their edges without asserting factual truth."""
     content = [n for n in nodes if n["kind"] == "governed_content"]
     payload = root["payload"]
-    selected = standard == {"id": "STD-FORTRESS-ENGINEERING", "edition": "1.0.0-draft.4"}
+    selected = standard in (
+        {"id": "STD-FORTRESS-ENGINEERING", "edition": "1.0.0-draft.4"},
+        {"id": "STD-FORTRESS-ENGINEERING", "edition": "1.0.0-draft.5"},
+    )
     native = "test_execution_digest" in payload
     if not content:
         require("governed_content_digest" not in payload and (native or not selected),

@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-REFERENCE-RESOLUTION-0001",
   "display_name": "Reference Resolution",
   "provides": [
@@ -105,5 +105,8 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "reference.rs": "Defines reference classes, the CCG-backed component index, Markdown/Rust/Cargo projection validation, stable native import inventory, semantic relationship deltas, normalized REPO-REFERENCE-001 findings, and indexed non-mutating relocation previews."
+  }
 }

@@ -116,6 +116,11 @@ fn list_tools(candidates: bool) -> Value {
             "Evaluate a version 1 CandidateRequest with exact base identity, context and file operations. PROPOSED is a hypothetical result, with no permission to write or certify. For STALE_BASE, reconnect and obtain a fresh base before rebuilding the request. An oversized result requires the native overlay command and preloaded candidate inspection.",
             &candidate_argument()));
     }
+    if candidates {
+        tools.push(tool("fortress_docs",
+            "Check Draft.5 documentation, preview operations or request a sync plan for review. Submit a reviewed plan through fortress docs sync. This connection cannot authorize writes.",
+            &json!({"type":"object","additionalProperties":false,"required":["mode"],"properties":{"mode":{"enum":["check","preview","sync"]}}})));
+    }
     json!({"tools":tools})
 }
 
@@ -148,7 +153,7 @@ fn execute(
     }
     if matches!(
         call.name.as_str(),
-        "fortress_candidate_base" | "fortress_evaluate_candidate"
+        "fortress_candidate_base" | "fortress_evaluate_candidate" | "fortress_docs"
     ) && let Some(storage) = storage
     {
         return match candidate(&call.name, call.arguments, root, storage, workspace, cancel) {
@@ -211,6 +216,52 @@ fn tool_result(id: &Id, value: Value, is_error: bool) -> Value {
     ok(id, result)
 }
 
+fn documentation_request(
+    root: &Path,
+    args: &Value,
+) -> Result<Value, fortress_core::migration_governance::MigrationError> {
+    use fortress_core::migration_adapter::CanonicalMigrationEvaluator;
+    use fortress_core::migration_governance::MigrationError;
+    use fortress_core::migration_governance::MigrationEvaluator;
+    let error = |code: &str, message: &str| MigrationError {
+        code: code.into(),
+        message: message.into(),
+        transaction_ref: None,
+    };
+    if args != &json!({"mode":"check"})
+        && args != &json!({"mode":"preview"})
+        && args != &json!({"mode":"sync"})
+    {
+        return Err(error(
+            "INVALID_PARAMETERS",
+            "Expected check, preview or sync.",
+        ));
+    }
+    fortress_core::heavy_admission::assert_no_incomplete_migration(root)
+        .map_err(|e| error("INCOMPLETE_MIGRATION", &e.to_string()))?;
+    let source = CanonicalMigrationEvaluator.observe(root)?;
+    let changes = fortress_core::documentation::documentation_operations(source.files())
+        .map_err(|e| error("DOCUMENTATION_INPUT", &e))?;
+    let mut result = json!({"base_source_ref":source.digest(),"current":changes.is_empty(),"changes":changes.len(),"permission":"NONE"});
+    if args["mode"] == "preview" {
+        result["operations"] = json!(changes);
+    } else if args["mode"] == "sync" && !changes.is_empty() {
+        use fortress_core::migration_adapter::DocumentationAuthority;
+        use fortress_core::migration_governance::{MigrationOptions, preview_migration};
+        let preview = preview_migration(
+            &CanonicalMigrationEvaluator,
+            &DocumentationAuthority,
+            &source,
+            changes,
+            MigrationOptions::default(),
+        )?;
+        result["review_required"] = json!(true);
+        result["plan"] = serde_json::from_slice(&preview.plan.to_canonical_bytes()?)
+            .map_err(|e| error("INVALID_PLAN", &e.to_string()))?;
+    }
+    Ok(result)
+}
+
 fn candidate(
     name: &str,
     args: Value,
@@ -225,6 +276,9 @@ fn candidate(
         message: message.into(),
         transaction_ref: None,
     };
+    if name == "fortress_docs" {
+        return documentation_request(root, &args);
+    }
     let request = if name == "fortress_candidate_base" {
         if !args.is_null() && !args.as_object().is_some_and(serde_json::Map::is_empty) {
             return Err(error(

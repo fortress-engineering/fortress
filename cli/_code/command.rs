@@ -13,6 +13,13 @@ pub(super) const CERTIFICATION_USAGE: &str = "fortress certify [path] [--evidenc
 
 const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
+        id: "CMD-GOVERNANCE-DOCS",
+        name: "docs",
+        aliases: &[],
+        description: "Check Draft.5 companions, preview a journaled migration or synchronize an exact reviewed plan.",
+        usage: "fortress docs migrate --from legacy --root reviewed [--confirm review-ref] [--format human|json] | fortress docs review --from original [--root current] [--confirm review-ref] [--format human|json] | fortress docs check|preview [--root path] [--format human|json] | fortress docs sync --plan file [--root path] [--storage-root path] [--format human|json] | fortress docs recover --plan file --transaction id --direction resume|rollback [--root path] [--storage-root path]",
+    },
+    CommandDescriptor {
         id: "CMD-GOVERNANCE-UPGRADE",
         name: "upgrade",
         aliases: &[],

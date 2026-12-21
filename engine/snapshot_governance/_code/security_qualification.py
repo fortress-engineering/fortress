@@ -7,7 +7,11 @@ import sys
 
 from bounded_io import strict_json
 
-SCHEMA = "urn:fortress:qualification:v1:security-boundaries"
+SCHEMA = "urn:fortress:qualification:v2:security-boundaries"
+THREAT_MODELS = {
+    1: ("urn:fortress:qualification:v1:security-boundaries", "engine/snapshot_governance/_docs/code_docs.md"),
+    2: (SCHEMA, "engine/snapshot_governance/README.md"),
+}
 SURFACES = ["AUTHORITY", "CONTROL", "MIGRATE", "ONBOARD", "OPS", "OVERLAY", "PARSERS", "PORTABLE", "PROVIDER", "RPC", "SNAPSHOT"]
 LIMITATIONS = ["ACTIVE_HOSTILE_OS_UNSUPPORTED", "ARBITRARY_POWER_LOSS_UNSUPPORTED", "EXTERNAL_PROTECTION_UNVERIFIED", "NO_GENERAL_SANDBOX", "NO_ISSUER_AUTHENTICATION", "NO_NUMERIC_PERFORMANCE_CERTIFICATION"]
 
@@ -30,8 +34,8 @@ def compose(source, gates, control_bytes, threat_bytes):
         raise ValueError("incomplete independent boundary controls")
     if not gates or gates != sorted(set(gates)) or not {"WORKSPACE_TESTS", "SECURITY_BOUNDARIES", "FULL_PROFILE_CERTIFICATION"}.issubset(gates):
         raise ValueError("incomplete canonical gate qualification")
-    result = {"$schema": SCHEMA, "schema_version": 1, "claim": "TESTED_BOUNDARY_CONTROLS_PASS", "source_ref": source, "source_domain": "QUALITY_CERTIFICATE_SOURCE_FINGERPRINT",
-        "gate_ids": gates, "control_report_digest": digest(control_bytes), "threat_model_digest": digest(threat_bytes), "threat_model_path": "engine/snapshot_governance/_docs/code_docs.md",
+    result = {"$schema": SCHEMA, "schema_version": 2, "claim": "TESTED_BOUNDARY_CONTROLS_PASS", "source_ref": source, "source_domain": "QUALITY_CERTIFICATE_SOURCE_FINGERPRINT",
+        "gate_ids": gates, "control_report_digest": digest(control_bytes), "threat_model_digest": digest(threat_bytes), "threat_model_path": THREAT_MODELS[2][1],
         "tested_host": {"os": sys.platform, "architecture": platform.machine(), "python": platform.python_version()},
         "surfaces": SURFACES, "limitations": LIMITATIONS, "authenticity": "UNVERIFIED", "external_protection": "UNVERIFIED"}
     result["record_id"] = digest(canonical(result))
@@ -48,7 +52,8 @@ def check(record, expected_source, required_gates):
     fields = {"$schema", "schema_version", "claim", "source_ref", "source_domain", "gate_ids", "control_report_digest", "threat_model_digest", "threat_model_path", "tested_host", "surfaces", "limitations", "authenticity", "external_protection", "record_id"}
     if not isinstance(record, dict) or set(record) != fields:
         raise ValueError("invalid security qualification fields")
-    if record["$schema"] != SCHEMA or type(record["schema_version"]) is not int or record["schema_version"] != 1 or record["claim"] != "TESTED_BOUNDARY_CONTROLS_PASS":
+    version = record["schema_version"]
+    if type(version) is not int or version not in THREAT_MODELS or record["$schema"] != THREAT_MODELS[version][0] or record["claim"] != "TESTED_BOUNDARY_CONTROLS_PASS":
         raise ValueError("unsupported security qualification")
     if record["source_domain"] != "QUALITY_CERTIFICATE_SOURCE_FINGERPRINT" or record["source_ref"] != expected_source or any(not isinstance(record[key], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", record[key]) for key in ["source_ref", "record_id", "control_report_digest", "threat_model_digest"]):
         raise ValueError("security qualification source or digest mismatch")
@@ -57,7 +62,7 @@ def check(record, expected_source, required_gates):
     gates = record["gate_ids"]
     if not isinstance(gates, list) or len(gates) > 128 or not all(isinstance(value, str) and re.fullmatch(r"[A-Z_]+", value) for value in gates) or gates != sorted(set(gates)) or gates != list(required_gates):
         raise ValueError("incomplete gate manifest")
-    if record["threat_model_path"] != "engine/snapshot_governance/_docs/code_docs.md":
+    if record["threat_model_path"] != THREAT_MODELS[version][1]:
         raise ValueError("unsupported threat-model source")
     host = record["tested_host"]
     if not isinstance(host, dict) or set(host) != {"os", "architecture", "python"} or any(not isinstance(value, str) or not value.isascii() or not value or len(value) > 128 for value in host.values()):

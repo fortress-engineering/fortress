@@ -18,33 +18,33 @@ Four independent axes, finite effective restrictions, authored guarantee conjunc
 
 Semantic evaluation, filesystem discovery, historical code execution, workflow stores, grant validation, mutation, migration orchestration and deployment policy.
 
-## Relationships
+## Rationale
 
-### [Certification](../certification/README.md)
+State Governance retains the pure comparison authority and delegates parent-local qualification to its Testing Module.
 
-**Types:** `depends_on`
+Testing consumes the State Governance and Engine public contracts and supplies stable verification identities to the existing Contract Coherency Graph.
 
-Supplies existing immutable identity and validation inputs; comparison never calls its evaluator.
+## Semantics
 
-### [Repository Observation](../repository_observation/README.md)
+Validate exact inputs, pair stable IDs, compare independent roles, and serialize deterministic results.
 
-**Types:** `depends_on`
+State Governance owns these schemas and the Standard Registry registers their immutable identifiers.
 
-Supplies existing immutable identity and validation inputs; comparison never calls its evaluator.
+ComparisonState preserves exact original evidence and necessary owner assets. TransitionAnalysis is derived and content-addressed; it is neither approval nor producer trust.
 
-### [Standard Registry](../standard_registry/README.md)
+**comparison projection schema v1**
 
-**Types:** `depends_on`
+Defines the lossless public candidate comparison projection. Its native identity is SHA-256 over concatenated canonical UTF-8 chunks; public owner facts are bound to the exact native input. Native comparison v1 frames can retain later StateView versions accepted by the owner even where their earlier standalone schema did not describe those versions. This envelope preserves those historical bytes and reports native standalone schema conformance as NOT_ASSERTED_NATIVE_OWNER_VALIDATED; it does not redefine the old schema or promote missing support.
 
-Supplies existing immutable identity and validation inputs; comparison never calls its evaluator.
+## Constraints
 
-### [Finding Model](../finding_model/README.md)
+Immutable inputs only; no clock, path discovery, evaluator or persistent database.
 
-**Types:** `depends_on`
+Typed invalid-input, integrity, cancellation and resource errors. Missing semantic assets remain explicitly noncomparable.
 
-Supplies neutral RetirementEvidence; comparison cannot mutate baselines or validate grants.
+Use the registered schemas and validated native facade. Unsupported versions, malformed bindings and resource exhaustion are refused.
 
-## Guarantees
+Schema version 1 and comparator version 1.0.0 are additive. Existing StateView and protocol v1 schemas retain their meanings; incompatible future changes require a new version.
 
 A changed verdict alone never proves a regression, improvement or code fix. Missing evidence is neither favorable nor unfavorable proof. Only comparable authored promises receive strengthening or weakening labels. Ambiguous identities remain explicit. Authorization references are citations and never validated grants.
 

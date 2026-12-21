@@ -2,26 +2,48 @@
 
 ## Purpose
 
-Fortress exists to make declared engineering coherence executable against an exact repository state while keeping standard meaning, project claims, observations, findings, proof, execution evidence, and certification distinct.
+Fortress helps engineers determine whether a repository fulfills its declared architectural intent and which conclusions the available evidence supports.
 
 ## Responsibility
 
-The root Module governs Fortress as one repository: its contract selects the project identity and standard interpretation, owns the complete multi-Module repository audit Feature, owns root operational Data and reproducibility Info, and composes the provider-independent Engine, native CLI, and whole-repository verification. Fortress reconciles authored intent, observed repository and implementation reality, derived semantics, findings, verification evidence, conformance conclusions, and repository state without conflating their authorities. Certification remains a separate exact-profile conclusion backed by current content-addressed proof and execution evidence.
+The root Module defines the project identity, selects the governing Standard and coordinates the repository audit. It brings together declared obligations, observed implementation behavior and independently replayable evidence for one exact source state.
 
 ## Scope
 
 ### Includes
 
-Root ecosystem interpretation, toolchain and workspace inputs; the generated dependency lock, compact durable evidence metadata, and reproducible self-CCG, Intended self-BFG, self-PSM, value-domain, state/effect, information-flow, environmental, and Realized BFG analyses; distributed Module contracts, Function Contracts, Environment Contracts, Behavior Realization Contracts, capabilities, Features, requirements, behavioral checkpoints, rule logic, guarantees, and constraints; the recursive Project Filing System in which each Module contains its reserved `_code`, `_data`, `_docs`, and `_info` Elements, applicable ecosystem entries, and directly nested lowercase snake_case child Modules; complete machine inventory; complete audit and Snapshot Governance development behavior; and the authority doctrine prioritizing engineering strategy, entropy reduction, and low-friction conventions.
+The recursive Module hierarchy, workspace and toolchain policy, whole-repository audit, and the lifecycle of local assessment evidence. Use the [Module catalog](_docs/mods_docs.md) to find the owner of a narrower responsibility. The [Data](_docs/data_docs.md) and [Info](_docs/info_docs.md) inventories distinguish authored inputs from produced outputs.
 
 ### Excludes
 
-Fortress does not replace a build system, package manager, CI/CD orchestrator, deployment or release-management system, general project-management workflow engine, hosted source-control system, proprietary signing infrastructure, or universal security scanner. It may consume or produce interoperable evidence for those systems while remaining locally understandable and reproducible. License selection, stable release certification, onboarding and temporal workflow execution, provider-hosted jobs, persistent runtime services, standard-upgrade planning, cryptographic signing, and public attestation remain outside the implemented repository responsibility.
+Fortress does not take ownership of the build system, package manager, source host, CI service, deployment, release management, signing infrastructure or project planning. A local assessment cannot confer external authorization, publisher identity or a stable release claim.
 
-## Relationships
+## Rationale
 
-This Module declares no outbound architectural relationships.
+An observation can show what an implementation does. It cannot independently establish what the developer intended. Module contracts carry machine-checkable intent, including file responsibilities. A developer explains why the Module exists, its scope and any reasoning that would be lost by inspecting the implementation alone. Fortress generates the companion Markdown from these inputs. Ordinary implementation changes should leave that explanation stable.
 
-## Guarantees
+The reference oracle and qualification binary belong to Testing. Production code cannot import its expected answers. This separation lets independent checks detect disagreement between the evaluator and its specification.
 
-The repository keeps authored machine authority, observed facts, human explanation, derived CCG architecture, Intended BFG behavior, PSM executable semantics, value/state/effect/information-flow/environmental consequences, Module semantic-conformance conclusions, Realized BFG reconciliation, content-addressed evidence, exact-snapshot Certification, Verified BFG projection, and local quality-gate evidence distinguishable. Every governed path has one mechanically determined Module/Element role; directories exist only for Module boundaries, canonical Elements, frozen Data/Info roles, one project collection, one mechanical partition, canonical version boundaries, or scoped ecosystem mechanics. Long semantic gates execute and certify locally; hosted CI reruns the canonical filing-purity gate and verifies PASS claims, authoritative-source and artifact fingerprints, and digest stamps. Large deterministic projections may be reconstructed in an execution-local subject-addressed cache, while their exact digests remain durable evidence and missing, stale, or invalid materialization remains explicit. No network or hosted identity is required to understand or verify a local repository. Fortress self-hosting is evidence that its architecture supports its own claims, not a requirement that logical/freeform projects copy Fortress's canonical physical spelling. Digest stamping is tamper-evident but not an authenticated cryptographic signature. Reproducible build output remains excluded from the governed snapshot; development changes stay on dev while main remains owner-controlled.
+## Semantics
+
+The contract graph describes declared architecture. Intended behavior, executable semantics, realized behavior and behavior verified by evidence answer different questions. An unsupported observation remains visible even if structural validation succeeds. A certificate applies only to its selected profile, obligations and exact source fingerprint.
+
+**Maintaining documentation**
+
+Run `fortress docs check` to detect drift and `fortress docs preview` to inspect proposed companion content. For journaled application, save `fortress docs preview --format json` outside the repository, inspect the plan, then use `fortress docs sync --plan PATH`. Use `fortress docs recover` with the same plan and transaction identifier after interruption. Synchronization cannot change a README or grant permission to edit a contract. With candidate storage enabled, the MCP tool `fortress_docs` accepts check, preview and sync. Its sync response provides a plan for review when changes are needed. The operator or a trusted mediator controls application.
+
+Compare with a previous checkout using `fortress docs review --from ORIGINAL`. Read the affected explanations, revise any misleading prose, and confirm accurate text with `--confirm` and the current review reference. Confirmation records the caller’s judgment. Independent accuracy remains unverified.
+
+For a historical conversion, prepare developer-reviewed contracts and READMEs in a separate tree. `fortress docs migrate --from ORIGINAL --root REVIEWED` exposes the original text. Review every disposition before passing the exact reference with `--confirm`. The resulting operations enter ordinary migration review, including protected authority checks. Historical records retain their original interpretation.
+
+**Reproducible assessment**
+
+Use `_data/Cargo.toml` and `_data/cargo_config.toml` with `CARGO_RESOLVER_LOCKFILE_PATH` set to the absolute `_info/Cargo.lock` path and `CARGO_TARGET_DIR` outside the repository. Cargo produces the lock from the declared dependency constraints. Development and test optimization for the core, syntax parsing, hashing and JSON processing keeps debug assertions and overflow checks active. A profile change invalidates dependent binaries and qualification evidence.
+
+Run `python engine/snapshot_governance/_code/quality_certificate.py issue .` through the storage supervisor. Producers stage assessment artifacts under a lease. Certification validates their schemas before publication. Snapshot Governance publishes an immutable generation and updates `__fortress/evidence/current.json` last. Verification follows that selection exactly. The source fingerprint includes contracts, governance, documentation, workspace inputs and the lock, and excludes the generated evidence subtree to avoid self-reference.
+
+## Constraints
+
+A missing, stale, invalid or ambiguous selection cannot be replaced by a different passing generation. Large reproducible projections may be materialized in an external cache keyed by source identity. `artifact-status` distinguishes `CURRENT`, `MISSING`, `STALE` and `INVALID`. Digest checks detect alteration but do not authenticate the issuer. Local understanding and verification require no hosted identity.
+
+Development integrates on `dev`. The owner controls `main` and release decisions. Follow the [contribution policy](CONTRIBUTING.md) and [repository governance](GOVERNANCE.md).

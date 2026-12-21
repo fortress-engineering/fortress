@@ -28,9 +28,9 @@ fn fortress_documentation_is_complete_synchronized_and_deterministic() {
             (file.path().to_owned(), bytes)
         })
         .collect();
-    let first = evaluate_documentation_files(&files, "1.0.0-draft.2")
+    let first = evaluate_documentation_files(&files, "1.0.0-draft.5")
         .expect("documentation evaluation completes");
-    let second = evaluate_documentation_files(&files, "1.0.0-draft.2")
+    let second = evaluate_documentation_files(&files, "1.0.0-draft.5")
         .expect("documentation evaluation repeats");
     assert!(
         first.is_success(),
@@ -44,13 +44,13 @@ fn fortress_documentation_is_complete_synchronized_and_deterministic() {
         "cli/agent_integration/README.md",
         "cli/agent_integration/_docs/code_docs.md",
         "cli/agent_integration/_docs/data_docs.md",
-        "cli/agent_integration/_docs/modules_docs.md",
+        "cli/agent_integration/_docs/mods_docs.md",
         "cli/agent_integration/testing/README.md",
         "cli/agent_integration/testing/_docs/code_docs.md",
         "engine/migration_governance/README.md",
         "engine/migration_governance/_docs/code_docs.md",
         "engine/migration_governance/_docs/data_docs.md",
-        "engine/migration_governance/_docs/modules_docs.md",
+        "engine/migration_governance/_docs/mods_docs.md",
         "engine/migration_governance/testing/README.md",
         "engine/migration_governance/testing/_docs/code_docs.md",
         "engine/implementation_observation/_docs/data_docs.md",
@@ -62,7 +62,7 @@ fn fortress_documentation_is_complete_synchronized_and_deterministic() {
             "missing registered Module document: {path}"
         );
     }
-    assert_eq!(first.summary().markdown_files_inspected(), 182);
+    assert_eq!(first.summary().markdown_files_inspected(), 208);
     assert_eq!(
         first.summary().code_bijection().0,
         first.summary().code_bijection().1
@@ -83,6 +83,8 @@ fn fortress_documentation_is_complete_synchronized_and_deterministic() {
         first.summary().relationship_bijection().0,
         first.summary().relationship_bijection().1
     );
+    assert_eq!(first.summary().code_bijection(), (388, 388));
+    assert_eq!(first.summary().relationship_bijection(), (250, 250));
     assert_eq!(first.summary().broken_or_stale_links(), 0);
     assert_eq!(first.summary().structural_markdown_violations(), 0);
     assert_eq!(first.summary().unexpected_docs_files(), 0);
@@ -107,7 +109,7 @@ fn fortress_physical_tree_satisfies_recursive_module_grammar() {
         .iter()
         .map(|file| file.path().to_owned())
         .collect();
-    let findings = evaluate_module_grammar(&paths, "1.0.0-draft.2")
+    let findings = evaluate_module_grammar(&paths, "1.0.0-draft.5")
         .expect("recursive grammar evaluation completes");
     assert!(findings.is_empty(), "grammar findings: {findings:#?}");
 }

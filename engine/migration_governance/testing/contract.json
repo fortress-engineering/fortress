@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-MIGRATION-GOVERNANCE-0001",
   "display_name": "Migration Governance Testing",
   "provides": [],
@@ -28,5 +28,9 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "migration.rs": "Deterministic graph and byte controls, stale reviewed plans, every-boundary interruption, rollback, user edits, final mismatch and shared native reader admission.",
+    "upgrade_controls.rs": "Checks the installed reader matrix, unsupported edition routes, canonical native configuration postimages, and exact offline Standard digest bindings."
+  }
 }

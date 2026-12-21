@@ -319,6 +319,139 @@ impl<H: HostCoverage, V: GrantValidator> MigrationAuthority
     }
 }
 
+/// Local policy for an explicitly requested Draft.5 synchronization.
+/// The installed evaluator must reconstruct every edit from the original snapshot.
+/// This port has no issuer and cannot approve any protected change.
+pub struct DocumentationAuthority;
+
+impl DocumentationAuthority {
+    fn policy(
+        base: &MigrationEvaluation,
+        target: &MigrationEvaluation,
+        source: &SourceView,
+        changes: &CandidateChangeSet,
+    ) -> Result<TrustedBasePolicy, MigrationError> {
+        fn path(op: &crate::observation::ChangeOperation) -> &str {
+            use crate::observation::ChangeOperation;
+            match op {
+                ChangeOperation::Create { path, .. }
+                | ChangeOperation::Replace { path, .. }
+                | ChangeOperation::Delete { path, .. } => path,
+                ChangeOperation::Move { source, .. } => source,
+            }
+        }
+        let expected =
+            crate::documentation::documentation_operations(source.files()).map_err(convert)?;
+        let mut edits = expected
+            .iter()
+            .map(crate::migration_governance::MigrationOperation::neutral)
+            .collect::<Vec<_>>();
+        let mut supplied = changes.operations().to_vec();
+        edits.sort_by(|a, b| path(a).cmp(path(b)));
+        supplied.sort_by(|a, b| path(a).cmp(path(b)));
+        if edits.is_empty()
+            || edits != supplied
+            || base
+                .protected_inputs
+                .iter()
+                .chain(&target.protected_inputs)
+                .any(|i| source.bytes(&i.path) != changes.view().bytes(&i.path))
+        {
+            return Err(convert(
+                "Only exact unprotected companion projections are eligible for local sync",
+            ));
+        }
+        let authority = base
+            .state
+            .governing_identity()
+            .map_err(authority_error)?
+            .ok_or_else(|| convert("Original authority unavailable"))?;
+        if target
+            .state
+            .governing_identity()
+            .map_err(authority_error)?
+            .as_ref()
+            != Some(&authority)
+        {
+            return Err(convert(
+                "Documentation synchronization cannot change governing authority",
+            ));
+        }
+        let installed = crate::audit::installed_documentation_digest().map_err(convert)?;
+        let selected = crate::audit::migration_standard(source).map_err(convert)?;
+        if selected.digest() != installed {
+            return Err(convert(
+                "The original Standard differs from installed Draft.5",
+            ));
+        }
+        let layout = crate::control_layout::ControlLayout::standard();
+        let config_path = layout
+            .role_path(crate::control_layout::ControlRole::ProjectConfiguration)
+            .ok_or_else(|| convert("Project configuration role unavailable"))?;
+        let config = source.bytes(config_path).ok_or_else(|| {
+            convert("Local sync requires explicit original project configuration")
+        })?;
+        let project = crate::project::ProjectConfiguration::from_json_str(
+            std::str::from_utf8(config).map_err(convert)?,
+        )
+        .map_err(convert)?;
+        let assurance = !project.assurance_profiles().is_empty();
+        let binding = crate::portable::digest(
+            format!("draft5-local-generated-companions-only-v1/{installed}").as_bytes(),
+        );
+        TrustedBasePolicy::from_host(
+            base.state.digest().map_err(authority_error)?,
+            authority,
+            binding,
+            assurance,
+            Vec::new(),
+        )
+        .map_err(authority_error)
+    }
+
+    fn local(
+        policy: &TrustedBasePolicy,
+    ) -> CanonicalMigrationAuthority<
+        '_,
+        crate::development_governance::UnmediatedHost,
+        crate::development_governance::NoGrantValidator,
+    > {
+        CanonicalMigrationAuthority {
+            policy: Some(policy),
+            host: &crate::development_governance::UnmediatedHost,
+            validator: &crate::development_governance::NoGrantValidator,
+            evaluation_time: None,
+            reviewed_initial_intent_ref: None,
+            finding_proposal: None,
+            identity_plan: None,
+        }
+    }
+}
+impl MigrationAuthority for DocumentationAuthority {
+    fn preview(
+        &self,
+        base: &MigrationEvaluation,
+        target: &MigrationEvaluation,
+        source: &SourceView,
+        changes: &CandidateChangeSet,
+        context: &ComparisonContext,
+    ) -> Result<ApplicationAuthorityRecord, MigrationError> {
+        let policy = Self::policy(base, target, source, changes)?;
+        Self::local(&policy).preview(base, target, source, changes, context)
+    }
+    fn authorize(
+        &self,
+        base: &MigrationEvaluation,
+        target: &MigrationEvaluation,
+        source: &SourceView,
+        changes: &CandidateChangeSet,
+        context: &ComparisonContext,
+    ) -> Result<ApplicationAuthorization, MigrationError> {
+        let policy = Self::policy(base, target, source, changes)?;
+        Self::local(&policy).authorize(base, target, source, changes, context)
+    }
+}
+
 /// Historical endpoints independently selected by the trusted embedding for this original state.
 /// Repository-provided records and omissions may not establish the completeness of this set.
 pub struct TrustedAdmissionHistory {

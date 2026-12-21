@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-CLI-0001",
   "display_name": "CLI Testing",
   "provides": [],
@@ -33,5 +33,18 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "authority.rs": "Verifies exact preview and receipt inspection, paged explanations, malformed options, unverified local approvals and build-script nonexecution.",
+    "cli.rs": "Invokes the built binary against controlled arguments and disposable repositories to verify public process behavior.",
+    "diagnostic_controls.rs": "Executes owning-Module adversarial controls against the existing implementation through explicit Cargo integration targets and the existing public evaluator or directly compiled adapter. Source lives directly in the Testing Element; these controls supply no production authority or alternate evaluator.",
+    "finding_cases.rs": "Exercises read-only anchored baseline proposals, identical human/JSON proposal identities, current progressive enforcement, blocked baseline expansion, unresolved disappearance, malformed inputs and refusal of local approval flags.",
+    "inspection.rs": "Verifies exact core/RPC result equivalence, registered commands, strict version and parameter failures, bounded framing recovery, UTF-8 errors and correlated read-only lifecycle observations.",
+    "lib.rs": "Defines the explicit Cargo integration-test crate root, binds the existing private CLI adapters through canonical crate-root resolution, and loads directly owned boundary controls. Tests consume the existing CLI capability without introducing a dependency from production to its Testing Module.",
+    "portable.rs": "Challenges deterministic SARIF mappings, exact property/identity round trips, scoped truth and residue, observed path direction, Unicode locations, malformed paths and read-only verification. Explicit research runs may retain exact synthetic producer fixtures in a caller-supplied new output directory; canonical qualification otherwise uses disposable test storage.",
+    "projections.rs": "Compares human and JSON external materialization with the canonical API, checks exact member bytes and verifies source preservation and build-script nonexecution. Rejects existing or internal destinations, traversal, absent parents and supported unsafe links without replacing user files.",
+    "transitions.rs": "Read-only CLI capture/comparison, exact v2 stdio references, unchanged state files and build-script nonexecution; v1 and unsupported versions remain explicit.",
+    "verifier_boundary.rs": "Verifies that repository-owned interpreter assertions cannot launch a project executable and that malicious error fields cannot execute terminal controls. The tests invoke only registered CLI boundaries and disposable host-owned fixtures; no approval or producer authentication is inferred.",
+    "verifier_process_controls.rs": "Executes owning-Module adversarial controls against the existing implementation through explicit Cargo integration targets and the existing public evaluator or directly compiled adapter. Source lives directly in the Testing Element; these controls supply no production authority or alternate evaluator."
+  }
 }

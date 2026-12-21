@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-AGENT-INTEGRATION-0001",
   "display_name": "Agent Integration Testing",
   "provides": [],
@@ -33,5 +33,10 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "github_controls.rs": "Checks bounded provider response decoding and rejection of unsupported continuation links.",
+    "lib.rs": "Checks the actual executable, hypothetical previews, protected writes, proof relevance, recovery and provider observations.",
+    "mcp_controls.rs": "Checks correlated cancellation, bounded input and output framing, and queued-work admission."
+  }
 }

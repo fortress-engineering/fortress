@@ -49,8 +49,16 @@ pub fn evaluate_module_grammar_with_profiles(
     standard_edition: &str,
     profiles: &FilingSystemProfiles,
 ) -> Result<Vec<CanonicalFinding>, FindingError> {
-    let model = if standard_edition == crate::standard::CONTENT_EDITION {
-        crate::filing::analyze_filing_structure(observed_paths, profiles, FilingGrammar::Universal)
+    let model = if crate::standard::supports_content(standard_edition) {
+        crate::filing::analyze_filing_structure(
+            observed_paths,
+            profiles,
+            if standard_edition == crate::standard::DOCS_EDITION {
+                FilingGrammar::Generated
+            } else {
+                FilingGrammar::Universal
+            },
+        )
     } else {
         analyze_project_filing_system(observed_paths, profiles)
     };
@@ -215,7 +223,7 @@ pub fn assess_governed_content(
     files: &BTreeMap<String, Vec<u8>>,
     graph: &ContractCoherencyGraph,
 ) -> Result<ContentAssessment, String> {
-    if graph.standard_edition() != crate::standard::CONTENT_EDITION {
+    if !crate::standard::supports_content(graph.standard_edition()) {
         return Err("governed content requires Standard 1.0.0-draft.4".into());
     }
     if !graph.modules().values().any(|m| {
@@ -241,7 +249,11 @@ pub fn assess_governed_content(
     let filing = analyze_filing_inventory(
         &paths,
         &FilingSystemProfiles::standard(),
-        FilingGrammar::Universal,
+        if graph.standard_edition() == crate::standard::DOCS_EDITION {
+            FilingGrammar::Generated
+        } else {
+            FilingGrammar::Universal
+        },
         |entries| {
             Some(inspect_collections(
                 entries,

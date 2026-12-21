@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-STATE-GOVERNANCE-0001",
   "display_name": "State Governance Testing",
   "provides": [],
@@ -28,5 +28,9 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "retirement_cases.rs": "Exercises the seven RATCHET acceptance conditions, neutral model validation, legacy anchors, exact proof bindings, explicit review time, original history and reintroduction using fixed owner-produced state projections.",
+    "transition.rs": "Prescribed temporal cases and independent exhaustive finite-order controls."
+  }
 }

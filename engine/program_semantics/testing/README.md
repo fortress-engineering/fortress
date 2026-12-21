@@ -18,21 +18,15 @@ Free functions, associated functions, inherent and trait methods, typed interfac
 
 Verification of authored architecture, intended behavior, function correctness, refinement domains, effects, realized behavior, and semantic classes deliberately unsupported by the current PSM.
 
-## Relationships
+## Semantics
 
-### [Engine](../../README.md)
+Cargo executes the explicit integration target against synthetic snapshot-bound repositories and the live Fortress repository.
 
-**Types:** `depends_on`
+## Constraints
 
-Provides the public `fortress-core` crate facade through which the verification target is executed.
+Tests use isolated in-memory inputs and temporary repositories only where filesystem invocation is essential; no persistent runtime state is owned.
 
-### [Program Semantics](../README.md)
-
-**Types:** `depends_on`, `verifies`
-
-Consumes the production analyzer and verifies exactly the Feature requirements owned by its immediate parent Module.
-
-## Guarantees
+Any mismatch in exact identities, normalized types, coverage states, topology, transfers, provenance, deterministic bytes, digest, mutation handling, or analyzer coherency fails its owning Test ID.
 
 Fixtures assert exact semantic outcomes and coverage states, preserve parent-local Test IDs, and do not reinterpret unsupported resolution as successful analysis.
 

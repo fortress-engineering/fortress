@@ -18,20 +18,28 @@ Per-Feature intended flow compilation; explicit modeled, unmodeled, and incohere
 
 Contract parsing, architectural containment authority, source observation, function and call graphs, value or data flow, state and effect semantics, implementation realization, runtime evidence, visualization coordinates, natural-language satisfiability, and claims that intended behavior executes.
 
-## Relationships
+## Rationale
 
-### [Contract Coherency](../contract_coherency/README.md)
+Behavioral Semantics separates production compilation from parent-local verification so graph algorithms and normative behavior findings can evolve behind one durable capability boundary.
 
-**Types:** `depends_on`
+The parent owns production behavioral semantics, while its Testing child proves those semantics through canonical CCG fixtures and the live Fortress audit Feature without claiming responsibilities owned by Contract Coherency or Snapshot Governance.
 
-Supplies the canonical distributed checkpoint declarations, Feature ownership, Module containment, source provenance, and source CCG digest from which intended behavior is derived.
+## Semantics
 
-### [Finding Model](../finding_model/README.md)
+Callers provide one coherent immutable CCG. The compiler indexes checkpoints by Feature, builds canonical adjacency, derives reachability, SCC, boundary, dominator, and post-dominator facts, normalizes contradictions, and serializes the complete intended view without enumerating trigger-to-terminal paths.
 
-**Types:** `depends_on`
+The schema and rule are specification-authored under the Fortress draft Standard and maintained with their provider-independent compiler and conformance evidence.
 
-Supplies normalized normative evidence for contradictions in explicitly modeled Feature flows.
+The Data defines the canonical Intended BFG v1 document surface and the BEHAVIOR-FLOW-001 proposition applied only to Features containing authored checkpoints.
 
-## Guarantees
+## Constraints
+
+Execution is stateless beyond deterministic process-local graph indexes and derived collections.
+
+Missing root interpretation, canonical serialization failure, or finding normalization returns an explicit typed error. Graph contradictions remain represented in the BFG and become BEHAVIOR-FLOW-001 findings rather than causing a crash.
+
+Both JSON documents must remain valid UTF-8 canonical JSON, use registered schema and rule identities, declare only supported semantics, and preserve stable field, applicability, remediation, and logic metadata.
+
+The v1 schema remains stable for its representation identity; compiler semantic changes are versioned explicitly, while the draft rule changes only through reviewed Standard evolution.
 
 Compilation is deterministic, snapshot-independent authored intent remains distinct from observed execution, loops remain legal when they can reach a terminal, every derived fact is explainable from contract provenance, unmodeled Features are never represented as passing modeled flows, and serialized graphs contain no timestamps, machine paths, presentation geometry, or implementation realization claims.

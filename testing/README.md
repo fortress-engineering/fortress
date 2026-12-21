@@ -18,33 +18,55 @@ Rust verification code whose claims map exclusively to root-owned bootstrap-gove
 
 Requirements owned by Engine, CLI, or any deeper Module; normative standard meaning; production implementation; and application execution evidence. Active logs and bulk observations stay external; only compact qualified tool metadata is published through the control generation.
 
-## Relationships
+## Rationale
 
-### [Engine](../engine/README.md)
+Fortress Testing owns the qualification protocol and separates its independent primitive interpreter into a child with a pure responsibility and deliberate semantic policies.
 
-**Types:** `depends_on`
+The parent orchestrates corpus observations and qualification while the child supplies pure reference semantics. Neither boundary treats Fortress conclusions as independent expected outcomes.
 
-Uses provider-independent loaders and evaluators while checking the complete self-model.
+## Semantics
 
-### [Fortress](../README.md)
+**Performance controls**
 
-**Types:** `verifies`
+Diagnostic comparisons must pin implementation and workload identities independently, record machine/toolchain conditions, include compilation and preprocessing separately, disclose competing workloads and preserve failed observations. Compare unchanged reference and proposed algorithms over the same frozen source. A selected microbenchmark, cached query or smaller population cannot establish end-to-end speedup. The registered independent cold campaign deliberately repeats expensive work and is distinct from ordinary production issuance. RSS, conservative admission accounting, compiler bytes, retained evidence and free storage are different measurements. Synthetic scaling, single-host variance and incomplete resource-limited experiments limit generalization.
 
-Verifies root declarations, physical Module structure, ownership, derived certification placement, and the intended audit behavior introduced at the CLI/Engine lowest common Module scope.
+The root Testing Module authors bindings only for verification obligations owned by the root Fortress Feature. Regression fixtures are test inputs and independently authored expected outcomes, never production permissions or Certification evidence.
 
-### [CLI](../cli/README.md)
+Bindings map current semantic obligation identities to exact parent-local Test IDs without asserting that execution occurred or passed. The qualification corpus fixes source, Cargo, governance, context, and oracle bytes for bounded regression replay; the ledger records raw result hashes and honest unreproduced or unsupported cases.
 
-**Types:** `depends_on`
+**regression ledger**
 
-Uses the CLI registry contract when checking project-wide command declaration agreement.
+Records case output hashes, distinct source site counts separately from propagated path counts, fixed controls, unsupported boundaries, pending dependent work, and the unreproduced original population.
 
-### [Semantic Reference Oracle](semantic_oracle/README.md)
+Current raw output pins were reviewed after replay with semantic-conformance producer 5.1.0 and State/Effect schema v5. The seven authored controls retain their source, policy, expected verdict, finding-count, and historical-reproduction oracles. New output identities bind the installed operation catalog and explicit summary opacity; successful negative results also bind their complete proof premises. An observed external effect remains a positive witness without becoming a complete effect upper bound.
 
-**Types:** `depends_on`
+**flow compatibility bindings v1**
 
-Supplies the independently authored pure primitive interpreter consumed by automated qualification without production evaluator imports.
+Retains exact historical model bytes replayed from qualified baseline `4f2d21d30f811d1b1328878a789822f5c1cc2afc`, immutable corpus/ledger hashes, separately pinned current full outputs, and reviewed content-derived binding substitutions for PSM producer 6.1.0 to 6.2.0. Tests verify the original ledger pins with unchanged current findings, then compare every model field after only these exact substitutions and canonical hash-set ordering. This is test-only reference data; it neither reinterprets historical evidence nor supplies semantic authority.
 
-## Guarantees
+**semantic producer bindings v1**
+
+Records exact input digest and downstream defeater identity changes for the same seven authored cases across Semantic Analysis 2.0.0 and 2.0.1. The test composes these bindings with the digest-pinned flow compatibility record, compares every resulting model field against its historical projection, and verifies the original finding bytes and regression ledger.
+
+**semantic qualification protocol**
+
+Preregistered deterministic automated protocol over 86 cases, 76 required controls, 28 held-out selections and 384 source replacements among 64 cases. Exact original freeze hashes, independent provenance, all unsupported denominators and nonvacuity are mandatory. Human adjudication and population accuracy remain future unqualified research; performance is outside the verdict.
+
+**primitive profile inputs**
+
+Explicit accepted research premises for exact frozen literal-borrow and fresh-command synthetic sources, expressed through the existing assumed-summary contract. These condition cross-effect negatives; they are not certified Standard-library bounds. The driver retains the unconfigured uncertainty and assumption references. Public scopes and arbitrary user code cannot receive these premises.
+
+**performance workloads**
+
+Preregisters deterministic straight-line Rust source sizes and identifies the separate correctness populations. They include 30 exact independent comparisons with 30 restorations, 100 lifecycle operations and two unchanged 1,000-case corpora. Synthetic workloads measure PSM construction and canonical hashing. Whole-repository governance, connected call graphs and security qualification use their own tests. Warm-query and evaluation counts refer to the explicitly governed resident experiment.
+
+## Constraints
+
+Two exact-SHA original public file scopes from ripgrep and Serde with original paths, bytes, MIT notices and independent API/language reasoning. One real spawn witness is required; arbitrary Iterator behavior remains uncertain. Research wrappers do not certify whole upstream repositories or original builds.
+
+Every obligation and Test ID must exist, remain canonically sorted, and belong to this Testing boundary. Corpus records validate their exact byte counts and digests before replay. Representative public upstream tags are excluded from historical scoring while original policy and mutation bytes are unavailable.
+
+Bindings change when current generated obligation identity or the truthful parent-local verification evidence changes. Corpus oracle changes require explicit adjudication; result hashes change when an accepted producer semantic version or output changes.
 
 Self-verification is deterministic, operates on the declared repository root, and authors only explicit obligation bindings; Certification alone reconciles those bindings with current execution evidence.
 

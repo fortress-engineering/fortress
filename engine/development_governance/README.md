@@ -18,39 +18,29 @@ Prepared transitions, registered protected roles, exact proposals, trusted grant
 
 Approval services, signing, identity management, apply workflows, semantic analysis, release publishing and provider enforcement configuration.
 
-## Relationships
+## Rationale
 
-### [State Governance](../state_governance/README.md)
+Pure decision authority with parent-local qualification.
 
-**Types:** `depends_on`
+Snapshot Governance composes prepared inputs; future hosts supply independently authenticated grants.
 
-Supplies existing immutable contracts; no semantic evaluator is duplicated.
+## Semantics
 
-### [Project Model](../project_model/README.md)
+**Application authority**
 
-**Types:** `depends_on`
+MIGRATE consumes process-local ApplicationAuthorization handles; public ApplicationAuthority records are provenance only. PhysicalMigrationInputs bind full physical changes separately from the canonical evaluated source subsets, so candidate exclusions cannot hide protected mutations. Original raw assessment treats NOT_APPLICABLE dimensions as neutral only when at least one applicable dimension has NO_SUPPORTED_VIOLATION and all remaining dimensions are similarly supported or not applicable; unknown, unevaluable, all-inapplicable and violating assessments remain unevaluated or failed. This does not alter any raw declaration or historical assessment.
 
-Supplies existing immutable contracts; no semantic evaluator is duplicated.
+Development Governance owns versioned derived decisions and nontransferable grant receipts; Snapshot Governance captures exact inputs.
 
-### [Repository Observation](../repository_observation/README.md)
+Authorization requirements bind exact proposals and trusted base rules. Public receipts preserve reported checks, never authenticate an issuer or recreate permission. Preview selection files are hypothetical selections, not trusted grants.
 
-**Types:** `depends_on`
+## Constraints
 
-Supplies existing immutable contracts; no semantic evaluator is duplicated.
+Deserializing an authorization record preserves the basis of the decision. A process still needs a live permission handle and must validate the decision in its current context.
 
-### [Certification](../certification/README.md)
+Use strict public JSON, installed schemas, JCS and SHA-256. Refuse unsupported versions, ambiguous rules, excessive inputs, unsafe paths and mismatched bindings.
 
-**Types:** `depends_on`
-
-Supplies existing immutable contracts; no semantic evaluator is duplicated.
-
-### [Standard Registry](../standard_registry/README.md)
-
-**Types:** `depends_on`
-
-Supplies existing immutable contracts; no semantic evaluator is duplicated.
-
-## Guarantees
+Version 1 is additive. Historical comparison, declaration, assessment and portable assurance schemas retain their original meaning. No persistent transition or authorization database is required.
 
 Candidate text cannot supply a validated grant or amend its own judge. Permission preserves the original weakening and findings. Unknown authorization is never approval. Read-only preview is unmediated.
 

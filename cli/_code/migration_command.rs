@@ -3,7 +3,8 @@ use fortress_core::development_governance::{
     AuthorizationRule, NoGrantValidator, TrustedBasePolicy, UnmediatedHost,
 };
 use fortress_core::migration_adapter::{
-    CanonicalMigrationAuthority, SelectedMigrationEvaluator, default_migration_storage,
+    CanonicalMigrationAuthority, DocumentationAuthority, SelectedMigrationEvaluator,
+    default_migration_storage,
 };
 use fortress_core::migration_governance::{
     MigrationError, MigrationEvaluator, MigrationOperation, MigrationOptions, MigrationPlan,
@@ -239,6 +240,217 @@ fn selected_evaluator(
     SelectedMigrationEvaluator::new(host, plan)
 }
 
+pub(super) fn docs<O: Write, E: Write>(
+    args: &[String],
+    output: &mut O,
+    errors: &mut E,
+) -> io::Result<u8> {
+    match execute_docs(args, output) {
+        Ok(true) => Ok(crate::EXIT_SUCCESS),
+        Ok(false) => Ok(crate::EXIT_VIOLATION),
+        Err(e) => {
+            writeln!(
+                errors,
+                "{}",
+                serde_json::to_string(&e).map_err(io::Error::other)?
+            )?;
+            Ok(crate::EXIT_USAGE)
+        }
+    }
+}
+
+fn review_docs(
+    mode: &str,
+    args: &[String],
+    output: &mut impl Write,
+) -> Result<bool, MigrationError> {
+    use fortress_core::migration_adapter::CanonicalMigrationEvaluator;
+    let mut options = BTreeMap::new();
+    for pair in args.chunks(2) {
+        if pair.len() != 2
+            || !matches!(
+                pair[0].as_str(),
+                "--root" | "--from" | "--confirm" | "--format"
+            )
+            || options.insert(pair[0].as_str(), pair[1].as_str()).is_some()
+        {
+            return Err(error(
+                "INVALID_ARGUMENT",
+                "docs review --from original [--root current] [--confirm review-ref] [--format json|human]",
+            ));
+        }
+    }
+    let observe = |path: &str| {
+        let root = Path::new(path).canonicalize().map_err(convert)?;
+        fortress_core::heavy_admission::assert_no_incomplete_migration(&root).map_err(convert)?;
+        CanonicalMigrationEvaluator.observe(&root)
+    };
+    let before = observe(
+        options
+            .get("--from")
+            .ok_or_else(|| error("INVALID_ARGUMENT", "review requires --from"))?,
+    )?;
+    let after = observe(options.get("--root").copied().unwrap_or("."))?;
+    let confirmation = options.get("--confirm").copied();
+    let review = if mode == "migrate" {
+        fortress_core::documentation::migrate_documentation(
+            before.files(),
+            after.files(),
+            confirmation,
+        )
+    } else {
+        fortress_core::documentation::review_readmes(before.files(), after.files(), confirmation)
+    }
+    .map_err(convert)?;
+    match options.get("--format").copied().unwrap_or("human") {
+        "json" => writeln!(output, "{review}").map_err(convert)?,
+        "human" => writeln!(
+            output,
+            "{}",
+            serde_json::to_string_pretty(&review).map_err(convert)?
+        )
+        .map_err(convert)?,
+        _ => return Err(error("INVALID_ARGUMENT", "format must be human or json")),
+    }
+    Ok(review["status"] != "REVIEW_REQUIRED" && review["status"] != "KNOWLEDGE_REVIEW_REQUIRED")
+}
+
+fn execute_docs(args: &[String], output: &mut impl Write) -> Result<bool, MigrationError> {
+    if let Some(mode @ ("review" | "migrate")) = args.first().map(String::as_str) {
+        return review_docs(mode, &args[1..], output);
+    }
+    let mut normalized = args.to_vec();
+    let mode = args.first().map_or("", String::as_str);
+    let command = match mode {
+        "check" | "preview" => "preview",
+        "sync" => "apply",
+        "recover" => "recover",
+        _ => {
+            return Err(error(
+                "INVALID_ARGUMENT",
+                "expected docs check, preview, sync or recover",
+            ));
+        }
+    };
+    normalized[0] = command.into();
+    let Request {
+        options,
+        human,
+        export,
+        ..
+    } = parse(&normalized)?;
+    if options.contains_key("--operations")
+        || options.contains_key("--base-selection")
+        || options.contains_key("--reviewed-intent")
+        || export
+        || (mode == "check" && options.keys().any(|k| !matches!(*k, "--root" | "--format")))
+    {
+        return Err(error(
+            "INVALID_ARGUMENT",
+            "unsupported documentation option",
+        ));
+    }
+    let root = PathBuf::from(options.get("--root").copied().unwrap_or("."))
+        .canonicalize()
+        .map_err(convert)?;
+    if matches!(mode, "sync" | "recover") {
+        return apply_docs(&root, mode, &options, human, output);
+    }
+    fortress_core::heavy_admission::assert_no_incomplete_migration(&root).map_err(convert)?;
+    let evaluator = selected_evaluator(&root, &options, None)?;
+    let before = evaluator.observe(&root)?;
+    let operations =
+        fortress_core::documentation::documentation_operations(before.files()).map_err(convert)?;
+    if mode == "check" || operations.is_empty() {
+        let current = operations.is_empty();
+        if human {
+            writeln!(
+                output,
+                "{} generated documentation changes required",
+                operations.len()
+            )
+            .map_err(convert)?;
+        } else {
+            writeln!(
+                output,
+                "{}",
+                serde_json::json!({"current":current,"changes":operations.len()})
+            )
+            .map_err(convert)?;
+        }
+        return Ok(current);
+    }
+    if human {
+        for op in &operations {
+            match op {
+                MigrationOperation::CreateFile { path, postimage }
+                | MigrationOperation::ReplaceFile {
+                    path, postimage, ..
+                } => {
+                    writeln!(output, "--- {path}\n{}", String::from_utf8_lossy(postimage))
+                        .map_err(convert)?;
+                }
+                MigrationOperation::DeleteOwnedFile { path, .. } => {
+                    writeln!(output, "Remove {path}").map_err(convert)?;
+                }
+                MigrationOperation::MovePath { .. } => {
+                    return Err(error("INVALID_INPUT", "unexpected companion relocation"));
+                }
+            }
+        }
+        return Ok(true);
+    }
+    let authority = DocumentationAuthority;
+    let preview = preview_migration(
+        &evaluator,
+        &authority,
+        &before,
+        operations,
+        MigrationOptions::default(),
+    )?;
+    write(output, &preview.plan.to_canonical_bytes()?)?;
+    Ok(true)
+}
+
+fn apply_docs(
+    root: &Path,
+    mode: &str,
+    options: &Options<'_>,
+    human: bool,
+    output: &mut impl Write,
+) -> Result<bool, MigrationError> {
+    let path = options.get("--plan").ok_or_else(|| {
+        error(
+            "INVALID_ARGUMENT",
+            "requires --plan from docs preview --format json",
+        )
+    })?;
+    let plan = MigrationPlan::from_json_str(&read(path)?)?;
+    if mode == "sync" {
+        fortress_core::heavy_admission::assert_no_incomplete_migration(root).map_err(convert)?;
+        let source = selected_evaluator(root, options, Some(&plan))?.observe(root)?;
+        if plan.base_source_ref() != source.digest()
+            || !fortress_core::documentation::matches_documentation_plan(source.files(), &plan)
+                .map_err(convert)?
+        {
+            return Err(error(
+                "STALE_PLAN",
+                "review the current documentation difference",
+            ));
+        }
+    }
+    apply_plan(
+        root,
+        if mode == "sync" { "apply" } else { mode },
+        options,
+        human,
+        output,
+        &plan,
+        &DocumentationAuthority,
+    )?;
+    Ok(true)
+}
+
 fn preview<O: Write>(
     root: &Path,
     options: &Options<'_>,
@@ -299,7 +511,6 @@ fn apply<O: Write>(
             .get("--plan")
             .ok_or_else(|| error("INVALID_ARGUMENT", "explicit --plan required"))?,
     )?)?;
-    let evaluator = selected_evaluator(root, options, Some(&plan))?;
     let authority = CanonicalMigrationAuthority {
         policy: None,
         host: &UnmediatedHost,
@@ -309,6 +520,18 @@ fn apply<O: Write>(
         finding_proposal: None,
         identity_plan: None,
     };
+    apply_plan(root, mode, options, human, output, &plan, &authority)
+}
+fn apply_plan(
+    root: &Path,
+    mode: &str,
+    options: &Options<'_>,
+    human: bool,
+    output: &mut impl Write,
+    plan: &MigrationPlan,
+    authority: &impl fortress_core::migration_governance::MigrationAuthority,
+) -> Result<(), MigrationError> {
+    let evaluator = selected_evaluator(root, options, Some(plan))?;
     let storage = if let Some(path) = options.get("--storage-root") {
         fortress_core::runtime_storage::MigrationStorage::new(
             PathBuf::from(path),
@@ -319,12 +542,12 @@ fn apply<O: Write>(
     };
     let services = MigrationServices {
         evaluator: &evaluator,
-        authority: &authority,
+        authority,
         resources: &storage,
         observer: &NoMutationFaults,
     };
     if mode == "apply" {
-        let result = apply_migration(root, &plan, &services)?;
+        let result = apply_migration(root, plan, &services)?;
         return write(
             output,
             &if human {
@@ -347,7 +570,7 @@ fn apply<O: Write>(
     let transaction = options
         .get("--transaction")
         .ok_or_else(|| error("INVALID_ARGUMENT", "explicit --transaction required"))?;
-    let recovery = recover_migration(root, &plan, transaction, direction, &services)?;
+    let recovery = recover_migration(root, plan, transaction, direction, &services)?;
     let value = serde_json::json!({"outcome":recovery.outcome,"actual_source_ref":recovery.actual_source_ref,"receipt":recovery.receipt,"transaction_ref":recovery.transaction_ref});
     if human {
         write(

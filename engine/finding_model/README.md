@@ -18,15 +18,35 @@ Finding definitions, occurrences, source spans and locations, evaluator provenan
 
 Normative rule meaning, repository observation, architecture analysis, general heap-state reasoning, rule execution, certification, broad rule waivers, approval workflow, and the decision that a particular violation exists.
 
-## Relationships
+## Rationale
 
-### [Standard Registry](../standard_registry/README.md)
+Finding Model separates provider-independent production representations from the direct Testing Module that verifies their shared proof contract.
 
-**Types:** `depends_on`
+Production Code owns findings, defeaters, governance authority, and proof shape. Testing exercises those boundaries through the public engine facade and introduces no second evaluator or identity authority.
 
-Supplies stable entity and rule identities plus the normative rule-category vocabulary embedded in a finding.
+## Semantics
 
-## Guarantees
+Evaluators construct validated rule metadata, stable violation discrimination, exact occurrence evidence, evaluator provenance, and scoped derived limitations; the model separates stable semantic identity from presentation, computes SHA-256, and returns immutable sortable findings and defeaters. Defeating evidence prevents unsupported favorable conclusions without erasing proven violations, while limiting evidence records bounded enforcement authority. Finding governance then performs keyed baseline and exception matching independently.
+
+**Proof**
+
+RetirementReason and RetirementEvidence are neutral exact-state data for comparison consumers. They introduce no grant validation, baseline rewrite or State Governance dependency.
+
+Finding governance authority is project-authored against stable rule/finding identities; state/function declarations are authored from exact PSM symbol and nominal identities.
+
+The finding-governance schema separates baseline lifecycle and exception disposition from conformance. The State Contract classifies FindingLocation as spanned or unspanned from its direct Option field; Function Contract v3 promises that with_span returns the spanned state and permits only the supported receiver-state write needed to establish it.
+
+## Constraints
+
+Anchored review preserves the original retirement history. Read older unanchored records under their original rules without inventing missing anchors.
+
+The model is stateless and owns only immutable process-local finding values.
+
+Invalid rule or entity identities, tiers, paths, spans, discriminators, baseline authority, exception authority, collisions, or serialization return typed errors and never produce favorable partial governance.
+
+Contracts must be canonical JSON, target Finding Model-owned PSM identities, use valid Semantic Value Domains, resolve direct fields and state identities, and remain synchronized with Function Contract v3 and State Contract v1 schemas.
+
+The declarations change only when the governed FindingLocation lifecycle or with_span semantics intentionally changes; PSM identity changes require explicit migration and fresh derived analysis.
 
 Equal semantic violation identity produces the same stable ID despite line, wording, checkout-root, or semantically transparent Module-location drift; equal derived limitation semantics produce the same defeater ID without coordinates or diagnostic prose; unsafe finding identity is explicitly baseline-ineligible; baseline and exception authority never converts a violation into PASS; and invalid authority fails closed.
 

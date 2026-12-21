@@ -72,7 +72,11 @@ pub fn evaluate_contract_coherency(
         CONTRACT_COHERENCY_RULE_ID,
         1,
         FindingCategory::Architecture,
-        REMEDIATION,
+        if standard_edition == crate::standard::DOCS_EDITION {
+            "Repair contract declarations, provenance and logical contradictions, then regenerate the architectural associations with fortress docs preview and sync."
+        } else {
+            REMEDIATION
+        },
     )?;
     let evaluator = EvaluatorProvenance::new("fortress-core/contract", env!("CARGO_PKG_VERSION"))?;
     let mut findings = Vec::new();

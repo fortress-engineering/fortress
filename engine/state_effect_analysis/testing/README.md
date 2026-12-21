@@ -18,21 +18,23 @@ Positive and negative synthetic PSM fixtures, State and Function Contract fixtur
 
 Verification of Program Semantics extraction, Semantic Analysis lattice behavior, unrelated Standard rules, product Features owned by other Modules, and runtime system behavior.
 
-## Relationships
+## Semantics
 
-### [Engine](../../README.md)
+Cargo runs the explicit test target against deterministic synthetic models and the live repository compiler APIs.
 
-**Types:** `depends_on`
+Maintainers record reviewed source bindings, summary strategies, and expected behavior from the governing requirements and exact dependency sources.
 
-Provides the composed library surface used by this verification executable.
+The Data supplies controlled comparison inputs consumed by this Module's verification code. Standard Registry owns the installed catalog authority, and State and Effect Analysis owns its interpretation.
 
-### [State and Effect Analysis](../README.md)
+## Constraints
 
-**Types:** `depends_on`, `verifies`
+Fixtures are process-local, use isolated temporary repositories where needed, and do not mutate governed production state.
 
-Supplies the exact parent capability under test and owns the Feature whose requirements this Module verifies.
+Assertions compare exact classifications, findings, coverage, provenance, and canonical bytes so semantic regressions fail the workspace test gate directly.
 
-## Guarantees
+Consumers require valid UTF-8 JSON, exact source identities, canonical contexts, explicit unresolved premises, and expected outcomes matching each retained scenario.
+
+Maintainers update the retained comparison through reviewed changes alongside its verifier when supported summary semantics or qualified source contexts change.
 
 Every non-infrastructure test identity maps to exactly one immediate-parent requirement; fixtures remain deterministic and contain no production contract authority.
 

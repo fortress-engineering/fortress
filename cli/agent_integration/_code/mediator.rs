@@ -166,6 +166,52 @@ impl<'host> TrustedMediator<'host> {
         Ok(host)
     }
 
+    /// Converts the current companion difference into a trusted-host review proposal.
+    ///
+    /// # Errors
+    /// Refuses changed inputs, historical authority or missing authored knowledge.
+    pub fn preview_documentation(&self) -> Result<Option<MigrationPlan>, MigrationError> {
+        self.check_context()?;
+        let source = CanonicalMigrationEvaluator.observe(&self.repository)?;
+        let operations = fortress_core::documentation::documentation_operations(source.files())
+            .map_err(io_error)?;
+        if operations.is_empty() {
+            return Ok(None);
+        }
+        let plan = self.preview(operations)?;
+        if plan.base_source_ref() != source.digest() {
+            return Err(failure(
+                "STALE_BASE",
+                "Documentation inputs changed before review.",
+            ));
+        }
+        Ok(Some(plan))
+    }
+
+    /// Applies an independently reviewed documentation plan through the mediated writer.
+    ///
+    /// # Errors
+    /// Refuses unrelated edits, invalid review handles and concurrent changes.
+    pub fn sync_documentation(
+        &self,
+        plan: &MigrationPlan,
+        cancelled: &AtomicBool,
+    ) -> Result<MediatedResult<MigrationApplication>, MigrationError> {
+        self.check_context()?;
+        check_cancelled(cancelled)?;
+        let source = CanonicalMigrationEvaluator.observe(&self.repository)?;
+        if source.digest() != plan.base_source_ref()
+            || !fortress_core::documentation::matches_documentation_plan(source.files(), plan)
+                .map_err(io_error)?
+        {
+            return Err(failure(
+                "STALE_PLAN",
+                "Review the current companion difference.",
+            ));
+        }
+        self.apply(plan, cancelled)
+    }
+
     /// Creates a reviewable plan through the canonical migration planner.
     ///
     /// This route handles previously governed repositories. First intent,

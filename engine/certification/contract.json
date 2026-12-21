@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-CERTIFICATION-0001",
   "display_name": "Certification",
   "provides": [
@@ -204,5 +204,19 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "application.rs": "Compose declarations and assessments at the selected application scope, preserving per-sink flow findings, assumptions and defeaters for independent replay.",
+    "assessment.rs": "Traverses every trusted required obligation. SATISFIED, NOT_SATISFIED, NOT_EVALUABLE and INVALID are distinct. A caller supplies expected authority and independently admitted payload **and metadata** identities, authentication, assumptions and assessment time. Producer names and raw payload hashes alone confer no authenticity or semantic sufficiency. Shared ALL/ANY proof structure is evaluated after exact subject/context/scope/class/predicate/trust/freshness admission. Rule checks cannot discharge Module policies; ALLOW and nonapplicability cannot discharge evaluability or DENY. Canonical assessments bind the complete obligation manifest and explicit acceptance policy. Parsing an assessment validates shape; independent replay establishes its conclusion.",
+    "bundle.rs": "Assembles one compact directory from immutable products supplied by the composition root. manifest.json and statement.json are JCS. Artifact members preserve original bytes and use content-addressed relative names. Required DAG nodes, leaf payloads, complete declarations/assessments, exact Standard/profile assets and provider records remain bound. Large PSM and other reproducible projections are identified rather than copied. Their materialization is necessary to recompute analyzer conclusions; checking a digest is not recomputing those conclusions.",
+    "certification.rs": "Implements Evidence Graph including the dedicated defeater evidence class, certification, source identity, execution evidence, affected closure, and Verified BFG semantics.",
+    "control_manifest.rs": "Validates immutable assessment generation manifests and exact selection indexes, including safe members, logical external artifacts, canonical ordering, and content-addressed generation identity. Selection keys must be strictly increasing: two generations cannot compete for one context, while independent contexts may share a generation. Current manifest/layout v4 supports application and implementation-quality publications with exact provider input identity. Retained manifest/layout pairs v1/v1, v2/v2 and v3/v3 preserve their original meaning; mismatched pairs are invalid.",
+    "declaration.rs": "Defines strict v1 ConformanceDeclaration reporting, complete trusted dimension/claim manifests, associated scoped profile references, raw semantic truth, exact slot/instance/context/universe identities, source coverage, provenance partitions, original proof graphs and residue. RFC 8785 bytes have no unrestricted top-level PASS and never contain local cache availability. VerificationSessionReport reports exact local materializations separately.",
+    "go_suite.rs": "Checks a bounded pinned Go 1.22 go test -json stream against independent package and top-level Test inventories. Missing, skipped, failed, cached, and contradictory events cannot establish a successful complete run. A passing parent with a skipped descendant retains its native pass and receives the governed outcome PASS_WITH_SKIPPED_SUBTESTS. Only the controlled invocation establishes unfiltered selection. It also pairs results with typed source-bound native selected-file inventories and derives a deterministic selection identity. Governed source bindings can be reconciled with the selected native results under a separate mapping digest. These structural readers do not authenticate execution or prove compilation.",
+    "portable.rs": "Defines portable-bundle v1 manifests and typed errors. SHA-256 of exact original bytes (wire_digest) preserves historical encodings. New public jcs_digest values identify RFC 8785 UTF-8 JSON; binary provider reports have no JSON digest. Integers outside the exact 53-bit public range require canonical decimal-string fields. Duplicate keys, nonfinite numbers and lone surrogates are invalid; Unicode is never normalized. Sets use their documented stable ordering, not filesystem or timestamp order.",
+    "provider.rs": "Defines context-bound unsigned provider envelopes, explicit native versus governed identity namespaces, complete inventory/retry descriptors, unique borrowed selector indexes and external host admission. Unknown execution dependencies require an actual fresh registered execution; producer names and candidate fresh markers cannot grant it. Shared proof leaves preserve known execution failure separately from software policy truth.",
+    "provider_adapter.rs": "Validates the versioned collector description and bounded operation exchange. Exact request correlation, accepted scope and raw content binding gate normalization through the existing provider implementation. Separate admission and freshness policy still decides evidence sufficiency.",
+    "provider_inputs.rs": "Compile the complete native Requirement manifest, authored selectors and exact selected evidence-input set. Missing bytes never erase known obligations; the global normalized budget and single prepared provider index bound retained work.",
+    "state_view.rs": "Owns neutral StateView data and validation, including v3 retained portable replay observations. Historical v1/v2 bytes and meanings remain supported. Snapshot Governance reexports the historical API path; lower comparison owners consume this data without importing orchestration."
+  }
 }

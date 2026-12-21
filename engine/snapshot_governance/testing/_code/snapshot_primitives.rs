@@ -412,6 +412,28 @@ fn exact_draft_standard_documents_load_as_one_validated_bundle() {
     let content = StandardBundle::from_json_documents(&universal, &revised).unwrap();
     assert_eq!(content.edition(), "1.0.0-draft.4");
     assert_eq!(content.rules().len(), bundle.rules().len());
+    let docs =
+        fs::read_to_string(root.join("engine/standard_registry/_data/standard_manifest_v5.json"))
+            .unwrap();
+    assert!(StandardBundle::from_json_documents(&docs, &revised).is_err());
+    let replacements = [
+        "engine/snapshot_governance/_data/documentation_rule",
+        "engine/snapshot_governance/_data/contract_rule",
+        "engine/source_architecture/_data/source_artifact_rule",
+        "engine/reference_resolution/_data/reference_rule",
+    ]
+    .map(|prefix| {
+        let path = format!("{prefix}_v2.json");
+        let document = fs::read_to_string(root.join(&path)).unwrap();
+        (format!("{prefix}.json"), path, document)
+    });
+    for (old, path, document) in &replacements {
+        *revised.iter_mut().find(|entry| entry.0 == old).unwrap() = (path, document);
+    }
+    assert!(StandardBundle::from_json_documents(&universal, &revised).is_err());
+    let generated = StandardBundle::from_json_documents(&docs, &revised).unwrap();
+    assert_eq!(generated.edition(), "1.0.0-draft.5");
+    assert_eq!(generated.rules().len(), bundle.rules().len());
     assert!(matches!(
         StandardBundle::from_json_documents(&manifest, &[(paths[0], sources[0].as_str())]),
         Err(StandardLoadError::MissingRuleDocument(_))

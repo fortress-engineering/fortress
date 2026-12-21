@@ -453,6 +453,17 @@
       "certification_implications": "Read-only preview; no repository-supplied grant, external approval, host mediation or provider enforcement is inferred."
     },
     {
+      "id": "CMD-GOVERNANCE-DOCS",
+      "name": "docs",
+      "aliases": [],
+      "description": "Check Draft.5 companions, preview a journaled migration or synchronize an exact reviewed plan.",
+      "owner": "TF-CLI-0001",
+      "executor": "builtin-sync",
+      "duration": "long",
+      "resumability": "restartable",
+      "certification_implications": "Exact projection agreement establishes structural synchronization only. Reviewed plans use Migration Governance for application and recovery."
+    },
+    {
       "id": "CMD-GOVERNANCE-MIGRATE",
       "name": "migrate",
       "aliases": [],

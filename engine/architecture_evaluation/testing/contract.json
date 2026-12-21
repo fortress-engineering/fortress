@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-ARCHITECTURE-EVALUATION-0001",
   "display_name": "Architecture Evaluation Testing",
   "provides": [],
@@ -58,5 +58,12 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "arch_dependency_001.rs": "Verifies valid, cyclic, and minimum architecture graphs against ARCH-DEPENDENCY-001.",
+    "arch_realization_001.rs": "Verifies every reconciliation state, exact transitive-bypass paths, declared-unobserved truthfulness, invalid observation failure, unsupported coverage, and deterministic conclusions for ARCH-REALIZATION-001.",
+    "architecture_diagnostics.rs": "Verifies production Module profiles, physical LCA, Testing-topology exclusion, all four non-normative diagnostic predicates, evidence direction, deduplication, deterministic fingerprints, epistemic limits, and live audit integration.",
+    "self_architecture.rs": "Compiles Fortress's live CCG and verifies that the parent architecture projection remains acyclic.",
+    "semantic_conformance.rs": "Verifies Module Contract v2/v3 compatibility, explicit effect/capability policy, causal direct/transitive findings, claim-relative UNKNOWN coverage, independent panic/unsafe/residual targets, deterministic identity, and indexed 1,000-policy/10,000-effect scale."
+  }
 }

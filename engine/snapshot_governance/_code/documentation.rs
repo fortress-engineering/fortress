@@ -48,6 +48,757 @@ const PLACEHOLDERS: [&str; 7] = [
     "placeholder",
 ];
 
+/// Bind review to authored meaning. Ownership-preserving renames leave this key intact.
+pub(crate) fn readme_intent(
+    contract: &ModuleContract,
+    module: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut intent = serde_json::to_value(contract).map_err(|e| e.to_string())?;
+    if let Some(value) = intent.get_mut("file_responsibilities") {
+        let mut descriptions = contract
+            .file_responsibilities()
+            .map(|(_, v)| v)
+            .collect::<Vec<_>>();
+        descriptions.sort();
+        *value = serde_json::json!(descriptions);
+    }
+    let mut facts = BTreeMap::new();
+    for (name, value) in intent.as_object().ok_or("Unrecognized Module contract")? {
+        facts.insert(
+            name.clone(),
+            crate::portable::digest(&serde_json::to_vec(value).map_err(|e| e.to_string())?),
+        );
+    }
+    let prefix = child_path(module, "_data/");
+    for (path, bytes) in files
+        .range(prefix.clone()..)
+        .take_while(|(p, _)| p.starts_with(&prefix))
+    {
+        let relative = &path[prefix.len()..];
+        if relative.ends_with("_contracts.json") || relative.ends_with("_policy.json") || contract.content().iter().any(|c|matches!(&c.representation,crate::contract_coherency::ContentRepresentation::Records{schema,..} if child_path(module,schema)==*path)){
+            facts.insert(format!("_data/{relative}"),crate::portable::digest(bytes));
+        }
+    }
+    Ok(facts)
+}
+
+/// Review prompts are scoped to exact changed declarations and the current authored bytes.
+/// A confirmation acknowledges human review. It is never a semantic proof or a write grant.
+///
+/// # Errors
+/// Rejects invalid snapshots, stale confirmations and structurally invalid targets.
+pub fn review_readmes(
+    before: &BTreeMap<String, Vec<u8>>,
+    after: &BTreeMap<String, Vec<u8>>,
+    confirmation: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let contracts = |files: &BTreeMap<String, Vec<u8>>| {
+        let profiles = FilingSystemProfiles::standard();
+        let index = CanonicalModuleIndex::from_paths(files.keys().map(String::as_str), |m, n| {
+            profiles.registered_directory(m, n)
+        });
+        proposed_documentation_contracts(files, &index)
+    };
+    let previous = contracts(before)?;
+    let current = contracts(after)?;
+    if current
+        .get("")
+        .and_then(ModuleContract::ecosystem)
+        .is_none_or(|e| e.standard().edition() != crate::standard::DOCS_EDITION)
+    {
+        return Err("Review requires a Draft.5 target".into());
+    }
+    let report = evaluate_documentation_files(after, crate::standard::DOCS_EDITION)
+        .map_err(|e| e.to_string())?;
+    if !report.is_success() {
+        return Err(report.to_json_pretty().map_err(|e| e.to_string())?);
+    }
+    let prior = previous
+        .iter()
+        .map(|(path, c)| (c.id(), (path, c)))
+        .collect::<BTreeMap<_, _>>();
+    let mut prompts = BTreeMap::new();
+    let mut binding = Vec::new();
+    for (module, contract) in &current {
+        let readme = child_path(module, "README.md");
+        let old = prior
+            .get(contract.id())
+            .map(|(path, c)| readme_intent(c, path, before))
+            .transpose()?
+            .unwrap_or_default();
+        let new = readme_intent(contract, module, after)?;
+        let changed = old
+            .keys()
+            .chain(new.keys())
+            .filter(|k| old.get(*k) != new.get(*k))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if !changed.is_empty() {
+            binding.push((
+                readme.clone(),
+                old,
+                new,
+                crate::portable::digest(&after[&readme]),
+            ));
+            prompts.insert(readme, changed);
+        }
+    }
+    let digest = crate::portable::digest(&serde_json::to_vec(&binding).map_err(|e| e.to_string())?);
+    if confirmation.is_some_and(|id| id != digest || prompts.is_empty()) {
+        return Err("STALE_REVIEW: review the exact current explanations and declarations".into());
+    }
+    let status = if prompts.is_empty() {
+        "UNAFFECTED"
+    } else if confirmation.is_some() {
+        "REVIEWER_CONFIRMED"
+    } else {
+        "REVIEW_REQUIRED"
+    };
+    Ok(
+        serde_json::json!({"status":status,"structural_conformance":true,"independent_accuracy":"UNVERIFIED","review_ref":digest,"affected":prompts}),
+    )
+}
+
+/// Plans an edition transition from an existing repository and a separate developer review.
+/// Only README and contract choices come from the reviewed tree. Legacy Markdown is retained
+/// verbatim in the review and the transaction preimages. No files are written.
+///
+/// # Errors
+/// Refuses ambiguous ownership, changed Module boundaries, missing knowledge review,
+/// noncanonical authored inputs and confirmation of a different transition.
+pub fn migrate_documentation(
+    before: &BTreeMap<String, Vec<u8>>,
+    reviewed: &BTreeMap<String, Vec<u8>>,
+    confirmation: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    use crate::migration_governance::MigrationOperation;
+    let profiles = FilingSystemProfiles::standard();
+    let index = CanonicalModuleIndex::from_paths(before.keys().map(String::as_str), |m, n| {
+        profiles.registered_directory(m, n)
+    });
+    let contracts = proposed_documentation_contracts(before, &index)?;
+    if contracts
+        .get("")
+        .and_then(ModuleContract::ecosystem)
+        .is_some_and(|e| e.standard().edition() == crate::standard::DOCS_EDITION)
+    {
+        return Err("Draft.5 already selected. Use docs preview.".into());
+    }
+    let mut target = before.clone();
+    let mut knowledge = BTreeMap::new();
+    let mut operations = Vec::new();
+    for (module, contract) in &contracts {
+        for name in ["README.md", "contract.json"] {
+            let path = child_path(module, name);
+            let old = before
+                .get(&path)
+                .ok_or_else(|| format!("Missing original {path}"))?;
+            let new = reviewed
+                .get(&path)
+                .ok_or_else(|| format!("Supply developer-reviewed {path}"))?;
+            if name == "contract.json" {
+                let next = ModuleContract::from_json_str(
+                    std::str::from_utf8(new).map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?;
+                if contract.id() != next.id() {
+                    return Err(format!("Module identity changed at {path}"));
+                }
+            }
+            if old != new {
+                knowledge.insert(path.clone(),serde_json::json!({"original":std::str::from_utf8(old).map_err(|e|e.to_string())?,"reviewed":std::str::from_utf8(new).map_err(|e|e.to_string())?}));
+                target.insert(path.clone(), new.clone());
+                operations.push(MigrationOperation::ReplaceFile {
+                    path,
+                    preimage: old.clone(),
+                    postimage: new.clone(),
+                });
+            }
+        }
+        let prefix = child_path(module, "_docs/");
+        for (path, original) in before
+            .range(prefix.clone()..)
+            .take_while(|(p, _)| p.starts_with(&prefix))
+        {
+            let name = &path[prefix.len()..];
+            if !CANONICAL_DOCS.contains(&name) {
+                return Err(format!(
+                    "Resolve unrecognized legacy path {path} explicitly"
+                ));
+            }
+            knowledge.insert(path.clone(),serde_json::json!({"original":std::str::from_utf8(original).map_err(|e|e.to_string())?}));
+            if name == "modules_docs.md" {
+                target.remove(path);
+                operations.push(MigrationOperation::DeleteOwnedFile {
+                    path: path.clone(),
+                    owner_ref: contract.id().into(),
+                    preimage: original.clone(),
+                });
+            }
+        }
+    }
+    operations.extend(documentation_operations(&target)?);
+    let binding = crate::portable::digest(
+        &serde_json::to_vec(&(&knowledge, &operations)).map_err(|e| e.to_string())?,
+    );
+    if let Some(id) = confirmation {
+        if id != binding {
+            return Err("STALE_REVIEW: original knowledge or reviewed target changed".into());
+        }
+        return serde_json::to_value(operations).map_err(|e| e.to_string());
+    }
+    Ok(
+        serde_json::json!({"status":"KNOWLEDGE_REVIEW_REQUIRED","review_ref":binding,"documents":knowledge,"operation_count":operations.len(),"permission":"NONE"}),
+    )
+}
+
+/// Plans only changed Draft.5 companions, preserving preimages for journal recovery.
+///
+/// # Errors
+/// Refuses historical or ambiguous authority, unknown sidecars and invalid target documentation.
+pub fn documentation_operations(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<crate::migration_governance::MigrationOperation>, String> {
+    use crate::migration_governance::MigrationOperation;
+    let profiles = FilingSystemProfiles::standard();
+    let index = CanonicalModuleIndex::from_paths(files.keys().map(String::as_str), |m, n| {
+        profiles.registered_directory(m, n)
+    });
+    let contracts = proposed_documentation_contracts(files, &index)?;
+    let standard = contracts
+        .get("")
+        .and_then(ModuleContract::ecosystem)
+        .map(crate::contract_coherency::ContractEcosystem::standard);
+    if !standard.is_some_and(|s| {
+        s.id() == "STD-FORTRESS-ENGINEERING" && s.edition() == crate::standard::DOCS_EDITION
+    }) {
+        return Err("Documentation sync requires a reviewed Draft.5 conversion".into());
+    }
+    let expected = generate_documentation(files)?;
+    let mut target = files.clone();
+    let mut operations = Vec::new();
+    for (module, contract) in &contracts {
+        let prefix = format!("{}/", child_path(module, "_docs"));
+        for (path, preimage) in files
+            .iter()
+            .filter(|(p, _)| p.starts_with(&prefix) && !expected.contains_key(*p))
+        {
+            if !matches!(
+                &path[prefix.len()..],
+                "code_docs.md" | "data_docs.md" | "info_docs.md" | "mods_docs.md"
+            ) {
+                return Err(format!(
+                    "Review unrecognized or historical documentation before sync: {path}"
+                ));
+            }
+            operations.push(MigrationOperation::DeleteOwnedFile {
+                path: path.clone(),
+                preimage: preimage.clone(),
+                owner_ref: contract.id().into(),
+            });
+            target.remove(path);
+        }
+    }
+    for (path, text) in expected {
+        let postimage = text.into_bytes();
+        let old = target.insert(path.clone(), postimage.clone());
+        match old {
+            Some(preimage) if preimage == postimage => (),
+            Some(preimage) => operations.push(MigrationOperation::ReplaceFile {
+                path,
+                preimage,
+                postimage,
+            }),
+            None => operations.push(MigrationOperation::CreateFile { path, postimage }),
+        }
+    }
+    let result = evaluate_documentation_files(&target, crate::standard::DOCS_EDITION)
+        .map_err(|e| e.to_string())?;
+    if !result.is_success() {
+        return Err(result.to_json_pretty().map_err(|e| e.to_string())?);
+    }
+    Ok(operations)
+}
+
+/// Compares complete preimages and postimages independently of migration graph ordering.
+///
+/// # Errors
+/// Rejects any input on which the canonical documentation cannot be reconstructed.
+pub fn matches_documentation_plan(
+    files: &BTreeMap<String, Vec<u8>>,
+    plan: &crate::migration_governance::MigrationPlan,
+) -> Result<bool, String> {
+    let expected = documentation_operations(files)?;
+    Ok(!expected.is_empty()
+        && expected.len() == plan.operations().len()
+        && expected.iter().all(|op| plan.operations().contains(op)))
+}
+
+/// Projects Draft.5 companion bytes without reading any existing companion.
+///
+/// # Errors
+/// Rejects invalid contracts, missing authored intent and unresolved children.
+pub fn generate_documentation(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, String>, String> {
+    let profiles = FilingSystemProfiles::standard();
+    let index = CanonicalModuleIndex::from_paths(files.keys().map(String::as_str), |m, n| {
+        profiles.registered_directory(m, n)
+    });
+    let contracts = proposed_documentation_contracts(files, &index)?;
+    let paths = files.keys().cloned().collect();
+    let mut output = BTreeMap::new();
+    for (module, contract) in &contracts {
+        let docs = child_path(module, "_docs");
+        let children = index.get(module).map_or(&[][..], |e| e.children());
+        for attr in ["code", "data", "info"] {
+            let element = physical_element(attr);
+            let directory = child_path(module, element);
+            let entries = if attr == "code" {
+                let prefix = format!("{directory}/");
+                files
+                    .keys()
+                    .filter_map(|p| p.strip_prefix(&prefix).map(str::to_owned))
+                    .collect()
+            } else {
+                element_catalog_entries(&paths, &directory, attr)
+            };
+            if attr == "code"
+                && !contract
+                    .file_responsibilities()
+                    .map(|(key, _)| key)
+                    .eq(entries.iter())
+            {
+                return Err(format!(
+                    "{} must declare exactly the owned Code paths in file_responsibilities",
+                    child_path(module, "contract.json")
+                ));
+            }
+            if entries.is_empty() {
+                continue;
+            }
+            let mut text = companion_header(
+                contract,
+                match attr {
+                    "code" => "Code",
+                    "data" => "Data",
+                    _ => "Info",
+                },
+            );
+            if attr == "code" {
+                text.push_str("## Observed sources and declared responsibilities\n\n");
+                for (name, intent) in contract.file_responsibilities() {
+                    let _ = writeln!(text, "- {} — {}", source_link(element, name), plain(intent));
+                    let source = &files[&child_path(&directory, name)];
+                    describe_interfaces(&mut text, name, source)?;
+                }
+                text.push_str("\nSyntax observations include conditional code. Names alone cannot establish call targets, runtime effects or failure guarantees. Verification requires independent execution evidence.\n");
+            } else {
+                text.push_str("## Observed files and collections\n\n");
+                for name in entries {
+                    describe_inventory_entry(&mut text, element, &directory, &name, files);
+                }
+                for collection in contract
+                    .content()
+                    .iter()
+                    .filter(|c| c.scope.split('/').next() == Some(element))
+                {
+                    let _ = writeln!(
+                        text,
+                        "\nDeclared scope {} — {}. Representation: {}",
+                        plain(&collection.scope),
+                        plain(&collection.responsibility),
+                        collection_summary(&collection.representation)
+                    );
+                }
+                text.push_str(if attr=="info" {"\nProducer, source dependencies, generation policy and freshness are unknown where undeclared.\n"} else {"\nProvenance, consumers and lifecycle are unknown where undeclared. Presence alone does not establish validity.\n"});
+            }
+            output.insert(child_path(&docs, &format!("{attr}_docs.md")), text);
+        }
+        if !children.is_empty()
+            || !contract.requires().is_empty()
+            || !contract.relationships().is_empty()
+        {
+            let text = module_catalog(contract, children, &contracts, files)?;
+            output.insert(child_path(&docs, "mods_docs.md"), text);
+        }
+    }
+    Ok(output)
+}
+
+fn describe_inventory_entry(
+    text: &mut String,
+    element: &str,
+    directory: &str,
+    name: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+) {
+    let identity = files
+        .get(&child_path(directory, name))
+        .map_or_else(String::new, |bytes| data_identity(name, bytes));
+    let _ = writeln!(text, "- {}{identity}", source_link(element, name));
+    if element == "_info"
+        && name == "Cargo.lock"
+        && files[&child_path(directory, name)]
+            .starts_with(b"# This file is automatically @generated by Cargo.")
+    {
+        text.push_str("  - The header names Cargo as producer. Regenerate through Cargo when package constraints or selected versions change. Check the resolution with a locked build. Freshness remains unverified here.\n");
+    }
+    if element == "_data" && name.ends_with('/') {
+        let prefix = child_path(directory, name);
+        let count = files
+            .range(prefix.clone()..)
+            .take_while(|(p, _)| p.starts_with(&prefix))
+            .count();
+        let _ = writeln!(text, "  - Observed collection of {count} files");
+    }
+}
+
+fn module_catalog(
+    contract: &ModuleContract,
+    children: &[String],
+    contracts: &BTreeMap<String, ModuleContract>,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<String, String> {
+    let mut text = companion_header(contract, "Modules");
+    if !children.is_empty() {
+        text.push_str("## Immediate Modules\n\n");
+        for child in children {
+            let readme = child_path(child, "README.md");
+            let source = files
+                .get(&readme)
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .ok_or_else(|| format!("Missing or invalid {readme}"))?;
+            let doc = MarkdownDocument::parse(source).map_err(str::to_owned)?;
+            let summary = doc
+                .paragraphs
+                .iter()
+                .find(|p| p.h2.as_deref() == Some("Responsibility") && is_substantive(&p.text))
+                .ok_or_else(|| format!("Missing responsibility in {readme}"))?;
+            let _ = writeln!(
+                text,
+                "- [{}](../{}/README.md) — {}",
+                plain(contracts[child].display_name()),
+                file_name(child),
+                plain(&summary.text)
+            );
+        }
+        text.push('\n');
+    }
+    text.push_str("## Contract declarations\n\n");
+    let _ = writeln!(text, "- Module {}", contract.id());
+    for cap in contract.provides() {
+        let _ = writeln!(text, "- Provides {} {}", cap.id(), cap.version());
+    }
+    for req in contract.requires() {
+        let _ = writeln!(
+            text,
+            "- Depends on {} for {} {}",
+            req.provider(),
+            req.capability(),
+            plain(req.version())
+        );
+    }
+    for rel in contract.relationships() {
+        let _ = writeln!(text, "- Verifies {} (declared relationship)", rel.target());
+        if !rel.subjects().is_empty() {
+            let _ = writeln!(text, "  - Subjects: {}", plain(&rel.subjects().join(", ")));
+        }
+    }
+    for g in contract.guarantees() {
+        let _ = writeln!(
+            text,
+            "- Declared guarantee {} for {} requires {}",
+            g.id(),
+            g.subject().id(),
+            g.requirements().join(", ")
+        );
+    }
+    Ok(text)
+}
+
+fn collection_summary(value: &crate::contract_coherency::ContentRepresentation) -> String {
+    use crate::contract_coherency::ContentRepresentation as Kind;
+    match value {
+        Kind::Records {
+            schema,
+            identity,
+            members,
+            references,
+        } => {
+            let mut text = format!(
+                "records validated by {}, keyed by {}",
+                plain(schema),
+                plain(identity)
+            );
+            if let Some(ids) = members {
+                let _ = write!(text, ", {} required identities", ids.len());
+            }
+            for r in references {
+                let _ = write!(
+                    text,
+                    ", {} references {} in {}",
+                    plain(&r.field),
+                    plain(&r.scope),
+                    plain(&r.module)
+                );
+            }
+            text
+        }
+        Kind::Markdown { sections, block } => format!(
+            "Markdown with {} required headings and {} block policy",
+            sections.len(),
+            match block {
+                None => "unspecified",
+                Some(crate::contract_coherency::BlockResponsibility::Illustrative) =>
+                    "illustrative",
+                Some(crate::contract_coherency::BlockResponsibility::Executed) =>
+                    "execution-required",
+            }
+        ),
+        Kind::LiteralText { reason } => format!("literal text ({})", plain(reason)),
+        Kind::External { manifest } => {
+            format!("external source with provenance in {}", plain(manifest))
+        }
+        Kind::Derived { inputs } => format!(
+            "derived from {}. Freshness requires independent evidence",
+            plain(&inputs.join(", "))
+        ),
+    }
+}
+
+fn companion_header(contract: &ModuleContract, title: &str) -> String {
+    format!(
+        "# {} — {title}\n\nGenerated by Fortress from [Module intent](../README.md), [declarations](../contract.json) and repository observations.\n\n",
+        plain(contract.display_name())
+    )
+}
+
+fn plain(value: &str) -> String {
+    let mut out = String::new();
+    for c in value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+    {
+        if "\\[]<>*_&#~".contains(c) || c == char::from(96) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn source_link(element: &str, name: &str) -> String {
+    if name.ends_with('/')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+    {
+        plain(name)
+    } else {
+        format!("[{}](../{element}/{name})", plain(name))
+    }
+}
+
+fn data_identity(path: &str, bytes: &[u8]) -> String {
+    if Path::new(path)
+        .extension()
+        .is_none_or(|e| !e.eq_ignore_ascii_case("json"))
+        || bytes.len() > 4 * 1024 * 1024
+        || crate::wire::reject_duplicate_json_keys_bytes(bytes).is_err()
+    {
+        return String::new();
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return String::new();
+    };
+    let mut facts = Vec::new();
+    for (field, label) in [
+        ("$id", "schema"),
+        ("id", "identity"),
+        ("$schema", "declared schema"),
+    ] {
+        if let Some(v) = value.get(field).and_then(serde_json::Value::as_str)
+            && v.len() <= 150
+            && !v.contains('\\')
+            && !v.starts_with('/')
+            && !v.contains(":/")
+            && !v.chars().any(char::is_control)
+        {
+            facts.push(format!("{label} {}", plain(v)));
+        }
+    }
+    if facts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", facts.join(", "))
+    }
+}
+
+#[derive(Default)]
+struct SyntaxInventory {
+    public: BTreeSet<String>,
+    functions: usize,
+    calls: BTreeSet<String>,
+    caller: Option<String>,
+    tests: usize,
+    signals: BTreeSet<&'static str>,
+}
+
+impl SyntaxInventory {
+    fn signature(&mut self, sig: &syn::Signature, vis: &syn::Visibility) {
+        self.functions += 1;
+        if matches!(vis, syn::Visibility::Public(_)) {
+            self.public.insert(plain(&sig.ident.to_string()));
+        }
+        if sig.asyncness.is_some() {
+            self.signals.insert("async functions");
+        }
+        if let syn::ReturnType::Type(_, ty) = &sig.output
+            && let syn::Type::Path(path) = ty.as_ref()
+            && path
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "Result")
+        {
+            self.signals.insert("Result return types");
+        }
+    }
+}
+impl<'ast> syn::visit::Visit<'ast> for SyntaxInventory {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        self.signature(&f.sig, &f.vis);
+        if f.attrs.iter().any(|a| a.path().is_ident("test")) {
+            self.tests += 1;
+        }
+        if f.sig.ident == "main" {
+            self.signals.insert("main function");
+        }
+        let owner = self.caller.replace(f.sig.ident.to_string());
+        syn::visit::visit_item_fn(self, f);
+        self.caller = owner;
+    }
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        self.signature(&f.sig, &f.vis);
+        let owner = self.caller.replace(f.sig.ident.to_string());
+        syn::visit::visit_impl_item_fn(self, f);
+        self.caller = owner;
+    }
+    fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
+        self.signals.insert("static storage");
+        syn::visit::visit_item_static(self, item);
+    }
+    fn visit_expr_try(&mut self, e: &'ast syn::ExprTry) {
+        self.signals.insert("early return via the try operator");
+        syn::visit::visit_expr_try(self, e);
+    }
+    fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(p) = e.func.as_ref() {
+            if let (Some(caller), Some(callee)) = (&self.caller, p.path.get_ident()) {
+                self.calls.insert(format!(
+                    "{} calls {}",
+                    plain(caller),
+                    plain(&callee.to_string())
+                ));
+            }
+            let mut parts = p.path.segments.iter().rev();
+            if let (Some(op), Some(ns)) = (parts.next(), parts.next()) {
+                match (ns.ident.to_string().as_str(), op.ident.to_string().as_str()) {
+                    ("fs", "read" | "read_to_string" | "read_dir") => {
+                        self.signals.insert("filesystem read calls");
+                    }
+                    ("fs", "write" | "rename" | "remove_file" | "create_dir_all") => {
+                        self.signals.insert("filesystem mutation calls");
+                    }
+                    ("Command", "new") => {
+                        self.signals.insert("command construction");
+                    }
+                    _ => (),
+                }
+            }
+        }
+        syn::visit::visit_expr_call(self, e);
+    }
+}
+
+fn describe_interfaces(text: &mut String, name: &str, bytes: &[u8]) -> Result<(), String> {
+    use syn::visit::Visit;
+    if Path::new(name)
+        .extension()
+        .is_none_or(|e| !e.eq_ignore_ascii_case("rs"))
+    {
+        text.push_str("  - Interface observation unsupported by this renderer.\n");
+        return Ok(());
+    }
+    let parsed = if let Ok(source) = std::str::from_utf8(bytes) {
+        crate::observation::admit_rust(source).map_err(str::to_owned)?;
+        crate::observation::input_retention::preflight_input(source.len())
+            .map_err(|e| e.to_string())?;
+        syn::parse_file(source).ok()
+    } else {
+        None
+    };
+    let Some(file) = parsed else {
+        text.push_str("  - Rust interface observation incomplete.\n");
+        return Ok(());
+    };
+    let mut inventory = SyntaxInventory::default();
+    inventory.visit_file(&file);
+    if inventory.functions > 0 {
+        let _ = writeln!(
+            text,
+            "  - {} function or method definitions",
+            inventory.functions
+        );
+    }
+    if !inventory.calls.is_empty() {
+        let _ = writeln!(
+            text,
+            "  - Call expressions (sample, targets unresolved): {}",
+            inventory
+                .calls
+                .into_iter()
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    let count = inventory.public.len();
+    if count > 0 {
+        let names = inventory
+            .public
+            .into_iter()
+            .take(8)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let extra = if count > 8 {
+            format!(" and {} more", count - 8)
+        } else {
+            String::new()
+        };
+        let _ = writeln!(text, "  - Public function and method names: {names}{extra}");
+    }
+    if !inventory.signals.is_empty() {
+        let _ = writeln!(
+            text,
+            "  - Syntax: {}",
+            inventory.signals.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
+    if inventory.tests > 0 {
+        let _ = writeln!(
+            text,
+            "  - {} test declarations. Execution status unknown.",
+            inventory.tests
+        );
+    }
+    Ok(())
+}
+
 /// Constructs review-only canonical guidance using this owner's exact Module and file catalogs.
 /// Existing documents are never overwritten. Text states observation limits rather than inventing
 /// architectural promises, behavior, permission, or successful execution.
@@ -61,6 +812,16 @@ pub(crate) fn propose_canonical_documentation(
             profiles.registered_directory(module, name)
         });
     let contracts = proposed_documentation_contracts(files, &index)?;
+    if contracts
+        .get("")
+        .and_then(ModuleContract::ecosystem)
+        .is_some_and(|e| e.standard().edition() == crate::standard::DOCS_EDITION)
+    {
+        return generate_documentation(files).map(|mut generated| {
+            generated.retain(|path, _| !files.contains_key(path));
+            generated
+        });
+    }
     let by_id = contracts
         .iter()
         .map(|(path, c)| (c.id(), (path, c.display_name())))
@@ -258,6 +1019,27 @@ pub(crate) fn owned_code_file_responsibilities(
     let mut entries = Vec::new();
     for (module_id, module) in ccg.modules() {
         let module_path = module.path();
+        if ccg.standard_edition() == crate::standard::DOCS_EDITION {
+            for (name, intent) in module.contract().file_responsibilities() {
+                let path = if let Some(paths) = logical.get(module_id.as_str()) {
+                    if !paths.contains(name.as_str()) {
+                        continue;
+                    }
+                    name.clone()
+                } else {
+                    child_path(&child_path(module_path, "_code"), name)
+                };
+                if files.contains_key(&path) {
+                    entries.push(CodeFileResponsibility::new(
+                        path,
+                        module_id,
+                        module.contract_path(),
+                        intent,
+                    ));
+                }
+            }
+            continue;
+        }
         let documentation_path = child_path(&child_path(module_path, "_docs"), "code_docs.md");
         let Some(bytes) = files.get(&documentation_path) else {
             continue;
@@ -579,7 +1361,11 @@ fn evaluate_documentation_files_with_ccg(
         REPO_DOCS_RULE_ID,
         1,
         FindingCategory::Documentation,
-        REMEDIATION,
+        if standard_edition == crate::standard::DOCS_EDITION {
+            "Restore the ordered developer README and contract intent, resolve broken links and review the exact companion differences with fortress docs preview before sync."
+        } else {
+            REMEDIATION
+        },
     )?;
     let evaluator =
         EvaluatorProvenance::new("fortress-core/documentation", env!("CARGO_PKG_VERSION"))?;
@@ -613,7 +1399,11 @@ fn evaluate_documentation_files_with_ccg(
     context.load_contracts()?;
     context.validate_contract_graph()?;
     context.parse_markdown()?;
-    context.validate_markdown_documents()?;
+    if standard_edition == crate::standard::DOCS_EDITION {
+        context.validate_generated()?;
+    } else {
+        context.validate_markdown_documents()?;
+    }
     context.validate_all_links()?;
 
     context.findings.sort();
@@ -674,6 +1464,9 @@ impl EvaluationContext<'_> {
                 )?;
             }
 
+            if self.standard_edition == crate::standard::DOCS_EDITION {
+                continue;
+            }
             for (physical, documentation) in [
                 ("_code", "code_docs.md"),
                 ("_data", "data_docs.md"),
@@ -879,12 +1672,16 @@ impl EvaluationContext<'_> {
     }
 
     fn parse_markdown(&mut self) -> Result<(), FindingError> {
+        let mut names = CANONICAL_DOCS;
+        if self.standard_edition == crate::standard::DOCS_EDITION {
+            names[3] = "mods_docs.md";
+        }
         let canonical: Vec<String> = self
             .modules
             .iter()
             .flat_map(|module| {
                 std::iter::once(child_path(module, "README.md")).chain(
-                    CANONICAL_DOCS
+                    names
                         .iter()
                         .map(|name| child_path(&child_path(module, "_docs"), name)),
                 )
@@ -909,6 +1706,90 @@ impl EvaluationContext<'_> {
                 Err(detail) => {
                     self.structural_finding(&path, "MARKDOWN_RESOURCE_LIMIT", detail.into())?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_generated(&mut self) -> Result<(), FindingError> {
+        // Older editions group edges by README target. Draft.5 projects each typed declaration.
+        self.summary.contract_relationships = 0;
+        for module in self.modules {
+            self.validate_readme(module)?;
+        }
+        let expected = match generate_documentation(self.files) {
+            Ok(map) => map,
+            Err(detail) => {
+                return self.structural_finding("contract.json", "GENERATION_INPUT", detail);
+            }
+        };
+        for module in self.modules {
+            let docs = child_path(module, "_docs");
+            let exact = |name: &str| {
+                let path = child_path(&docs, name);
+                expected
+                    .get(&path)
+                    .is_some_and(|text| self.files.get(&path).is_some_and(|b| b == text.as_bytes()))
+            };
+            if let Some(contract) = self.contracts.get(module) {
+                let code = contract.file_responsibilities().count();
+                self.summary.physical_code_elements += code;
+                if exact("code_docs.md") {
+                    self.summary.documented_code_elements += code;
+                }
+                let children = self
+                    .module_index
+                    .get(module)
+                    .map_or(0, |m| m.children().len());
+                let edges = contract.requires().len() + contract.relationships().len();
+                self.summary.physical_child_modules += children;
+                self.summary.contract_relationships += edges;
+                if exact("mods_docs.md") {
+                    self.summary.documented_child_modules += children;
+                    self.summary.documented_relationships += edges;
+                } else {
+                    self.summary.relationship_violations += edges;
+                }
+            }
+            let data =
+                element_catalog_entries(self.paths, &child_path(module, "_data"), "data").len();
+            let info =
+                element_catalog_entries(self.paths, &child_path(module, "_info"), "info").len();
+            self.summary.physical_data_elements += data;
+            self.summary.physical_info_elements += info;
+            if exact("data_docs.md") {
+                self.summary.documented_data_elements += data;
+            }
+            if exact("info_docs.md") {
+                self.summary.documented_info_elements += info;
+            }
+            for path in self.paths.iter().filter(|p| is_descendant(p, &docs)) {
+                if !expected.contains_key(path) {
+                    self.summary.unexpected_docs_files += 1;
+                    self.structural_finding(
+                        path,
+                        "ORPHAN_DOCUMENTATION",
+                        format!("Unexpected generated path {path}"),
+                    )?;
+                }
+            }
+        }
+        for (path, text) in expected {
+            match self.files.get(&path) {
+                None => {
+                    self.summary.missing_canonical_docs += 1;
+                    self.structural_finding(
+                        &path,
+                        "MISSING_GENERATED",
+                        format!("Missing generated document {path}"),
+                    )?;
+                }
+                Some(actual) if actual != text.as_bytes() => self.structural_finding(
+                    &path,
+                    "STALE_GENERATED",
+                    format!("Generated bytes differ at {path}"),
+                )?,
+                _ => {}
             }
         }
         Ok(())
@@ -967,19 +1848,31 @@ impl EvaluationContext<'_> {
             || module_name(module).to_owned(),
             |contract| contract.display_name().to_owned(),
         );
-        self.validate_common(
-            &path,
-            &document,
-            &expected_h1,
-            &[
-                "Purpose",
-                "Responsibility",
-                "Scope",
-                "Relationships",
-                "Guarantees",
-            ],
-        )?;
-
+        let current = self.standard_edition == crate::standard::DOCS_EDITION;
+        let mut sections = vec!["Purpose", "Responsibility", "Scope"];
+        if current {
+            for name in ["Rationale", "Semantics", "Constraints"] {
+                if document
+                    .headings
+                    .iter()
+                    .any(|h| h.level == 2 && h.text == name)
+                {
+                    sections.push(name);
+                }
+            }
+            if std::str::from_utf8(&self.files[&path]).is_ok_and(|s| {
+                Parser::new(s).any(|event| matches!(event, Event::Html(_) | Event::InlineHtml(_)))
+            }) {
+                self.markdown_finding(
+                    &path,
+                    "README_HTML",
+                    "Use ordinary Markdown without embedded generation regions.".into(),
+                )?;
+            }
+        } else {
+            sections.extend(["Relationships", "Guarantees"]);
+        }
+        self.validate_common(&path, &document, &expected_h1, &sections)?;
         let scope_h3: Vec<&Heading> = document
             .headings
             .iter()
@@ -1014,6 +1907,22 @@ impl EvaluationContext<'_> {
                     ),
                 )?;
             }
+        }
+        if current {
+            for heading in scope_h3 {
+                if !document
+                    .paragraphs_for_h3(heading.index)
+                    .iter()
+                    .any(|p| is_substantive(&p.text))
+                {
+                    self.markdown_finding(
+                        &path,
+                        &semantic_discriminator("EMPTY_SCOPE", &heading.text),
+                        "Explain both included and excluded responsibilities.".into(),
+                    )?;
+                }
+            }
+            return Ok(());
         }
         self.validate_relationship_projection(module, &path, &document)
     }

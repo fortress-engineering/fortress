@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-INFORMATION-FLOW-0001",
   "display_name": "Information Flow",
   "provides": [
@@ -141,5 +141,11 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "information_flow.rs": "Owns label propagation, interprocedural and field-flow derivation, sink checking, trusted-transition diagnostics, artifact serialization, and rule-facing findings.",
+    "native_scalar_flow.rs": "Projects source-site data references for one admitted native scalar body by\nreusing the existing Information Flow body-edge and expression-source helpers.\nAssignment and return edges retain the exact enclosing occurrence identity\nand source position. Earlier assignments still have source sites after an\noverwrite. Condition records show which bindings occur in the guard, while\nactual control influence remains unsupported. The projection stays outside the\ncanonical operation lanes. Empty edge lists, partial coverage, missing\nbodies and resource refusals confer no classification, proof or policy result.",
+    "operation.rs": "Defines strict bounded operation declarations, exact context/name/slot binding, finite-facet source and transform lowering, per-sink coverage and canonical defeaters, explicit profile scope, and read-only authoring previews. It reuses the parent propagation algebra and PSM facts. Declared transformation trust remains conditional and cannot self-authenticate.",
+    "policy.rs": "Owns canonical project policy loading, finite facet ordering, validation, and policy digest identity."
+  }
 }

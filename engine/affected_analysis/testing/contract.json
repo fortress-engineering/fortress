@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-AFFECTED-ANALYSIS-0001",
   "display_name": "Affected Analysis Testing",
   "provides": [],
@@ -28,5 +28,9 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "affected_analysis.rs": "Exercises change classification, transitive semantic invalidation, policy and governance boundaries, cache verification, relocation transparency, byte identity, and ten-thousand-node stress. Stress qualification requires exact deterministic results and complete affected/reusable counts. Elapsed time is a separately printed uncontrolled-host diagnostic, without a latency pass/fail threshold.",
+    "session_dependencies.rs": "Verifies R05-001 through R05-006: complete real owner-query/input bindings, preserved missed-name buckets and new binders, current reverse closure for body changes, selected control authority versus retained availability, incomplete/unsupported descriptor fallback, and source/caller/current-unit identity validation."
+  }
 }

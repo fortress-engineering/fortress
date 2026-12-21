@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-DEVELOPMENT-GOVERNANCE-0001",
   "display_name": "Development Governance Testing",
   "provides": [],
@@ -28,5 +28,8 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "authority.rs": "Executable boundary controls."
+  }
 }

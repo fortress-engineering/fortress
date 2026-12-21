@@ -54,6 +54,14 @@ class PortableControls(unittest.TestCase):
         rules = [dict(kind="STANDARD_RULE", subject=name, status="PASS", evidence_refs=["proof"]) for name in
                  ("REPO-MODULE-001", "REPO-DOCS-001", "REPO-REFERENCE-001", "CONTRACT-COHERENCY-001")]
         check = consumer.governed_content_nodes
+        amended = dict(standard, edition="1.0.0-draft.5")
+        with self.assertRaises(consumer.Invalid):
+            check(nodes, root, amended, rules)
+        content["payload"]["standard_edition"] = amended["edition"]
+        self.assertEqual(check(nodes, root, amended, rules), {"content"})
+        with self.assertRaises(consumer.Invalid):
+            check(nodes, root, standard, rules)
+        content["payload"]["standard_edition"] = standard["edition"]
         self.assertEqual(check(nodes, root, standard, rules), {"content"})
         for target, key, value in [
                 (root["payload"], "governed_content_digest", "other"),

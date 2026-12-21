@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TF-EDITOR-0001",
   "display_name": "Editor",
   "provides": [
@@ -35,5 +35,12 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "build.py": "Stages the development extension and locked TypeScript toolchain outside governed source. The VSIX contains runtime JavaScript and installation metadata.",
+    "extension.ts": "Owns native status, diagnostics, menus, plaintext views, explicit preview commands, and per-workspace lifecycle registration.",
+    "source.ts": "Validates portable paths and file bytes, converts defensible source spans, sanitizes display text, and tracks invalidation generations.",
+    "transport.ts": "Owns bounded stdio framing, capability negotiation, active-request correlation, cancellation, and child lifetime.",
+    "workspace.ts": "Owns user-selected process admission and exact immutable inputs for repository inspection, saved-state recheck, and unsaved OVERLAY preview."
+  }
 }

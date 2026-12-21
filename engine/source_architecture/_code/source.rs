@@ -24,6 +24,7 @@ pub use rust::{RustProfileError, observe_rust_source_profile};
 
 pub(crate) const SOURCE_PROFILE_RULE_SOURCE: &str =
     include_str!("../_data/source_profile_rule.json");
+pub(crate) const DOCS_ARTIFACT_RULE: &str = include_str!("../_data/source_artifact_rule_v2.json");
 pub(crate) const SOURCE_ARTIFACT_RULE_SOURCE: &str =
     include_str!("../_data/source_artifact_rule.json");
 
@@ -1341,6 +1342,7 @@ pub fn evaluate_source_architecture(
         };
         let mut regions = compile_regions(
             &artifact_observations,
+            input.standard_edition == crate::standard::DOCS_EDITION,
             authored_responsibility.is_some(),
             verifications
                 .get(path)
@@ -1568,7 +1570,11 @@ fn resolve_profile(
             SOURCE_ARTIFACT_RULE_ID,
             artifact_id,
             path,
-            "Canonical code_docs.md contains no substantive responsibility for this source artifact.",
+            if input.standard_edition == crate::standard::DOCS_EDITION {
+                "The owning contract lacks a substantive file responsibility."
+            } else {
+                "Canonical code_docs.md contains no substantive responsibility for this source artifact."
+            },
         );
     }
     let coverage = regions
@@ -1765,10 +1771,11 @@ fn archetype_matches(
 
 fn compile_regions(
     observations: &[SourceObservation],
+    generated_docs: bool,
     has_responsibility: bool,
     has_verification: bool,
 ) -> Vec<SourceRegion> {
-    compile_regions_with(observations, |region| match region {
+    compile_regions_with(observations, generated_docs, |region| match region {
         SemanticRegion::IdentityResponsibility => Some(RegionCoverage::Observed),
         SemanticRegion::DocumentationIntent if has_responsibility => Some(RegionCoverage::Observed),
         SemanticRegion::VerificationRelationships => Some(if has_verification {
@@ -1782,6 +1789,7 @@ fn compile_regions(
 
 fn compile_regions_with(
     observations: &[SourceObservation],
+    generated_docs: bool,
     implicit_coverage: impl Fn(SemanticRegion) -> Option<RegionCoverage>,
 ) -> Vec<SourceRegion> {
     SEMANTIC_REGIONS
@@ -1806,11 +1814,17 @@ fn compile_regions_with(
                 evidence.push(SourceRegionEvidence {
                     analyzer: if region == SemanticRegion::VerificationRelationships {
                         "contract-coherency/test-traceability".into()
+                    } else if generated_docs {
+                        "contract-coherency/module-contract".into()
                     } else {
                         "snapshot-governance/canonical-code-docs-v1".into()
                     },
                     source_reference: if region == SemanticRegion::VerificationRelationships {
                         "stable Feature/Requirement/Test identity".into()
+                    } else if generated_docs && region == SemanticRegion::DocumentationIntent {
+                        "contract.json#/file_responsibilities".into()
+                    } else if generated_docs {
+                        "contract.json#/id".into()
                     } else {
                         "_docs/code_docs.md#Files".into()
                     },
@@ -1922,6 +1936,8 @@ fn canonical_findings(
             FindingCategory::Source,
             if conclusion.rule_id == SOURCE_PROFILE_RULE_ID {
                 PROFILE_REMEDIATION
+            } else if standard_edition == crate::standard::DOCS_EDITION {
+                "Declare the single file responsibility in the owning contract file_responsibilities, register or correct the applicable language profile, and align observed composition with exactly one permitted archetype without suppressing unsupported coverage."
             } else {
                 ARTIFACT_REMEDIATION
             },

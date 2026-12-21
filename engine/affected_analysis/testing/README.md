@@ -18,21 +18,19 @@ Independent and transitive graphs, contract-only changes, ownership changes, fin
 
 Temporal-governance interpretation, semantic inference, external cache services, and weakening conservative invalidation to improve metrics.
 
-## Relationships
+## Semantics
 
-### [Affected Analysis](../README.md)
+Fixtures construct exact canonical dependency snapshots and isolated cache roots, then compare invalidation, reuse states, serialization, and recomputed bytes.
 
-**Types:** `depends_on`, `verifies`
+**Session dependencies**
 
-Testing directly verifies Feature AF-AFFECTED-ANALYSIS-0001 through stable test identities.
+The incomplete-coverage control changes each component of an otherwise valid call read independently. It requires conservative fallback for a mismatched source, caller, kind, query or result, while duplicate reads, alternate results and read ordering preserve the original exact existential coverage semantics.
 
-### [Engine](../../README.md)
+## Constraints
 
-**Types:** `depends_on`
+All state is confined to per-test temporary directories and immutable in-memory fixtures.
 
-Testing consumes the composed Engine crate boundary and participates in the canonical workspace suite.
-
-## Guarantees
+Assertions fail on under-invalidation, nondeterminism, false cache currency, unsafe relocation identity, or excessive graph traversal cost.
 
 The suite proves that reuse requires dependency proof, that uncertainty broadens invalidation safely, and that empty-cache recomputation remains semantically identical.
 

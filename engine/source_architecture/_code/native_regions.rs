@@ -88,7 +88,7 @@ impl NativeSourceRegions {
             availability,
             // Authored responsibility, ownership and verification require separate
             // premises. This observation is deliberately independent of them.
-            regions: compile_regions_with(observations, |_| None),
+            regions: compile_regions_with(observations, false, |_| None),
             layout,
         }
     }

@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-INFORMATION-FLOW-0001",
   "display_name": "Testing",
   "provides": [],
@@ -28,5 +28,10 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "information_flow.rs": "Exercises policy algebra, source/sink propagation, trusted transitions, field flow, uncertainty, rule findings, determinism, and live integration.",
+    "native_scalar_flow.rs": "Replays independent Go and Python source-site expectations through the shared\nnative body admission and existing Information Flow derivation. Controls\ndistinguish direct assignment and return sites, overwritten bindings,\nconditional data, ineffective guards and unavailable calls. They check exact\nbinding and deterministic encoding, and require an explicit refusal when a\nbounded admitted body would produce an oversized observational report.",
+    "operation_flow.rs": "Tests exact operation binding, optional and Module-scoped selection, multiple facets, safe and prohibited propagation, shared-call and callback uncertainty, declared transforms, forged trust, cold/prepared equivalence, deterministic RPC/CLI projections, cancellation, version rejection and secret-literal omission. It compiles only frozen test-owned standalone source controls through the pinned Rust toolchain in an owned bounded workspace. It does not execute the repository under inspection or infer target application test execution."
+  }
 }

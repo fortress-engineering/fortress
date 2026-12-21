@@ -18,93 +18,69 @@ This Module owns current Evidence Graph v2 while retaining v1 schema compatibili
 
 This Module excludes semantic re-analysis, signatures, trusted issuer identity, timestamps, Git attestations, remote evidence, grades, hosted orchestration, badges, and claims that trusted assertions are mechanical proofs.
 
-## Relationships
+## Rationale
 
-### [Architecture Evaluation](../architecture_evaluation/README.md)
+Certification separates immutable evidence/certification production from its parent-local conformance evidence.
 
-**Types:** `depends_on`
+Testing consumes synthetic and live evidence inputs without becoming Certification authority or authoring aggregate status.
 
-Provides Module semantic-conformance rule identity and the scoped defeaters referenced by certification evidence.
+## Semantics
 
-### [Behavioral Realization](../behavioral_realization/README.md)
+Certification Code defines content-addressed evidence nodes and DAG validation, certification aggregation, source identity, executed-suite evidence, distributed binding validation, affected closure, and Verified BFG projection.
 
-**Types:** `depends_on`
+The implementation consumes one stabilized source identity, one already-compiled semantic artifact stack including current CCG-bound Reference Resolution and Module semantic-conformance projections, canonical semantic defeaters, the resolved assurance requirement manifest, applicable rule results, one canonical local Rust suite result, and distributed Testing bindings before building evidence nodes in dependency order. Semantic rule evidence depends on its scoped defeater nodes, freshness failures produce defeating evidence without changing obligation status algebra, non-applicable rules are not mislabeled as conformance proof, and unsupported applicable claims remain missing evidence. Missing assurance evidence is reported as `REQUIRED_EVIDENCE_MISSING` without rewriting an upstream semantic `UNKNOWN`.
 
-Provides realized checkpoints, edges, contradictions, and generated verification obligations.
+**Application**
 
-### [Behavioral Semantics](../behavioral_semantics/README.md)
+The application composer can receive existing Information Flow per-sink rule projections with exact selected project/Module scope. It preserves raw truth, original findings, canonical defeaters and transformation assumptions in declarations and assessments, and retains the same inputs for portable replay. It does not rerun flow semantics or admit editable authorization claims.
 
-**Types:** `depends_on`
+Composes existing typed semantic and rule results using Standard-owned application-assessment-policy v1. Scope references bind premises separately when call edges are shared across claims. Required claim identities come from effective authored authority, independently of result enumeration. Native profile defaults and existing full implementation qualification are unchanged. Supported static leaves are reconstructible from exact binding, raw claim and original premise; they remain UNVERIFIED local provenance. Unknown/failed applications are valid reporting results and require no fabricated RustSuiteExecution.
 
-Provides Intended BFG identity, modeled Feature structure, and the semantic artifact whose digest becomes authority evidence.
+Manifest v3 pairs with layout v3 and adds APPLICATION generations with recomputed exact profile/scope/context selection keys. Editions v1/v1 and v2/v2 retain their original bytes and digest meaning; unrelated index selections are preserved.
 
-### [Contract Coherency](../contract_coherency/README.md)
+Static premise payload identity is SHA-256 of JCS `["static-claim-premise-v1", binding, SHA256(JCS(raw_claim)), upstream_premise_ref]`. Metadata identity separately binds every evidence field. The trusted expected artifact manifest prevents omission of required immutable projections. Reporting dimension rule membership is explicit immutable Standard policy; PROGRAM_SEMANTICS remains Module policy truth, with registered semantic rule checks reported separately.
 
-**Types:** `depends_on`
+Unknown, nonapplicable and authorization records emit observation-only metadata, never synthetic absence proof. Known unavailable premises have an explicit UNAVAILABLE proposition. Native semantic evidence is scoped to the complete upstream claim instance, including selector, policy, ProgramContext and governed-universe binding.
 
-Provides the canonical ecosystem authority, requirements, Testing topology, and exact semantic source provenance.
+**Provider inputs**
 
-### [Environmental Semantics](../environmental_semantics/README.md)
+Declaration scope observations consume generic Standard-owned exact metadata and independently supplied current inputs. They preserve canonical declaration-v1 truth and cannot be parsed as application AssessmentEvidence. GenerationManifest5 uses ControlLayout5; retained v1-v4 readers keep their original digest meanings.
 
-**Types:** `depends_on`
+**Bundle**
 
-Provides environmental proof results, generated scenarios, and trusted environmental assertions without Certification re-evaluation.
+An in-toto Statement v1 uses `_type=https://in-toto.io/Statement/v1`, a SHA-256 source subject and an explicit caller-selected HTTPS predicate URI ending in `/v1`. No default publication namespace, license, signature, issuer, approval or registry is selected. The consumer must independently supply the expected predicate URI. Namespace selection does not authenticate ownership.
 
-### [Finding Model](../finding_model/README.md)
+The predicate binds the complete manifest digest, source/context/authority and selected profile composition. Unsigned authenticity and assurance remain UNVERIFIED. Independent integrity means that public bytes, required references and the **declared** proof/assessment algebra agree. It does not establish producer identity, actual execution, semantic correctness, authoring completeness, external authorization or current-source freshness. A producer can rewrite an entirely unsigned record; hashes are not a trust root.
 
-**Types:** `depends_on`
+Native certification checks also bind the source observation, Standard authority, original profile definition, obligation support edges, trusted-assertion closure, aggregate verdict and summary counts. Application-only graph profiles bind the exact application assessment composition. A consistent digest inventory cannot excuse disagreement among these public records.
 
-Provides deterministic finding fingerprints and canonical scoped defeaters attached to rule evidence.
+StateView3 retains an application replay observation using existing EvidenceGraph2 semantics. StateView1/2 and earlier CONTROL generations retain their original identities and readers. An application-only record does not acquire implementation certification. A historical declaration/assessment pair without original replay inputs remains incomplete; the exporter never reconstructs it under current authority.
 
-### [Information Flow](../information_flow/README.md)
+Offline consumers read only listed members. Admission limits are 32 MiB per artifact, 128 MiB aggregate, 128 artifacts, 64 JSON nesting levels and bounded proof/provider inventories. Optional ZIP input is read without extraction and rejects unsafe names, links, duplicate identities, encryption, excess depth/size or expansion. These are resource-safety limits, not performance certification thresholds.
 
-**Types:** `depends_on`
+Future distribution, extension, pilot and Standard release consumers must qualify their readers against these schemas, independent replay vectors, exact subject/profile/context binding and projection losses. Migration must preserve historical digest algorithms. Future identity/signature consumers may authenticate these bytes but cannot infer execution or semantic correctness from a signature. State comparison uses explicit original bindings and supported evidence; a new envelope or historical verdict is not implementation improvement or permission.
 
-Provides information-flow proof coverage and explicit trusted endorsement or declassification dependencies.
+Original identity recipes remain separate from public JCS. Native source identity hashes repository-relative UTF-8 paths in stable order, framing each path and original content with its unsigned 64-bit big-endian byte length. The source-observation contract selects the inventory; machine paths and timestamps are excluded. Local quality source fingerprints use their own domain and must not be substituted. Original ProgramContext identity hashes its exact pretty JSON plus LF, retained as `program_context_utf8`. Original Standard identity hashes length-framed `standard_manifest`, raw manifest bytes and sorted rule path/raw-byte pairs. EvidenceGraph2 node identity hashes compact original JSON with ordered fields `kind`, `subject`, `result`, `inputs`, `producer`, `producer_semantic_version`, `evidence_class`, `payload`, excluding the node ID; original payload maps use UTF-8 lexical ordering. The public consumer verifies these retained recipes independently while artifact `jcs_digest` values always use RFC 8785. A public digest does not upgrade historical authority or authenticate original inputs.
 
-### [Program Semantics](../program_semantics/README.md)
+The qualified Microsoft SARIF Viewer 3.4.5 experiment accepted nine producer vectors and retained identities and properties. Its display converts non-failure `none` levels to note/warning and shows the first observed code flow in the details pane. Exported SARIF retains every supported flow and reports these presentation losses. Empty or hidden UI rows cannot establish conformance. Research timings and machine conditions are separate diagnostics, with no latency certification threshold.
 
-**Types:** `depends_on`
+Bounded behavior owner projections enter compose_application_with_semantic_rules independently of FLOW. Exact context and selected project/Module scope are validated before ordinary RuleCheck proof leaves and obligations are composed. Raw static verdicts, progressive disposition and assurance remain distinct. Conditional FLOW annotations cannot prove checkpoint execution, while separate provider execution evidence cannot replace static path completeness. Public offline verification checks the recorded source/context/identity and reporting closure without asserting semantic correctness, producer authentication or runtime execution.
 
-Provides the observed executable semantic artifact and source-bound coverage identity.
+The shared Certification obligation evaluator accepts a typed controlled Go suite record through a separate Go entry point. It validates the complete sorted package/Test inventory and individual outcomes, emits distinct Go suite and Test evidence nodes with the exact native report and source-binding digests, and preserves the existing Rust record and provider path. A separate controlled Go provider normalizer preserves each native Pass/Fail/Skip result, exact execution inputs, and the complete governed inventory in the shared Evidence DAG. The repository Certification preparer and ordinary CLI still require Go evidence admission before they can issue an ordinary Go conclusion.
 
-### [Project Model](../project_model/README.md)
+Maintainers author schemas; the Standard owns profiles; Testing Modules author bindings; Fortress derives evidence and certification artifacts.
 
-**Types:** `depends_on`
+Schemas preserve evidence authority class, content identity, dependency provenance, exact status algebra, and separate intended, realized, and verification dimensions.
 
-Uses the closed CONTROL role vocabulary to validate extension descriptions and identify the existing immutable evidence import roles.
+## Constraints
 
-### [Reference Resolution](../reference_resolution/README.md)
+All state is process-local and deterministic. Node IDs are SHA-256 over canonical node bodies excluding their IDs, while historical validity and current-subject freshness remain distinct conclusions.
 
-**Types:** `depends_on`
+Missing references, digest corruption, cycles, invalid bindings, unsupported authority, or noncanonical ordering return typed errors; valid negative evidence becomes FAIL, prior-subject evidence becomes STALE, insufficient evidence becomes MISSING, and status precedence is `INVALID > FAIL > STALE > MISSING > PASS`.
 
-Supplies the content-addressed stable identity-to-location projection whose current freshness is mandatory for full-snapshot certification.
+All schemas are canonical JSON Schema 2020-12 documents with unique registered identities.
 
-### [Repository Observation](../repository_observation/README.md)
-
-**Types:** `depends_on`
-
-Provides exact stabilized repository bytes from which the recursion-free certification source identity is derived.
-
-### [Semantic Analysis](../semantic_analysis/README.md)
-
-**Types:** `depends_on`
-
-Provides deterministic value-domain proof evidence and coverage without reparsing program source.
-
-### [Standard Registry](../standard_registry/README.md)
-
-**Types:** `depends_on`
-
-Owns the canonical full-snapshot profile and Standard identity whose applicable rule results become static-proof evidence.
-
-### [State and Effect Analysis](../state_effect_analysis/README.md)
-
-**Types:** `depends_on`
-
-Provides current typestate and effect proof identities, coverage, and exact upstream bindings.
-
-## Guarantees
+Incompatible semantic changes advance schema versions rather than silently changing persisted evidence meaning.
 
 Certification never changes upstream semantic conclusions, never treats a defeater as authored policy or as a replacement for raw failure, never treats CI configuration as execution, never allows ignored or filtered tests to satisfy full evidence, and never hides stale, missing, invalid, unsupported, or trusted inputs behind a top-level PASS.
 

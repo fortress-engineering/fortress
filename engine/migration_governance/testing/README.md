@@ -18,20 +18,18 @@ Exact-byte operations and move cycles, stale reviews, external permission bounda
 
 Workflow authorization, semantic evaluator accuracy and numeric performance certification.
 
-## Relationships
+## Semantics
 
-### [Migration Governance](../README.md)
+Run the migration_governance target through the canonical Rust workspace. Isolated temporary repository and external staging fixtures preserve independently assigned exact bytes.
 
-**Types:** `depends_on`, `verifies`
+**Migration**
 
-Verifies the parent's transaction capability and requirements.
+The corpus additionally exercises exact external grants independently of lifecycle review, existing-owner retirement proof admission without self-reference, real legacy identity schema upgrades, native OPS reader barriers, strict canonical public structure and final path-kind validation. CLI process tests compare repeated JSON, human inspection, explicit application, exact-byte outputs and stale-plan rejection. Fault enumeration covers crash, cancellation and storage failures at every exposed mutation boundary, including interrupted recovery.
 
-### [Engine](../../README.md)
+## Constraints
 
-**Types:** `depends_on`
+Tests own disposable fixture roots, process-local test ports and synthetic fault ordinals. Production evidence and current repository authority are never migrated by these controls.
 
-Provides the native public library exported by the existing crate.
-
-## Guarantees
+Unexpected mutation, missing original bytes, invented completion, accepted unsafe paths, false grants or inconsistent canonical identities fail qualification. Interrupted fixtures either reach the exact original/target state or explicitly preserve a conflict.
 
 Expected byte transformations are independently assigned. Fault controls require an exact original or exact evaluated target, preserve user edits and never infer success from completed filesystem calls alone.

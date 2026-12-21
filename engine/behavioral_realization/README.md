@@ -18,63 +18,47 @@ This Module owns Behavior Realization Contract v1, exact semantic anchor resolut
 
 This Module excludes source reparsing, runtime traces, automatic checkpoint inference, natural-language intent matching, capability-to-symbol realization, presentation geometry, dynamic execution probabilities, certification, and changes to the Intended BFG or CCG.
 
-## Relationships
+## Rationale
 
-### [Behavioral Semantics](../behavioral_semantics/README.md)
+The parent separates production behavioral-reconciliation semantics from its parent-local verification evidence.
 
-**Types:** `depends_on`
+Testing consumes synthetic and live canonical semantic inputs without becoming behavioral authority, reparsing source, or claiming runtime execution evidence.
 
-Provides the canonical Intended BFG, modeled checkpoints, edges, dominators, decisions, terminals, and source provenance.
+## Semantics
 
-### [Contract Coherency](../contract_coherency/README.md)
+The directly owned Code validates realization authority, builds semantic implementation events from already-compiled models, and reconciles those events with meaningful Intended BFG checkpoints.
 
-**Types:** `depends_on`
+Contract loading resolves complete opt-in and exact anchor identity first. Realization then lowers supported program control and calls, composes state/effect, information-flow, and environmental events, derives next-checkpoint paths, checks intended dominators, and canonicalizes one Realized BFG.
 
-Provides the canonical CCG Feature, Module, checkpoint declaration, and containment authority used to validate distributed realization ownership.
+**Realization**
 
-### [Environmental Semantics](../environmental_semantics/README.md)
+Selected native control evidence uses the existing strict event lowering over the
+exact bound body and its original declared owner. Unsupported conditions or
+expressions retain partial paths. Native fallthrough remains unresolved, and no
+native event establishes an authored checkpoint or bypass result. The abrupt
+control report consumes closed and local scalar guard proofs from Semantic
+Analysis. A local proof holds when its guard is reached under the admitted
+input domains. Competing values and unsupported predicates keep partial
+coverage. Earlier local assignments can still have separate event coverage
+limits.
 
-**Types:** `depends_on`
+**Governance**
 
-Provides exact modeled external operation and outcome events without duplicating environmental outcome logic.
+Negative claims require complete relevant paths, authored edge coverage and supported terminal accounting. A supported counterexample may establish contradiction before an unrelated unknown continuation. Traversal is deterministic and bounded by states, work, stack depth and charged graph/state memory; exhaustion yields NOT_EVALUABLE. Readable selectors use the existing PSM identity service and reject ambiguity. Existing v1 realized output remains the default; explicit optional selection adds version 2 bounded_analysis without rewriting historical evidence.
 
-### [Finding Model](../finding_model/README.md)
+Maintainers author the schemas and draft rule records; distributed realization contracts are authored by their owning Modules, while Realized BFG output remains derived Info resolved through the registered CONTROL artifact role.
 
-**Types:** `depends_on`
+The contract schema defines exact checkpoint-to-semantic-anchor bindings, the graph schema defines coverage-aware realized Feature conclusions, and two rules separate general realization coherence from proven dominator bypasses.
 
-Provides normalized content-addressed findings for proven realization and bypass contradictions.
+## Constraints
 
-### [Information Flow](../information_flow/README.md)
+Execution is deterministic and process-local. Event graphs, reachability, edge states, bypasses, verification obligations, and digests derive only from immutable semantic inputs and distributed realization contracts.
 
-**Types:** `depends_on`
+Invalid or incomplete realization authority returns typed errors, proven semantic contradictions become rule-specific findings, and incomplete implementation knowledge remains explicit partial, unknown, or unsupported coverage.
 
-Provides exact trusted information-transition events and their contract authority.
+Every Data file is canonical JSON, schema-valid, registered exactly once, and uses a closed semantic anchor vocabulary rather than arbitrary prose or source-name inference.
 
-### [Program Semantics](../program_semantics/README.md)
-
-**Types:** `depends_on`
-
-Provides executable symbols, structured bodies, resolved calls, static control structure, Modules, and source provenance.
-
-### [Semantic Analysis](../semantic_analysis/README.md)
-
-**Types:** `depends_on`
-
-Provides supported return-domain refinements used by exact Boolean terminal anchors.
-
-### [Standard Registry](../standard_registry/README.md)
-
-**Types:** `depends_on`
-
-Provides stable Feature, checkpoint, and rule identities used by realization authority and findings.
-
-### [State and Effect Analysis](../state_effect_analysis/README.md)
-
-**Types:** `depends_on`
-
-Provides exact supported typestate transitions and effect occurrences used as semantic anchors.
-
-## Guarantees
+Schema and rule changes are reviewed with analyzer semantics and parent-local evidence; historical public schemas retain their original meanings, and produced evidence remains in immutable CONTROL generations.
 
 Behavioral Realization never turns missing semantic coverage into realization or bypass freedom, never promotes internal helpers to behavioral checkpoints, retains derivation evidence for every realized edge and bypass, and emits canonical deterministic results without claiming runtime execution or verification evidence.
 

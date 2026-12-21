@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-FINDING-MODEL-0001",
   "display_name": "Finding Model Testing",
   "provides": [],
@@ -28,5 +28,9 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "lifecycle.rs": "Directly verifies neutral admission and retirement bindings, monotonic baseline maintenance, original history, reintroduction, explicit exception review time and refusal of reference-only authorization. Synthetic metadata records exercise validation without claiming a semantic proof or importing State Governance.",
+    "proof_contract.rs": "Exercises acyclicity, reference resolution, canonical ordering, and nonempty support, all nine accepted true/false/unknown pairs for both ALL and ANY, preservation of Boolean sufficiency, omitted states and foreign evidence refusal."
+  }
 }

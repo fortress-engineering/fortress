@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-PROGRAM-SEMANTICS-0001",
   "display_name": "Testing",
   "provides": [],
@@ -28,5 +28,12 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "lib.rs": "Defines the explicit Cargo integration-test crate root and binds the existing parent-owned reachability helper through the registered native resolution boundary. It supplies no alternate production evaluator.",
+    "native_bodies.rs": "Exercises both native scalar scopes at the common Program Semantics owner.\nIndependent expected results cover structural body nodes, physical positions,\nbyte freshness, producer and context identity, unsupported operations and\nexplicitly unavailable results. The declaration test rejects crossed names and\n  ranges. The scalar-only test refuses calls without a selected call closure.",
+    "program_preparation.rs": "Verifies R09-001 through R09-008: cold/prepared canonical equality and actual reuse; exact borrowed-input descriptor equality with canonical provenance; changed-file body and shifted-span rebuilding; removal of type contributions; unresolved-to-resolved declaration invalidation; context, ownership, import and destructor fallback; repeated-call deletion and recursive graph changes; malformed-input error parity; and one thousand deterministic owner-level mutation comparisons. These PSM comparisons supplement the whole production-bundle controls owned by Snapshot Governance.",
+    "program_semantics.rs": "Contains the complete parent-local PSM v5 conformance and self-application suite.",
+    "reachability_controls.rs": "An independent original traversal checks 1,024 deterministic directed graphs, cycles, direction, changed edges, incomplete dependencies and exact scratch admission. These are correctness controls, with no numerical latency assertions."
+  }
 }

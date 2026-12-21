@@ -20,15 +20,13 @@ Neutral local retained-input admission for parser lifetimes, with exact input co
 
 Project ownership claims, semantic rule interpretation, source-language analysis, remote provider state, and filesystem locking against a malicious host.
 
-## Relationships
+## Semantics
 
-### [Project Model](../project_model/README.md)
+**Input retention**
 
-**Types:** `depends_on`
+Caller-supplied `ObservationLimits` bound ordinary files, all traversed entries including directories, source bytes and path bytes. `observe_repository_bounded` preflights metadata and aggregate inventory before hashing or allocating whole input buffers; admitted inputs use the same canonical fact producer as ordinary observation. Limits and rejection state are operational and never enter observation identity.
 
-Consumes a project-authored observation exclusion policy when present. Without project authority, tooling may apply a documented operational exclusion such as `.git` without materializing that behavior as authored intent.
-
-## Guarantees
+## Constraints
 
 Equivalent included content produces equivalent sorted facts; unsafe exclusions fail explicitly; links and reparse points are never followed by read-only manifest discovery and appear as bounded limitations. The strict legacy observer rejects them. A proposed source view remains separate from actual observed bytes. No timestamp or absolute host path enters semantic observation identity.
 

@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-IMPLEMENTATION-OBSERVATION-0001",
   "display_name": "Implementation Observation",
   "provides": [
@@ -81,5 +81,10 @@
         }
       ]
     }
-  ]
+  ],
+  "file_responsibilities": {
+    "native_dependency.rs": "Maps already admitted, exact directional native source dependencies through the immutable selected source and ownership relation. Go supplies all selected files of a resolved local package. Python supplies a scoped static file origin. Both preserve the source and authority identities, the evidence receipt, physical location, and positive source scope. A uniform declared owner on both endpoints is required for a governed Module edge. Multiple owners, incomplete ownership, mechanical analysis territories, and unresolved targets remain explicit. No runtime, absence, assurance, or certification conclusion is derived. The adapter is independent of ordinary repository audit and native process selection.",
+    "observation.rs": "The complete-inventory ownership port reuses the same authored logical-selector precedence and ambiguity checks for non-Rust files. This preserves critical assessor protection independently of language support or incidental contract placement. The existing supported Rust observation port retains its original scope; membership never implies semantic coverage.",
+    "rust.rs": "Implements structural Cargo and Rust namespace discovery, source ownership, target classification, facade-preserving resolution, and deterministic observation normalization. Both Rust tokenization entry points invoke Repository Observation's neutral retained-input admission helper before parsing; inactive admission preserves ordinary analysis behavior."
+  }
 }

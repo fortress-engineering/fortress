@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-SEMANTIC-ANALYSIS-0001",
   "display_name": "Semantic Analysis",
   "provides": [
@@ -126,5 +126,13 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "domain.rs": "Implements deterministic value-domain subset, intersection, join, difference, bottom/top, and widening semantics.",
+    "function_contract.rs": "Loads canonical distributed Function Contract v3/v4 sources, enforces symbol ownership and static-type compatibility for value domains, preserves state/effect and information-flow obligations for downstream owners, and computes their input digest.",
+    "native_calls.rs": "Evaluates the selected finite Boolean call dependency closure through the\nexisting domain interpreter. Retains exact occurrences and reports explicit\nunavailability when a dependency, valuation or resource premise fails.",
+    "native_return_contract.rs": "Reads the exact supported version of native Boolean return requirements. It\nbounds JSON decoding and validates canonical format and distinct sorted\ncallable references. Snapshot Governance owns original territory selection\nand exact body linkage. The reader has no source mutation capability.",
+    "native_sensitivity.rs": "Compares returned values from one admitted native body under every valuation\nof one to four exact Boolean inputs. It uses the existing statement\ninterpreter and requires a singleton Boolean return under every valuation\nbefore comparing inputs. Each comparison changes one parameter while\nholding the other inputs fixed. The first differing witness follows\ndeclaration order with the first parameter the low bit. A complete table\ncan also establish a stable return for one parameter within this model.",
+    "semantic.rs": "The scoped native Boolean return comparison consumes an admitted\nzero-argument body and an independently supplied expected value. It reuses\nthe existing return-domain interpreter and Boolean subset and intersection\noperations. A sufficient nonempty bound establishes a match or exclusion.\nUnknown control, unavailable body bounds, arguments and non-Boolean results\nremain unresolved. Authored identity and original authority are resolved by\nthe caller before using the comparison for project inspection."
+  }
 }

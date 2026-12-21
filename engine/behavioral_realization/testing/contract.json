@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-BEHAVIORAL-REALIZATION-0001",
   "display_name": "Behavioral Realization Testing",
   "provides": [],
@@ -28,5 +28,11 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "behavioral_realization.rs": "Exercises complete realization authority, every semantic anchor class, event projection, next-checkpoint reconciliation, dominator bypasses, uncertainty, normalized findings, verification obligations, deterministic serialization, and live Fortress realization.",
+    "bounded_profile.rs": "Qualifies explicit checkpoint selection, coherent and reordered workflows, early returns, missing checkpoints, incomplete control/call evidence, balanced direct calls, immutable preparation equivalence, unapproved readable authoring, and tamper-resistant owner projections. Frozen source expectations are independent of producer output. Instrumented Rust source controls adjudicate finite traces separately from application execution evidence.",
+    "event_graph_paths.rs": "Checks 32,768 deterministic queries against an independent copy of the original string BFS, including Unicode, duplicates, cycles, multiple seeds, missing and edge-only endpoints, forbidden vertices and coverage ties. Separate controls check exact admission, refusal, empty/zero-hop behavior and arithmetic overflow before input consumption. These owner tests complement complete public realization and Session reuse/fallback controls; they do not substitute for authoritative certification.",
+    "lib.rs": "The Cargo-declared event_graph_paths native test crate root imports the existing Core coverage type and compiles the actual parent-owned private index source. This preserves the existing Testing dependency and physical crate-root boundary."
+  }
 }

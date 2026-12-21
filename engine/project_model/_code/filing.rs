@@ -64,6 +64,8 @@ pub enum FilingGrammar {
     Original,
     /// Draft.4, with documentary Data using the ordinary collection grammar.
     Universal,
+    /// Draft.5 separates generated companions from authored knowledge.
+    Generated,
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +85,7 @@ impl FilingGrammar {
                 roles: &DATA_ROLES,
                 expected: "config/schema/policy/reference/fixture/seed/template/migration/resource/dataset",
             },
-            Self::Universal => PersistedElement {
+            Self::Universal | Self::Generated => PersistedElement {
                 name: "data",
                 physical: "_data",
                 roles: &UNIVERSAL_DATA_ROLES,
@@ -885,6 +887,7 @@ pub(crate) fn analyze_filing_inventory(
         semantic_version: match grammar {
             FilingGrammar::Original => FILING_MODEL_SEMANTIC_VERSION,
             FilingGrammar::Universal => "3.0.0",
+            FilingGrammar::Generated => "4.0.0",
         }
         .into(),
         root_entries: build_root_entries(&files, &directories, &modules, profiles),
@@ -909,7 +912,7 @@ fn evaluate_module(
 ) {
     evaluate_module_root(module, files, directories, modules, profiles, violations);
     evaluate_code(module, files, directories, profiles, violations);
-    evaluate_docs(module, files, directories, violations);
+    evaluate_docs(module, files, directories, grammar, violations);
     let info = PersistedElement {
         name: "info",
         physical: "_info",
@@ -919,7 +922,7 @@ fn evaluate_module(
     for element in [grammar.data(), info] {
         evaluate_element(module, element, files, directories, profiles, violations);
     }
-    evaluate_companion_docs(module, files, directories, modules, violations);
+    evaluate_companion_docs(module, files, directories, modules, grammar, violations);
 }
 
 fn evaluate_module_root(
@@ -1078,7 +1081,7 @@ fn evaluate_module_realization(
                 "every Module owns code or child Modules",
                 "_code/ for an atomic Module or at least one direct child Module",
             ),
-            FilingGrammar::Universal => (
+            FilingGrammar::Universal | FilingGrammar::Generated => (
                 "every Module fulfills a governed responsibility",
                 "substantive governed content or at least one direct child Module",
             ),
@@ -1087,7 +1090,9 @@ fn evaluate_module_realization(
             violations,
             match grammar {
                 FilingGrammar::Original => FilingViolationKind::MissingModuleRequirement,
-                FilingGrammar::Universal => FilingViolationKind::UnestablishedContent,
+                FilingGrammar::Universal | FilingGrammar::Generated => {
+                    FilingViolationKind::UnestablishedContent
+                }
             },
             module,
             "module",
@@ -1103,6 +1108,7 @@ fn evaluate_companion_docs(
     files: &BTreeSet<String>,
     directories: &BTreeSet<String>,
     modules: &BTreeSet<String>,
+    grammar: FilingGrammar,
     violations: &mut Vec<FilingSystemViolation>,
 ) {
     for (physical, document) in [
@@ -1136,7 +1142,14 @@ fn evaluate_companion_docs(
             );
         }
     }
-    let modules_document = child_path(&child_path(module, "_docs"), "modules_docs.md");
+    // An atomic Module may have dependencies. REPO-DOCS-001 checks those against contracts.
+    let generated = grammar == FilingGrammar::Generated;
+    let companion = if generated {
+        "mods_docs.md"
+    } else {
+        "modules_docs.md"
+    };
+    let modules_document = child_path(&child_path(module, "_docs"), companion);
     let has_children = modules
         .iter()
         .any(|candidate| direct_parent(candidate) == module && candidate != module);
@@ -1149,9 +1162,13 @@ fn evaluate_companion_docs(
             "docs",
             &modules_document,
             "every Module with child Modules has a canonical Modules document",
-            "_docs/modules_docs.md",
+            if generated {
+                "_docs/mods_docs.md"
+            } else {
+                "_docs/modules_docs.md"
+            },
         );
-    } else if !has_children && has_document {
+    } else if !generated && !has_children && has_document {
         violation(
             violations,
             FilingViolationKind::UnrecognizedDocFile,
@@ -1212,6 +1229,7 @@ fn evaluate_docs(
     module: &str,
     files: &BTreeSet<String>,
     directories: &BTreeSet<String>,
+    grammar: FilingGrammar,
     violations: &mut Vec<FilingSystemViolation>,
 ) {
     let root = child_path(module, "_docs");
@@ -1230,7 +1248,15 @@ fn evaluate_docs(
         .iter()
         .filter(|path| parent_path(path) == Some(root.as_str()))
     {
-        if !CANONICAL_DOCS.contains(&file_name(file)) {
+        let accepted = if grammar == FilingGrammar::Generated {
+            matches!(
+                file_name(file),
+                "code_docs.md" | "data_docs.md" | "info_docs.md" | "mods_docs.md"
+            )
+        } else {
+            CANONICAL_DOCS.contains(&file_name(file))
+        };
+        if !accepted {
             violation(
                 violations,
                 FilingViolationKind::UnrecognizedDocFile,
@@ -1238,7 +1264,11 @@ fn evaluate_docs(
                 "docs",
                 file,
                 "docs admits only canonical companion files",
-                "code_docs.md, data_docs.md, info_docs.md, or modules_docs.md",
+                if grammar == FilingGrammar::Generated {
+                    "code_docs.md, data_docs.md, info_docs.md, or mods_docs.md"
+                } else {
+                    "code_docs.md, data_docs.md, info_docs.md, or modules_docs.md"
+                },
             );
         }
     }

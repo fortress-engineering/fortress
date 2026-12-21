@@ -168,6 +168,7 @@ where
     };
 
     match command.id() {
+        "CMD-GOVERNANCE-DOCS" => migration_command::docs(&arguments[1..], output, error),
         "CMD-GOVERNANCE-MIGRATE" => migration_command::run(&arguments[1..], output, error),
         "CMD-GOVERNANCE-UPGRADE" => upgrade_command::run(&arguments[1..], output, error),
         "CMD-GOVERNANCE-OVERLAY" => candidate_command::run(&arguments[1..], output, error),

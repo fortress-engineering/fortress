@@ -150,6 +150,17 @@ class PublicBoundaryControls(unittest.TestCase):
         controls = json.dumps(dict(schema_version=1, status="PASS", tests_run=15, failures=0, errors=0, skipped=0)).encode()
         record = security_qualification.compose(source, gates, controls, b"threat model")
         self.assertEqual(security_qualification.check(record, source, gates), record)
+        self.assertEqual(record["threat_model_path"], "engine/snapshot_governance/README.md")
+        legacy = dict(record, schema_version=1, threat_model_path="engine/snapshot_governance/_docs/code_docs.md")
+        legacy["$schema"] = "urn:fortress:qualification:v1:security-boundaries"
+        del legacy["record_id"]
+        legacy["record_id"] = security_qualification.digest(security_qualification.canonical(legacy))
+        self.assertEqual(security_qualification.check(legacy, source, gates), legacy)
+        mixed = dict(record, threat_model_path=legacy["threat_model_path"])
+        del mixed["record_id"]
+        mixed["record_id"] = security_qualification.digest(security_qualification.canonical(mixed))
+        with self.assertRaises(ValueError):
+            security_qualification.check(mixed, source, gates)
         with self.assertRaises(ValueError):
             security_qualification.check(record, "sha256:" + "b" * 64, gates)
         with self.assertRaises(ValueError):

@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-REFERENCE-RESOLUTION-0001",
   "display_name": "Reference Resolution Testing",
   "provides": [],
@@ -28,5 +28,8 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "reference_resolution.rs": "Verifies all Reference Resolution requirements across local and semantic references, canonical projections, Rust/Cargo boundaries, subtree moves, large-system churn, and the live Fortress repository."
+  }
 }

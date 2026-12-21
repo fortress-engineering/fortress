@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-REPOSITORY-OBSERVATION-0001",
   "display_name": "Repository Observation Testing",
   "provides": [],
@@ -28,5 +28,10 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "bounded_observation.rs": "Verifies R04-001 through R04-003: bounded and ordinary canonical equality for admitted inputs, source/file admission rejection before unbounded reads, and total-entry/path admission including empty-directory inventories. Resident-enabled retained-input behavior is additionally exercised through the production composition lifecycle controls.",
+    "native_inventory.rs": "Freezes complete Go and Python physical inventories under R01-004, R02-005,\nR03-006, and R04-004. Checks exact UTF-8 and CRLF bytes, nested portable\npaths, exclusion of a native source subtree, same-size drift and exact\nrestoration, and an independently known one-byte source quota excess.\nEach case exercises the ordinary file boundary in a disposable repository.\nThe existing R03-003 link control and Snapshot Governance R24-006 and\nR24-007 remain the filesystem link, reparse point, and collision controls.",
+    "repository_observation.rs": "Materializes disposable fixture repositories and verifies deterministic observation facts and boundaries."
+  }
 }

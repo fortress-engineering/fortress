@@ -5,6 +5,7 @@
 //! whose path semantics Fortress understands, and simulates physical moves
 //! without changing architectural meaning.
 
+pub(crate) const DOCS_REFERENCE_RULE: &str = include_str!("../_data/reference_rule_v2.json");
 pub(crate) const REFERENCE_RULE_SOURCE: &str = include_str!("../_data/reference_rule.json");
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -960,13 +961,18 @@ impl MarkdownInspection<'_> {
             && self
                 .expected_relationships
                 .contains(&(source_owner.to_owned(), target.clone()));
-        let child_catalog_projection = path.ends_with("_docs/modules_docs.md")
-            && self
-                .ccg
-                .modules()
-                .get(&target)
-                .and_then(|module| module.parent_id())
-                == Some(source_owner);
+        let child_catalog_projection = path.ends_with(
+            if self.ccg.standard_edition() == crate::standard::DOCS_EDITION {
+                "_docs/mods_docs.md"
+            } else {
+                "_docs/modules_docs.md"
+            },
+        ) && self
+            .ccg
+            .modules()
+            .get(&target)
+            .and_then(|module| module.parent_id())
+            == Some(source_owner);
         if !(relationship_projection || child_catalog_projection) {
             self.references.push(ReferenceFact::new(
                 ReferenceClass::PhysicalProjection,
@@ -1573,6 +1579,9 @@ pub fn project_readme_relationships(
         .modules()
         .get(source_module)
         .ok_or_else(|| ProjectionError::UnknownModule(source_module.into()))?;
+    if ccg.standard_edition() == crate::standard::DOCS_EDITION {
+        return Ok(readme.to_owned());
+    }
     let expected = ccg
         .expected_readme_relationships()
         .get(source_module)

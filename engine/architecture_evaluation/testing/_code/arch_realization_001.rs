@@ -17,7 +17,7 @@ use fortress_core::observation::{ObservationPolicy, observe_repository};
 use serde_json::{Value, json};
 
 const EDITION: &str = "1.0.0-draft.2";
-const LIVE_EDITION: &str = "1.0.0-draft.3";
+const LIVE_EDITION: &str = "1.0.0-draft.5";
 
 fn contract(id: &str, name: &str, root: bool, capability: &str) -> Value {
     let mut value = json!({

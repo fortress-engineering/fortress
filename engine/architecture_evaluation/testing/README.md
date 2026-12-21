@@ -18,56 +18,12 @@ Rust verification code, dependency fixtures, synthetic observation facts, and th
 
 Ancestor, sibling, or descendant Feature requirements; README synchronization; production source extraction; CCG authority; and documentation evaluation owned elsewhere.
 
-## Relationships
+## Semantics
 
-### [Architecture Evaluation](../README.md)
+**Semantic conformance**
 
-**Types:** `depends_on`, `verifies`
+The original seven-case corpus and regression ledger remain byte-identical. The qualified baseline producer was replayed independently before recording its canonical models in `flow_compatibility_bindings_v1.json`. Current full raw outputs have separate exact pins. A guarded test-only projection permits only the recorded content-derived PSM, State/Effect, context, claim-instance, proof and defeater identities to change with PSM producer 6.2.0; hash-sorted sets are reordered after substitution. Every other semantic field must match the historical model. The original whole-output pins still verify those historical model bytes together with today's byte-identical findings, using the existing checked CCG1 reference projection. Native intent cannot use this compatibility path, and no production historical reader or evidence rewrite is introduced. Scale populations and correctness assertions remain mandatory; elapsed-time thresholds are experimental concerns outside certification.
 
-Exercises the parent CCG architecture projection and ARCH-DEPENDENCY-001 evaluator.
-
-### [Contract Coherency](../../contract_coherency/README.md)
-
-**Types:** `depends_on`
-
-Builds exact CCG intent fixtures required to verify dependency and realization semantics.
-
-### [Engine](../../README.md)
-
-**Types:** `depends_on`
-
-Executes as a separate Rust test crate through the Engine package facade while proving the narrower parent-owned Feature.
-
-### [Implementation Observation](../../implementation_observation/README.md)
-
-**Types:** `depends_on`
-
-Supplies independent observed-implementation facts used by reconciliation conformance cases.
-
-### [Program Semantics](../../program_semantics/README.md)
-
-**Types:** `depends_on`
-
-Supplies deterministic executable identity and ownership for semantic-conformance fixtures.
-
-### [Repository Observation](../../repository_observation/README.md)
-
-**Types:** `depends_on`
-
-Provides stabilized live file facts used by the self-architecture verification target.
-
-### [Semantic Analysis](../../semantic_analysis/README.md)
-
-**Types:** `depends_on`
-
-Supplies the canonical domain layer required by State/Effect fixture construction.
-
-### [State and Effect Analysis](../../state_effect_analysis/README.md)
-
-**Types:** `depends_on`
-
-Supplies refined direct/transitive effects and causal evidence compared with authored Module policy.
-
-## Guarantees
+## Constraints
 
 The suite is deterministic, CCG projections preserve canonical dependency identities, and expected findings remain specification-authored rather than generated from implementation output.

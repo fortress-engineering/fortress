@@ -18,21 +18,28 @@ Positive, negative, boundary, recursive, partial-operation, ownership, counter-d
 
 Program Semantics extraction tests, tests for ancestor or sibling Features, BFG realization, generalized symbolic execution, runtime evidence, and product capability ownership.
 
-## Relationships
+## Semantics
 
-### [Engine](../../README.md)
+Cargo invokes the explicit semantic_analysis test target, which constructs snapshot-bound Rust PSM fixtures, resolves canonical contracts, executes semantic analysis, and compares exact domains, coverage states, findings, and canonical bytes.
 
-**Types:** `depends_on`
+The case authors froze expected results before running the installed native
+compiler and interpreter on the bounded authored inputs.
 
-Provides the public library boundary used to execute parent-local semantic-analysis verification.
+The fixture binds exact authored source and native compiler observations to
+returned-value tables and expected supported-scope dispositions.
 
-### [Semantic Analysis](../README.md)
+## Constraints
 
-**Types:** `depends_on`, `verifies`
+Tests use deterministic process-local fixture models and temporary values only; no persistent state is mutated.
 
-Supplies the capability under test and is the immediate parent whose complete local Feature subject is verified here.
+Any incorrect domain operation, missed supported contradiction, false proof, ownership breach, nondeterministic output, stale self artifact, or unexpected live finding fails the parent-local test target.
 
-## Guarantees
+Exact producer and source admission, all expected singleton return
+comparisons, and explicit unavailable results are required. The fixture
+supplies no project runtime or contract authority.
+
+The test replays actual compiler observations under its independently bound
+fixture source and adjusts only their request correlation ID.
 
 Every non-infrastructure Test ID maps to exactly one Semantic Analysis requirement, fixtures assert exact semantic conclusions, and unsupported behavior remains uncertainty rather than passing evidence.
 

@@ -18,26 +18,18 @@ Transport negotiation, no agent mutation authority, exact review and approval bi
 
 Public host support, live provider authorization, and new governance judgments.
 
-## Relationships
+## Semantics
 
-### [Agent Integration](../README.md)
+Run the registered `agent_integration` Cargo target. It uses the native executable on disposable repositories and invokes the production mediator API with independently established fixture authority.
 
-**Types:** `depends_on`, `verifies`
+**Mcp controls**
 
-Checks the declared adapter behavior at its ordinary entry points.
+The native edition upgrade fixture exercises the exact reviewed migration plan through the actual trusted mediator. It verifies source and Cargo bytes, refuses missing review and grants, and checks actual state and retained original declaration after application.
 
-### [Engine](../../../engine/README.md)
+## Constraints
 
-**Types:** `depends_on`
+The tests own temporary state and fixture observations. The controlled authorization source stays outside the tested repository.
 
-Supplies the canonical fixture observation, evaluation and transaction adapters.
-
-### [CLI](../../README.md)
-
-**Types:** `depends_on`
-
-Supplies the installed process and the public adapter surface exercised by the fixture.
-
-## Guarantees
+An interrupted write retains its recoverable transaction. A blocked proposal preserves exact source bytes and publishes no receipt. Provider fixtures confer no production coverage.
 
 Fixtures retain separate source, trust, and execution evidence.

@@ -18,20 +18,14 @@ Parent-local conformance, negative physical-coupling fixtures, idempotence, dete
 
 Production reference authority, automatic filesystem mutation, package publishing, temporal history, and non-Rust import adapters.
 
-## Relationships
+## Semantics
 
-### [Engine](../../README.md)
+Cargo executes one explicit integration target against deterministic in-memory CCG fixtures, synthetic large hierarchies, structurally parsed Rust/Cargo/Markdown inputs, and the live Fortress repository.
 
-**Types:** `depends_on`
+## Constraints
 
-Supplies the composed public Rust facade used by black-box conformance tests.
+Fixtures are process-local and relocation preview is non-mutating; the live case reads the repository without altering its Module hierarchy.
 
-### [Reference Resolution](../README.md)
-
-**Types:** `depends_on`, `verifies`
-
-Supplies the implementation under test and owns the Feature verified by this canonical Testing boundary.
-
-## Guarantees
+Any mismatch in identity resolution, classification, canonical location, finding normalization, stable import authority, semantic delta, expected churn, deterministic bytes, or live cleanliness fails its owning Test ID.
 
 Every declared test is deterministic, uses stable synthetic identities, and asserts exact relocation or finding outcomes without mutating the live repository hierarchy.

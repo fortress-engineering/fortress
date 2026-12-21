@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-FINDING-MODEL-0001",
   "display_name": "Finding Model",
   "provides": [
@@ -45,5 +45,12 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "admission.rs": "Defines bounded comparison, review and retained residue records for newly governing requirements. It validates exact endpoint, finding, scope, evidence and review identities. Original admissions and subsequent comparable retirements remain separate from the initial baseline. A citation supplies no process-local permission.",
+    "finding.rs": "Defines canonical findings and defeaters, normalized occurrence and provenance inputs, scoped limitation strengths and retirement conditions, content identity, deterministic ordering, and construction failures.",
+    "governance.rs": "Defines canonical authored baseline and finding-specific exception authority, reintroduction history, lifecycle/disposition/enforcement evaluation, and deterministic serialization. Legacy prune refuses retirement from finding absence alone until comparable subject, authority, and coverage evidence is available.",
+    "lifecycle.rs": "Owns neutral v2 admissions, comparable retirement validation, original entry history, explicit exception review/time, process-local authorization context and bounded JCS identities. No higher comparison or semantic evaluator is imported.",
+    "proof.rs": "Defines neutral evidence citations and a versioned proof graph. Structural validation rejects ungrounded or ambiguous premises, cycles, dangling references, and empty favorable support without judging claim truth. Logical evaluation distinguishes accepted refutations from unknown premises: ALL is refuted by an accepted false premise; ANY is satisfied by a complete passing alternative and refuted only when every alternative is refuted. Mandatory references apply to either operator. The Boolean API retains its meaning, and missing evidence remains unknown."
+  }
 }

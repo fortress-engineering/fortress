@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-STANDARD-REGISTRY-0001",
   "display_name": "Standard Registry Testing",
   "provides": [],
@@ -28,5 +28,14 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "artifact_schemas.rs": "After issuance produces its exact candidate, validates every advertised artifact schema, including large local materializations, using the registered 2020-12 schemas. The issuer records this as a separate required gate.",
+    "governance_profiles.rs": "Verifies immutable profile definitions, order-independent composition, explicit conflict rejection, stable Module-scoped overrides, native and strict filing applicability, assurance evidence holds, and policy-only invalidation boundaries.",
+    "qualification.rs": "Uses independent metadata countermodels to reject every stale input, omitted case/mutation/coverage, unsupported human/statistical/external assurance claim and ambiguous record. These unit controls do not consume held-out source cases.",
+    "registry_primitives.rs": "Verifies stable identity parsing and exact draft rule registry metadata at the Standard Registry boundary.",
+    "schema_registry.rs": "Validates registered JSON Schema documents, the live manifest, emitted proof and certificate shapes, typed operation-summary context and bound rejection controls, complete compatibility catalog coverage, and agreement with the draft rule registry.",
+    "std_id_001.rs": "Exercises valid, invalid, and minimum-boundary stable identities for STD-ID-001.",
+    "wire_contract.rs": "Checks duplicate-key rejection, exact public integers, optional bounds, unknown versions and enums, and RFC 8785 canonical byte vectors."
+  }
 }

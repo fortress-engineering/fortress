@@ -18,20 +18,6 @@ Rust verification code, direct operational configurations, recursive filing fixt
 
 Ancestor, sibling, or descendant Feature requirements; production configuration parsing; Module-contract architectural intent; and cross-capability self-model checks.
 
-## Relationships
-
-### [Engine](../../README.md)
-
-**Types:** `depends_on`
-
-Executes as a separate Rust test crate through the Engine package facade while proving the narrower parent-owned Feature.
-
-### [Project Model](../README.md)
-
-**Types:** `depends_on`, `verifies`
-
-Exercises the parent configuration loader plus its canonical filing, profile, inventory, naming, depth, partition, relocation, and scale invariants.
-
-## Guarantees
+## Constraints
 
 Fixtures remain deterministic and verification never converts malformed operational configuration or filesystem entropy into a valid Project Model.

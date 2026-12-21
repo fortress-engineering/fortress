@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v3:module-contract",
-  "schema_version": 3,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-SEMANTIC-ORACLE-0001",
   "display_name": "Semantic Reference Oracle",
   "provides": [
@@ -44,5 +44,8 @@
         "process.spawn"
       ]
     }
+  },
+  "file_responsibilities": {
+    "oracle.rs": "Defines primitive effect bits and independent instruction, union, policy-truth and blocking functions. The no-write/no-spawn Module policy follows this deliberately pure responsibility."
   }
 }

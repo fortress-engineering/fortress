@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TF-AGENT-INTEGRATION-0001",
   "display_name": "Agent Integration",
   "provides": [
@@ -83,5 +83,13 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "capabilities.rs": "Reports the available interfaces and the limits of each route.",
+    "github.rs": "Observes bounded GitHub branch rules for the independently selected target.",
+    "mcp.rs": "Implements MCP stdio negotiation, framing and dispatch to existing inspection and candidate APIs.",
+    "mcp_wire.rs": "Owns bounded framing, request correlation, negotiation, cancellation and queued-work admission.",
+    "mediator.rs": "Routes exact independently reviewed operations through the migration writer and recovery interface.",
+    "verifier_process.rs": "Selects an absolute host Python outside the working and bundle trees, then supervises the installed isolated offline consumer with bounded output, an execution deadline and owned-child kill/reap on failure. Trusted host tool selection is separate from repository declarations and does not authenticate producer evidence."
+  }
 }

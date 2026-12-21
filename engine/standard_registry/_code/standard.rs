@@ -19,12 +19,17 @@ pub(crate) const INSTALLED_CERTIFICATION_PROFILE: &[u8] =
     include_bytes!("../_data/cert_full_snapshot_v1.json");
 // Independently bind the content evaluator in retained observations and caches.
 pub(crate) const CONTENT_EVALUATOR_VERSION: &str = "1.5.0";
+pub(crate) const DOCS_STANDARD_MANIFEST: &str = include_str!("../_data/standard_manifest_v5.json");
+pub(crate) const DOCS_EDITION: &str = "1.0.0-draft.5";
+pub(crate) fn supports_content(edition: &str) -> bool {
+    matches!(edition, CONTENT_EDITION | DOCS_EDITION)
+}
 pub(crate) const CONTENT_EDITION: &str = "1.0.0-draft.4";
 pub(crate) const CONTENT_STANDARD_MANIFEST: &str =
     include_str!("../_data/standard_manifest_v4.json");
 
 pub(crate) fn admits_command_observations(edition: &str) -> bool {
-    matches!(edition, "1.0.0-draft.3" | CONTENT_EDITION)
+    matches!(edition, "1.0.0-draft.3" | CONTENT_EDITION | DOCS_EDITION)
 }
 
 pub(crate) const COMMAND_STANDARD_MANIFEST: &str =

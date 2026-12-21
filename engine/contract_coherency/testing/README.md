@@ -18,32 +18,22 @@ Positive, negative, boundary, complex ecosystem, determinism, provenance, logica
 
 Architecture Evaluation behavior, Snapshot Governance orchestration, source dependency realization, BFG compilation, empirical certification evidence, and verification of Features owned by sibling or descendant Modules.
 
-## Relationships
+## Semantics
 
-### [Contract Coherency](../README.md)
+Cargo invokes the explicit integration-test target, which compiles deterministic in-memory or repository-backed graphs and compares exact facts, violations, provenance, bytes, and digests.
 
-**Types:** `depends_on`, `verifies`
+Fortress maintainers author these fixtures from the Contract v2 and CCG semantic contracts; they are not generated implementation output.
 
-Consumes the parent compiler and verifies exactly the Contract Coherency Feature introduced at that boundary.
+Each fixture is a complete distributed contract ecosystem with explicit expected semantic entity counts and verification inputs.
 
-### [Engine](../../README.md)
+## Constraints
 
-**Types:** `depends_on`
+Tests are stateless apart from process-local fixtures and temporary external outputs.
 
-Executes as a separate Rust test crate through the Engine package facade while proving the narrower parent-owned Feature.
+Any missing fact, incorrect closure, imprecise violation, provenance gap, nondeterminism, or stale self-CCG fails the test target.
 
-### [Snapshot Governance](../../snapshot_governance/README.md)
+A fixture is valid when every contract is canonically serializable, every identity and reference is well formed, and its expected counts describe the compiled graph exactly.
 
-**Types:** `depends_on`
-
-Supplies the live stabilized audit orchestration used to regenerate and compare Fortress's committed self-CCG.
-
-### [Standard Registry](../../standard_registry/README.md)
-
-**Types:** `depends_on`
-
-Supplies exact standard bundle types and formal rule-logic validation used by compiler conformance fixtures.
-
-## Guarantees
+Fixtures change only when supported CCG semantics or their normative conformance expectations change.
 
 Fixtures remain deterministic, assert precise violations, and never present declared support topology as executed proof.

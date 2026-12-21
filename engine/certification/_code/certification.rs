@@ -1555,7 +1555,7 @@ pub(crate) fn compile_content_certification<S: Serialize>(
     input: &CertificationInput<S>,
     pending: &ExternalRequirements,
 ) -> Result<CertificationProducts, CertificationError> {
-    if input.standard.edition != crate::standard::CONTENT_EDITION
+    if !crate::standard::supports_content(&input.standard.edition)
         || !pending.is_empty()
         || !input.requirements.is_empty()
         || !input.behavioral_realizations.is_empty()
@@ -1888,7 +1888,7 @@ fn compile_certification_internal<S: Serialize>(
         (None, BTreeSet::new(), BTreeSet::new(), false)
     };
     let content_ref = if let Some(assessment) = assessment {
-        if input.standard.edition != crate::standard::CONTENT_EDITION {
+        if !crate::standard::supports_content(&input.standard.edition) {
             return Err(CertificationError::InvalidSuiteExecution);
         }
         let content = EvidenceNode::new(

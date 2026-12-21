@@ -11,7 +11,7 @@ use fortress_core::contract_coherency::{
 use fortress_core::ownership::evaluate_file_ownership;
 use serde::Deserialize;
 
-const LIVE_EDITION: &str = "1.0.0-draft.3";
+const LIVE_EDITION: &str = "1.0.0-draft.5";
 
 #[derive(Deserialize)]
 struct Fixture {

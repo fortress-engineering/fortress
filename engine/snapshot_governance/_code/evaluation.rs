@@ -708,7 +708,7 @@ impl SnapshotRuleEngine {
     ) -> Result<SnapshotEvaluation, EvaluationError> {
         validate_standard_edition(standard, snapshot)?;
 
-        let content = (standard.edition() == crate::standard::CONTENT_EDITION
+        let content = (crate::standard::supports_content(standard.edition())
             && profiles.is_none_or(|p| p.rule_applicable(REPO_MODULE_RULE_ID)))
         .then(|| content_assessment(inputs));
         let go_source_present = snapshot
@@ -1047,7 +1047,7 @@ fn evaluate_rule(
         )),
         SOURCE_PROFILE_RULE_ID | SOURCE_ARTIFACT_RULE_ID => {
             Ok(inputs.source_architecture.map_or_else(
-                || unsupported_execution(rule_id, "Source Architecture evaluation requires Project Filing ownership, canonical code_docs.md responsibility projection, exact source bytes, and the validated Source Profile registry."),
+                || unsupported_execution(rule_id, "Source Architecture evaluation requires Project Filing ownership, edition-specific independent file responsibilities, exact source bytes, and the validated Source Profile registry."),
                 |result| source_architecture_execution(rule_id, result),
             ))
         }

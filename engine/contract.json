@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-CORE-0001",
   "display_name": "Engine",
   "provides": [
@@ -126,5 +126,8 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "lib.rs": "Defines the warnings-denied provider-independent crate facade and composes child capability source, including Reference Resolution, Source Architecture, and State and Effect Analysis, through explicit crate-root resolution paths."
+  }
 }

@@ -48,38 +48,45 @@ Migration and editor/host consumers must preserve proposal/preimage/context bind
 
 This Module excludes source parsing, architecture intent, behavioral intent, hard-coded sanitizer knowledge, complete implicit-flow proof, arbitrary alias analysis, and certification claims.
 
-## Relationships
+## Rationale
 
-### [Finding Model](../finding_model/README.md)
+The parent separates its product responsibility from parent-local verification so test evidence cannot become information-flow authority.
 
-**Types:** `depends_on`
+The Testing child consumes synthetic and live semantic inputs to prove this parent boundary without owning production classifications or policy.
 
-Provides the normalized security finding representation used for supported sink contradictions.
+## Semantics
 
-### [Program Semantics](../program_semantics/README.md)
+Policy loading occurs before analysis. Analysis builds on canonical PSM transfers and bodies, applies declared sources, reaches a deterministic fixed point, applies explicit trusted transitions, and checks declared sinks.
 
-**Types:** `depends_on`
+**Information flow**
 
-Provides canonical executable bodies, value transfers, calls, fields, reads, and mutations without security interpretation.
+Binding-identity edges use a request-local borrowed index of argument, expression and place nodes keyed by the complete symbol identity and exact binding name. Matching candidates retain the original sorted-node order and both edge directions. Same-named bindings in other symbols remain separate. Every edge, propagation round, trusted transition and sink check still executes; no graph or fixed-point result is reused across analyses.
 
-### [Semantic Analysis](../semantic_analysis/README.md)
+**Operation**
 
-**Types:** `depends_on`
+The read-only operation-profile and claim-projection ports expose the same ordered records as the complete model serializer. Snapshot Governance checks profile selection before projecting claims and serializes only those records or trusted-transition diagnostics needed by its adapter. This avoids materializing unrelated propagation graphs without evaluating, filtering or strengthening a claim. The focused projection regression compares these ports with the complete canonical model for both selected and unselected operation profiles.
 
-Provides the value-domain result and input identity on which information-flow derivation is bound.
+**Native scalar flow**
 
-### [Standard Registry](../standard_registry/README.md)
+Snapshot Governance can project the same source-site analysis from a
+previously admitted native body before its physical revalidation. Both
+language routes preserve conditional scope, exact provenance and the bounded
+unavailable disposition.
 
-**Types:** `depends_on`
+These files are project-authored declarations registered through the Fortress Standard and schema registry.
 
-Supplies duplicate-key-rejecting JSON decoding for authored information-flow policy.
+The policy schema defines project-owned facet vocabularies, the analysis schema defines deterministic derived output, and the rule declares supported information-flow coherency obligations.
 
-### [State and Effect Analysis](../state_effect_analysis/README.md)
+## Constraints
 
-**Types:** `depends_on`
+Validate compact artifacts under their owner’s digest convention. Integrity alone establishes neither the producer’s identity nor the correctness of a flow claim.
 
-Provides canonical state/effect consequences and field precision boundaries consumed by the information-flow layer.
+Execution is process-local and deterministic; finite maps and sets are rebuilt from snapshot-bound semantic inputs for each analysis.
 
-## Guarantees
+Invalid policy or flow contracts return typed errors, supported sink contradictions become normalized findings, and unknown or unsupported flow remains explicit coverage rather than success.
+
+Each file must remain canonical JSON, match its registered schema or rule grammar, and preserve the closed supported vocabulary.
+
+Changes are manually reviewed and semantically versioned alongside analyzer behavior.
 
 Information Flow preserves deterministic ordering and provenance, never improves trust or reduces confidentiality without explicit authority, retains opaque semantics as uncertainty, and never treats absence of a finding as comprehensive security proof.

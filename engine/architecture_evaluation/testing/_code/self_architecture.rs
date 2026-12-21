@@ -9,7 +9,7 @@ use fortress_core::contract_coherency::{
 };
 use fortress_core::observation::{ObservationPolicy, observe_repository};
 
-const LIVE_EDITION: &str = "1.0.0-draft.3";
+const LIVE_EDITION: &str = "1.0.0-draft.5";
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

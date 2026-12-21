@@ -18,14 +18,14 @@ Literal integer and boolean truth-table controls without Fortress imports or hel
 
 Production evaluator authority, corpus scoring, inferred expected answers, I/O, process execution, empirical accuracy and statistical assurance.
 
-## Relationships
+## Semantics
 
-### [Semantic Reference Oracle](../README.md)
+Cargo invokes the explicit reference-oracle test target, which imports only the parent helper and primitive language operations.
 
-**Types:** `depends_on`, `verifies`
+## Constraints
 
-Supplies the pure implementation and owns the Feature exercised by these local tests.
+All inputs and expected values are local literals. No external resource or held-out candidate observation is consumed.
 
-## Guarantees
+An unexpected primitive effect, policy truth or blocking result fails the relevant requirement test.
 
 Expected values are literal protocol states. A disagreement fails the test; neither production output nor observed effects rewrite the reference expectation.

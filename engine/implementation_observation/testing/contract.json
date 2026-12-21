@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-IMPLEMENTATION-OBSERVATION-0001",
   "display_name": "Implementation Observation Testing",
   "provides": [],
@@ -33,5 +33,8 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "implementation_observation.rs": "Exercises stable snapshot binding, Rust syntax/reference classes, namespace and facade resolution, ownership, edge collapse, explicit coverage, and deterministic repetition."
+  }
 }

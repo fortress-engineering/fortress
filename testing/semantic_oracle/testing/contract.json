@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "TEST-SEMANTIC-ORACLE-0001",
   "display_name": "Semantic Reference Oracle Testing",
   "provides": [],
@@ -23,5 +23,8 @@
   "constraints": [],
   "guarantees": [],
   "features": [],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "oracle.rs": "Checks literal opcode meaning and reachable effect unions, then tests authorization, invalid policy, missing subject/support, unknown effects, sufficient positives and production eligibility."
+  }
 }

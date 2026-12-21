@@ -22,140 +22,602 @@ Explicit resident sessions over exact immutable source views; owner-local prepar
 
 Authenticated signing, release certification or attestation, onboarding and migration state, persistent jobs, provider-hosted semantic execution, release orchestration, implementation observation, program semantics, and semantic-domain reasoning owned by sibling Modules, architecture judgment owned by Architecture Evaluation, Intended BFG semantics owned by Behavioral Semantics, realization semantics owned by Behavioral Realization, unsupported language analyzers, general behavioral satisfiability, runtime tracing, Verified BFGs, and BFG visualization.
 
-## Relationships
+## Semantics
 
-### [Affected Analysis](../affected_analysis/README.md)
+Callers invoke the public typed boundary; the Code validates inputs, performs its deterministic processing sequence, and returns a complete result or typed failure.
 
-**Types:** `depends_on`
 
-Supplies the canonical exact-snapshot invalidation graph and verified projection reuse keys consumed by audit orchestration and local issuance.
+One-shot evaluation uses the established cold Program Semantics, Semantic Analysis and State/Effect producers. Resident requests continue to build and validate their own reusable preparations and complete lookup dependencies. Both paths share all downstream flow, environmental, behavioral, architectural, finding and certification assembly. Avoiding unused retention does not omit semantic work or qualify execution reuse. Unknown execution inputs retain the existing full-reconstruction and execution-evidence boundaries.
 
-### [Architecture Evaluation](../architecture_evaluation/README.md)
+Audit cache keys include both the Semantic Analysis and Source Architecture producer versions alongside the audit schema and affected-analysis version. A producer change requires a fresh audit even when the observed repository bytes match an older cache entry.
 
-**Types:** `depends_on`
+`compile_repository_projection_bundle` returns all eleven canonical static projections, their original audit, an exact certification-source-domain identity and separate phase observations. It performs no project execution and produces no new execution-dependent certification. `RepositoryCertificationBundle::phase_measurements` reports actual one-shot composition and final certification-product serialization costs without changing product bytes. Source preparation, program construction, domains, effects, behavioral realization, reference resolution, source architecture, semantic conformance, rule evaluation, finding governance and serialization remain separately named. Process CPU excludes descendants; sampled RSS and platform virtual memory are whole-process observations, not phase allocation or peak measurements.
 
-Consumes CCG-backed architecture projections and shared dependency evaluation behavior.
+Projection restoration runs the prebuilt `projections` adapter in two separate cold processes. Each reconstructs the full stack without reading a semantic cache. Every required static member is checked for identical bytes and the local materializations additionally match their selected certificate digests and exact native subject. Source is rechecked after each independent reconstruction. This shares computation within each run while preserving independent repeatability and the complete required population. Historical declarations and execution results are not regenerated or rewritten.
 
-### [Behavioral Semantics](../behavioral_semantics/README.md)
+Ordinary Snapshot and candidate evaluations currently have no admitted Go semantic inputs. When exact source includes Go source, with or without a `go.mod` manifest, a completed Rust or generic check cannot report PASS for Go-dependent program, realization, source-profile, or test rules. The shared rule engine reports those otherwise passing rules as UNSUPPORTED while retaining independent failures and genuine NOT_APPLICABLE states. Enforcement therefore remains unresolved until the Go evidence is composed into ordinary evaluation.
 
-**Types:** `depends_on`
+Governed evaluation and analysis-only inspection share the Source Architecture
+composition. Each supplies its own project identity, ownership, responsibilities,
+and entitled verification references. The shared path supplies the installed
+language mappings, available observation adapters, and the canonical PSM digest
+when a model is available. Adding an observation adapter at this boundary does
+not establish language support or governed ownership.
 
-Compiles the CCG's authored checkpoint declarations once into the Intended BFG and supplies BEHAVIOR-FLOW-001 findings and explicit modeling states.
+The Python issuer retains small durable evidence bytes while streaming large disposable projections through the existing owned atomic publisher. Shared ordinary-file admission, retained native identity, length and modification checks apply to both reads and 64 KiB hash/copy scratch. A changed preimage, short write or digest mismatch prevents replacement; ownership-checked pending cleanup preserves an existing destination. Disposable projections may be materialized before all gates finish, but the current generation pointer remains the final authority publication and no cache entry independently establishes assurance. Temporary projection files use the existing leased staging lifecycle. Verification checks complete bytes with bounded hashing rather than retaining each large JSON document.
 
-### [Behavioral Realization](../behavioral_realization/README.md)
+All numerical costs are diagnostic research. Required correctness, determinism, complete evidence bindings, parser and storage admission, cancellation and security controls remain gates. The registered protocol requires 30 independent comparisons, 30 exact baseline restorations, 100 separate lifecycle operations and both unchanged 1,000-case corpora. The independent cold work is reported separately from production analysis, compilation, issuance and standalone verification. No uncontrolled-host latency target is a certification requirement.
 
-**Types:** `depends_on`
+Resident candidate opening first selects supported residency from existing preparation facts in a joined worker. Its one completed SESSION generation supplies the base through the existing endpoint adapter, which checks every canonically admitted source byte and the original source/context identity. It no longer constructs the same base semantics twice. Ungoverned, unsupported and invalid declarations retain the canonical cold/error path. Complete physical inventory, original authority, post-observation drift checks and missing-grant behavior remain independent and unchanged.
 
-Consumes the Intended BFG and already-compiled implementation-semantic stack once so BEHAVIOR-REALIZATION-001 and BEHAVIOR-BYPASS-001 evaluate meaningful checkpoint realization without reparsing source.
+Lifecycle comparison consumes the already completed Reference Resolution index from the same canonical stack after checking the complete immutable source and CCG identity. Missing or mismatched owner products use the existing independent resolver. No persistent reference cache or second resolver is introduced. Independent current-state capture remains available and regression fixtures compare complete transition assets for resolved, missing and unresolved-anchor documentation references.
 
-### [Certification](../certification/README.md)
+The explicit native source model composes the existing Source Architecture
+input with native region facts from process-local admitted receipts. It
+requires one distinct canonical path per receipt, exact physical byte and
+authority matches, and a current source recheck before returning the result.
+The ordinary static, retained, and certification paths use their existing
+input selections. The native model keeps its scoped evidence references and
+the original ownership, profile and authored responsibility rules.
 
-**Types:** `depends_on`
+**Python fs observation**
 
-Constructs exact-subject evidence and certification products from the already-compiled audit semantic stack and current local suite evidence without changing rule conclusions.
+The opt-in policy view selects one original declared Module from the same verified capture. It projects authored policy only for an exact conditional modeled operation while retaining the underlying hypothesis unchanged.
 
-### [Contract Coherency](../contract_coherency/README.md)
+**Python env effect**
 
-**Types:** `depends_on`
+The optional policy view uses the same source capture to establish the original declared owner. It applies Architecture Evaluation's effective-effect decision to the conditional site and retains the underlying receipt.
 
-Consumes one immutable semantic graph containing resolved intent, derivations, logical coherency, provenance, and verification topology.
+Captures the exact source and original authority before a bounded compile-only exchange. The selected import scope can veto local alternatives. When the closed shape and a separate live isolated origin agree, the existing Operation Summary catalog reports a conditional effect under explicit closed startup and invocation premises. The source-only workflow reports no actual project binding, write outcome, finding, or certificate.
 
-### [Environmental Semantics](../environmental_semantics/README.md)
+**Exact hypothetical evaluation**
 
-**Types:** `depends_on`
+Snapshot Governance owns OVERLAY composition. `candidate::CandidateWorkspace` captures the complete bounded physical source inventory before interpreting candidate exclusions. Its immutable base identifies exact repository-relative bytes, canonical context and original governing authority. `CandidateRequest` uses the existing MIGRATE operation vocabulary: exact-preimage replacement, creation, owned deletion and file relocation. The existing operation graph validates portable paths, ownership, overlap, case-fold collisions and simultaneous move permutations. OVERLAY neither lowers a second executable graph nor writes source.
 
-Consumes one shared semantic stack and distributed Environment Contract set so environmental rules evaluate nondeterministic outcomes, retries, duplicate delivery, and bounded recovery without reparsing source.
+Every finished `HypotheticalEvaluation` is `PROPOSED` with `actual_state: false`. It includes original and predicted canonical comparison states, exact physical inventory references, exact operations, four-axis transition analysis, original-authority authorization requirements or explicit authorization errors, existing-owner validation facts and materialization dependencies. Complete unchanged base bytes and the original evaluator are explicitly required for independent replay; actual execution is explicitly absent. Raw findings, finding-governance disposition, profile assurance and authorization remain independent. Existing owner-produced raw findings and Finding Model NEW/BASELINED/REINTRODUCED lifecycle/disposition accompany the transition deltas. The narrow additive State Governance assess_original_findings interface shares the existing retirement classifier; supported RESOLVED records retain their actual proof dependencies. Source exclusion, lost evaluability, ambiguous identity, changed policy and missing evidence retain the State Governance/RATCHET outcomes; disappearance is never invented remediation. Behavioral consequences and defeaters remain the existing owners' conclusions.
 
-### [Finding Model](../finding_model/README.md)
+`candidate_digest` is the existing CandidateChangeSet v2 identity over complete base bytes, ordered normalized operations, comparison context, target authority and candidate bytes. `evaluation_ref` identifies the complete semantic assessment except operational evaluation mode and fallback explanations. Client IDs, cache availability, wall-clock times, machine-local paths and generation counters do not change these identities. Explicit export addresses the complete JCS record bytes separately, including its operational provenance. Changing a reported work mode cannot create new semantic support.
 
-**Types:** `depends_on`
+**Canonical evaluation and isolation**
 
-Supplies the shared content-addressed finding contract used to aggregate rule-family conclusions.
+`open_cold` performs complete canonical evaluation without storage. `open` optionally uses an existing SESSION workspace and its dependency-qualified owner preparation. Resident generations retain the same canonical comparison projection as complete evaluation. Their source projection must exactly equal the candidate's entire canonically admitted inventory before reuse. Metadata, authority or dependency changes without complete reuse proof yield `FULL_REEVALUATION_REQUIRED`; completed full evaluation still returns ordinary semantic results. An unsupported optimization is an operational fallback, never a fabricated semantic UNKNOWN. Unsupported source semantics retain their actual UNKNOWN/UNSUPPORTED/NOT_EVALUABLE outcomes.
 
-### [Implementation Observation](../implementation_observation/README.md)
+Historical baseline retirement requires the exact immutable original endpoint referenced by its anchor. Attach at most sixteen original states with with_original_states before retaining candidates, or supply explicit --original-state references through the CLI. Only an exact anchor.from_state identity selects history; no favorable alternative is chosen. Current-base counterfactual cells are not transferred into a historical comparison. That comparison may reuse the original owner's existing unchanged-subject cell through MIGRATE's shared helper; otherwise the required historical cell remains unavailable. The original request context remains intact in the proposal. Missing or unavailable original state remains unresolved. Historical authority and assessments are embedded unchanged, bounded to 64 MiB, and never reexecuted under a historical evaluator.
 
-**Types:** `depends_on`
+The physical inventory covers excluded ordinary inputs as well as active authority. Canonical analysis still honors the declared source scope. The physical inventory and operation differences are therefore distinct from the four-axis comparator's semantic input projections. Matching excluded bytes does not prove semantic coverage of those bytes. A candidate configuration cannot hide its own physical changes or select a new trusted base policy.
 
-Supplies one snapshot-bound Rust observation result that audit passes to Architecture Evaluation without reparsing per rule.
+Buffers are isolated by `(client_id, candidate_id)`; retaining an existing key is refused. The initial admission supports sixteen candidates, 128 MiB per public record and 256 MiB retained record bytes, in addition to existing MIGRATE input/operation bounds and SESSION source, dependency, generation, parser and conservative allocation limits. These are resource limits, not latency certification requirements or process-RSS promises. Release buffers explicitly; reader pins retain their own charges. Failed, cancelled and stale work never publishes an actual SESSION head or CONTROL generation. Hosts may use SESSION's existing independent cancellation control while analysis runs.
 
-### [Information Flow](../information_flow/README.md)
+Complete cold evaluation and resident endpoint assembly run the same canonical adapter in a joined request worker, releasing its thread-local syntax storage before the call returns. SESSION's separately admitted reusable parser worker retains its existing bounded epoch lifecycle. No new parser or semantic evaluation algorithm is introduced.
 
-**Types:** `depends_on`
+**Original authority and write boundary**
 
-Supplies one PSM-, Semantic-, and State/Effect-bound information-flow result so PROGRAM-INFOFLOW-001 evaluates explicit sources, sinks, and trusted transitions without reconstructing program flow.
+Pass the existing `CanonicalMigrationAuthority` with independently trusted original policy and the existing external `GrantValidator` port. The union of original and proposed protected roles is evaluated by AUTHORITY. Candidate policies, local approvals, commit/PR strings, unsigned receipts and fixture grants cannot authorize their own relaxation. Assessor changes retain original-policy qualification requirements. Finding maintenance requires the existing RATCHET owner's opaque proof; identity normalization requires its existing owner-produced plan. Authorization errors remain visible beside predicted semantic outcomes.
 
-### [Program Semantics](../program_semantics/README.md)
+`authorize_before_write` reobserves complete physical inputs, checks the canonical original endpoint again, and obtains the existing process-local ApplicationAuthorization. It returns a non-deserializable CandidateWritePermit bound to this exact assessment and requirements. This is a pre-write check, **not** a writer lease or permission to bypass MIGRATE. A host must close its own concurrency boundary. MIGRATE remains the single owner of source application, exclusive leases, same-volume staging, write-ahead journals, cancellation/recovery, independent post-write validation and verified receipts. Retained proposals do not reconstruct write permits.
 
-**Types:** `depends_on`
+**Post-write reconciliation**
 
-Supplies the snapshot-bound executable, interface, call, transfer, and analyzer-coherency model exposed through the audit orchestration boundary.
+After an independently authorized external writer finishes, `reconcile` independently observes the physical inventory and all authoritative bytes, invokes complete canonical evaluation and compares exact context/authority/results and validation facts. It then rechecks original requirements through AUTHORITY. Independently supplied current execution enters through the trusted ActualExecutionEvidence host port, reusing existing RustSuiteExecution validation and canonical Certification. No implementation reads execution assertions from candidate JSON. Failed, filtered, stale, missing or insufficient execution cannot promote a prediction. Current Certification must PASS, owner validation must be supported, and the final physical observation must remain exact before `VERIFIED_ACTUAL` is returned.
 
-### [Project Model](../project_model/README.md)
+`DIVERGED` invalidates the prediction. `EXACT_MATCH_UNVERIFIED` establishes static agreement while retaining missing authorization or execution. Only `VERIFIED_ACTUAL` has `actual_state: true`; this is a read-only reconciliation observation referencing actual Certification, not a migration receipt or instruction to publish. Actual publication remains behind existing source-bound certification and CONTROL boundaries. Active MIGRATE journals block fresh observation. Subsequent edits invalidate freshness. This capability does not provide filesystem-wide atomicity, hostile-host isolation or externally authenticated producer identity.
 
-**Types:** `depends_on`
+`inspect_post_write` can inspect an unsigned retained proposal without reconstructing unavailable original bytes, authority, permits or execution. It can return exact static agreement only. It never produces VERIFIED_ACTUAL.
 
-Consumes operational configuration plus one deterministic Project Filing System model of Modules, Elements, registered ecosystem structures, Data/Info collections, partitions, and complete leaf inventory; project identity, Features, and requirements still arrive through resolved Module contracts.
+**Public interfaces and consumers**
 
-### [Reference Resolution](../reference_resolution/README.md)
+The public v1 request, hypothetical-evaluation and candidate-reconciliation schemas live in this Module's Data. The request reuses the existing MIGRATE operations and current State Governance v2 context representation; existing schemas retain their original digests. CONTROL layout/generation v7 adds a registered, nonrecursive hypothetical-proposal family. Explicit proposal export uses the common immutable-record writer, under the role-resolved `proposals/candidates` family. Runtime caches, candidate buffers and staging remain external; neither proposal nor historical reconciliation becomes active authority.
 
-**Types:** `depends_on`
+EXPLAIN/RPC v5 adds `candidate` over explicitly loaded immutable results. Every original field is accessible through complete bounded JSON-pointer pages, including countervailing evidence and uncertainty. Preload refuses complete field indexes exceeding the existing 100,000-record/64-MiB query admission; it never silently truncates them. Query formatting performs no source observation or semantic analysis. Protocol versions 1–4 remain supported and reject this new method. The CLI Module TF-CLI-0001 Code documentation provides the corresponding invocation and RPC examples.
 
-Compiles one exact CCG-bound reference projection for REPO-REFERENCE-001 and certification freshness without reparsing paths in individual rules.
+Each loaded description also identifies the complete JCS record as record_ref. Query state and cursors bind that exact record, including operational provenance, even when prepared and cold records share one semantic evaluation_ref. A cursor cannot cross records with different cache/fallback descriptions.
 
-### [Repository Observation](../repository_observation/README.md)
+ONBOARD and UPGRADE must use MIGRATE for writes and this exact candidate/actual boundary for previews. IDE and HOSTS must isolate client buffers, carry exact base/context/candidate identities, enforce their own interception/authorization boundary and invalidate stale predictions. ADMISSION must retain original authority and historical finding meaning; a favorable proposed assessment is not admission, retirement proof, execution evidence or a certificate. Consumers must rerun exact-byte, original-authority, differential, cancellation, paging and post-write divergence controls when these interfaces change. No subsequent package is implemented here.
 
-**Types:** `depends_on`
+**Qualification and diagnostic protocol**
 
-Consumes deterministic repository file facts to construct and verify snapshots.
+The focused corpus pairs 1,000 immutable prepared and full-cold candidates across literal/control changes, unresolved calls, unsupported configuration, incidental locations, metadata, new declarations, relocations, owned deletion and binary/loop inputs. It compares complete canonical endpoint bytes and semantic assessment identities, retains a bounded external JSONL report, and preserves the physical base. Existing SESSION's broader retained 1,000-case whole-artifact corpus remains mandatory. Adversarial controls separately cover malformed records, conflicting operations, client isolation, stale bases, missing/forged approval mechanisms, absent execution, incompatible protocol versions, complete paging and nonrecursive immutable export. Timing fields are uncontrolled-host diagnostics; there is no numerical speedup or latency pass/fail criterion. Host-port fixtures are simulation evidence, not proof of production authentication or actual fixture execution.
 
-### [Semantic Analysis](../semantic_analysis/README.md)
+**Lossless comparison projection**
 
-**Types:** `depends_on`
+Candidate records use State Governance comparison-projection v1 for base, predicted and historical endpoints. The public projection validates current StateView v3 directly while retaining exact native comparison identities, including historical native v1 frames. Concatenating canonical_native_chunks as UTF-8 reproduces the canonical native input; SHA-256 must equal state_ref. Public view/assets/source/provenance fields must exactly match that input. Native standalone schema conformance is explicitly not asserted: earlier native comparison v1 inputs can contain later owner-validated StateViews not described by their original standalone schema. The new envelope makes that compatibility boundary explicit without changing or rewriting historical records, downgrading v3 meaning or inventing evidence. The existing native owner validates and compares inputs; this projection is a lossless representation, not another evaluator.
 
-Consumes one deterministic PSM-backed function-domain evaluation so PROGRAM-DOMAIN-001 reports supported contradictions without reparsing source or treating uncertainty as passing proof.
+For HypotheticalEvaluation v1, evaluation_ref hashes JCS of the complete serialized assessment after removing evaluation_ref, evaluation_mode and fallback_reasons. candidate_digest retains the existing CandidateChangeSet v2 algorithm. A retained proposal filename hashes its entire exact JCS record bytes, including operational provenance. Reconciliation hashes JCS with reconciliation_ref set to the empty string. None of these digests authenticates a producer or grants permission.
 
-### [Source Architecture](../source_architecture/README.md)
+**Current wire compatibility**
 
-**Types:** `depends_on`
+Current comparison captures use comparison-state v2, explicitly admitting the already supported StateView v3. Authority snapshots and reviewed governance proposals use v2, and migration plans use v2 for current original-authority counterfactual contexts. Readers preserve native v1 input identities and historical plan/receipt meaning; expired reviews and changed exact evaluator/state bindings require deliberate regeneration rather than automatic acceptance. Older standalone comparison v1 schemas remain byte-identical. Their native owner reader historically admitted later StateViews, so lossless projections explicitly distinguish native owner validation from standalone legacy-schema conformance. Current v2 writers are separately checked against the advertised public schema.
 
-Compiles the canonical code documentation catalog when governed and the shared explicit source-ownership relation plus existing implementation observations into one deterministic language-neutral Source Artifact Model.
+The independently usable Python bundle verifier and its byte-identical installed CLI copy admit CONTROL generations through v7 and authority layouts v5–v7. Older supported editions retain their original digests and meaning; unsupported future editions still fail explicitly. This compatibility support establishes neither actual freshness nor producer authentication.
 
-Projects independently admitted Go and Python receipts onto the shared source
-region vocabulary after checking current original source and authority.
+Canonical native chunks greedily use the largest UTF-8 prefix of at most 2,048 bytes ending at a code-point boundary. Chunk order is meaningful, no Unicode normalization is applied, and the public reader rejects alternate chunk partitions or owner projections that differ from the exact native input.
 
-### [State and Effect Analysis](../state_effect_analysis/README.md)
+The existing Affected Analysis producer projects declared affected Modules, dependency units and projections from the same finished canonical models. Its report is distinct from actual work reuse: evaluation_mode and fallback_reasons report the operational decision. Ungoverned endpoints without a declared dependency snapshot report affected_analysis as null; no complete Module closure is invented. Architectural, behavioral, coverage and uncertainty conclusions remain the existing canonical endpoint and four-axis comparison facts.
 
-**Types:** `depends_on`
+**Audit**
 
-Consumes one PSM- and Semantic-Analysis-backed typestate/effect evaluation so PROGRAM-STATE-001 and PROGRAM-EFFECT-001 report supported contradictions without duplicating source or domain analysis.
+Audit supplies existing profile scopes and registered global policy to Information Flow. Certification receives owner-produced sink conclusions without evaluating them; EXPLAIN indexes their canonical defeaters and coverage. Query v3 adds flow_author over explicitly preloaded immutable PSM/policy context. The shared human renderer preserves every machine field. No query formatting path initiates semantic analysis or accepts a proposal.
 
-### [Standard Registry](../standard_registry/README.md)
+Orchestrates declaration loading, stabilized snapshot construction, shared CCG, Intended BFG, implementation observation, PSM, semantic-domain, state/effect, Module semantic-conformance, information-flow, environmental, Behavioral Realization, and Reference Resolution analysis, rule execution, and deterministic audit v5 rendering that leads with raw conformance, progressive enforcement where applicable, foundational authority state, and explicit unavailable-evaluation reasons while keeping normative findings, non-normative architecture diagnostics, and unsupported analysis distinct.
 
-**Types:** `depends_on`
+The explicitly selected v4 Go workspace audit captures one verified native receipt, checks it against the ordinary prepared source and authority, merges owned Go dependency facts with Rust implementation facts under the governed Snapshot fingerprint, and supplies selected Go source profile facts to the shared Source Artifact Model. It revalidates source before returning. When v2 finding-lifecycle authority is present, the selected audit passes the same facts through the shared certification semantic stack and finding governance. Certificate issuance still lacks admitted Go execution evidence. An authored Go workspace source guard captures exact physical source and authority, derives strict workspace members from `go.work` and their `go.mod` files, exposes selected source bytes, and revalidates after native package listing. A Go suite source guard captures the same authored-policy native source and authority binding, compares it with a verified v8 workspace receipt, and revalidates the exact source after execution; this guard does not itself interpret test results or issue a certificate.
 
-Consumes an exact project-bound Standard bundle when authored and validated, or the exact Standard authority installed with Fortress for analysis. Installed authority does not create project opt-in or favorable conformance.
+**Content records**
 
-### [State Governance](../state_governance/README.md)
+For an external collection, the Module-relative manifest selects a schema-checked record. A single original uses its record's `source` (lowercase SHA-256 hex). Multiple originals use `sources` keyed by exact Module-relative path. Verification compares unmodified bytes and establishes neither authorship nor factual truth. A derived Info index selects record paths or collection scopes and reproduces one compact JSON array of sorted unique record identities without a trailing newline. Other derivations remain unresolved.
 
-**Types:** `depends_on`
+**Documentation**
 
-Loads exact comparison inputs and projects the pure comparator without inventing transition semantics or external authorization.
+Draft.4 publications resolve local links and images against exact snapshot paths. Section references use explicit Markdown heading IDs or lowercase heading words joined by hyphens, retaining letters, digits, underscores and hyphens. Missing targets fail. Ambiguous sections, encoded fragments, unsupported schemes and fragments in non-Markdown targets remain unresolved. External web and mail destinations are not fetched or verified.
 
-### [Development Governance](../development_governance/README.md)
+**Evaluation**
 
-**Types:** `depends_on`
+Architecture realization describes direct Go dependency evidence as Go in its result detail; Go semantic rules remain unsupported in the selected workspace audit.
 
-Composes protected-authority previews from exact immutable inputs.
+**Execution storage**
 
-### [Migration Governance](../migration_governance/README.md)
+Local qualification binds the compatible Semantic Analysis patch version from the canonical projection header while hashing the same bounded ordinary file. The payload has its own wire schema identity. The generation retains the registered artifact reference alongside the actual producer version. Historical generation bytes retain their original metadata.
 
-**Types:** `depends_on`
+Each budget sample walks the current directory entries with one explicit non-following path metadata read per entry. Windows enumeration metadata alone can contain stale hardlink sizes; an explicit stat observes current contents. No byte total survives between samples, and hardlink paths remain charged separately. Directory metadata is checked again before descent; symbolic links and Windows reparse points, including the root, are refused. Disappearing compiler objects and directories are tolerated so the next fresh sample observes their replacement. The scan preserves budget limits, monitoring cadence and error propagation while avoiding repeated path and metadata queries.
 
-Owns the single writer while Snapshot Governance supplies full canonical evaluation, trusted AUTHORITY composition and retained same-volume OPS resources.
+**Quality certificate**
 
-## Guarantees
+The issuer's closed set has 34 gates. Seventeen validate BFG, CCG, Certification, Conformance Declaration, Environmental Analysis, Evidence Graph, Information Flow, Profile Assessment, PSM, Realized BFG, References, Semantic Analysis, Semantic Conformance, Semantic Qualification, Source Artifacts, State/Effect Analysis and Verified BFG against their registered artifact requirements. The other seventeen are `AUDIT_JSON_DETERMINISM`, `CLIPPY`, `DERIVED_ARTIFACT_STORAGE`, `EXECUTION_STORAGE`, `FORMAT`, `FULL_PROFILE_CERTIFICATION`, `PROJECT_FILING_SYSTEM`, `PROVIDER_EVIDENCE`, `RUSTDOC`, `SCHEMA_AND_STANDARD`, `SCHEMA_ARTIFACTS`, `SECURITY_BOUNDARIES`, `SELF_AUDIT`, `SELF_MODEL`, `SEMANTIC_QUALIFICATION`, `SOURCE_ARCHITECTURE` and `WORKSPACE_TESTS`. Formatting and linting cover the workspace; full suite execution includes all targets and features. The single exact-snapshot certification stack consumes actual suite evidence and provides all required products. Fast development checks and benchmark comparisons cannot satisfy these gates or manufacture current suite evidence.
 
-Exact [hypothetical evaluation](./_docs/code_docs.md) reuses canonical evaluation and existing comparison/authorization boundaries. Isolated proposals bind full physical inventories and remain PROPOSED; read-only post-write reconciliation requires exact actual agreement and independently established permission/execution before an actual conclusion. MIGRATE exclusively owns source writes, recovery and receipts. RPC v5 inspects only explicitly loaded immutable proposals.
+Before recovery or heavy execution, the issuer checks that required gate identities are sorted, unique and cover every installed artifact. Before publication, the issuer and verifier use the same complete gate-manifest validation: exactly one canonical PASS record with a nonempty command for every required gate. Missing, extra, duplicate, unsorted or failed records refuse publication and acceptance. These early integrity checks preserve full mandatory coverage.
+
+The early SELF_MODEL gate also runs the actual root documentation and recursive-grammar checks, including exact inventory counts and catalog bijections, reference-resolution boundaries, semantic-conformance corpus compatibility and CLI integration before the expensive unfiltered suite. The same tests remain mandatory in that full suite; ordering catches structural, publication or snapshot-binding failures earlier without reusing a passing test result for changed source.
+
+Semantic qualification invokes the test-owned native qualification package and its independent pure reference library through their declared package surfaces. The issuer supplies independently observed source and toolchain identities and reserves external OPS retention for first observations, failures and deterministic replays. The test-owned scorer binds current inputs and outcome bytes through the typed Standard Registry reader; the issuer publishes only compact passing metadata. Explicit accepted research primitive bounds condition cross-effect negatives, with the default partial-summary uncertainty and assumption references retained. They are not certified Standard-library bounds, default promotion, application execution evidence, human review or population accuracy claims.
+
+Source identity integrity keeps two existing digest domains distinct. The local quality fingerprint hashes path/NUL/decimal-length/NUL/content-SHA256/LF; native Certification hashes big-endian u64 UTF-8 path length, path bytes, content length and original content. A single observed-byte pass computes both without a second semantic evaluator. Application publication and replay compare native subject references with the independently computed native digest and bracket the same input set with the frozen local fingerprint; they never compare these different domains as interchangeable hashes.
+
+Before starting the registered equivalence campaign, run both Python storage controls, workspace format checking and strict all-target/all-feature Clippy, then the unfiltered `behavioral_flow`, `control_plane`, filing/documentation/schema and source-architecture targets plus the changed owners' preparation and recovery targets. `behavioral_flow` exercises the selected historical generation against the independently compiled current BFG, so a stale layout, corrupt member or current-source mismatch is diagnosed before measurement. Repair prerequisite failures and freeze the resulting inputs before qualification. `--development-probe` can inspect reuse and required fallback. The separate resident qualification runs complement both 1,000-case corpora, the 34 canonical gates, exact-byte certificate verification and exact-head hosted qualification. Numerical timings and diagnostic repetitions are research observations.
+
+Issuance obtains the real CLI executable from the successful pinned Cargo build's artifact report, rejects missing, ambiguous or out-of-target artifacts, and stages an exclusive exact-byte copy with its executable permissions in the owned run. This frees the same leased compiler target for the complete unfiltered suite while the staged process runs. It caches no test result, suite evidence or semantic oracle. Compiler reuse remains subject to Cargo's complete compilation fingerprints and the issuer's exact input bracket. The staged executable is budgeted and removed through normal run cleanup; direct CLI invocation inside a compiler target retains its separate suite target.
+
+Each started issuer command emits wall duration, issuer-process CPU and exit state in an operational timing record, including failed commands. Issuer CPU excludes children and descendants; an external owned-job measurement supplies whole-tree CPU and committed-memory peaks. These records stay outside semantic projections and PASS claims. Capture builds, test execution, analysis, documentation and schema/evidence commands separately, and include the surrounding setup, validation, publication, verification and cleanup in total certification cost.
+
+When a captured command fails, the issuer emits its full captured stdout byte count and digest plus at most four MiB of raw tail bytes to stderr. A shortened preview is explicitly marked truncated and carries no qualification claim. The original gate failure remains an error even if diagnostic emission fails. Successful captured output remains byte-for-byte unchanged. Retain the enclosing owned-job logs to preserve the assertion and completed output that fit this bound.
+
+Measure total certification from setup through build, every gate, registered empirical campaigns, restoration, artifact/schema processing, publication, verification and bounded cleanup. Report these costs separately from producer phase times, process CPU and sampled RSS. Conservative allocation charges, process RSS and Windows job commit peaks describe different quantities. Include source and executable digests, toolchain/dependency/configuration bindings, reference hardware, scheduling conditions, raw report digests and incomplete runs. An inner-loop speedup alone does not demonstrate an end-to-end improvement. The design target is approximately one hour on the documented reference machine; correctness and the complete acceptance contract take precedence.
+
+For algorithm performance experiments, freeze the proposed source, contracts and documentation before measurement. Compare independent baseline and candidate executables on identical evaluation inputs, include construction and evidence costs separately, and require full canonical artifacts, findings and provenance to agree. Record methodology, machine conditions, identities, variance and limitations in private research records. Performance measurements are experimental observations, not certification gates: neither numerical speedup thresholds nor extensive benchmark repetitions are required for canonical certification. Correctness, equivalence, determinism, resource safety and exact-source qualification remain mandatory. Any later relevant input change requires identifying which observations still apply. Keep historical, incomplete and incompatible studies with their original subjects and statuses; historical timings do not qualify new source.
+
+Phase telemetry reads the current process through the pinned safe APIs of [`cpu-time`](https://docs.rs/cpu-time/1.0.0/cpu_time/struct.ProcessTime.html) and [`memory-stats`](https://docs.rs/memory-stats/1.2.0/memory_stats/). It avoids enumerating every running process at each phase. Whole-process CPU includes concurrent threads and excludes children; a counter failure is disclosed as absent. Memory samples are endpoints, not phase peaks or heap-allocation counts. Windows reports working set and pagefile usage; Unix reports RSS and virtual address size, with approximate fast `/proc/self/statm` sampling on Linux. Collector wall time is recorded separately and excluded from producer phase time; total campaign time includes it. Counters never enter canonical projections, semantic digests or reuse proofs.
+
+For bounded development comparisons, predeclare the workload and a modest run count appropriate to this shared development machine. Bind source bytes, compiler, dependencies, target, features, flags, lockfile and executables; retain interrupted and rejected attempts. Account for independent fresh cold evaluation, unchanged refresh, body changes, baseline restoration, construction, memory and total wall time where exercised, and disclose unmeasured workloads. Scratch admission and missing-owner refusal require correctness controls; formerly unresolved target addition must rebuild current facts and restore cold-equivalent baseline output. Use one owned heavy campaign; coordinate shared-machine activity without terminating foreign processes. Keep partial records incomplete and prove owned process closure, journal state, restoration and lease release before a fresh start. These experimental observations do not replace or add performance conditions to authoritative correctness certification.
+
+Qualification durations are observations about a specific candidate and environment. Reproduce the comparison on the current source before using those measurements for planning.
+
+Session records dependency-index construction and coverage validation, completed-generation accounting, invalidation and generation assembly after the owner phases. These records expose work between owner production and the public API return. They remain operational diagnostics; full API and total campaign timing also include capture, publication and harness work outside these phase boundaries.
+
+Executes the complete pinned local quality-gate profile under the leased storage supervisor, consumes one exact-snapshot certification stack, validates every emitted artifact against its advertised registered schema, checks the shared Project Model artifact registry, stages generation members with durable preimages, and publishes the selection index last. Reading and updating share one closed selection-index validator: all context keys and generation digests must be canonical, keys must be strictly increasing, and unrelated contexts remain preserved. It reconstructs bounded subject-addressed projections, cleans only idle Python-owned subject cache entries, distinguishes missing, stale, invalid, and current local bytes, and verifies PASS, source freshness, evidence digests, and the tamper stamp while retaining UNVERIFIED issuer authenticity. Generator determinism remains proved by governed tests.
+
+**Runtime storage**
+
+An explicit exact-journal reconciliation port can record an interrupted validating or published run as failed while retaining markerless empty directories. It requires both existing leases, a reviewed journal digest, stable ordinary directory identities and exactly empty residue. An immutable bounded record preserves original bytes and publication intent before the failed/released journal postimage is committed. It removes no resources, creates no historical ownership markers or admission registration, and makes no claim that the interrupted publication or process cleanup completed. Normal acquisition and marked-resource cleanup remain separate operations.
+
+**Heavy admission**
+
+Native directory identifiers bind the retained object during admission; they are not permanent historical identities after that object and its handles disappear. Filesystems can reuse identifiers. Unresolved or missing owner journals remain a refusal to admit or reuse output, including after identifier reuse; a new path is not evidence of completion. Disposable fault-injection tests isolate their own native registries rather than relaxing this production boundary, while the environment-selector control uses the installed fixed anchor.
+
+**Resident worker**
+
+Successful cold-program requests retain at most eight exact SourceView digest and parser-admission demand pairs within the fixed worker executable, root, suite and limits. A request may reuse domain or effect preparation while completely rebuilding the program; its successful measured parser demand is still eligible. No partial prepared-program request trains a demand. When a matching request needs cold program preparation and its known demand cannot fit the existing epoch, the worker joins that epoch before executing the full cold producer. This operational hint returns no semantic results, raises no admission limit and trains only after success. Prepared program requests and unseen identities retain actual admission and exhaustion/retry behavior. Rotation reports the precise preflight reason and preserves actual tokenization counters; no discarded work is invented. A separate 4 KiB conservative metadata charge covers the bounded hints and remains reserved with the worker until join.
+
+Retention admits independent complete owner preparations within the existing aggregate byte and unit limits. When a limit is exceeded, it drops the largest owner allocation by the limiting dimension until the remainder fits, preserving each retained owner's full conservative charge and proof checks. A missing owner receives no preparation and reconstructs through its full producer; the request remains explicitly `FullReevaluationRequired` even when another owner safely reuses work. Before-eviction diagnostics disclose all produced charges. Explicit eviction, parser-epoch rotation and cold evaluation still remove or ignore every owner, so partial retention cannot cache away an independent cold oracle.
+
+**Session**
+
+Source Architecture binds the exact immutable PSM through its canonical digest API. Its per-instance memo contains the SHA-256 of the same two-space UTF-8 JSON plus LF, so the composition layer does not serialize the full model again solely to compute that digest. This reuses no model or digest across different instances or source identities.
+
+The shared `audit.rs` preparation seam captures one exact immutable source view, verifies third-read byte sizes and digests against stabilized observations, loads Project and Standard authority from those same bytes, and assembles snapshots and documentation without candidate filesystem reads. The private `read_observed_file` boundary performs one bounded filesystem document read and verifies its observed size and digest; the authored environment operation binds this per-document result. Cold and resident evaluation use the same full production stack. Eleven semantic projections are always produced; the three certification products are produced only when a caller supplies actual unchanged `RustSuiteExecution` evidence. Its freshness and pass state are preserved, including stale evidence; absence never creates a fake suite or certificate.
+
+**Application assessment**
+
+Current full implementation qualification additionally validates and binds both new application artifacts from its existing single semantic stack. Its application assessment need not be favorable for truthful reporting, and the original full correctness suite remains mandatory. The seven read-only snapshot_evaluation assertions share one fresh immutable audit fixture; independent cold, determinism and mutation controls retain fresh executions.
+
+Ordinary publication errors now reconcile approved write intent before deleting staging/preimages. A matching old pointer rolls back exact owned writes; a complete matching new pointer is preserved. Foreign target changes retain the recovery workspace. Atomic replacement uses exclusive nonce-owned, fsynced staging and preserves unrelated pending files. Historical certificate integrity can be read explicitly; current qualification requires the current edition.
+
+**Sarif ingest**
+
+`quality_certificate.py` stages both registered executables, invokes the test-owned correctness qualifier and replay, and publishes compact metadata in its separate production group. `execution_storage.py` reserves bounded external retained evidence under the active existing lease; journals record the allocation, and compiler/staging cleanup never prunes observations. Unknown history counts toward the budget and is retained on refusal.
+
+**Query explanation**
+
+The query facade contract is protocol v1 (`query_request_schema_v1.json` and
+`query_response_schema_v1.json`), with an exact immutable input identity and JCS
+response bytes. Consumers in Flow, Behavior, onboarding, Security, performance,
+IDE and host integrations must use this result contract and rerun the query/schema
+and adapter controls if it changes. Query loading is an explicit source/authority
+observation boundary; warm inspection never triggers semantic evaluation. Existing
+StateView, declaration, assessment and proof versions retain their original meaning.
+
+**Query lifecycle**
+
+Optional bounded BEHAVIOR composition resolves project/Module applicability from registered selected profiles, consumes Behavioral Realization owner claims, and carries their original findings, defeaters and limitations into declaration, assessment, EXPLAIN and portable replay. Protocol v4 authoring consumes the same explicitly admitted immutable semantic context as FLOW; it does not execute source analysis to format requests. CONTROL generation selection remains the source of retained evidence; default legacy realized output is unchanged when the optional scope is unselected.
+
+**Migration storage**
+
+Independent repositories may initialize a shared storage root concurrently. The adapter reobserves every newly created component before use and refuses links, reparse points and other unexpected filesystem objects.
+
+
+Migration retirement evaluation consumes an opaque RATCHET proposal and an exact pre-maintenance SourceView. The lifecycle owner rederives the original comparable proof and checks the governance-only postimage; it does not require evidence to hash a file containing that evidence. Generic authorized file replacement cannot bypass this owner admission. Critical assessor scope is resolved through canonical Module ownership over the complete physical inventory, including files excluded from semantic projections.
+
+Identity governance normalization additionally consumes the existing non-deserializable IdentityMigrationPlan through lifecycle admission. Exact source and the entire replacement set must match its producer output; baseline/exception cardinality and Standard binding are preserved, and current anchored authority cannot change. This evidence cannot provide grants or prove retirement.
+
+**Bootstrap plan**
+
+Native discovery also records exact `go.mod` file occurrences. Nested Go module manifests suggest logical Module boundaries without moving application files; each suggestion remains subject to owner review. A manifest occurrence does not validate its module path, package membership, workspace selection, or build context. Mixed Cargo and Go boundaries produce one proposed Module at that directory. Existing Rust-only proposals retain their prior observed-fact shape.
+
+Discovery retains declared Module capabilities and outbound relationships separately from a bounded preview of canonical PSM call relationships. The call preview includes at most 1,024 existing owner records with total and truncation indicators; it never asserts complete flow coverage or permission. Other recognized intent declarations remain explicitly unverified occurrences until evaluated by their semantic owners, and existing intent requires a repair review.
+
+**Untrusted-input threat model**
+
+This review covers repository observation, source and contract decoding, CONTROL,
+immutable projections, imported verification, offline portable evidence, stdio,
+candidate evaluation, onboarding, and Migration Governance. It introduces no
+security-policy evaluator, issuer authentication, or general-purpose sandbox.
+
+An attacker may control every repository byte, filename, authored assertion,
+imported report, archive member, proposed change, and repository-local cache.
+Those inputs cannot select trusted approvers, authenticate execution, or authorize
+changes to their own governing base. The installed assessor, trusted host tool
+selection, operating system, and private operational storage are outside that
+attacker's authority. A privileged hostile operating system is unsupported.
+
+**Boundary matrix**
+
+| Input and resource | Required boundary | Failure meaning |
+| --- | --- | --- |
+| Repository files, links, case aliases and special objects | Ordinary-object checks, physical identity, bounded complete inventories, exact reobservation | Reject unsupported objects, drift, collisions or exhausted observation; no partial PASS |
+| JSON contracts, profiles, configuration and records | Byte, depth, token/node and duplicate-key admission before typed owner decoding | Explicit invalid input or RESOURCE_LIMIT; never silently truncate |
+| Rust source and test inventory | Bounded source-unit admission before existing frontends; no macro or build execution | Unsupported/exhausted source remains unevaluable |
+| XML and SARIF reports | Bounded events, attributes and records; no DTD, external resource retrieval or inferred execution | Imported observations remain distinct from authenticated provider evidence |
+| ZIP assurance bundles | Bound central-directory allocation before ZIP decoding; qualified compression only; retain one container; never extract | Unsupported archive, resource exhaustion, digest or graph failure cannot confer assurance |
+| Evidence DAGs, descriptors, current pointers and caches | Exact content, subject, context, authority, schema and dependency bindings | Missing, stale, corrupt or ambiguous evidence remains non-favorable |
+| External executables | Trusted host selection outside candidate control, absolute tool identity and bounded supervision | No project-controlled search-path executable on read-only operations |
+| Candidate policy, grant references and receipts | Original-state AUTHORITY port and exact proposal binding | Local assertions and unsigned records are not validated grants |
+| Migration paths, staging and recovery | Existing leases, same-volume ownership, journaled pre/postimages and independent final reconciliation | Preserve independent edits; hold certification during incomplete migration |
+| Local stdio clients | Version negotiation, typed parameters, bounded frames/pages, cancellation | No network listener, web origin or editor-specific authority is implied |
+
+**Supported concurrency and durability**
+
+Cooperative Fortress writers use the established physical-identity lease. External
+edits are checked at capture, mutation and publication boundaries. Observed drift
+or an unknown object is rejected. This is not a claim to detect every transient
+change by an adversary able to swap filesystem objects between system calls.
+Abrupt termination of a standalone verifier parent requires host process-tree supervision; ordinary failure cleanup owns only the reviewed consumer child, which never spawns descendants. Migration recovery qualifies process crashes and verified known images. It does
+not promise cross-file atomicity, arbitrary power-loss durability, or rollback
+success without byte verification.
+
+**Review and requalification**
+
+Every discovered boundary defect requires an owning-Module repair and retained
+reproducer. Qualification binds exact source and tested interfaces; it is not
+issuer authentication or proof that all possible attacks were enumerated.
+PERF, ADMISSION, IDE, HOSTS, DISTRIBUTE, EXTEND and RELEASE must rerun these controls
+when changing adapters, quotas, process admission, schema retrieval, storage,
+grant provenance or physical-path behavior. Stress costs are observations;
+explicit resource-safety limits remain enforced requirements.
+
+**Enforced admission and protected resources**
+
+The protected resources are host files outside the selected repository, current
+source and authority bytes, immutable historical evidence, external grants,
+execution-local staging and rollback material, retained memory and disk, process
+handles, and the truthfulness of current certification. Host-installed code and
+tool selection must be protected independently from repository contributors.
+Changing the assessor cannot supply its own original-policy approval. Registered execution authorizes an operation and bounds its supervision; it does not restrict arbitrary syscalls. Hostile project code requires independently supplied host isolation, which Fortress does not implement or claim. Documented
+GitHub protection is not evidence that provider rules are actually enforced.
+
+| Boundary | Operational limits and supported behavior |
+| --- | --- |
+| Ordinary inventory | 100,000 files, 200,000 entries, 1 GiB hashed content, 32 MiB aggregate path bytes, depth 128; explicit caller budgets may be smaller |
+| Manifest inventory | The same entry/path/file/content/depth admission, with explicit barriers for unsupported objects; no link traversal |
+| Shared Rust JSON wire | 512 MiB, 16 million global tokens including keys, depth 96, 32 MiB encoded single token; typed owners retain narrower limits |
+| Python operational records | The same bounded, reparse-rejecting ordinary inventory and 1 GiB aggregate source admission; bounded ordinary reads up to 512 MiB. V2 permits only registered external semantic output to be hashed and copied as opaque streams up to 1 GiB each with 64 KiB scratch and a 2 GiB aggregate projection limit; selection/manifest/certificate/journal records have narrower 4 MiB admission; metadata and handle identities are rechecked |
+| Rust/TOML source frontends | 4 MiB per source unit; TOML retains its dependency recursion guard without the unbounded feature. Rust has depth 128, comment nesting 128, 256 operators or recursive keywords between structural boundaries, 512 angle openers per uninterrupted syntax region and angle depth 128; arrows do not close generic accounting and const blocks retain their enclosing angle depth, while independently closed declarations renew the region. Early Rust rejection invalidates an enabled resident parser epoch, preserves the typed resource failure and cannot publish a generation; conservative admission may reject otherwise valid large/complex Rust |
+| Canonical Markdown | 4 MiB input, one million events, emitted nesting 128, 32 MiB conservative retained allocation units; exhaustion produces an explicit documentation finding or reader error |
+| Offline JSON consumer | 32 MiB per artifact, depth 64, two million global tokens; strict duplicates, finite numbers and public JCS rules |
+| ZIP container | 128 MiB compressed/expanded total, 130 members, 128 KiB central metadata, 32 MiB per member, expansion ratio at most 1,000; only single-disk non-ZIP64 stored/deflated ZIP, without prefixes; never extracted |
+| XML provider | Existing 64-level, million-event, 256-attribute, 65,536-byte attribute admission; no DTD or external entity retrieval |
+| Query stdio | Existing 65,536-byte request, 1 MiB response and 200-record page bounds, typed parameters and cancellation; formatting loaded results never starts source analysis |
+| Embedded verifier | Absolute host interpreter with bounded 256 MiB pre/post content and native identity checks, isolated Python, 180-second execution budget and 1 MiB per output pipe; failure kills and reaps the owned child |
+
+These are operational allocation/count budgets, not claims about exact allocator
+RSS, worst-case latency or a general operating-system sandbox. Existing SESSION,
+provider, candidate and migration budgets continue to apply. Resource rejection
+is never partial success. Outer trusted hosts must retain their own process,
+volume and memory supervision, especially on machines unable to admit the
+largest supported canonical projections.
+
+Windows ordinary-file admission uses retained native volume/file identity,
+reparse metadata rejection and `FILE_FLAG_OPEN_REPARSE_POINT`. Unix ordinary
+file admission uses no-follow/nonblocking opens and device/inode identity;
+directory admission uses no-follow directory handles. Case-colliding inventories
+are rejected rather than choosing a favorable candidate. Native identity stays
+machine-local and does not change portable semantic or historical digest inputs.
+Windows junction and case aliases are exercised locally. Linux filesystem,
+process, public-consumer, storage, transaction recovery, candidate/onboarding,
+authority, provider and read-only query controls run on the exact hosted revision.
+Hosted job deadlines are execution budgets; no latency, speedup or stress timing
+is a certification criterion. Other platforms,
+filesystems without qualified native identities, arbitrary network/device roots,
+and hostile unmediated filesystem writers are not advertised as qualified.
+
+**Boundary failure modes and regression controls**
+
+| Reviewed issue | Disposition and owning regression |
+| --- | --- |
+| JSON/ZIP admission after library allocation | Repaired before decoding; `security_controls.py` decoder spies and global/depth budgets; strict wire mutation and admission tests |
+| ZIP inventory and member reads from separately opened containers | Repaired with one retained handle and before/after identity, size and modification checks; resize and single-open controls |
+| Reparse repository roots and weak read identity | Repaired in Repository Observation; native same-file checks reused by OPS, MIGRATE, providers, queries and Snapshot Governance; `security_boundaries` retained-identity and junction controls |
+| Operational unbounded JSON/file reads | Repaired in certificate and storage adapters through `bounded_io.py`, including explicit reparse-root and bounded inventory admission; duplicate, nesting, non-finite, preallocation and record tests; unchanged storage/recovery corpus remains mandatory |
+| Recursive Rust input and expanding Markdown | Preflight resource admission before existing frontends, bounded Markdown event/retention handling; literal/comment/type/operator controls and explicit resource failures |
+| Terminal/direction controls in findings and inspection fields | Escaped at readable field rendering and streaming CLI diagnostics, covering all 12 Unicode 18.0 Bidi_Control characters including Arabic Letter Mark; machine values and source identities remain unchanged. Both presentation regressions exercise the complete set from the [Unicode property list](https://www.unicode.org/Public/18.0.0/ucd/PropList.txt) |
+| Repository-local interpreter and unbounded child output/wait | Absolute host selection checks physical directory ancestry, embedded isolated consumer, bounded pipes/deadline and owned-child cleanup; CLI shadow/output/deadline controls |
+| RUSTSEC-2026-0414 and RUSTSEC-2026-0433 | Applicable high-severity `Options::all()` wikilink defects repaired by pinning pulldown-cmark 0.13.6; exact sibling-event and nested-image regressions; scanner rerun retained separately |
+| Yanked yoke-derive 0.8.3 | Lockfile moved to 0.8.4; dependency scanner observation is diagnostic and not authenticated provider execution evidence |
+| Wrong-subject/replayed imports and forged approvals | Existing provider normalization, exact execution freshness, AUTHORITY and candidate/migration adversarial tests remain mandatory; parsing never authenticates execution |
+| Hidden source/output, forged selection, cache and descriptor tamper | Existing CONTROL, artifact-storage, source-fingerprint and resident-cache controls remain mandatory; historical generations are retained and never automatically current |
+| Transaction crashes, cancellation and independent edits | Existing every-write-boundary crash, journal tamper, conflict-preserving rollback/resume, incomplete-application certification barrier and candidate post-write divergence tests remain mandatory |
+
+The independent public controls include deterministic single-byte JSON mutation,
+malformed ZIP end records, unsupported compression, path/case attacks and resource
+admission before decoder allocation. This bounded mutation corpus is targeted
+fuzzing, not evidence of exhaustive language or operating-system coverage.
+
+The dependency review uses the installed cargo-audit scanner and a retained
+RustSec database revision; it does not introduce a vulnerability scanner or
+promote scanner parsing into authenticated execution. The upstream advisories
+are [RUSTSEC-2026-0414](https://rustsec.org/advisories/RUSTSEC-2026-0414.html)
+and [RUSTSEC-2026-0433](https://rustsec.org/advisories/RUSTSEC-2026-0433.html).
+Host executable selection follows the documented absolute-path boundary of
+[Rust Command](https://doc.rust-lang.org/std/process/struct.Command.html).
+Windows native identifiers use the existing qualified WinAPI adapter rather
+than unstable Rust MetadataExt file-index APIs.
+
+**Qualification record and downstream integration**
+
+The canonical issuer preserves every existing gate and adds SECURITY_BOUNDARIES while retaining the registered `fortress-complete-local-v1` selection family. Historical certificates remain claims about their recorded source and gate manifest; they do not assert the new `security_qualification` v1 controls. Current source verification requires the complete 34-gate manifest. No parallel selection context, certificate-format reinterpretation or historical rewrite is introduced.
+After all 34 gates pass against unchanged exact source, it emits
+`security_qualification` v1 into an exclusively owned OPS retained-evidence
+allocation. The record names its quality-certificate source-fingerprint domain (distinct from native semantic subject identity), required gates, actual host versions,
+control-report digest, threat-model digest and unsupported threats. Its identity
+is SHA-256 over sorted compact ASCII JSON excluding `record_id`; this schema
+admits no floating-point values. The public reader requires a separately supplied
+exact source and complete required-gate list. Integrity verification cannot prove
+that tests actually ran, establish issuer authenticity, confer a grant, or make
+a historical record current. A record created before final generation publication
+is insufficient without the corresponding successful exact-source certificate
+and verified publication.
+
+No new authoritative store or registry is introduced. Historical CONTROL
+selection and portable assurance semantics are unchanged. Status, doctor,
+read-only comparison, imported-bundle verification and ordinary unprotected
+inspection do not need external grants. Explicit test/provider execution remains
+registered and host-authorized; discovery never runs Cargo, build scripts,
+procedural macros, repository providers or configuration-defined commands.
+
+PERF may change implementation strategies only after proving identical canonical
+outputs and retaining all resource controls. ADMISSION, IDE and HOSTS must carry
+original authority, source/context and grant provenance, preserve cancellation,
+respect stdio quotas, and prevent project-controlled executable selection.
+DISTRIBUTE and RELEASE must package the reviewed consumer and admission helpers,
+keep integrity distinct from authenticity and requalify the actual delivered
+adapters. EXTEND must admit each new parser/provider through these controls.
+None may substitute an unsigned qualification record for provider enforcement,
+external approval, execution freshness or actual-state certification.
+
+**Go observation**
+
+The test declaration mode separately pins its worker and requires an explicit
+Go 1.22 test context. It revalidates both selected and excluded source before
+publication. It reports syntax and locations without admitting runner or
+execution evidence.
+
+The optional scalar body mode uses the same closed original source capture and
+retains its exact source manifest in the evaluation key. The scope includes
+the selected native producer and target. Revalidation precedes publication.
+
+**Go body domains**
+
+Derives upper bounds for admitted Go scalar return values by interpreting typed
+Program Semantics bodies with the shared Semantic Analysis domain engine.
+Report entries align with the original body rows by occurrence index and keep
+the exact binding when available. Integer bounds and exclusions retain their
+signed decimal spelling for canonical JSON. An unavailable body or inference
+retains its own reason without a domain.
+
+**Python observation**
+
+Accepts one physical repository path and one selected ordinary Python source entry. Original Snapshot Governance prepares existing authority without constructing a PSM. The exact EvaluationKey binds that original manifest and authority to a Python lexical context containing the selected source path, observation mode, grammar and pinned producer. An explicit trusted host receives the request and immutable file bytes. Source Architecture validates the compile-only reply; Snapshot Governance refuses stale snapshots, directory substitution, and replies bound to a different or hypothetical view before publication. Absent project authority remains the existing observed absence; malformed, ambiguous or exclusion-bearing authority prevents dispatch.
+
+The library starts no process, writes no source and makes no execution, semantic proof, or certification decision. Ordinary audit, discovery, query, and candidate evaluation do not call this entry point. Physical revalidation supplies a bounded observation check and is separate from transaction ownership and execution custody.
+
+The explicit Go module entry point in [go_observation.rs](_code/go_observation.rs) binds the pure-Go module to the same complete immutable physical source and original authority as the other native observations. It revalidates the whole source and directory before publishing. The callback receives only admitted bytes and uses the trusted host's separate pin.
+
+The explicit v4 Go workspace entry point reuses the exact physical capture and pinned worker boundary. It selects member module identities from a root `go.work`, verifies a cross-module package graph through Program Semantics, and revalidates original source before publication. Its dependency entry point sends verified cross-module import sites through shared Implementation Observation and authored Module ownership, retaining missing or ambiguous authority as unavailable. A retained native source capture allows the selected ordinary audit to verify the same physical source after evaluation. Progress is not yet populated by this receipt.
+
+The scalar entrypoint in `python_observation.rs` uses the same physical source
+capture. It verifies the trusted subject digest before dispatch, consumes the
+shared native body admission, and revalidates the captured bytes and directory
+after optional conservative domain inference. The result retains the exact
+subject scope with independent original authority.
+
+The static import action reuses the same scoped lexical exchange. The ordered
+analysis-only root selection has its own independently supplied digest, which
+enters the evaluation key. The owner binds the resolver's configuration to
+that exact source and context. Compiler and inventory limitations retain the
+preceding lexical observation. Publication revalidates the complete physical
+source and original authority inputs.
+
+Ordinary ownership inspection and Source Artifact Model compilation include
+observed Go and Python files selected by an unambiguous authored logical Module
+binding. These artifacts use their exact project-relative location as the
+owner location because separately bound files may have identical basenames.
+The artifact model records extension-based language attribution and its
+profile status. Rust analyzer input and symbol ownership remain scoped to the
+existing Rust and Cargo resolution. Changing a native file invalidates its
+artifact projection through the exact file dependency.
+
+The explicit Go module dependency view obtains the complete occurrence ownership
+relation from the same original source and CCG used to seal the worker request.
+The Go package selection retains its closed native layout scope, including explicit
+canonical code paths. Logical selectors retain precedence over physical Module
+containment. The view preserves
+the native response and attaches a scoped
+Implementation Observation projection. The full physical view is revalidated
+after the report is assembled and before its publication.
+
+**Python dependencies**
+
+The explicit dependency intent modes reuse positive edge classification from
+Architecture Evaluation. They require a complete unambiguous original CCG
+from the same physical capture and retain its digest. Unavailable inputs
+produce an explicit comparison state. The observational result preserves
+the distinction between closed Go import resolution and scoped Python
+static lookup. It does not issue findings or application assessments.
+
+**Go fs observation**
+
+Binds the exact native Go call observation to original physical source and
+the separately verified installed standard-library recipe. It uses the
+existing Operation Summary catalog to project scoped positive lower facts.
+Unknown context, effects outside the scope, and runtime execution remain
+explicit. The original physical view is revalidated before publication.
+
+**Go workspace observation**
+
+Use the separate Go bound-call observation to retain exact compiler-resolved
+targets from an ordinary closed package. It binds one physical source view,
+original authority, caller, declaration and producer. Call evaluation and
+unsupported target bodies remain distinct from source resolution.
+
+A finite Go call return inspection selects an exact occurrence from the current
+bound-call report. It admits the same source, context, original authority and
+worker evidence before composing the selected dependency closure. Changes to
+those inputs require a fresh occurrence selection.
+
+The local Python call return inspection selects its Boolean input premises
+from the existing trusted scalar registration. The finite result carries
+the selected source, context, original authority and worker response digest.
+The same interpreter handles closed Go and Python scalar call tables.
+
+
+Retained Go and Python candidates can attach a separate finite call return
+model. The selected original and proposed identities remain visible with
+the native reply digest. Existing candidate cancellation, cross-client
+isolation, input revalidation and release checks apply to both inspection
+editions.
+
+For an explicitly selected native program return assessment, the original
+Contract Coherency Graph supplies return-contract territories and the original
+source resolver supplies the same declared owner used by single-callable
+comparison. Both entry points use the same bounded canonical reader and
+comparison. The batch parses the captured documents once, preserves the
+observed, missing, ambiguous and invalid dispositions per slot, and
+revalidates source after analysis. A bound follows the selected static
+language premises. Canonical findings, runtime execution and certification
+remain outside this assessment.
+
+Program composition retains the ordinary Rust preparation only when selected.
+It prepares Rust and native inputs from the same original immutable view and
+authority, passes the Rust preparation to the ordinary analyzer, and checks
+the source again after assembly. Consumers receive the original Rust model
+and the exact selected native bodies together. Both components retain their
+declared coverage and individually bound producer contexts.
+
+The composed local call inspection runs the existing pinned Go and Python
+closure collectors over the selected original capture. It retains each
+finite evaluation only with its exact admitted root and matching source and
+authority. One ordinary Rust model accompanies the selected native results.
+Unavailable dependencies remain explicit, and source freshness is checked
+after assembly.
+
+Information-flow composition uses the same admitted native callable selection
+and canonical Rust flow evaluator over one retained original capture. Direct native
+data edges, observed inputs to conditions and finite returned-value comparisons
+retain separate coverage and exact occurrence references. A separately selected
+Python Boolean parameter model has its own lexical identity and carries no
+claim about actual parameter types or calling conventions. A source edit invalidates
+the composition. The native rows carry no classified sink proof or cross-language
+propagation conclusion.
+
+Composed environment inspection shares the original source and declared
+Module ownership lookup for explicit Go and Python environment receipts.
+The existing installed-governance and Operation Summary paths produce each
+member. The ordinary Rust analysis uses the same immutable captured
+preparation. Original source and authority checks prevent reusing a
+member from another source state. Each receipt retains its supported
+scope and whole-native-operation effects remain unestablished.
+
+The selected v5 Go workspace audit and PSM compiler use the same stabilized original source, pinned host, native ownership resolution, and positive implementation edges. The v7 PSM adds the verified Go graph before downstream analysis. Existing Rust-only semantic analyzers still treat Go effects, contracts, information flow, and behavior as unsupported; this graph alone does not authorize Go certification.
+
+An authored-workspace Go test observer derives one package directory from strict captured `go.work`/`go.mod` membership and admits the package's exact files to the pinned test declaration worker. It supports test-only directories while revalidating complete physical source. A separate pinned native listing must prove package closure and selected test files before execution evidence can be governed.
+
+Repository Certification verification bindings now resolve Test IDs and Testing Module ownership against the CCG's own observed Test facts. The current ordinary repository preparer still supplies Rust facts; a Go-aware preparer must compile the source-bound Go facts into that CCG before ordinary Go certification can use this shared binding route.
+
+A separate repository Go CCG preparation takes the independently selected native Go Test declarations, exact Certification source identity, physical Snapshot SourceView and authored authority. It rechecks every declaration file digest against current ordinary source, validates the complete governed inventory, and compiles the same shared CCG with the project logical Modules. A live four-package workspace verified identity equality and source-drift refusal. This prepares Go CCG facts; ordinary Snapshot/Certification orchestration has not yet selected this graph.
+
+Shared Testing Boundary and Test Traceability evaluation now counts the source-observed Tests admitted to the compiled CCG. The ordinary Rust path retains Rust-only missing-ID diagnostics; a Go evaluator input can omit Rust Test facts and use the same CCG-based rules. An absent CCG Test observation is unsupported, not a successful empty inventory. The Go-path CCG fixture and existing Rust boundary/traceability regressions cover this shared rule boundary. Ordinary Go repository orchestration and the remaining program semantics still require integration.
+
+**Security qualification and authored threat model**
+
+Version 2 binds the threat model to this authored README. Historical version 1 records retain the former companion path. An exact digest cannot substitute for a review of the threat assumptions.
+
+Defines the exact-source boundary qualification record, required gate identities, tested host, source/control/threat-model digests and explicit unsupported threat classes. A digest establishes integrity only. External grants, current-state certification, issuer authentication and provider-enforced protection remain separate facts. No repository-local record is accepted as approval.
+
+**projection materialization schema v1**
+
+Defines a completed external static-projection set, exact certification-domain subject, bounded member byte identities and separate phase observations. Completion requires all members and source reobservation. Static construction establishes neither execution nor certification nor producer authentication. Restoration additionally checks the selected source-bound certificate and two independent cold sets before publishing disposable materializations.
+
+**projection materialization schema v2**
+
+Select V2 only when a registered external semantic projection exceeds 512 MiB. Stream its complete canonical bytes for hashing and copying, bounded to 1 GiB per external projection and 2 GiB across the set. V1 and tracked member limits remain unchanged. No additional JSON parsing, execution or certification authority follows from this storage version.
+
+**performance qualification schema v1**
+
+Defines the JCS-addressed, exact-source derivative record referencing the existing certificate, workload manifest and retained observations. Independent-cold and unfiltered population claims require explicit references for all three registered populations. Integrity is distinct from authenticated provenance, execution verification and reevaluated semantic correctness.
+
+**dependency intent schema v1**
+
+Defines the explicit comparison of exact positive native dependency evidence
+with independently resolved original CCG relationships. The report retains
+the existing Go or Python dependency observation and the compared graph
+digest. Unavailable native evidence or original intent has an explicit
+disposition. Scope covers observed edges and uncertainty.
+
+**native call ownership v1**
+
+Binds an admitted native call topology to the original source, authority,
+and logical Module owners. Each site retains its exact call reference and
+both endpoint ownership dispositions. Known cross-Module dependencies
+use the existing scoped CCG comparison. The source-level scope leaves
+runtime execution, absence and certification unestablished.
+
+**native call sensitivity v1**
+
+Defines the actual-source finite Boolean return-sensitivity report for Go and
+Python. A complete report contains an exact occurrence, the retained dependency
+occurrences, and one parameter comparison per declaration. Zero parameters
+yield one valuation and an empty comparison list. Incomplete closures retain
+an explicit reason and omit parameter outcomes. Reasons use the established
+native diagnostic bounds.
+
+**python env policy v1**
+
+Registers the optional authored policy projection over the closed lookup. It retains the exact original owner and contract identity when available. A present policy binds the effect registry and pairs each decision's target identity with its target kind. An absent policy carries no decision or registry binding. The nested lookup receipt keeps actual execution unresolved, and the policy rows have no application authority.
+
+## Constraints
+
+Compare calls only under compatible selection and binding graphs. An unavailable body cannot establish a leaf. A candidate prediction always belongs to its recorded original and hypothetical target, even after similar changes reach the repository.
+
+Ordinary execution owns process-local analysis. An explicit resident coordinator additionally owns a leased runtime workspace, a dedicated parser/cache worker and immutable generation handles. Reader pins retain their resource permits independently; operational registry/journal state remains external to watched source and canonical semantic identities.
+
+Exact [hypothetical evaluation](#semantics) reuses canonical evaluation and existing comparison/authorization boundaries. Isolated proposals bind full physical inventories and remain PROPOSED; read-only post-write reconciliation requires exact actual agreement and independently established permission/execution before an actual conclusion. MIGRATE exclusively owns source writes, recovery and receipts. RPC v5 inspects only explicitly loaded immutable proposals.
 
 No wall-clock, cache location, or absolute path enters snapshot, CCG, Intended BFG, PSM, semantic-analysis, state/effect, semantic-conformance, information-flow, environmental, Realized BFG, or quality-certificate identity; repository mutation is rejected when observed bytes diverge; governed analysis products are each compiled from one exact snapshot; unimplemented or claim-not-evaluable rules remain UNSUPPORTED; a rule without a governed subject is `NOT_APPLICABLE`, never PASSED, and carries a stable reason when known; missing project authority is MISSING rather than PASS; undeclared Module policy is not applicable rather than permitted; unmodeled behavior and unknown program, information-flow, environmental, semantic-conformance, or behavioral-realization semantics are not reported as passing proof; findings never redefine rules; diagnostics never alter PASS or FAIL; audit output never claims runtime trace evidence, verified behavior, or release certification. Repository observation may precede governance resolution, but certification still requires exact authored authority and strict conformance. The local certificate binds every authoritative repository input, the complete derived-artifact registry, exact generated digests and byte sizes, tracked evidence bytes, and every passing gate. Locally materialized bulk bytes are addressed by the recorded source fingerprint; their absence is MISSING and prior-subject bytes are STALE, while lightweight certificate verification relies on durable digest evidence rather than undocumented cache state. Its digest stamp does not authenticate its issuer. Stabilization is an optimistic content protocol rather than a filesystem lock, so a malicious host or a transient mutation reverted to identical bytes remains outside its trust guarantee.
 

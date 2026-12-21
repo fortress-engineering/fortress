@@ -1438,6 +1438,10 @@ fn check_go_command_selection() {
         .expect("command selection");
         result.model().artifacts()[0].profile().clone()
     };
+    assert_eq!(
+        compile("1.0.0-draft.5", path, &[command]).archetype_id(),
+        Some("GO_COMMAND_SOURCE")
+    );
     let content = "1.0.0-draft.4";
     assert_eq!(
         compile(content, path, &[command]).archetype_id(),
@@ -1456,7 +1460,7 @@ fn check_go_command_selection() {
     );
     for refused in [
         compile("1.0.0-draft.2", path, &[command]),
-        compile("1.0.0-draft.5", path, &[command]),
+        compile("1.0.0-draft.6", path, &[command]),
         compile(content, path, &[workspace, command]),
         compile(current, "_code/other.go", &[command]),
         compile(current, path, &[workspace, command]),

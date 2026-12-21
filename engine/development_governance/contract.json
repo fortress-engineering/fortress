@@ -1,6 +1,6 @@
 {
-  "$schema": "urn:fortress:schema:v2:module-contract",
-  "schema_version": 2,
+  "$schema": "urn:fortress:schema:v8:module-contract",
+  "schema_version": 8,
   "id": "AF-DEVELOPMENT-GOVERNANCE-0001",
   "display_name": "Development Governance",
   "provides": [
@@ -88,5 +88,10 @@
       ]
     }
   ],
-  "behavior": []
+  "behavior": [],
+  "file_responsibilities": {
+    "application_authority.rs": "Non-transferable application permission handles preserve existing protected decisions and grants. Narrow first-intent establishment requires no prior protected authority and creation-only exact intent; empty source changes assert no semantic success.",
+    "authority.rs": "Versioned public contracts and deterministic evaluation.",
+    "decision.rs": "Versioned public contracts and deterministic evaluation."
+  }
 }

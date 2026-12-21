@@ -18,12 +18,28 @@ Two potential operation families, pure instructions, explicitly unknown instruct
 
 Rust parsing, Fortress evaluator imports, arbitrary source-language inference, application evidence, runtime execution assertions, file access, process execution, human adjudication, population accuracy and general control/data-flow qualification.
 
-## Relationships
+## Rationale
 
-This Module has no provider dependencies. Its local Testing boundary verifies literal protocol truth independently of the Fortress implementation.
+The Semantic Reference Oracle keeps its pure interpreter separate from verification of the locally owned Feature.
 
-The native reference-library package exposes this capability to the parent qualification driver and local tests. Consumers import the package surface rather than traversing its implementation files.
+The child consumes the parent capability through its explicit dependency and supplies local requirement evidence without changing the qualification protocol or expected answers.
 
-## Guarantees
+## Semantics
+
+The test-owned driver calls the pure reference port before requesting candidate observations. Independent literal unit controls also exercise the interpreter. No fixture operation is executed by this Module.
+
+The Semantic Reference Oracle owns its package metadata under the shared workspace version and toolchain constraints.
+
+The library exports only its pure primitive interpreter. Its local Testing module consumes this native surface without cross-Module file imports. The package has no Fortress evaluator dependency.
+
+## Constraints
+
+Only integer and boolean values participate; the interpreter retains no state and performs no I/O.
+
+Unknown instructions have an unknown effect upper bound. Invalid dispositions or effect selectors are invalid policy, missing support is not evaluable, and absent executable subject is nonapplicable. These states never become favorable absence evidence.
+
+The manifest resolves its library and local test roots exactly and remains a member of the declared workspace. Package metadata does not assert that tests ran or that any application conforms.
+
+Changes to the library surface, toolchain or interpreter require the qualification protocol's current source and oracle bindings to be renewed.
 
 Identical primitive inputs produce identical reference outputs. A sufficient positive survives an unrelated unknown instruction; absent policy and ALLOW never prove absence; zero source support never produces a favorable negative. Only an independently supported production witness permits blocking in this restricted reference table.

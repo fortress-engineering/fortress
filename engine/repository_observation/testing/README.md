@@ -18,21 +18,20 @@ Rust verification logic and direct JSON records providing evidence for the immed
 
 Ancestor, sibling, or descendant Feature requirements; persisted runtime repositories; project ownership meaning; snapshot stabilization; and normative observation policy.
 
-## Relationships
+## Semantics
 
-### [Engine](../../README.md)
+**native cases**
 
-**Types:** `depends_on`
+Preserves two independently recorded physical inventories with five files
+each. The Go tree contains a module, workspace, implementation, test source,
+and empty asset. The Python tree contains a project manifest, nested package
+and implementation, test source, and empty asset. The fixture retains the
+frozen original byte inventory digest, per-file sizes and SHA-256 identities,
+expected exact manifest and immutable view identities, and a same-size
+source change for each ecosystem. CLI artifact modeling and semantic analysis
+have separate qualification evidence.
 
-Executes as a separate Rust test crate through the Engine package facade while proving the narrower parent-owned Feature.
-
-### [Repository Observation](../README.md)
-
-**Types:** `depends_on`, `verifies`
-
-Exercises the parent observation boundary across stable, excluded, and nested repository cases.
-
-## Guarantees
+## Constraints
 
 Temporary repositories are isolated, fixtures are deterministic, and no runtime material becomes governed source.
 

@@ -18,20 +18,14 @@ Black-box proof and neutral lifecycle contract vectors with stable synthetic ide
 
 Claim truth, trust in an evidence producer, certification decisions, and historical state comparison.
 
-## Relationships
+## Semantics
 
-### [Engine](../../README.md)
+Cargo runs the explicit `proof_contract` integration target against synthetic evidence identities, proof graphs and neutral lifecycle records.
 
-**Types:** `depends_on`
+## Constraints
 
-Supplies the composed public Rust facade exercised by these tests.
+All fixtures are process-local and deterministic.
 
-### [Finding Model](../README.md)
-
-**Types:** `depends_on`, `verifies`
-
-Owns the proof shape and the Feature verified by this direct Testing child.
-
-## Guarantees
+Any accepted malformed graph or rejected valid graph fails its owning Test ID.
 
 Each declared Test ID is deterministic and does not infer favorable claim judgment from structural support alone.

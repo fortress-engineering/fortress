@@ -18,20 +18,14 @@ It includes positive and negative generic external-operation fixtures spanning s
 
 It excludes product capability ownership, provider-specific API knowledge, source reparsing, chaos-test execution, and certification claims.
 
-## Relationships
+## Semantics
 
-### [Engine](../../README.md)
+Cargo invokes the explicit environmental_semantics target against synthetic PSM-backed contracts and the live Fortress repository.
 
-**Types:** `depends_on`
+## Constraints
 
-Provides the composed library surface used by the verification executable.
+Fixtures use deterministic process-local semantic models and do not persist mutable test state.
 
-### [Environmental Semantics](../README.md)
-
-**Types:** `depends_on`, `verifies`
-
-Provides the exact parent capability and Feature boundary exercised by this Testing Module.
-
-## Guarantees
+Any contract, outcome, retry, duplicate, recovery, finding, scenario, coverage, determinism, or freshness mismatch fails its mapped test.
 
 Fixtures remain deterministic, parent-local, mapped to one requirement each, and never treat unknown external behavior as passing evidence.

@@ -18,20 +18,16 @@ Forged approvals, changed trust, uncertain evidence, assessor qualification and 
 
 Real provider administration and signing.
 
-## Relationships
+## Semantics
 
-### [Development Governance](../README.md)
+Independently assigned from S7 and the AUTHORITY truth table, without deriving expected decisions from the producer.
 
-**Types:** `depends_on`, `verifies`
+Five distinct unsuccessful authorization states all retain an authorization requirement. Unknown knowledge and unavailable services cannot approve a protected transition.
 
-Verifies parent requirements.
+## Constraints
 
-### [Engine](../../README.md)
+Controlled fixture grants are process-local test inputs, never real external approval. These cases qualify software behavior rather than provider protection configuration.
 
-**Types:** `depends_on`
-
-Provides the public test interface.
-
-## Guarantees
+Retain version 1 expectations when adding trust mechanisms. No performance thresholds are certification criteria.
 
 Fixture grants are not production evidence.
