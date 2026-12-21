@@ -123,6 +123,9 @@ fn list_tools(candidates: bool) -> Value {
         tools.push(tool("fortress_docs",
             "Check Draft.5 documentation, preview operations or request a sync plan for review. Submit a reviewed plan through fortress docs sync. This connection cannot authorize writes.",
             &json!({"type":"object","additionalProperties":false,"required":["mode"],"properties":{"mode":{"enum":["check","preview","sync"]}}})));
+        tools.push(tool("fortress_plan_canonical",
+            "Discover an automatic physical Draft.5 migration on the loaded repository. Standalone Rust crates are supported for initial relocation. Review the exact proposal before authorized application. An unchanged result covers structural checks only. No writes or project execution.",
+            &json!({"type":"object","additionalProperties":false})));
     }
     json!({"tools":tools})
 }
@@ -156,7 +159,10 @@ fn execute(
     }
     if matches!(
         call.name.as_str(),
-        "fortress_candidate_base" | "fortress_evaluate_candidate" | "fortress_docs"
+        "fortress_candidate_base"
+            | "fortress_evaluate_candidate"
+            | "fortress_docs"
+            | "fortress_plan_canonical"
     ) && let Some(storage) = storage
     {
         return match candidate(&call.name, call.arguments, root, storage, workspace, cancel) {
@@ -265,6 +271,48 @@ fn documentation_request(
     Ok(result)
 }
 
+fn canonical_request(
+    root: &Path,
+    args: &Value,
+    cancel: &AtomicBool,
+) -> Result<Value, fortress_core::migration_governance::MigrationError> {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    use fortress_core::migration_governance::MigrationError;
+    let error = |code: &str, message: &str| MigrationError {
+        code: code.into(),
+        message: message.into(),
+        transaction_ref: None,
+    };
+    if !args.is_null() && !args.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Err(error(
+            "INVALID_PARAMETERS",
+            "Automatic discovery takes no arguments.",
+        ));
+    }
+    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(error(
+            "CANCELLED",
+            "Discovery cancelled before observation.",
+        ));
+    }
+    let plan = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("fortress-mcp-onboarding".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || discover_canonical_migration(root))
+            .map_err(|e| error("WORKER_UNAVAILABLE", &e.to_string()))?
+            .join()
+            .map_err(|_| error("WORKER_FAILED", "Canonical discovery failed."))?
+            .map_err(|e| error("CANONICAL_DISCOVERY", &e.to_string()))
+    })?;
+    match plan {
+        CanonicalDiscovery::Proposed(proposal) => {
+            serde_json::to_value(proposal).map_err(|e| error("INVALID_PLAN", &e.to_string()))
+        }
+        CanonicalDiscovery::Unchanged(report) => Ok(report),
+    }
+}
+
 fn candidate(
     name: &str,
     args: Value,
@@ -279,6 +327,9 @@ fn candidate(
         message: message.into(),
         transaction_ref: None,
     };
+    if name == "fortress_plan_canonical" {
+        return canonical_request(root, &args, cancel);
+    }
     if name == "fortress_docs" {
         return documentation_request(root, &args);
     }

@@ -30,6 +30,10 @@ impl Client {
     }
 
     fn launch_mode(previews: bool) -> Self {
+        Self::launch_fixture(previews, false)
+    }
+
+    fn launch_fixture(previews: bool, standalone: bool) -> Self {
         let owned = std::env::temp_dir().join(format!(
             "fortress-agent-test-{}-{}",
             std::process::id(),
@@ -40,17 +44,19 @@ impl Client {
         fs::create_dir(&root).unwrap();
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("src/lib.rs"), b"pub fn fixture() {}\n").unwrap();
-        fs::write(root.join("fixture.txt"), b"reviewed bytes").unwrap();
-        fs::write(
+        if !standalone {
+            fs::write(root.join("fixture.txt"), b"reviewed bytes").unwrap();
+            fs::write(
             root.join("Cargo.toml"),
             "[package]\nname = 'agent_transport_fixture'\nversion = '0.1.0'\nedition = '2024'\n",
         )
         .unwrap();
-        fs::write(
+            fs::write(
             root.join("build.rs"),
             "fn main() { std::fs::write(\"forbidden-build-marker\", b\"executed\").unwrap(); }\n",
         )
         .unwrap();
+        }
         let mut command = Command::new(env!("CARGO_BIN_EXE_fortress"));
         command.args(["serve", "--mcp"]).arg(&root);
         if previews {
@@ -1151,7 +1157,8 @@ fn installed_mcp_previews_exact_candidate_without_writing_or_claiming_authority(
     client.send(&json!({"jsonrpc":"2.0","id":5,"method":"tools/list"}));
     let listing = client.receive();
     let tools = listing["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 5);
+    assert_eq!(tools[4]["name"], "fortress_plan_canonical");
     assert_eq!(tools[3]["name"], "fortress_docs");
     assert_eq!(tools[1]["name"], "fortress_candidate_base");
     assert_eq!(tools[2]["name"], "fortress_evaluate_candidate");
@@ -1358,4 +1365,42 @@ fn provider_configuration_is_distinct_from_enforcement_and_grants() {
         assert!(result.active_rule_refs.is_empty());
         assert_eq!(result.write_enforcement, "UNVERIFIED");
     }
+}
+
+/// `T-TF-AGENT-INTEGRATION-0001-R01-007`
+/// Fortress requirement: TF-AGENT-INTEGRATION-0001-R01
+#[test]
+fn automatic_canonical_plan_matches_cli_on_an_ungoverned_rust_crate() {
+    let mut client = Client::launch_fixture(true, true);
+    client.initialize();
+    client.send(&call(2, "fortress_plan_canonical", json!({"apply":true})));
+    assert_eq!(client.receive()["result"]["isError"], true);
+    client.send(&call(3, "fortress_plan_canonical", json!({})));
+    let reply = client
+        .messages
+        .recv_timeout(Duration::from_mins(2))
+        .unwrap();
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let plan = &reply["result"]["structuredContent"];
+    assert_eq!(plan["unresolved_choices"], json!([]));
+    assert_eq!(plan["actual_state"], false);
+    client.close();
+    let native = Command::new(env!("CARGO_BIN_EXE_fortress"))
+        .arg("init")
+        .arg(&client.root)
+        .args(["--mode", "automatic", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        native.status.success(),
+        "{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(
+        &serde_json::from_slice::<Value>(&native.stdout).unwrap(),
+        plan
+    );
+    assert!(client.root.join("src/lib.rs").is_file());
+    assert!(!client.root.join("_code").exists());
+    assert!(!client.root.join("contract.json").exists());
 }

@@ -111,6 +111,59 @@ fn initial_readme_is_creation_only_and_does_not_complete_authored_intent() {
         authored.as_bytes()
     );
 }
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-031`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_discovery_moves_standalone_rust_and_rechecks_physical_authority() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let source = "pub fn value() -> u8 { 7 }\n";
+    let fixture = Fixture::new(&[("src/value.rs", source)]);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(plan) = discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected initial plan")
+    };
+    assert!(plan.is_ready(), "{}", json(&plan)["unresolved_choices"]);
+    assert_eq!(fixture.files(), before);
+    apply_repository_onboarding(&fixture.root, &plan).unwrap();
+    assert_eq!(
+        fs::read(fixture.root.join("_code/value.rs")).unwrap(),
+        source.as_bytes()
+    );
+    assert!(!fixture.root.join("src/value.rs").exists());
+    let after = fixture.files();
+    let CanonicalDiscovery::Unchanged(result) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected structural repeat")
+    };
+    assert_eq!(result["operations"], serde_json::json!([]));
+    assert_eq!(
+        result["outstanding_readme_explanations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(fixture.files(), after);
+    fs::write(fixture.root.join("unfiled.rs"), source).unwrap();
+    assert!(discover_canonical_migration(&fixture.root).is_err());
+    let native = Fixture::new(&[("value.rs", source)]);
+    let proposal = discover_repository_onboarding(&native.root, &Fixture::options()).unwrap();
+    apply_repository_onboarding(&native.root, &proposal).unwrap();
+    assert!(discover_canonical_migration(&native.root).is_err());
+    for code in [
+        "mod sibling;",
+        "const FILE: &str = file!();",
+        "fn malformed(",
+    ] {
+        let unsupported = Fixture::new(&[("value.rs", code)]);
+        let before = unsupported.files();
+        assert!(discover_canonical_migration(&unsupported.root).is_err());
+        assert_eq!(unsupported.files(), before);
+    }
+}
+
 struct Fixture {
     root: PathBuf,
 }

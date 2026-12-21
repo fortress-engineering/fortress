@@ -315,6 +315,35 @@ fn render_action(
 }
 fn execute(args: &[String], output: &mut impl Write) -> Result<(), String> {
     let parsed = parse_arguments(args)?;
+    if parsed.values.get("--mode") == Some(&"automatic") {
+        use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+        if parsed
+            .values
+            .keys()
+            .any(|key| !matches!(*key, "--mode" | "--format" | "--output"))
+        {
+            return Err(
+                "INVALID_ARGUMENT: automatic discovery derives its inputs from the repository"
+                    .into(),
+            );
+        }
+        let document =
+            match discover_canonical_migration(&parsed.root).map_err(|e| e.to_string())? {
+                CanonicalDiscovery::Proposed(proposal) => render_action(&parsed, &proposal)?,
+                CanonicalDiscovery::Unchanged(report) if parsed.human => {
+                    fortress_core::query::render_inspection_value(&report)
+                }
+                CanonicalDiscovery::Unchanged(report) => {
+                    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())? + "\n"
+                }
+            };
+        return publish(
+            &parsed.root,
+            parsed.values.get("--output"),
+            &document,
+            output,
+        );
+    }
     let proposal = load_review(&parsed)?;
     let document = render_action(&parsed, &proposal)?;
     publish(

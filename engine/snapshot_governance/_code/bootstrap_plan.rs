@@ -27,6 +27,10 @@ use crate::observation::{CandidateChangeSet, SourceView};
 use crate::project::{ProjectConfiguration, SourcePathBinding};
 use crate::state_governance::ComparisonContext;
 
+#[path = "canonical_plan.rs"]
+mod automatic;
+pub use automatic::{CanonicalDiscovery, discover_canonical_migration};
+
 /// Current versioned reviewed repository-adoption record.
 pub const ONBOARDING_PROPOSAL_SCHEMA: &str = "urn:fortress:schema:v2:repository-bootstrap-proposal";
 /// Maximum admitted reviewed record; actual source and mutation limits remain owner-enforced.

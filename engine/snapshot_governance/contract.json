@@ -487,7 +487,8 @@
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-027",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-028",
             "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-029",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030"
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030",
+            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-031"
           ]
         },
         {
@@ -844,6 +845,7 @@
     "bounded_io.py": "Provides operational byte/JSON admission for the installed Python certificate and storage adapters. It retains one ordinary file identity, rejects links, checks complete bounded bytes and source drift, and rejects duplicate keys, excessive nesting, global node exhaustion and non-finite numbers before owner interpretation. It supplies no semantic or approval authority.",
     "candidate.rs": "Composes exact immutable hypothetical evaluation, isolated client buffers, original-authority previews, pre-write validation and read-only actual reconciliation. Reuses SESSION, canonical Snapshot evaluation, State Governance, AUTHORITY and MIGRATE operations; never implements source mutation or transaction recovery. See candidate evaluation.",
     "candidate_native.rs": "Binds a native body inspection to a client-retained hypothetical endpoint. It\nvalidates the exact postimage before compile-only dispatch and preserves the\noriginal and candidate source and authority identities. The report follows\nthe candidate's cancellation and physical freshness checks.",
+    "canonical_plan.rs": "Derive exact reviewed onboarding inputs for supported physical relocations and check repeat discovery against the actual canonical governance profile, filing and documentation observations. Refuse unsupported source layouts and preserve existing authority.",
     "content_records.rs": "Checks JSON records against the exact local schema, with no external retrieval. Record identities must be unique across partitions of one declared collection. Where membership is declared, missing or extra identities fail that collection. Each declared reference resolves against the target Module and collection in the same snapshot. The affected graph follows resolved record paths. External originals retain their exact bytes and source bindings. Reproducible record indexes depend on their selected inputs.",
     "contract.rs": "Projects CCG compilation, supported logical coherency, and README synchronization into canonical CONTRACT-COHERENCY-001 findings.",
     "control_migration.py": "Performs the narrow one-time move of registered active authority and archives exact legacy output bytes as an unselected historical generation while refusing dual, partial, or conflicting state.",
