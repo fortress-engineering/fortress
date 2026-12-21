@@ -201,7 +201,10 @@ fn direct_rust_modules(source: &str, bytes: &[u8]) -> Result<Vec<String>, Bootst
             "UNSUPPORTED_TRANSFORMATION: additional configuration or input at {source}"
         )));
     }
-    let ast = syn::parse_file(std::str::from_utf8(bytes).map_err(invalid)?).map_err(invalid)?;
+    let text = std::str::from_utf8(bytes).map_err(invalid)?;
+    crate::observation::admit_rust(text).map_err(invalid)?;
+    crate::observation::input_retention::preflight_input(text.len()).map_err(invalid)?;
+    let ast = syn::parse_file(text).map_err(invalid)?;
     let mut guard = RelocationGuard::default();
     let mut children = Vec::new();
     for item in &ast.items {

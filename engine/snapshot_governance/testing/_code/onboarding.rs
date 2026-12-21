@@ -245,6 +245,11 @@ fn automatic_rust_relocation_requires_a_closed_direct_module_graph() {
         CanonicalDiscovery::Unchanged(_)
     ));
     assert_eq!(fixture.files(), after);
+    let oversized = format!("fn main() {{ {} }}", " ".repeat(4 * 1024 * 1024));
+    let oversized = Fixture::new(&[("main.rs", &oversized)]);
+    let failure = discover_canonical_migration(&oversized.root).unwrap_err();
+    assert!(failure.to_string().contains("RESOURCE_LIMIT"), "{failure}");
+    assert!(!oversized.root.join("_code").exists());
     for pair in [
         [("main.rs", main), ("other/score.rs", score)],
         [("main.rs", "mod score; mod score;"), ("score.rs", score)],
