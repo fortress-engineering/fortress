@@ -113,32 +113,59 @@ fn inspect_existing(
 }
 
 fn standalone_rust(files: &BTreeMap<String, Vec<u8>>) -> Result<OnboardingOptions, BootstrapError> {
-    let mut inputs = files
+    let mut candidates = BTreeMap::new();
+    let mut referenced = std::collections::BTreeSet::new();
+    for (source, bytes) in files
         .iter()
-        .filter(|(path, _)| path.as_str() != "README.md");
-    let (source, bytes) = inputs
+        .filter(|(path, _)| path.as_str() != "README.md")
+    {
+        let children = direct_rust_modules(source, bytes)?;
+        for child in &children {
+            if !files.contains_key(child) || !referenced.insert(child.clone()) {
+                return Err(invalid(format!(
+                    "UNRESOLVED_MODULE: missing or multiply owned {child}"
+                )));
+            }
+        }
+        candidates.insert(source.clone(), children);
+    }
+    let mut roots = candidates.keys().filter(|path| !referenced.contains(*path));
+    let root = roots
         .next()
-        .filter(|(path, _)| Path::new(path).extension().is_some_and(|ext| ext == "rs"))
-        .ok_or_else(|| invalid("UNSUPPORTED_TRANSFORMATION: expected a standalone Rust crate"))?;
-    if inputs.next().is_some() {
+        .ok_or_else(|| invalid("UNRESOLVED_MODULE: no crate root"))?;
+    if roots.next().is_some() || candidates[root].len() != referenced.len() {
         return Err(invalid(
-            "UNSUPPORTED_TRANSFORMATION: additional source or configuration requires reference reconciliation",
+            "UNSUPPORTED_TRANSFORMATION: expected exactly one crate root and its direct sibling modules",
         ));
     }
-    let name = source
-        .rsplit('/')
-        .next()
-        .ok_or_else(|| invalid("Missing source name"))?;
-    let stem = name
-        .strip_suffix(".rs")
-        .ok_or_else(|| invalid("Missing .rs extension"))?;
-    let ast = syn::parse_file(std::str::from_utf8(bytes).map_err(invalid)?).map_err(invalid)?;
-    let mut guard = RelocationGuard::default();
-    syn::visit::Visit::visit_file(&mut guard, &ast);
-    if guard.ambiguous || ast.items.is_empty() || component_id(stem).is_empty() {
-        return Err(invalid(
-            "UNSUPPORTED_TRANSFORMATION: ambiguous crate identity or location-sensitive Rust syntax",
-        ));
+    let stem = Path::new(root)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| invalid("Missing crate name"))?;
+    if component_id(stem).is_empty() {
+        return Err(invalid("Missing crate identity"));
+    }
+    let mut duties = BTreeMap::new();
+    let mut moves = Vec::new();
+    for source in candidates.keys() {
+        let name = source
+            .rsplit('/')
+            .next()
+            .ok_or_else(|| invalid("Missing Rust source name"))?;
+        let duty = if source == root {
+            "Contain the standalone Rust crate source.".to_owned()
+        } else {
+            format!("Contain the Rust module declared by the crate root {stem}.rs.")
+        };
+        duties.insert(name, duty);
+        let destination = format!("_code/{name}");
+        if source != &destination {
+            moves.push(MigrationOperation::MovePath {
+                source: source.clone(),
+                destination,
+                preimage: files[source].clone(),
+            });
+        }
     }
     let display = stem.replace('_', " ");
     let id = format!("PF-{}", component_id(stem));
@@ -147,23 +174,47 @@ fn standalone_rust(files: &BTreeMap<String, Vec<u8>>) -> Result<OnboardingOption
         "id":id,"display_name":display,
         "ecosystem":{"repository_grammar":1,"standard":{"id":"STD-FORTRESS-ENGINEERING","edition":crate::standard::DOCS_EDITION}},
         "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
-        "features":[],"behavior":[],"file_responsibilities":{(name):"Contain the standalone Rust crate source."}
+        "features":[],"behavior":[],"file_responsibilities":duties
     })).map_err(invalid)?;
-    let destination = format!("_code/{name}");
-    let mut options = OnboardingOptions::new(Some(id), Some(display))
+    Ok(OnboardingOptions::new(Some(id), Some(display))
         .with_mode(OnboardingMode::Canonical)
         .with_authority_files(vec![OnboardingAuthorityFile {
             path: "contract.json".into(),
             content: contract.to_canonical_json().map_err(invalid)?,
-        }]);
-    if source != &destination {
-        options = options.with_source_operations(vec![MigrationOperation::MovePath {
-            source: source.clone(),
-            destination,
-            preimage: bytes.clone(),
-        }]);
+        }])
+        .with_source_operations(moves))
+}
+
+/// Only direct ordinary mod declarations are rebased here. The pre- and
+/// post-move filenames are identical and all members remain siblings.
+fn direct_rust_modules(source: &str, bytes: &[u8]) -> Result<Vec<String>, BootstrapError> {
+    if Path::new(source).extension().is_none_or(|ext| ext != "rs") {
+        return Err(invalid(format!(
+            "UNSUPPORTED_TRANSFORMATION: additional configuration or input at {source}"
+        )));
     }
-    Ok(options)
+    let ast = syn::parse_file(std::str::from_utf8(bytes).map_err(invalid)?).map_err(invalid)?;
+    let mut guard = RelocationGuard::default();
+    let mut children = Vec::new();
+    for item in &ast.items {
+        if let syn::Item::Mod(module) = item
+            && module.content.is_none()
+            && module.attrs.is_empty()
+        {
+            let name = module.ident.to_string();
+            let stem = name.strip_prefix("r#").unwrap_or(&name);
+            let dir = source.rsplit_once('/').map_or("", |(p, _)| p);
+            children.push(super::sibling(dir, &format!("{stem}.rs")));
+        } else {
+            syn::visit::Visit::visit_item(&mut guard, item);
+        }
+    }
+    if guard.ambiguous || ast.items.is_empty() || !ast.attrs.is_empty() {
+        return Err(invalid(format!(
+            "UNSUPPORTED_TRANSFORMATION: ambiguous or location-sensitive Rust syntax in {source}"
+        )));
+    }
+    Ok(children)
 }
 
 #[derive(Default)]

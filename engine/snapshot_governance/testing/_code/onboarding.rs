@@ -214,6 +214,55 @@ fn automatic_documentary_relocation_validates_references_on_both_trees() {
     }
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-033`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_rust_relocation_requires_a_closed_direct_module_graph() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let main = "mod score; use score::value; fn main() { let _ = value(); }\n";
+    let score = "pub fn value() -> u8 { 7 }\n";
+    let fixture = Fixture::new(&[("src/main.rs", main), ("src/score.rs", score)]);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(proposal) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected plan")
+    };
+    assert!(
+        proposal.is_ready(),
+        "{}",
+        json(&proposal)["unresolved_choices"]
+    );
+    assert_eq!(before, fixture.files());
+    apply_repository_onboarding(&fixture.root, &proposal).unwrap();
+    let after = fixture.files();
+    assert_eq!(after["_code/main.rs"], main.as_bytes());
+    assert_eq!(after["_code/score.rs"], score.as_bytes());
+    assert!(!after.contains_key("src/main.rs"));
+    assert!(!after.contains_key("src/score.rs"));
+    assert!(matches!(
+        discover_canonical_migration(&fixture.root).unwrap(),
+        CanonicalDiscovery::Unchanged(_)
+    ));
+    assert_eq!(fixture.files(), after);
+    for pair in [
+        [("main.rs", main), ("other/score.rs", score)],
+        [("main.rs", "mod score; mod score;"), ("score.rs", score)],
+        [("main.rs", "mod score;"), ("score.rs", "mod main;")],
+        [("main.rs", "fn main() {}"), ("score.rs", score)],
+        [("main.rs", "mod inner { mod score; }"), ("score.rs", score)],
+        [
+            ("main.rs", "#[path = \"score.rs\"] mod model;"),
+            ("score.rs", score),
+        ],
+    ] {
+        let invalid = Fixture::new(&pair);
+        let before = invalid.files();
+        assert!(discover_canonical_migration(&invalid.root).is_err());
+        assert_eq!(before, invalid.files());
+    }
+}
+
 struct Fixture {
     root: PathBuf,
 }
