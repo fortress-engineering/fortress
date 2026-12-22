@@ -195,13 +195,64 @@ fn automatic_documentary_relocation_validates_references_on_both_trees() {
         CanonicalDiscovery::Unchanged(_)
     ));
     assert_eq!(fixture.files(), after);
+    let guide =
+        "# Home\n\n[First](guides/index.md#usage) and [second](reference/index.md#usage).\n";
+    let sections = Fixture::new(&[
+        ("manual/home.md", guide),
+        ("manual/guides/index.md", usage),
+        (
+            "manual/reference/index.md",
+            "# Usage\n\nReference details.\n",
+        ),
+    ]);
+    let original = sections.files();
+    let CanonicalDiscovery::Proposed(plan) = discover_canonical_migration(&sections.root).unwrap()
+    else {
+        panic!("sections")
+    };
+    assert!(plan.is_ready(), "{:?}", json(&plan)["unresolved_choices"]);
+    assert_eq!(original, sections.files());
+    apply_repository_onboarding(&sections.root, &plan).unwrap();
+    let published = sections.files();
+    for (path, bytes) in original {
+        let suffix = path.strip_prefix("manual/").unwrap();
+        assert_eq!(published[&format!("_data/document/{suffix}")], bytes);
+        assert!(!published.contains_key(&path));
+    }
+    assert!(matches!(
+        discover_canonical_migration(&sections.root).unwrap(),
+        CanonicalDiscovery::Unchanged(_)
+    ));
+    assert_eq!(sections.files(), published);
+    let repeated_names = Fixture::new(&[("docs/usage.md", usage), ("other/usage.md", usage)]);
+    let CanonicalDiscovery::Proposed(duplicate_plan) =
+        discover_canonical_migration(&repeated_names.root).unwrap()
+    else {
+        panic!("two distinct sections")
+    };
+    assert!(
+        duplicate_plan.is_ready(),
+        "{:?}",
+        json(&duplicate_plan)["unresolved_choices"]
+    );
+    apply_repository_onboarding(&repeated_names.root, &duplicate_plan).unwrap();
+    for section in ["docs", "other"] {
+        assert_eq!(
+            repeated_names.files()[&format!("_data/document/{section}/usage.md")],
+            usage.as_bytes()
+        );
+    }
+    assert!(matches!(
+        discover_canonical_migration(&repeated_names.root).unwrap(),
+        CanonicalDiscovery::Unchanged(_)
+    ));
     for pair in [
         [
             ("docs/start.md", start),
             ("docs/usage.md", "# Other\n\nChanged anchor.\n"),
         ],
         [("docs/start.md", start), ("other/usage.md", usage)],
-        [("docs/usage.md", usage), ("other/usage.md", usage)],
+        [("docs/usage.md", usage), ("other/usage.md", start)],
         [
             ("docs/usage.md", usage),
             ("README.md", "# Guide\n\nRead [usage](docs/usage.md).\n"),

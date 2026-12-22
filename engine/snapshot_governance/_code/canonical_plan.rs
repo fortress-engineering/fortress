@@ -282,11 +282,62 @@ fn publication_edges(
         .collect()
 }
 
+fn publication_declarations(target: &Tree) -> Result<Vec<Value>, BootstrapError> {
+    use crate::filing::{
+        FilingGrammar, FilingInventoryEntry, FilingSystemProfiles, FilingViolationKind,
+        analyze_filing_structure,
+    };
+    let mut inventory = target.keys().cloned().collect::<Vec<_>>();
+    inventory.extend(["contract.json".into(), "_docs/data_docs.md".into()]);
+    if !target.contains_key("README.md") {
+        inventory.push("README.md".into());
+    }
+    let model = analyze_filing_structure(
+        &inventory,
+        &FilingSystemProfiles::standard(),
+        FilingGrammar::Universal,
+    );
+    // Only physical filing is knowable here. The onboarding evaluator must
+    // still establish substantive content from the resulting contract and bytes.
+    if model
+        .violations()
+        .iter()
+        .any(|f| f.kind() != FilingViolationKind::UnestablishedContent)
+    {
+        return Err(invalid(format!(
+            "UNSUPPORTED_TRANSFORMATION: invalid publication filing: {:?}",
+            model.violations()
+        )));
+    }
+    let scopes = model
+        .inventory()
+        .entries()
+        .iter()
+        .filter_map(FilingInventoryEntry::content_scope)
+        .collect::<std::collections::BTreeSet<_>>();
+    let content = scopes.into_iter().map(|scope|json!({"scope":scope,"responsibility":"Contain the observed Markdown collection.","representation":{"kind":"markdown"}})).collect::<Vec<_>>();
+    Ok(content)
+}
+
 /// Relocate a single Markdown collection only if the same authored links
 /// still resolve to precisely the corresponding files and valid anchors.
 fn documentary_collection(
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Result<OnboardingOptions, BootstrapError> {
+    // Drop only the shared directory prefix, keeping every relative path
+    // between publications intact, even when separate sections reuse a name.
+    let mut pages = files.keys().filter(|path| path.as_str() != "README.md");
+    let first = pages.next().ok_or_else(|| invalid("Missing publication"))?;
+    let mut prefix = first.rsplit_once('/').map_or("", |(dir, _)| dir);
+    for path in pages {
+        while !prefix.is_empty()
+            && !path
+                .strip_prefix(prefix)
+                .is_some_and(|tail| tail.starts_with('/'))
+        {
+            prefix = prefix.rsplit_once('/').map_or("", |(dir, _)| dir);
+        }
+    }
     let mut paths = BTreeMap::new();
     let mut target = BTreeMap::new();
     let mut moves = Vec::new();
@@ -299,10 +350,13 @@ fn documentary_collection(
                     "UNSUPPORTED_TRANSFORMATION: {path} requires a reviewed content representation"
                 )));
             }
-            let name = path
-                .rsplit('/')
-                .next()
-                .ok_or_else(|| invalid("Missing publication name"))?;
+            let name = if prefix.is_empty() {
+                path.as_str()
+            } else {
+                path.strip_prefix(prefix)
+                    .and_then(|tail| tail.strip_prefix('/'))
+                    .ok_or_else(|| invalid("Missing publication name"))?
+            };
             let new_path = format!("_data/document/{name}");
             if *path != new_path {
                 moves.push(MigrationOperation::MovePath {
@@ -335,6 +389,7 @@ fn documentary_collection(
             return Err(invalid(format!("REFERENCE_CHANGED: {source}")));
         }
     }
+    let content = publication_declarations(&target)?;
     let display = "Documents";
     let id = "PF-DOCUMENTS";
     let contract:ModuleContract=serde_json::from_value(json!({
@@ -343,7 +398,7 @@ fn documentary_collection(
         "ecosystem":{"repository_grammar":1,"standard":{"id":"STD-FORTRESS-ENGINEERING","edition":crate::standard::DOCS_EDITION}},
         "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
         "features":[],"behavior":[],
-        "content":[{"scope":"_data/document","responsibility":"Contain the observed Markdown collection.","representation":{"kind":"markdown"}}]
+        "content":content
     })).map_err(invalid)?;
     Ok(
         OnboardingOptions::new(Some(id.into()), Some(display.into()))
