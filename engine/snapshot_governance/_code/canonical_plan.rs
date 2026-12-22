@@ -20,7 +20,7 @@ pub enum CanonicalDiscovery {
 }
 
 /// Discovers a physical migration without an operator-supplied operation inventory.
-/// Supports standalone Rust and passive Markdown collections. Reinspection
+/// Supports standalone Rust, flat Go modules and passive Markdown. Reinspection
 /// applies to physical Draft.5 repositories regardless of implementation language.
 /// # Errors
 /// Refuses unsupported layouts, competing authority and unstable observations.
@@ -32,7 +32,12 @@ pub fn discover_canonical_migration(
     match observe_governance(&files).0 {
         BootstrapGovernanceState::Declared => inspect_existing(root, &files, &fingerprint),
         BootstrapGovernanceState::Absent => {
-            let options = if files
+            let options = if let Some((manifest, bytes)) = files
+                .iter()
+                .find(|(path, _)| Path::new(path).file_name().is_some_and(|f| f == "go.mod"))
+            {
+                flat_go_module(&files, manifest, bytes)?
+            } else if files
                 .keys()
                 .all(|path| Path::new(path).extension().is_some_and(|ext| ext == "md"))
             {
@@ -175,6 +180,14 @@ fn standalone_rust(files: &BTreeMap<String, Vec<u8>>) -> Result<OnboardingOption
             });
         }
     }
+    code_plan(stem, &duties, moves)
+}
+
+fn code_plan(
+    stem: &str,
+    duties: &BTreeMap<&str, String>,
+    moves: Vec<MigrationOperation>,
+) -> Result<OnboardingOptions, BootstrapError> {
     let display = stem.replace('_', " ");
     let id = format!("PF-{}", component_id(stem));
     let contract: ModuleContract = serde_json::from_value(json!({
@@ -338,4 +351,100 @@ fn documentary_collection(
                 content: contract.to_canonical_json().map_err(invalid)?,
             }]),
     )
+}
+
+/// Preserve one Go package as a physical unit with its own manifest. This is
+/// a filing decision only. Package semantics still require the native worker.
+fn flat_go_module(
+    files: &BTreeMap<String, Vec<u8>>,
+    manifest: &str,
+    bytes: &[u8],
+) -> Result<OnboardingOptions, BootstrapError> {
+    let module = go_module_path(std::str::from_utf8(bytes).map_err(invalid)?)?;
+    let prefix = manifest
+        .strip_suffix("go.mod")
+        .ok_or_else(|| invalid("Missing go.mod"))?;
+    let mut duties = BTreeMap::new();
+    let mut moves = Vec::new();
+    let mut ordinary_source = false;
+    for (path, bytes) in files {
+        if path == "README.md" {
+            continue;
+        }
+        let name = path
+            .strip_prefix(prefix)
+            .filter(|name| !name.contains('/'))
+            .ok_or_else(|| invalid("UNSUPPORTED_TRANSFORMATION: expected one flat Go module"))?;
+        let duty = if name == "go.mod" {
+            "Declare the observed Go module path and language version."
+        } else if Path::new(name).extension().is_some_and(|ext| ext == "go") {
+            let text = std::str::from_utf8(bytes).map_err(invalid)?;
+            if text.contains("//go:")
+                || text.contains("// +build")
+                || text.contains(r#""C""#)
+                || text.contains("runtime.Caller")
+                || text.contains("go:embed")
+                || text.contains("#cgo")
+                || text.trim().is_empty()
+                || name.starts_with(['.', '_'])
+            {
+                return Err(invalid(format!(
+                    "UNSUPPORTED_TRANSFORMATION: {name} requires native build context"
+                )));
+            }
+            ordinary_source |= !name.ends_with("_test.go");
+            "Contain Go source beside its original module manifest."
+        } else {
+            return Err(invalid(format!(
+                "UNSUPPORTED_TRANSFORMATION: unresolved Go input {path}"
+            )));
+        };
+        duties.insert(name, duty.to_owned());
+        let destination = format!("_code/{name}");
+        if path != &destination {
+            moves.push(MigrationOperation::MovePath {
+                source: path.clone(),
+                destination,
+                preimage: bytes.clone(),
+            });
+        }
+    }
+    if !ordinary_source {
+        return Err(invalid(
+            "UNSUPPORTED_TRANSFORMATION: missing Go package source",
+        ));
+    }
+    code_plan(module.rsplit('/').next().unwrap_or(module), &duties, moves)
+}
+
+/// A deliberately narrow manifest shape rules out local replace and toolchain
+/// directives. Never treat these two observed lines as a native build proof.
+fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let path = lines
+        .next()
+        .and_then(|line| line.strip_prefix("module "))
+        .map(str::trim)
+        .filter(|path| {
+            path.split('/').all(|part| {
+                !component_id(part).is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        })
+        .ok_or_else(|| invalid("UNSUPPORTED_TRANSFORMATION: unsupported Go module identity"))?;
+    let version = lines.next().and_then(|line| line.strip_prefix("go 1."));
+    if !version.is_some_and(|version| {
+        version.split('.').count() <= 2
+            && version
+                .split('.')
+                .all(|field| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()))
+    }) || lines.next().is_some()
+    {
+        return Err(invalid(
+            "UNSUPPORTED_TRANSFORMATION: Go directives require separate resolution",
+        ));
+    }
+    Ok(path)
 }

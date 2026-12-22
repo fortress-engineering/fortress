@@ -323,6 +323,65 @@ fn automatic_migration_retains_existing_authored_guide_and_reports_missing_secti
     assert_eq!(links.files(), before);
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-035`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_go_relocation_keeps_package_and_manifest_together() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let manifest = "module example.com/calculation\n\ngo 1.22\n";
+    let main = "package main\nfunc main() { _ = score(3) }\n";
+    let value = "package main\nfunc score(x int) int { return 7*x+5 }\n";
+    let fixture = Fixture::new(&[("go.mod", manifest), ("main.go", main), ("value.go", value)]);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(proposal) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected plan")
+    };
+    assert!(
+        proposal.is_ready(),
+        "{}",
+        json(&proposal)["unresolved_choices"]
+    );
+    assert_eq!(before, fixture.files());
+    apply_repository_onboarding(&fixture.root, &proposal).unwrap();
+    let after = fixture.files();
+    for (path, bytes) in before {
+        assert_eq!(after[&format!("_code/{path}")], bytes);
+        assert!(!after.contains_key(&path));
+    }
+    let CanonicalDiscovery::Unchanged(repeated) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected repeat")
+    };
+    assert_eq!(repeated["operations"], serde_json::json!([]));
+    assert_eq!(fixture.files(), after);
+    for pair in [
+        [("go.mod", manifest), ("other/main.go", main)],
+        [
+            ("go.mod", manifest),
+            (
+                "main.go",
+                "//go:build linux\npackage main\nfunc main() {}\n",
+            ),
+        ],
+        [
+            (
+                "go.mod",
+                "module example.com/p\ngo 1.22\nreplace x => ../x\n",
+            ),
+            ("main.go", main),
+        ],
+        [("go.mod", manifest), ("go.work", "go 1.22\n")],
+    ] {
+        let invalid = Fixture::new(&pair);
+        let before = invalid.files();
+        assert!(discover_canonical_migration(&invalid.root).is_err());
+        assert_eq!(before, invalid.files());
+    }
+}
+
 struct Fixture {
     root: PathBuf,
 }
