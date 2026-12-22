@@ -382,6 +382,84 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     }
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-036`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_workspace_keeps_rust_go_and_publications_in_distinct_physical_modules() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let fixture = Fixture::new(&[
+        (
+            "collector/go.mod",
+            "module example.com/collector\n\ngo 1.22\n",
+        ),
+        ("collector/main.go", "package main\nfunc main() {}\n"),
+        (
+            "calculator/src/main.rs",
+            "mod score; fn main() { let _ = score::value(); }\n",
+        ),
+        ("calculator/src/score.rs", "pub fn value() -> u8 { 7 }\n"),
+        (
+            "manual/docs/start.md",
+            "# Start\n\nSee the [usage guide](usage.md).\n",
+        ),
+        (
+            "manual/docs/usage.md",
+            "# Usage\n\nKeep the guide locally.\n",
+        ),
+    ]);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(proposal) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected plan")
+    };
+    assert!(
+        proposal.is_ready(),
+        "{}",
+        json(&proposal)["unresolved_choices"]
+    );
+    assert_eq!(
+        json(&proposal)["candidate_modules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(before, fixture.files());
+    apply_repository_onboarding(&fixture.root, &proposal).unwrap();
+    let after = fixture.files();
+    for (prior, current) in [
+        ("collector/go.mod", "collector/_code/go.mod"),
+        ("collector/main.go", "collector/_code/main.go"),
+        ("calculator/src/main.rs", "calculator/_code/main.rs"),
+        ("calculator/src/score.rs", "calculator/_code/score.rs"),
+        ("manual/docs/start.md", "manual/_data/document/start.md"),
+        ("manual/docs/usage.md", "manual/_data/document/usage.md"),
+    ] {
+        assert_eq!(after[current], before[prior]);
+        assert!(!after.contains_key(prior));
+    }
+    assert!(after.contains_key("_docs/mods.md"));
+    let CanonicalDiscovery::Unchanged(repeated) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected repeat")
+    };
+    assert_eq!(repeated["operations"], serde_json::json!([]));
+    assert_eq!(
+        repeated["outstanding_readme_explanations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
+    assert_eq!(fixture.files(), after);
+    let invalid = Fixture::new(&[("a/main.rs", "fn main() {}"), ("b/unknown.bin", "opaque")]);
+    let before = invalid.files();
+    assert!(discover_canonical_migration(&invalid.root).is_err());
+    assert_eq!(invalid.files(), before);
+}
+
 struct Fixture {
     root: PathBuf,
 }

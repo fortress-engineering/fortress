@@ -32,19 +32,7 @@ pub fn discover_canonical_migration(
     match observe_governance(&files).0 {
         BootstrapGovernanceState::Declared => inspect_existing(root, &files, &fingerprint),
         BootstrapGovernanceState::Absent => {
-            let options = if let Some((manifest, bytes)) = files
-                .iter()
-                .find(|(path, _)| Path::new(path).file_name().is_some_and(|f| f == "go.mod"))
-            {
-                flat_go_module(&files, manifest, bytes)?
-            } else if files
-                .keys()
-                .all(|path| Path::new(path).extension().is_some_and(|ext| ext == "md"))
-            {
-                documentary_collection(&files)?
-            } else {
-                standalone_rust(&files)?
-            };
+            let options = discover_layout(&files)?;
             let proposal = discover_repository_onboarding(root, &options)?;
             if proposal.source_fingerprint != fingerprint {
                 return Err(invalid(
@@ -447,4 +435,105 @@ fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
         ));
     }
     Ok(path)
+}
+
+type Tree = BTreeMap<String, Vec<u8>>;
+
+fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
+    if let Some((manifest, bytes)) = files
+        .iter()
+        .find(|(path, _)| Path::new(path).file_name().is_some_and(|f| f == "go.mod"))
+    {
+        flat_go_module(files, manifest, bytes)
+    } else if files
+        .keys()
+        .all(|path| Path::new(path).extension().is_some_and(|ext| ext == "md"))
+    {
+        documentary_collection(files)
+    } else {
+        standalone_rust(files)
+    }
+}
+
+/// Separate top-level source groups may become siblings only when each
+/// independently admits a complete relocation. Never drop an unknown file.
+fn discover_layout(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
+    let mut groups = BTreeMap::<&str, Tree>::new();
+    for (path, bytes) in files {
+        if path == "README.md" {
+            continue;
+        }
+        let Some((group, name)) = path.split_once('/') else {
+            return unit_options(files);
+        };
+        if !crate::module_index::is_module_name(group) {
+            return unit_options(files);
+        }
+        groups
+            .entry(group)
+            .or_default()
+            .insert(name.to_owned(), bytes.clone());
+    }
+    if groups.len() < 2
+        || files
+            .keys()
+            .all(|p| Path::new(p).extension().is_some_and(|ext| ext == "md"))
+    {
+        return unit_options(files);
+    }
+    let id = "PF-WORKSPACE";
+    let display = "Workspace";
+    let contract:ModuleContract=serde_json::from_value(json!({
+        "$schema":crate::contract_coherency::MODULE_CONTRACT_SCHEMA_V2,"schema_version":2,
+        "id":id,"display_name":display,
+        "ecosystem":{"repository_grammar":1,"standard":{"id":"STD-FORTRESS-ENGINEERING","edition":crate::standard::DOCS_EDITION}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[]
+    })).map_err(invalid)?;
+    let mut artifacts = vec![OnboardingAuthorityFile {
+        path: "contract.json".into(),
+        content: contract.to_canonical_json().map_err(invalid)?,
+    }];
+    let mut moves = Vec::new();
+    for (group, unit) in groups {
+        let options = unit_options(&unit)?;
+        let [authority] = options.authority_files.as_slice() else {
+            return Err(invalid("AMBIGUOUS_AUTHORITY: expected one child contract"));
+        };
+        let mut child: Value = serde_json::from_str(&authority.content).map_err(invalid)?;
+        let body = child
+            .as_object_mut()
+            .ok_or_else(|| invalid("Invalid child contract"))?;
+        body.remove("ecosystem");
+        body.insert("id".into(), json!(format!("{id}-{}", component_id(group))));
+        body.insert("display_name".into(), json!(group));
+        let child: ModuleContract = serde_json::from_value(child).map_err(invalid)?;
+        artifacts.push(OnboardingAuthorityFile {
+            path: format!("{group}/contract.json"),
+            content: child.to_canonical_json().map_err(invalid)?,
+        });
+        for op in options.source_operations {
+            let MigrationOperation::MovePath {
+                source,
+                destination,
+                preimage,
+            } = op
+            else {
+                return Err(invalid(
+                    "UNSUPPORTED_TRANSFORMATION: cannot prefix non-relocation operation",
+                ));
+            };
+            moves.push(MigrationOperation::MovePath {
+                source: format!("{group}/{source}"),
+                destination: format!("{group}/{destination}"),
+                preimage,
+            });
+        }
+    }
+    Ok(
+        OnboardingOptions::new(Some(id.into()), Some(display.into()))
+            .with_mode(OnboardingMode::Canonical)
+            .with_authority_files(artifacts)
+            .with_source_operations(moves),
+    )
 }
