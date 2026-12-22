@@ -7,13 +7,51 @@ use std::sync::atomic::AtomicBool;
 use fortress_core::query::{QueryLoadOptions, QueryRequest, load_repository_query};
 use serde_json::{Value, json};
 
-/// Executes one read-only inspection command.
+fn serve_reviewed(
+    path: &str,
+    digest: &str,
+    output: &mut impl Write,
+    error: &mut impl Write,
+) -> io::Result<u8> {
+    let root = std::path::Path::new(path);
+    if !root.is_absolute()
+        || !root.is_dir()
+        || !external_executable(root)?
+        || !digest.strip_prefix("sha256:").is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        })
+    {
+        writeln!(
+            error,
+            "Expected an installed executable, absolute repository and exact reviewed canonical proposal digest"
+        )?;
+        return Ok(crate::EXIT_USAGE);
+    }
+    crate::agent_mcp::serve_reviewed(
+        io::BufReader::new(io::stdin()),
+        output,
+        &root.canonicalize()?,
+        digest,
+    )
+    .map(|()| crate::EXIT_SUCCESS)
+}
+
+/// Executes inspection or a separate, explicitly pinned MCP session.
 pub(super) fn run<O: Write, E: Write>(
     name: &str,
     arguments: &[String],
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
+    if name == "serve"
+        && let [transport, path, flag, digest] = arguments
+        && transport == "--mcp"
+        && flag == "--authorize-canonical"
+    {
+        return serve_reviewed(path, digest, output, error);
+    }
     let parsed = match parse(name, arguments) {
         Ok(parsed) => parsed,
         Err(message) => {

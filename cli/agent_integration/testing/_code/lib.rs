@@ -64,6 +64,9 @@ impl Client {
             fs::create_dir(&storage).unwrap();
             command.arg("--candidate-storage").arg(&storage);
         }
+        Self::connect(owned, root, command)
+    }
+    fn connect(owned: PathBuf, root: PathBuf, mut command: Command) -> Self {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1403,4 +1406,79 @@ fn automatic_canonical_plan_matches_cli_on_an_ungoverned_rust_crate() {
     assert!(client.root.join("src/lib.rs").is_file());
     assert!(!client.root.join("_code").exists());
     assert!(!client.root.join("contract.json").exists());
+}
+
+/// `T-TF-AGENT-INTEGRATION-0001-R01-008`
+/// Fortress requirement: TF-AGENT-INTEGRATION-0001-R01
+#[test]
+fn reviewed_canonical_invocation_is_pinned_isolated_and_consumed() {
+    for stale in [false, true] {
+        let mut client = Client::launch_fixture(true, true);
+        client.initialize();
+        client.send(&call(2, "fortress_plan_canonical", json!({})));
+        let plan = client
+            .messages
+            .recv_timeout(Duration::from_mins(2))
+            .unwrap();
+        let pin = plan["result"]["structuredContent"]["proposal_digest"]
+            .as_str()
+            .unwrap();
+        let name = "fortress_apply_canonical";
+        let args = json!({"proposal_digest":pin});
+        client.send(&call(3, name, args.clone()));
+        assert_eq!(client.receive()["error"]["code"], -32602);
+        client.close();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fortress"));
+        command
+            .args(["serve", "--mcp"])
+            .arg(&client.root)
+            .args(["--authorize-canonical", pin]);
+        let mut writer = Client::connect(client.owned.join("writer"), client.root.clone(), command);
+        writer.initialize();
+        writer.send(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+        let tools = writer.receive();
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            tools["result"]["tools"][0]["annotations"]["readOnlyHint"],
+            false
+        );
+        writer.send(&call(3, name, json!({"proposal_digest":"wrong"})));
+        assert_eq!(writer.receive()["error"]["code"], -32602);
+        let mut forged = call(4, name, args.clone());
+        forged["params"]["_meta"] = json!({"approval":true});
+        writer.send(&forged);
+        assert_eq!(writer.receive()["error"]["code"], -32602);
+        assert!(client.root.join("src/lib.rs").is_file());
+        if stale {
+            fs::write(client.root.join("src/lib.rs"), "pub fn changed(){}\n").unwrap();
+        }
+        writer.send(&call(5, name, args.clone()));
+        let result = writer
+            .messages
+            .recv_timeout(Duration::from_mins(3))
+            .unwrap();
+        let actual = &result["result"]["structuredContent"];
+        assert_eq!(result["result"]["isError"], stale, "{result}");
+        if stale {
+            assert_eq!(actual["error"]["code"], "STALE_PLAN");
+            assert!(!client.root.join("contract.json").exists());
+            assert_eq!(
+                fs::read_to_string(client.root.join("src/lib.rs")).unwrap(),
+                "pub fn changed(){}\n"
+            );
+        } else {
+            assert_eq!(actual["proposal_digest"], pin);
+            assert_eq!(actual["certification"], "NOT_ESTABLISHED");
+            assert_eq!(
+                fs::read(client.root.join("_code/lib.rs")).unwrap(),
+                b"pub fn fixture() {}\n"
+            );
+        }
+        writer.send(&call(6, name, args));
+        assert_eq!(
+            writer.receive()["result"]["structuredContent"]["error"]["code"],
+            "INVOCATION_CONSUMED"
+        );
+        writer.close();
+    }
 }

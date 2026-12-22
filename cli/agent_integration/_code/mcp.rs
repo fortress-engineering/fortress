@@ -1,4 +1,4 @@
-//! Local MCP stdio translation of immutable Fortress inspection and explicit previews.
+//! Local MCP stdio translation of inspection, previews and a separate host-pinned canonical invocation.
 
 use fortress_core::candidate::{CandidateInput, CandidateWorkspace, SOURCE_EDIT_SCHEMA};
 use fortress_core::development_governance::{NoGrantValidator, UnmediatedHost};
@@ -409,4 +409,172 @@ fn candidate(
                   "context_ref":workspace.context_ref(),"base_state_ref":base_state_ref}),
         )
     }
+}
+
+/// The installed host selects the repository and digest at process startup.
+/// This session has no inspection cache, shell, policy override or generic writer.
+pub(super) fn serve_reviewed<R: BufRead + Send + 'static, W: Write>(
+    input: R,
+    output: &mut W,
+    root: &Path,
+    pin: &str,
+) -> io::Result<()> {
+    let active = Active::default();
+    let _cancel_on_disconnect = CancelActive(Arc::clone(&active));
+    let reader_active = Arc::clone(&active);
+    let (sender, receiver) = mpsc::sync_channel(ACTIVE_LIMIT);
+    let reader = std::thread::spawn(move || read_messages(input, &sender, &reader_active));
+    let mut available = true;
+    for frame in receiver {
+        let response = match frame {
+            Incoming::Reply(mut value) => {
+                if value.pointer("/result/protocolVersion").is_some() {
+                    value["result"]["instructions"] = json!(
+                        "Only the canonical migration authorized by the launching host is available. A single attempt consumes the invocation. Reinspect with a new connection."
+                    );
+                }
+                value
+            }
+            Incoming::Work {
+                id,
+                request,
+                cancel,
+            } => {
+                let response = if cancel.load(Ordering::Acquire) {
+                    cancelled(&id)
+                } else {
+                    reviewed_call(&id, request, root, pin, &mut available, &cancel)
+                };
+                // A committed receipt must survive a late cancellation.
+                lock(&active)?.remove(&id);
+                response
+            }
+        };
+        write_response(output, &response)?;
+    }
+    reader
+        .join()
+        .map_err(|_| io::Error::other("MCP reader panicked"))?
+}
+
+fn reviewed_call(
+    id: &Id,
+    request: Work,
+    root: &Path,
+    pin: &str,
+    available: &mut bool,
+    cancel: &AtomicBool,
+) -> Value {
+    const NAME: &str = "fortress_apply_canonical";
+    let Work::Call(call) = request else {
+        return ok(
+            id,
+            json!({"tools":[{
+                "name":NAME,"description":"Apply only the host-authorized canonical proposal once. Rechecks the complete live proposal and transaction preconditions. No project execution or certification.",
+                "inputSchema":{"type":"object","additionalProperties":false,"required":["proposal_digest"],"properties":{"proposal_digest":{"const":pin,"type":"string"}}},
+                "annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}
+            }]}),
+        );
+    };
+    if call.name != NAME
+        || call.arguments != json!({"proposal_digest":pin})
+        || call.metadata.is_some()
+    {
+        return failure(
+            &json!(id),
+            -32602,
+            "INVALID_PARAMETERS",
+            "Expected only the host-selected canonical proposal digest.",
+        );
+    }
+    if !std::mem::take(available) {
+        return tool_result(id, json!({"error":{"code":"INVOCATION_CONSUMED"}}), true);
+    }
+    let outcome = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("fortress-reviewed-onboarding".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || apply_reviewed(root, pin, cancel))
+            .ok()?
+            .join()
+            .ok()
+    });
+    match outcome {
+        Some(Ok(result)) => tool_result(id, result, false),
+        Some(Err(error)) => tool_result(id, json!({"error":error}), true),
+        None => tool_result(
+            id,
+            json!({"error":{"code":"WORKER_FAILED","message":"Inspect current repository and retained journal before further action."}}),
+            true,
+        ),
+    }
+}
+
+use fortress_core::migration_governance::{
+    BoundaryPhase, MigrationError, MutationBoundary, MutationObserver,
+};
+struct Invocation<'a>(&'a AtomicBool);
+impl MutationObserver for Invocation<'_> {
+    fn boundary(
+        &self,
+        _: u64,
+        _: MutationBoundary,
+        _: BoundaryPhase,
+    ) -> Result<(), MigrationError> {
+        if self.0.load(Ordering::Acquire) {
+            return Err(MigrationError {
+                code: "CANCELLED".into(),
+                message: "Host invocation cancelled".into(),
+                transaction_ref: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn apply_reviewed(root: &Path, pin: &str, cancel: &AtomicBool) -> Result<Value, MigrationError> {
+    use fortress_core::bootstrap::{
+        BootstrapError, CanonicalDiscovery, apply_repository_onboarding_with_ports,
+        discover_canonical_migration,
+    };
+    let error = |code: &str, message: String| MigrationError {
+        code: code.into(),
+        message,
+        transaction_ref: None,
+    };
+    let convert = |e: BootstrapError| match e {
+        BootstrapError::Migration(inner) => inner,
+        other => error("ONBOARDING_ERROR", other.to_string()),
+    };
+    let CanonicalDiscovery::Proposed(proposal) =
+        discover_canonical_migration(root).map_err(convert)?
+    else {
+        return Err(error("STALE_PLAN", "Repository already governed".into()));
+    };
+    if !proposal.is_ready() || proposal.digest() != pin {
+        return Err(error(
+            "STALE_PLAN",
+            "Current executable proposal differs from host review".into(),
+        ));
+    }
+    let storage = fortress_core::migration_adapter::default_migration_storage()?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(error("CANCELLED", "Cancelled before application".into()));
+    }
+    let actual = apply_repository_onboarding_with_ports(
+        root,
+        &proposal,
+        None,
+        &storage,
+        &Invocation(cancel),
+    )
+    .map_err(convert)?;
+    let value =
+        serde_json::to_value(actual).map_err(|e| error("RESULT_ENCODING", e.to_string()))?;
+    if value.to_string().len() > RESPONSE_BYTES / 4 {
+        return Ok(
+            json!({"summary":true,"proposal_digest":pin,"migration_receipt_ref":value["migration_receipt_ref"],"actual_source_ref":value["actual_source_ref"],"actual_state_ref":value["actual_state_ref"],"certification":value["certification"]}),
+        );
+    }
+    Ok(value)
 }
