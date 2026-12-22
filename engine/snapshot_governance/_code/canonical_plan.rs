@@ -989,22 +989,45 @@ fn python_library(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
             preimage: bytes.clone(),
         });
     }
-    let mut roots = units.iter().filter(|(_, unit)| !unit.imports.is_empty());
-    let (root, owner) = if units.len() == 1 {
-        units.first_key_value().ok_or_else(unsupported)?
-    } else {
-        roots.next().ok_or_else(unsupported)?
-    };
-    let mut children = std::collections::BTreeSet::new();
-    for (function, module) in &owner.imports {
-        let child = units.get(module).ok_or_else(unsupported)?;
-        if !child.imports.is_empty() || !child.functions.contains(function) {
-            return Err(unsupported());
+    // Each explicit import is one edge, including multiple names from one
+    // sibling. A unique entry point and full traversal establish ownership.
+    let mut incoming: BTreeMap<_, usize> = units.keys().map(|&name| (name, 0)).collect();
+    for unit in units.values() {
+        for (&function, &module) in &unit.imports {
+            if !units
+                .get(module)
+                .is_some_and(|child| child.functions.contains(function))
+            {
+                return Err(invalid(format!(
+                    "UNRESOLVED_MODULE: no local definition for {module}.{function}"
+                )));
+            }
+            *incoming.get_mut(module).ok_or_else(unsupported)? += 1;
         }
-        children.insert(module);
     }
-    if children.len() + 1 != units.len() {
-        return Err(unsupported());
+    let mut ready: Vec<_> = incoming
+        .iter()
+        .filter_map(|(&name, &count)| (count == 0).then_some(name))
+        .collect();
+    let [root] = ready.as_slice() else {
+        return Err(invalid(
+            "AMBIGUOUS_AUTHORITY: expected exactly one Python import root",
+        ));
+    };
+    let root = *root;
+    let mut visited = 0;
+    while let Some(name) = ready.pop() {
+        visited += 1;
+        for &module in units[name].imports.values() {
+            let count = incoming.get_mut(module).ok_or_else(unsupported)?;
+            *count -= 1;
+            if *count == 0 {
+                ready.push(module);
+            }
+        }
+    }
+    if visited != units.len() {
+        return Err(invalid("UNSUPPORTED_TRANSFORMATION: cyclic Python imports"));
     }
     code_plan(root, &duties, moves)
 }

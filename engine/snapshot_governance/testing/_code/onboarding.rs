@@ -395,6 +395,83 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     }
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-040`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_python_resolves_transitive_and_shared_siblings_without_guessing_a_root() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let shared = (
+        "shared.py",
+        "def twice(x):\n    return x * 2\n\ndef inc(x):\n    return x + 1\n",
+    );
+    let left = (
+        "left.py",
+        "from shared import twice\nfrom shared import inc\ndef a(x):\n    return twice(x) + inc(x)\n",
+    );
+    let right = (
+        "right.py",
+        "from shared import inc\ndef b(x):\n    return inc(x) * 3\n",
+    );
+    let root = (
+        "top.py",
+        "from left import a\nfrom right import b\ndef score(x):\n    return a(x) + b(x)\n",
+    );
+    let fixture = Fixture::new(&[right, shared, root, left]);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(plan) = discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected graph")
+    };
+    assert!(plan.is_ready(), "{:?}", json(&plan)["unresolved_choices"]);
+    assert_eq!(before, fixture.files());
+    apply_repository_onboarding(&fixture.root, &plan).unwrap();
+    let after = fixture.files();
+    for (path, bytes) in before {
+        assert!(!after.contains_key(&path));
+        assert_eq!(after[&format!("_code/{path}")], bytes);
+    }
+    let CanonicalDiscovery::Unchanged(result) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("unexpected edit")
+    };
+    assert_eq!(result["operations"], serde_json::json!([]));
+    assert_eq!(after, fixture.files());
+    let cycle = (
+        "shared.py",
+        "from right import b\ndef inc(x):\n    return b(x)\n\ndef twice(x):\n    return x * 2\n",
+    );
+    for invalid in [
+        vec![shared, left, right],
+        vec![root, left, right, cycle],
+        vec![
+            root,
+            left,
+            right,
+            ("shared.py", "def inc(x):\n    return x + 1\n"),
+        ],
+        vec![
+            root,
+            left,
+            right,
+            shared,
+            ("other.py", "from other import f\ndef f(x):\n    return x\n"),
+        ],
+        vec![
+            shared,
+            (
+                "broken.py",
+                "from missing import twice\ndef a(x):\n    return twice(x)\n",
+            ),
+        ],
+    ] {
+        let fixture = Fixture::new(&invalid);
+        let before = fixture.files();
+        assert!(discover_canonical_migration(&fixture.root).is_err());
+        assert_eq!(before, fixture.files());
+    }
+}
+
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-039`
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
 #[test]

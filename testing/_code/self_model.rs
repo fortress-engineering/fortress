@@ -366,6 +366,10 @@ const REQUIRED_SELF_MODEL_TESTS: &[(&str, &str)] = &[
     ),
     (
         "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-040",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
         "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-035",
     ),
     (
