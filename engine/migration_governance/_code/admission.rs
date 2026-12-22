@@ -227,7 +227,7 @@ impl ReviewedAdmission {
         let expected = self
             .operations
             .iter()
-            .map(MigrationOperation::neutral)
+            .flat_map(MigrationOperation::neutral)
             .collect::<Vec<_>>();
         if !expected
             .iter()

@@ -142,7 +142,28 @@ fn registered_schemas_are_unique_json_schema_documents() {
         .expect("schema manifest must contain a schemas array");
     let mut identities = HashSet::with_capacity(paths.len());
 
-    assert_eq!(paths.len(), 186 + NATIVE_SCHEMAS.len());
+    assert_eq!(paths.len(), 191 + NATIVE_SCHEMAS.len());
+    assert_eq!(
+        read_json("engine/migration_governance/_data/migration_plan_schema_v3.json")["$id"],
+        "urn:fortress:derived:v3:migration-plan"
+    );
+    assert_eq!(
+        read_json("engine/snapshot_governance/_data/candidate_request_schema_v2.json")["$id"],
+        "urn:fortress:derived:v2:candidate-request"
+    );
+    assert_eq!(
+        read_json("engine/snapshot_governance/_data/hypothetical_evaluation_schema_v2.json")["$id"],
+        "urn:fortress:derived:v2:hypothetical-evaluation"
+    );
+    assert_eq!(
+        read_json("engine/snapshot_governance/_data/onboarding_request_schema_v2.json")["$id"],
+        "urn:fortress:schema:v2:repository-onboarding-request"
+    );
+    assert_eq!(
+        read_json("engine/snapshot_governance/_data/bootstrap_proposal_schema_v3.json")["$id"],
+        "urn:fortress:schema:v3:repository-bootstrap-proposal"
+    );
+
     let edits = "engine/snapshot_governance/_data/source_edit_schema_v1.json";
     assert!(paths.iter().any(|entry| entry == edits));
     assert_eq!(

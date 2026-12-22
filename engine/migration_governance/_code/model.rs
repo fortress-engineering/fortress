@@ -296,7 +296,10 @@ impl MigrationPlan {
             (self.schema.as_str(), self.schema_version),
             ("urn:fortress:derived:v1:migration-plan", 1)
                 | ("urn:fortress:derived:v2:migration-plan", 2)
-        ) || self.evaluation_mode != "CANONICAL_FULL"
+                | ("urn:fortress:derived:v3:migration-plan", 3)
+        ) || (self.schema_version == 3)
+            != (MigrationOperation::request_version(&self.operations) == 2)
+            || self.evaluation_mode != "CANONICAL_FULL"
         {
             return Err(fail(
                 "UNSUPPORTED_VERSION",
@@ -465,7 +468,10 @@ pub fn preview_migration(
         before,
         &transition.comparison_context,
         application_target_authority_ref(&target.state).map_err(convert)?,
-        graph.operations().iter().map(MigrationOperation::neutral),
+        graph
+            .operations()
+            .iter()
+            .flat_map(MigrationOperation::neutral),
     )
     .map_err(|e| fail("INVALID_INPUT", e.to_string()))?;
     let authorization = authority.preview(
@@ -595,9 +601,10 @@ fn assemble_plan(
             postimage: p.preimage.clone(),
         })
         .collect();
+    let version = MigrationOperation::request_version(graph.operations()) + 1;
     let mut plan = MigrationPlan {
-        schema: "urn:fortress:derived:v2:migration-plan".into(),
-        schema_version: 2,
+        schema: format!("urn:fortress:derived:v{version}:migration-plan"),
+        schema_version: version,
         plan_digest: String::new(),
         base_source_ref: before.digest().into(),
         target_source_ref: graph.target().digest().into(),

@@ -20,7 +20,7 @@ pub enum CanonicalDiscovery {
 }
 
 /// Discovers a physical migration without an operator-supplied operation inventory.
-/// Supports standalone Rust, flat Go modules and passive Markdown. Reinspection
+/// Supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules and passive Markdown. Reinspection
 /// applies to physical Draft.5 repositories regardless of implementation language.
 /// # Errors
 /// Refuses unsupported layouts, competing authority and unstable observations.
@@ -113,7 +113,10 @@ fn inspect_existing(
     })))
 }
 
-fn standalone_rust(files: &BTreeMap<String, Vec<u8>>) -> Result<OnboardingOptions, BootstrapError> {
+fn rust_sources(
+    files: &Tree,
+    package: Option<(&str, &str)>,
+) -> Result<OnboardingOptions, BootstrapError> {
     let mut candidates = BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
     for (source, bytes) in files
@@ -154,7 +157,11 @@ fn standalone_rust(files: &BTreeMap<String, Vec<u8>>) -> Result<OnboardingOption
             .next()
             .ok_or_else(|| invalid("Missing Rust source name"))?;
         let duty = if source == root {
-            "Contain the standalone Rust crate source.".to_owned()
+            if package.is_some() {
+                "Contain the Rust crate root.".to_owned()
+            } else {
+                "Contain the standalone Rust crate source.".to_owned()
+            }
         } else {
             format!("Contain the Rust module declared by the crate root {stem}.rs.")
         };
@@ -167,6 +174,14 @@ fn standalone_rust(files: &BTreeMap<String, Vec<u8>>) -> Result<OnboardingOption
                 preimage: files[source].clone(),
             });
         }
+    }
+    if let Some((name, expected)) = package {
+        if root != expected {
+            return Err(invalid(
+                "UNRESOLVED_MODULE: Cargo target does not own this graph",
+            ));
+        }
+        return code_plan(name, &duties, moves);
     }
     code_plan(stem, &duties, moves)
 }
@@ -440,6 +455,9 @@ fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
 type Tree = BTreeMap<String, Vec<u8>>;
 
 fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
+    if let Some(manifest) = files.get("Cargo.toml") {
+        return cargo_package(files, manifest);
+    }
     if files.contains_key("schema.json") {
         return record_collection(files);
     }
@@ -454,7 +472,7 @@ fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
     {
         documentary_collection(files)
     } else {
-        standalone_rust(files)
+        rust_sources(files, None)
     }
 }
 
@@ -515,22 +533,33 @@ fn discover_layout(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
             path: format!("{group}/contract.json"),
             content: child.to_canonical_json().map_err(invalid)?,
         });
-        for op in options.source_operations {
-            let MigrationOperation::MovePath {
-                source,
-                destination,
-                preimage,
-            } = op
-            else {
-                return Err(invalid(
-                    "UNSUPPORTED_TRANSFORMATION: cannot prefix non-relocation operation",
-                ));
-            };
-            moves.push(MigrationOperation::MovePath {
-                source: format!("{group}/{source}"),
-                destination: format!("{group}/{destination}"),
-                preimage,
-            });
+        for mut op in options.source_operations {
+            match &mut op {
+                MigrationOperation::MovePath {
+                    source,
+                    destination,
+                    ..
+                }
+                | MigrationOperation::MoveAndEdit {
+                    source,
+                    destination,
+                    ..
+                } => {
+                    source.insert_str(0, &format!("{group}/"));
+                    destination.insert_str(0, &format!("{group}/"));
+                }
+                MigrationOperation::CreateFile { path, .. }
+                    if path == "_data/cargo_config.toml" =>
+                {
+                    path.insert_str(0, &format!("{group}/"));
+                }
+                _ => {
+                    return Err(invalid(
+                        "UNSUPPORTED_TRANSFORMATION: cannot prefix non-relocation operation",
+                    ));
+                }
+            }
+            moves.push(op);
         }
     }
     Ok(
@@ -613,4 +642,83 @@ fn record_collection(files: &Tree) -> Result<OnboardingOptions, BootstrapError> 
                 content: contract.to_canonical_json().map_err(invalid)?,
             }]),
     )
+}
+
+/// Bind one conventional Cargo target to the retained source graph. Do not
+/// infer paths for workspaces, build scripts, alternate targets or dependencies.
+fn cargo_package(files: &Tree, manifest: &[u8]) -> Result<OnboardingOptions, BootstrapError> {
+    let unsupported = || {
+        invalid(
+            "UNSUPPORTED_TRANSFORMATION: expected a single default Cargo target with explicit package identity and no external inputs",
+        )
+    };
+    if manifest.len() > 65_536 {
+        return Err(invalid("RESOURCE_LIMIT: package metadata"));
+    }
+    let table: toml::Table =
+        toml::from_str(std::str::from_utf8(manifest).map_err(invalid)?).map_err(invalid)?;
+    let package = table
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(unsupported)?;
+    let name = package
+        .get("name")
+        .and_then(toml::Value::as_str)
+        .ok_or_else(unsupported)?;
+    if table.iter().any(|(key, value)| {
+        key != "package"
+            && !(key == "dependencies" && value.as_table().is_some_and(toml::Table::is_empty))
+    }) || package.len() != 3
+        || !matches!(
+            package.get("edition").and_then(toml::Value::as_str),
+            Some("2018" | "2021" | "2024")
+        )
+        || package
+            .get("version")
+            .and_then(toml::Value::as_str)
+            .is_none_or(str::is_empty)
+        || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err(unsupported());
+    }
+    let (target, section) = match (
+        files.contains_key("src/lib.rs"),
+        files.contains_key("src/main.rs"),
+    ) {
+        (true, false) => ("src/lib.rs", "[lib]".to_owned()),
+        (false, true) => ("src/main.rs", format!("[[bin]]\nname = \"{name}\"")),
+        _ => return Err(unsupported()),
+    };
+    let sources = files
+        .iter()
+        .filter(|(p, _)| !matches!(p.as_str(), "Cargo.toml" | "Cargo.lock" | "README.md"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut options = rust_sources(&sources, Some((name, target)))?;
+    let mut moves = std::mem::take(&mut options.source_operations);
+    let mut postimage = manifest.to_vec();
+    let filename = target.trim_start_matches("src/");
+    postimage
+        .extend_from_slice(format!("\n{section}\npath = \"../_code/{filename}\"\n").as_bytes());
+    moves.push(MigrationOperation::MoveAndEdit {
+        source: "Cargo.toml".into(),
+        destination: "_data/Cargo.toml".into(),
+        preimage: manifest.to_vec(),
+        postimage,
+    });
+    moves.push(MigrationOperation::CreateFile {
+        path: "_data/cargo_config.toml".into(),
+        postimage: b"[resolver]\nlockfile-path = \"_info/Cargo.lock\"\n".to_vec(),
+    });
+    if let Some(lock) = files.get("Cargo.lock") {
+        moves.push(MigrationOperation::MovePath {
+            source: "Cargo.lock".into(),
+            destination: "_info/Cargo.lock".into(),
+            preimage: lock.clone(),
+        });
+    }
+    Ok(options.with_source_operations(moves))
 }

@@ -316,8 +316,9 @@ impl HypotheticalEvaluation {
         digest(&value)
     }
     fn validate(&self) -> Result<(), MigrationError> {
-        if self.schema != "urn:fortress:derived:v1:hypothetical-evaluation"
-            || self.schema_version != 1
+        let version = MigrationOperation::request_version(&self.operations);
+        if self.schema != format!("urn:fortress:derived:v{version}:hypothetical-evaluation")
+            || self.schema_version != version
             || self.status != "PROPOSED"
             || self.actual_state
         {
@@ -895,10 +896,10 @@ impl CandidateWorkspace {
         cancelled: &AtomicBool,
     ) -> Result<crate::migration_governance::EvaluatedAdmission, MigrationError> {
         check_cancelled(cancelled)?;
-        if request.schema_version != 1 {
+        if request.schema_version != MigrationOperation::request_version(&request.operations) {
             return Err(error(
                 "UNSUPPORTED_VERSION",
-                "only candidate request v1 is supported",
+                "candidate request version must match the operation vocabulary",
             ));
         }
         if request.base_source_ref != self.base_source_ref()
@@ -951,10 +952,10 @@ impl CandidateWorkspace {
         MigrationError,
     > {
         check_cancelled(cancelled)?;
-        if request.schema_version != 1 {
+        if request.schema_version != MigrationOperation::request_version(&request.operations) {
             return Err(error(
                 "UNSUPPORTED_VERSION",
-                "only candidate request v1 is supported",
+                "candidate request version must match the operation vocabulary",
             ));
         }
         let key = key(client, candidate)?;
@@ -1000,7 +1001,10 @@ impl CandidateWorkspace {
             &transition.comparison_context,
             crate::development_governance::application_target_authority_ref(&target.state)
                 .map_err(convert)?,
-            graph.operations().iter().map(MigrationOperation::neutral),
+            graph
+                .operations()
+                .iter()
+                .flat_map(MigrationOperation::neutral),
         )
         .map_err(convert)?;
         let (change_decision, authorization_error) =
@@ -1010,8 +1014,9 @@ impl CandidateWorkspace {
             };
         let finding_lifecycle = self.finding_lifecycle(&target, owner_facts.as_ref(), &context)?;
         let affected_analysis = self.affected_analysis(owner_facts.as_ref());
+        let version = MigrationOperation::request_version(graph.operations());
         let mut assessment = HypotheticalEvaluation {
-            schema: "urn:fortress:derived:v1:hypothetical-evaluation".into(), schema_version: 1, evaluation_ref: String::new(), status: "PROPOSED".into(), actual_state: false,
+            schema: format!("urn:fortress:derived:v{version}:hypothetical-evaluation"), schema_version: version, evaluation_ref: String::new(), status: "PROPOSED".into(), actual_state: false,
             base_generation: self.base.state.digest().map_err(convert)?, base_subject: self.base.state.source_ref.clone().ok_or_else(|| error("INCOMPLETE_BASE", "canonical base has no subject"))?, candidate_digest: changes.digest().into(), context_ref: self.context_ref.clone(), trusted_base_authority: self.base.state.governing_identity().map_err(convert)?, predicted_state_ref: target.state.digest().map_err(convert)?, base_inventory_ref: self.physical_base.digest().into(), predicted_inventory_ref: graph.target().digest().into(), operations: graph.operations().to_vec(), comparison_context: context, base_state: self.base.state.clone(), predicted_state: target.state.clone(), transition, change_decision, authorization_error, finding_lifecycle, affected_analysis, historical_states: self.historical_states.values().cloned().collect(), validation_facts: target.validations.clone(), evaluation_mode: mode.into(), fallback_reasons: reasons,
             materialization_dependencies: vec![MaterializationDependency { role: "COMPLETE_BASE_PHYSICAL_SOURCE".into(), content_ref: Some(self.physical_base.digest().into()), included: false, requirement: "Independent candidate materialization requires the complete immutable base SourceView, including excluded ordinary inputs and authority. Operations embed exact changed preimages/postimages; unchanged source bytes are not copied into this proposal.".into() }, MaterializationDependency { role: "ORIGINAL_SEMANTIC_AUTHORITY".into(), content_ref: self.base.state.governing_identity().map_err(convert)?, included: false, requirement: "Independent semantic replay requires the original registered Standard/profile/producer authority. Embedded comparison facts preserve conclusions and provenance without authenticating or reimplementing that evaluator.".into() }, MaterializationDependency { role: "INDEPENDENT_ACTUAL_EXECUTION".into(), content_ref: None, included: false, requirement: "Actual-state certification requires independently established current execution on the reobserved physical result; a hypothetical proposal contains none.".into() }],
             limitations: vec!["PROPOSED only: static hypothetical results cannot satisfy actual-source certification, authenticate a producer, prove runtime execution or authorize writing.".into(), "Missing/unsupported coverage and original-authority comparisons retain the existing owner outcomes. Historical findings and exceptions are not rewritten.".into(), "MIGRATE or an independently authorized host exclusively owns writes, concurrency mediation, recovery and receipts. Reconciliation is read-only and is not a filesystem-wide atomic guarantee.".into()],

@@ -393,7 +393,7 @@ fn execute_docs(args: &[String], output: &mut impl Write) -> Result<bool, Migrat
                 MigrationOperation::DeleteOwnedFile { path, .. } => {
                     writeln!(output, "Remove {path}").map_err(convert)?;
                 }
-                MigrationOperation::MovePath { .. } => {
+                MigrationOperation::MovePath { .. } | MigrationOperation::MoveAndEdit { .. } => {
                     return Err(error("INVALID_INPUT", "unexpected companion relocation"));
                 }
             }

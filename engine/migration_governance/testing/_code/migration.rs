@@ -1887,3 +1887,70 @@ fn identity_governance_normalization_requires_opaque_owner_output_and_external_p
 }
 #[path = "upgrade_controls.rs"]
 mod upgrade_controls;
+
+/// `T-AF-MIGRATION-GOVERNANCE-0001-R04-006`
+/// Fortress requirement: AF-MIGRATION-GOVERNANCE-0001-R04
+#[test]
+fn edited_relocation_binds_both_endpoints_and_recovers_the_original() {
+    let op = |post: &[u8]| Op::MoveAndEdit {
+        source: "b".into(),
+        destination: "nested/manifest".into(),
+        preimage: b"B".to_vec(),
+        postimage: post.to_vec(),
+    };
+    let plan_for = |f: &Fixture, post: &[u8]| {
+        preview_migration(
+            &ByteEvaluator,
+            &UnprotectedAuthority,
+            &ByteEvaluator.observe(&f.root).unwrap(),
+            vec![op(post)],
+            MigrationOptions::default(),
+        )
+    };
+    let f = Fixture::new();
+    for invalid in [b"".as_slice(), b"B", b"C"] {
+        assert!(plan_for(&f, invalid).is_err());
+    }
+    let bytes = b"B\r\n[target]\n";
+    let plan = plan_for(&f, bytes).unwrap().plan;
+    let serialized = plan.to_canonical_bytes().unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&serialized).unwrap();
+    assert_eq!(value["schema_version"], 3);
+    let plan = MigrationPlan::from_json_str(&value.to_string()).unwrap();
+    value["schema_version"] = 2.into();
+    value["$schema"] = "urn:fortress:derived:v2:migration-plan".into();
+    assert_eq!(
+        MigrationPlan::from_json_str(&value.to_string())
+            .unwrap_err()
+            .code,
+        "UNSUPPORTED_VERSION"
+    );
+    let counter = StopAt {
+        ordinal: None,
+        count: Cell::new(0),
+        code: "INJECTED_CRASH",
+    };
+    execute(&f, &plan, &counter).unwrap();
+    assert!(!f.root.join("b").exists());
+    assert_eq!(fs::read(f.root.join("nested/manifest")).unwrap(), bytes);
+    for ordinal in 0..counter.count.get() {
+        let f = Fixture::new();
+        let stopped = StopAt {
+            ordinal: Some(ordinal),
+            count: Cell::new(0),
+            code: "INJECTED_CRASH",
+        };
+        assert!(execute(&f, &plan, &stopped).is_err());
+        let result = recover(&f, &plan, MigrationRecoveryMode::Resume)
+            .unwrap_or_else(|e| panic!("boundary {ordinal}: {e}"));
+        if result.receipt.is_some() {
+            assert_eq!(result.actual_source_ref, plan.target_source_ref());
+            assert_eq!(fs::read(f.root.join("nested/manifest")).unwrap(), bytes);
+            assert!(!f.root.join("b").exists());
+        } else {
+            assert_eq!(result.actual_source_ref, plan.base_source_ref());
+            assert_eq!(fs::read(f.root.join("b")).unwrap(), b"B");
+            assert!(!f.root.join("nested/manifest").exists());
+        }
+    }
+}

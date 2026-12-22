@@ -516,12 +516,11 @@ impl ModuleTerritory {
     }
 
     fn contains_source(&self, source_path: &str) -> bool {
-        let code = if self.path.is_empty() {
-            "code".to_owned()
+        if self.path.is_empty() {
+            contains_path("_code", source_path) || contains_path("code", source_path)
         } else {
-            format!("{}/_code", self.path)
-        };
-        contains_path(&code, source_path)
+            contains_path(&format!("{}/_code", self.path), source_path)
+        }
     }
 }
 

@@ -1257,7 +1257,23 @@ fn public_onboarding_serializers_validate_against_registered_schemas() {
     let f = Fixture::native();
     let p = discover_repository_onboarding(&f.root, &Fixture::options()).unwrap();
     let result = apply_repository_onboarding(&f.root, &p).unwrap();
+    let cargo = Fixture::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname='sample'\nversion='0.1.0'\nedition='2024'\n",
+        ),
+        ("src/lib.rs", "pub fn value()->u8{7}\n"),
+    ]);
+    let fortress_core::bootstrap::CanonicalDiscovery::Proposed(edited) =
+        fortress_core::bootstrap::discover_canonical_migration(&cargo.root).unwrap()
+    else {
+        panic!("missing Cargo proposal")
+    };
     let records = [
+        (
+            "urn:fortress:schema:v3:repository-bootstrap-proposal",
+            json(&edited),
+        ),
         (
             "urn:fortress:schema:v1:repository-onboarding-request",
             serde_json::to_value(p.request()).unwrap(),
@@ -1644,5 +1660,60 @@ fn canonical_publication_proposals_follow_physical_responsibilities_and_require_
         let preview = discover_repository_onboarding(&invalid.root, &options).unwrap();
         assert!(!preview.is_ready(), "{path}");
         assert_eq!(before, invalid.files());
+    }
+}
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-038`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_cargo_moves_and_rebinds_the_target_without_rewriting_authored_metadata() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let manifest =
+        "# retain\r\n[package]\r\nname='sample'\r\nversion='0.1.0'\r\nedition='2024'\r\n";
+    for (target, source) in [
+        ("lib.rs", "pub fn value()->u8{7}\n"),
+        ("main.rs", "fn main(){}\n"),
+    ] {
+        let fixture = Fixture::new(&[("Cargo.toml", manifest), (&format!("src/{target}"), source)]);
+        let before = fixture.files();
+        let CanonicalDiscovery::Proposed(plan) =
+            discover_canonical_migration(&fixture.root).unwrap()
+        else {
+            panic!("missing plan")
+        };
+        let body = json(&plan);
+        assert_eq!(body["schema_version"], 3);
+        assert_eq!(body["request"]["schema_version"], 2);
+        assert!(plan.is_ready(), "{}", body["unresolved_choices"]);
+        assert_eq!(body["migration_plan"]["schema_version"], 3);
+        assert_eq!(body["assessment"]["schema_version"], 2);
+        assert_eq!(fixture.files(), before);
+        apply_repository_onboarding(&fixture.root, &plan).unwrap();
+        let actual = fs::read_to_string(fixture.root.join("_data/Cargo.toml")).unwrap();
+        assert!(actual.starts_with(manifest));
+        assert!(actual.ends_with(&format!("path = \"../_code/{target}\"\n")));
+        assert_eq!(
+            fs::read(fixture.root.join(format!("_code/{target}"))).unwrap(),
+            source.as_bytes()
+        );
+        let after = fixture.files();
+        assert!(matches!(
+            discover_canonical_migration(&fixture.root).unwrap(),
+            CanonicalDiscovery::Unchanged(_)
+        ));
+        assert_eq!(fixture.files(), after);
+    }
+    for suffix in [
+        "[workspace]\n",
+        "[dependencies]\na={path='../a'}\n",
+        "[lib]\npath='elsewhere.rs'\n",
+    ] {
+        let fixture = Fixture::new(&[
+            ("Cargo.toml", &format!("{manifest}{suffix}")),
+            ("src/lib.rs", "pub fn f(){}"),
+        ]);
+        let before = fixture.files();
+        assert!(discover_canonical_migration(&fixture.root).is_err());
+        assert_eq!(fixture.files(), before);
     }
 }

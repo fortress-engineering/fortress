@@ -883,3 +883,37 @@ mod native_dependency_controls {
         );
     }
 }
+
+/// `T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-003`
+/// Fortress requirement: AF-IMPLEMENTATION-OBSERVATION-0001-R01
+#[test]
+fn canonical_and_historical_root_code_have_exact_physical_ownership() {
+    let resolution = resolve_source_ownership_with_logical_modules(
+        [
+            "_code/lib.rs",
+            "code/lib.rs",
+            "_codegen/other.rs",
+            "child/_code/main.rs",
+            "_data/Cargo.toml",
+        ],
+        &[
+            ModuleTerritory::new("PF-ROOT", ""),
+            ModuleTerritory::new("AF-CHILD", "child"),
+        ],
+        &[],
+        &BTreeSet::new(),
+    );
+    let files = resolution
+        .ownerships()
+        .iter()
+        .map(|entry| (entry.source_path(), entry.owner()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        files,
+        BTreeMap::from([
+            ("_code/lib.rs", "PF-ROOT"),
+            ("code/lib.rs", "PF-ROOT"),
+            ("child/_code/main.rs", "AF-CHILD")
+        ])
+    );
+}

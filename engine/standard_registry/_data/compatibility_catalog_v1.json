@@ -5525,6 +5525,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:derived:v2:candidate-request",
+      "schema_path": "engine/snapshot_governance/_data/candidate_request_schema_v2.json",
+      "version": 2,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "versioned-explicit-identity",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "rfc8785-jcs-sha256",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:derived:v1:source-edit-request",
       "schema_path": "engine/snapshot_governance/_data/source_edit_schema_v1.json",
       "version": 1,
@@ -5550,6 +5572,28 @@
       "schema_id": "urn:fortress:derived:v1:hypothetical-evaluation",
       "schema_path": "engine/snapshot_governance/_data/hypothetical_evaluation_schema_v1.json",
       "version": 1,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "versioned-explicit-identity",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "rfc8785-jcs-sha256",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      }
+    },
+    {
+      "schema_id": "urn:fortress:derived:v2:hypothetical-evaluation",
+      "schema_path": "engine/snapshot_governance/_data/hypothetical_evaluation_schema_v2.json",
+      "version": 2,
       "writer": {
         "status": "ACTIVE",
         "source": "engine/snapshot_governance/_code/candidate.rs"
@@ -5789,6 +5833,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:derived:v3:migration-plan",
+      "schema_path": "engine/migration_governance/_data/migration_plan_schema_v3.json",
+      "version": 3,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/migration_governance/_code/plan.rs"
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/migration_governance/_code/plan.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "rfc8785-jcs-sha256",
+        "source": "engine/migration_governance/_code/plan.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "rfc8785-jcs-sha256",
+        "source": "engine/migration_governance/_code/plan.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:schema:v8:control-layout",
       "schema_path": "engine/project_model/_data/control_layout_schema_v8.json",
       "version": 8,
@@ -5855,9 +5921,53 @@
       }
     },
     {
+      "schema_id": "urn:fortress:schema:v2:repository-onboarding-request",
+      "schema_path": "engine/snapshot_governance/_data/onboarding_request_schema_v2.json",
+      "version": 2,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "versioned-explicit-identity",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "rfc8785-jcs-sha256",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:schema:v2:repository-bootstrap-proposal",
       "schema_path": "engine/snapshot_governance/_data/bootstrap_proposal_schema_v2.json",
       "version": 2,
+      "writer": {
+        "status": "ACTIVE",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "versioned-explicit-identity",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "rfc8785-jcs-sha256",
+        "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"
+      }
+    },
+    {
+      "schema_id": "urn:fortress:schema:v3:repository-bootstrap-proposal",
+      "schema_path": "engine/snapshot_governance/_data/bootstrap_proposal_schema_v3.json",
+      "version": 3,
       "writer": {
         "status": "ACTIVE",
         "source": "engine/snapshot_governance/_code/bootstrap_plan.rs"

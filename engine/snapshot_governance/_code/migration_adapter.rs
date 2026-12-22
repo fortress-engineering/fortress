@@ -344,7 +344,7 @@ impl DocumentationAuthority {
             crate::documentation::documentation_operations(source.files()).map_err(convert)?;
         let mut edits = expected
             .iter()
-            .map(crate::migration_governance::MigrationOperation::neutral)
+            .flat_map(crate::migration_governance::MigrationOperation::neutral)
             .collect::<Vec<_>>();
         let mut supplied = changes.operations().to_vec();
         edits.sort_by(|a, b| path(a).cmp(path(b)));

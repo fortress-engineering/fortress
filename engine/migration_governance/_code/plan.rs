@@ -125,6 +125,18 @@ pub enum MigrationOperation {
         /// Exact bytes retained by this relocation.
         preimage: Vec<u8>,
     },
+    /// Relocate and reconcile one file in the same reviewed transaction.
+    /// Original bytes are evacuated once and retained for verified recovery.
+    MoveAndEdit {
+        /// Exact original path.
+        source: String,
+        /// Previously absent target path.
+        destination: String,
+        /// Exact original content.
+        preimage: Vec<u8>,
+        /// Complete reconciled target content, retaining the entire original prefix.
+        postimage: Vec<u8>,
+    },
     /// Remove a file only under a matching independently prepared ownership fact.
     DeleteOwnedFile {
         /// Portable repository-relative original path.
@@ -217,7 +229,10 @@ impl MigrationOperation {
             Self::CreateFile { .. } => None,
             Self::ReplaceFile { path, preimage, .. }
             | Self::DeleteOwnedFile { path, preimage, .. } => Some((path, preimage)),
-            Self::MovePath {
+            Self::MoveAndEdit {
+                source, preimage, ..
+            }
+            | Self::MovePath {
                 source, preimage, ..
             } => Some((source, preimage)),
         }
@@ -233,11 +248,43 @@ impl MigrationOperation {
                 preimage,
                 ..
             } => Some((destination, preimage)),
+            Self::MoveAndEdit {
+                destination,
+                postimage,
+                ..
+            } => Some((destination, postimage)),
             Self::DeleteOwnedFile { .. } => None,
         }
     }
-    pub(crate) fn neutral(&self) -> ChangeOperation {
-        match self {
+    pub(crate) fn request_version(ops: &[Self]) -> u16 {
+        if ops.iter().any(|op| matches!(op, Self::MoveAndEdit { .. })) {
+            2
+        } else {
+            1
+        }
+    }
+
+    // The hypothetical evaluator sees both endpoints. Treat the old path as
+    // removed and the new path as created, including both authority checks.
+    pub(crate) fn neutral(&self) -> Vec<ChangeOperation> {
+        vec![match self {
+            Self::MoveAndEdit {
+                source,
+                destination,
+                preimage,
+                postimage,
+            } => {
+                return vec![
+                    ChangeOperation::Delete {
+                        path: source.clone(),
+                        base_bytes: preimage.clone(),
+                    },
+                    ChangeOperation::Create {
+                        path: destination.clone(),
+                        candidate_bytes: postimage.clone(),
+                    },
+                ];
+            }
             Self::CreateFile { path, postimage } => ChangeOperation::Create {
                 path: path.clone(),
                 candidate_bytes: postimage.clone(),
@@ -264,7 +311,7 @@ impl MigrationOperation {
                 path: path.clone(),
                 base_bytes: preimage.clone(),
             },
-        }
+        }]
     }
 }
 
@@ -362,6 +409,29 @@ impl OperationGraph {
             {
                 return Err(fail("STALE_PREIMAGE", path));
             }
+            if let MigrationOperation::MoveAndEdit {
+                source,
+                destination,
+                preimage,
+                postimage,
+            } = &op
+            {
+                if source == destination
+                    || preimage == postimage
+                    || !postimage.starts_with(preimage)
+                {
+                    return Err(fail(
+                        "INVALID_RELOCATION",
+                        "Edited relocation requires a different path and an append-only reconciliation",
+                    ));
+                }
+                if case_keys(source)
+                    .iter()
+                    .any(|key| case_keys(destination).contains(key))
+                {
+                    return Err(fail("PATH_OVERLAP", source));
+                }
+            }
             if let MigrationOperation::DeleteOwnedFile {
                 path, owner_ref, ..
             } = &op
@@ -384,7 +454,7 @@ impl OperationGraph {
         });
         let neutral = normalized
             .iter()
-            .map(MigrationOperation::neutral)
+            .flat_map(MigrationOperation::neutral)
             .collect::<Vec<_>>();
         let changes = CandidateChangeSet::new_simultaneous(
             base,
@@ -516,7 +586,9 @@ fn compile_steps(normalized: &[MigrationOperation]) -> Result<Vec<ExecutableStep
         }
         if matches!(
             op,
-            MigrationOperation::CreateFile { .. } | MigrationOperation::ReplaceFile { .. }
+            MigrationOperation::CreateFile { .. }
+                | MigrationOperation::ReplaceFile { .. }
+                | MigrationOperation::MoveAndEdit { .. }
         ) {
             let (path, bytes) = op
                 .destination()

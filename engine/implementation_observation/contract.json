@@ -47,7 +47,8 @@
           "statement": "Implementation observation verifies exact snapshot-bound source bytes and deterministically emits language-neutral Rust dependency facts, explicit analyzer coverage, and normalized Module edges without consulting declared dependency intent.",
           "tests": [
             "T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-001",
-            "T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-002"
+            "T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-002",
+            "T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-003"
           ]
         },
         {

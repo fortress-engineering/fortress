@@ -43,6 +43,16 @@ impl MigrationPlan {
                     "MOVE_PATH {source} -> {destination} ({} bytes)",
                     preimage.len()
                 ),
+                super::MigrationOperation::MoveAndEdit {
+                    source,
+                    destination,
+                    preimage,
+                    postimage,
+                } => format!(
+                    "MOVE_AND_EDIT {source} -> {destination} ({} -> {} bytes)",
+                    preimage.len(),
+                    postimage.len()
+                ),
                 super::MigrationOperation::DeleteOwnedFile {
                     path,
                     owner_ref,

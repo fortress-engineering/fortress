@@ -155,7 +155,7 @@ impl Default for OnboardingOptions {
 }
 impl OnboardingOptions {
     fn validate(&self) -> Result<(), BootstrapError> {
-        if self.schema_version != 1 {
+        if self.schema_version != MigrationOperation::request_version(&self.source_operations) {
             return Err(invalid("UNSUPPORTED_VERSION: adoption request"));
         }
         if self.mode == OnboardingMode::Native && !self.source_operations.is_empty() {
@@ -224,6 +224,7 @@ impl OnboardingOptions {
     /// Supplies explicit canonical relocation/repair operations using the existing migration vocabulary.
     #[must_use]
     pub fn with_source_operations(mut self, operations: Vec<MigrationOperation>) -> Self {
+        self.schema_version = MigrationOperation::request_version(&operations);
         self.source_operations = operations;
         self
     }
@@ -532,14 +533,16 @@ impl OnboardingProposal {
         digest(&copy)
     }
     fn validate(&self) -> Result<(), BootstrapError> {
-        if self.schema != ONBOARDING_PROPOSAL_SCHEMA
-            || self.schema_version != 2
-            || self.semantic_version != "2.0.0"
+        let version = MigrationOperation::request_version(&self.operations) + 1;
+        if self.schema != format!("urn:fortress:schema:v{version}:repository-bootstrap-proposal")
+            || self.schema_version != version
+            || self.semantic_version != format!("{version}.0.0")
+            || self.request.schema_version != version - 1
             || self.state != "PROPOSED"
             || self.actual_state
         {
             return Err(invalid(
-                "UNSUPPORTED_VERSION: expected a proposed adoption record v2",
+                "UNSUPPORTED_VERSION: expected a versioned adoption record matching its operations",
             ));
         }
         if self.identity()? != self.proposal_digest {
@@ -1431,7 +1434,7 @@ fn build_proposal(
         options
             .source_operations
             .iter()
-            .map(MigrationOperation::neutral),
+            .flat_map(MigrationOperation::neutral),
     )
     .map_err(invalid)?;
     let mut modules = proposed_modules(boundary_view.view().files(), &options, &cargo)?;
@@ -1500,10 +1503,11 @@ fn build_proposal(
     if !go_manifests.is_empty() {
         observed_facts["go_manifests"] = json!(go_manifests);
     }
+    let version = options.schema_version + 1;
     let mut body = OnboardingProposal {
-        schema: ONBOARDING_PROPOSAL_SCHEMA.into(),
-        schema_version: 2,
-        semantic_version: "2.0.0".into(),
+        schema: format!("urn:fortress:schema:v{version}:repository-bootstrap-proposal"),
+        schema_version: version,
+        semantic_version: format!("{version}.0.0"),
         state: "PROPOSED".into(),
         actual_state: false,
         proposal_digest: String::new(),
@@ -1600,7 +1604,7 @@ fn build_proposal(
         external,
     };
     let request = CandidateRequest {
-        schema_version: 1,
+        schema_version: body.request.schema_version,
         base_source_ref: work.base_source_ref().into(),
         context_ref: work.context_ref().into(),
         operations: body.operations.clone(),
@@ -1715,7 +1719,7 @@ fn build_proposal(
             external,
         };
         let request = CandidateRequest {
-            schema_version: 1,
+            schema_version: body.request.schema_version,
             base_source_ref: work.base_source_ref().into(),
             context_ref: work.context_ref().into(),
             operations: body.operations.clone(),
@@ -1962,7 +1966,7 @@ pub fn apply_repository_onboarding_with_ports<
     };
     let mut workspace = CandidateWorkspace::open_cold(root).map_err(BootstrapError::Migration)?;
     let request = CandidateRequest {
-        schema_version: 1,
+        schema_version: rebuilt.request.schema_version,
         base_source_ref: workspace.base_source_ref().into(),
         context_ref: workspace.context_ref().into(),
         operations: rebuilt.operations.clone(),
