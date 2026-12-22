@@ -395,6 +395,77 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     }
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-039`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_python_keeps_sibling_imports_and_rejects_unresolved_ownership() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let library = "def double(x):\r\n    return x * 2  # café\r\n";
+    let owner = "from scores import double\n\ndef adjust(value):\n    return double(value) + 1\n";
+    for files in [
+        vec![("scores.py", library)],
+        vec![("scores.py", library), ("adjustments.py", owner)],
+        vec![
+            ("rates/scores.py", library),
+            ("rates/adjustments.py", owner),
+            ("native/main.rs", "fn main() {}\n"),
+        ],
+    ] {
+        let fixture = Fixture::new(&files);
+        let before = fixture.files();
+        let CanonicalDiscovery::Proposed(plan) =
+            discover_canonical_migration(&fixture.root).unwrap()
+        else {
+            panic!("expected plan")
+        };
+        assert!(plan.is_ready(), "{:?}", json(&plan)["unresolved_choices"]);
+        assert_eq!(before, fixture.files());
+        apply_repository_onboarding(&fixture.root, &plan).unwrap();
+        let after = fixture.files();
+        for (file, _) in files {
+            let (prefix, name) = file
+                .rsplit_once('/')
+                .map_or((String::new(), file), |(dir, name)| {
+                    (format!("{dir}/"), name)
+                });
+            assert_eq!(before[file], after[&format!("{prefix}_code/{name}")]);
+        }
+        let CanonicalDiscovery::Unchanged(result) =
+            discover_canonical_migration(&fixture.root).unwrap()
+        else {
+            panic!("unexpected edit")
+        };
+        assert_eq!(result["operations"], serde_json::json!([]));
+        assert_eq!(after, fixture.files());
+    }
+    let deep = format!(
+        "from scores import double\ndef use(x):\n    return {}x",
+        "x + ".repeat(4999)
+    );
+    for bad in [
+        deep.as_str(),
+        "from scores import missing\ndef use(x):\n    return missing(x)",
+        "from absent import double\ndef use(x):\n    return double(x)",
+        "from scores import double\ndef use(double):\n    return double(double)",
+        "from scores import double\ndef use(x):\n    return __file__",
+        "from scores import double\ndef use(x):\n    return double(x) +",
+        "from scores import double\ndef use(x):\n    return 03",
+        "from scores import double\ndef use(x):\n    return open(x)",
+        "from scores import double\ndef for(x):\n    return x",
+        "from scores import double\ndef use(x):\n    return x\nprint(1)",
+        "# coding: latin1\nfrom scores import double\ndef use(x):\n    return x",
+        library,
+    ] {
+        let fixture = Fixture::new(&[("scores.py", library), ("use.py", bad)]);
+        let before = fixture.files();
+        assert!(
+            discover_canonical_migration(&fixture.root).is_err(),
+            "{bad}"
+        );
+        assert_eq!(before, fixture.files());
+    }
+}
+
 /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-036`
 /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
 #[test]

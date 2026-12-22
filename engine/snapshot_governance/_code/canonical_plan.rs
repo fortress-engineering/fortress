@@ -20,7 +20,7 @@ pub enum CanonicalDiscovery {
 }
 
 /// Discovers a physical migration without an operator-supplied operation inventory.
-/// Supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules and passive Markdown. Reinspection
+/// Supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules, bounded Python libraries and passive Markdown. Reinspection
 /// applies to physical Draft.5 repositories regardless of implementation language.
 /// # Errors
 /// Refuses unsupported layouts, competing authority and unstable observations.
@@ -479,6 +479,12 @@ fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
 type Tree = BTreeMap<String, Vec<u8>>;
 
 fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
+    if files
+        .keys()
+        .any(|path| Path::new(path).extension().is_some_and(|ext| ext == "py"))
+    {
+        return python_library(files);
+    }
     if let Some(manifest) = files.get("Cargo.toml") {
         return cargo_package(files, manifest);
     }
@@ -836,4 +842,169 @@ fn go_package_header(text: &str) -> Option<&str> {
         }
     }
     stack.is_empty().then_some(name)
+}
+
+// Structural admission only. Single-argument arithmetic functions, optionally
+// calling explicitly imported sibling functions. No strings, reflective names,
+// side effects at module entry, package initializers or outside imports.
+fn python_name(name: &str) -> bool {
+    name.len() <= 80
+        && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        && !"False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield"
+            .split_ascii_whitespace().any(|keyword| keyword == name)
+}
+
+fn python_expression(expr: &str, arg: &str, imports: &BTreeMap<&str, &str>) -> bool {
+    let mut term = true;
+    // Bound the depth of a left-associated CPython expression before relocation.
+    for (index, token) in expr.split_ascii_whitespace().enumerate() {
+        if index >= 127 {
+            return false;
+        }
+        let valid = if term {
+            token == arg
+                || token == "0"
+                || (token.len() <= 20
+                    && !token.starts_with('0')
+                    && token.bytes().all(|c| c.is_ascii_digit()))
+                || token.split_once('(').is_some_and(|(name, tail)| {
+                    imports.contains_key(name) && tail.strip_suffix(')') == Some(arg)
+                })
+        } else {
+            matches!(token, "+" | "-" | "*" | "//" | "%")
+        };
+        if !valid {
+            return false;
+        }
+        term = !term;
+    }
+    !term
+}
+
+#[derive(Default)]
+struct PythonUnit<'a> {
+    functions: std::collections::BTreeSet<&'a str>,
+    imports: BTreeMap<&'a str, &'a str>,
+}
+
+fn python_unit(bytes: &[u8]) -> Option<PythonUnit<'_>> {
+    if bytes.len() > 128 * 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r'))
+    {
+        return None;
+    }
+    let mut unit = PythonUnit::default();
+    let mut pending = None;
+    for (index, raw) in text.lines().enumerate() {
+        if raw.contains('\r') || (index < 2 && raw.contains("coding")) {
+            return None;
+        }
+        let line = raw.split('#').next()?.trim_end_matches(' ');
+        if line.is_empty() {
+            continue;
+        }
+        if !line.is_ascii() {
+            return None;
+        }
+        if let Some(arg) = pending.take() {
+            let expr = line.strip_prefix("    return ")?;
+            if !python_expression(expr, arg, &unit.imports) {
+                return None;
+            }
+        } else if let Some(import) = line.strip_prefix("from ") {
+            let (module, name) = import.split_once(" import ")?;
+            if !unit.functions.is_empty()
+                || !python_name(module)
+                || !python_name(name)
+                || unit.imports.insert(name, module).is_some()
+            {
+                return None;
+            }
+        } else {
+            let (name, arg) = line
+                .strip_prefix("def ")?
+                .strip_suffix("):")?
+                .split_once('(')?;
+            if !python_name(name)
+                || !python_name(arg)
+                || unit.imports.contains_key(name)
+                || unit.imports.contains_key(arg)
+                || unit.functions.len() >= 32
+                || !unit.functions.insert(name)
+            {
+                return None;
+            }
+            pending = Some(arg);
+        }
+    }
+    (pending.is_none() && !unit.functions.is_empty()).then_some(unit)
+}
+
+fn python_library(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
+    let unsupported = || {
+        invalid(
+            "UNSUPPORTED_TRANSFORMATION: expected flat Python arithmetic functions with direct sibling imports",
+        )
+    };
+    if files.len() > 65 {
+        return Err(unsupported());
+    }
+    let mut units = BTreeMap::new();
+    let mut duties = BTreeMap::new();
+    let mut moves = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    for (path, bytes) in files {
+        if path == "README.md" {
+            continue;
+        }
+        let stem = path
+            .strip_suffix(".py")
+            .filter(|s| python_name(s))
+            .ok_or_else(unsupported)?;
+        if !names.insert(stem.to_ascii_lowercase()) {
+            return Err(unsupported());
+        }
+        let unit = python_unit(bytes).ok_or_else(unsupported)?;
+        duties.insert(
+            path.as_str(),
+            format!(
+                "Define the Python functions {}.",
+                unit.functions
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+        units.insert(stem, unit);
+        moves.push(MigrationOperation::MovePath {
+            source: path.clone(),
+            destination: format!("_code/{path}"),
+            preimage: bytes.clone(),
+        });
+    }
+    let mut roots = units.iter().filter(|(_, unit)| !unit.imports.is_empty());
+    let (root, owner) = if units.len() == 1 {
+        units.first_key_value().ok_or_else(unsupported)?
+    } else {
+        roots.next().ok_or_else(unsupported)?
+    };
+    let mut children = std::collections::BTreeSet::new();
+    for (function, module) in &owner.imports {
+        let child = units.get(module).ok_or_else(unsupported)?;
+        if !child.imports.is_empty() || !child.functions.contains(function) {
+            return Err(unsupported());
+        }
+        children.insert(module);
+    }
+    if children.len() + 1 != units.len() {
+        return Err(unsupported());
+    }
+    code_plan(root, &duties, moves)
 }
