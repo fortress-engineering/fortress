@@ -1017,9 +1017,14 @@ mod project_metadata {
             serde_json::to_value(observe_python_project_inventory(&fixture.root, MANIFEST).unwrap())
                 .unwrap()
         };
-        let schema: Value =
-            serde_json::from_str(include_str!("../../_data/python_metadata_schema_v2.json"))
-                .unwrap();
+        let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let schema: Value = serde_json::from_slice(
+            &fs::read(
+                repository.join("engine/snapshot_governance/_data/python_metadata_schema_v2.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         let validator = jsonschema::validator_for(&schema).unwrap();
         assert_eq!(read()["dependency_groups"]["status"], "MISSING");
         let private = "demo @ https://invalid.example/private.whl";
