@@ -519,9 +519,17 @@ fn module_catalog(
                 .paragraphs
                 .iter()
                 .filter(|p| p.h2.as_deref() == Some("Responsibility") && is_substantive(&p.text));
-            let first = explanations
-                .next()
-                .ok_or_else(|| format!("Missing responsibility in {readme}"))?;
+            let Some(first) = explanations.next() else {
+                // Retain the child link while the independent README rule reports
+                // missing prose. Only developers can declare an explanation unavailable.
+                let _ = writeln!(
+                    text,
+                    "- [{}](../{}/README.md)",
+                    plain(contracts[child].display_name()),
+                    file_name(child)
+                );
+                continue;
+            };
             let summary = if first.text.trim() == UNAVAILABLE_EXPLANATION {
                 explanations
                     .find(|p| p.text.trim() != UNAVAILABLE_EXPLANATION)

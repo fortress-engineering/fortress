@@ -1426,6 +1426,9 @@ fn build_proposal(
     let mut limitations=vec!["Proposed architectural boundaries and contracts require explicit review; observation never creates permission or intended behavior.".into(),"Native adoption preserves every existing application and Cargo byte. Canonical source operations are explicit exact-preimage migration operations.".into(),"Raw conformance, progressive enforcement, assurance, source coverage, external authorization and actual execution remain independent.".into(),"The CLI supplies no production grant or actual-execution validator. Unsigned proposals and receipts remain unauthenticated.".into()];
     let (test_observation, program_context, semantic_observation, observation_limits) =
         observe_discovery_context(root, &files)?;
+    if options.source_operations.iter().any(|op| matches!(op, MigrationOperation::CreateFile{path,..} if path.ends_with("/_code/go.mod"))) {
+        limitations.push("The proposed local Go modules change build roots and test discovery. Review every new go.mod and local replacement. Run Go checks in each _code directory because a single ./... pattern will omit sibling modules. Native compilation, platform selection, downstream compatibility and behavior remain unverified.".into());
+    }
     limitations.extend(observation_limits);
     let boundary_view = CandidateChangeSet::new_simultaneous(
         &source,

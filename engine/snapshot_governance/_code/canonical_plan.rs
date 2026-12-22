@@ -7,7 +7,7 @@ use super::{
 };
 use crate::contract_coherency::ModuleContract;
 use crate::evaluation::RuleExecutionState;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// A repeated discovery never fabricates an executable migration or receipt.
@@ -20,7 +20,7 @@ pub enum CanonicalDiscovery {
 }
 
 /// Discovers a physical migration without an operator-supplied operation inventory.
-/// Supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules, bounded Python libraries and passive Markdown. Reinspection
+/// Supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules and closed Go applications, bounded Python libraries and passive Markdown. Reinspection
 /// applies to physical Draft.5 repositories regardless of implementation language.
 /// # Errors
 /// Refuses unsupported layouts, competing authority and unstable observations.
@@ -533,6 +533,258 @@ fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
 
 type Tree = BTreeMap<String, Vec<u8>>;
 
+type GoGraph = BTreeMap<String, BTreeSet<String>>;
+
+fn unsupported_go_layout() -> BootstrapError {
+    invalid(
+        "UNSUPPORTED_TRANSFORMATION: expected one closed Go command with direct sibling library packages",
+    )
+}
+
+// Import strings come only from parsed import specs, never comments, call
+// arguments or identifiers. Require literal canonical paths without escapes.
+fn local_go_imports(
+    text: &str,
+    module: &str,
+    owner: &str,
+    is_test_file: bool,
+    edges: &mut BTreeSet<String>,
+) -> Result<bool, BootstrapError> {
+    let (tree, package) =
+        crate::go_observation::go_file_syntax(text).ok_or_else(unsupported_go_layout)?;
+    if !is_test_file && (owner.is_empty() != (package == "main")) {
+        return Err(unsupported_go_layout());
+    }
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for declaration in root
+        .named_children(&mut cursor)
+        .filter(|n| n.kind() == "import_declaration")
+    {
+        let mut pending = vec![declaration];
+        while let Some(node) = pending.pop() {
+            if node.kind() == "import_spec" {
+                let path = node
+                    .child_by_field_name("path")
+                    .and_then(|n| text.get(n.byte_range()))
+                    .ok_or_else(unsupported_go_layout)?;
+                let value = path
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .or_else(|| path.strip_prefix('`').and_then(|s| s.strip_suffix('`')))
+                    .ok_or_else(unsupported_go_layout)?;
+                if value == "C"
+                    || value == module
+                    || value.split('/').any(|part| {
+                        part.is_empty()
+                            || !part
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                            || matches!(part, "." | "..")
+                    })
+                {
+                    return Err(unsupported_go_layout());
+                }
+                if let Some(child) = value.strip_prefix(module).and_then(|s| s.strip_prefix('/')) {
+                    if child != owner || !is_test_file || !package.ends_with("_test") {
+                        edges.insert(child.to_owned());
+                    }
+                } else if value
+                    .split('/')
+                    .next()
+                    .is_none_or(|first| first.contains('.'))
+                {
+                    return Err(invalid(format!(
+                        "UNRESOLVED_MODULE: external Go import {value}"
+                    )));
+                }
+            } else {
+                let mut children = node.walk();
+                pending.extend(node.named_children(&mut children).filter(|n| !n.is_extra()));
+            }
+        }
+    }
+    if is_test_file || !owner.is_empty() {
+        return Ok(false);
+    }
+    let mut entries = root.named_children(&mut cursor).filter(|node| {
+        node.kind() == "function_declaration"
+            && node
+                .child_by_field_name("name")
+                .is_some_and(|n| text.get(n.byte_range()) == Some("main"))
+    });
+    let Some(entry) = entries.next() else {
+        return Ok(false);
+    };
+    if entries.next().is_some()
+        || entry.child_by_field_name("body").is_none()
+        || entry.child_by_field_name("result").is_some()
+        || entry.child_by_field_name("type_parameters").is_some()
+        || entry.child_by_field_name("parameters").is_none_or(|args| {
+            let mut walk = args.walk();
+            args.named_children(&mut walk).any(|n| !n.is_extra())
+        })
+    {
+        return Err(unsupported_go_layout());
+    }
+    Ok(true)
+}
+
+// Local replacements in a dependency's go.mod do not propagate. Each consuming
+// module must bind the full reachable set while retaining direct vs indirect use.
+fn go_closure(graph: &GoGraph, owner: &str) -> Result<BTreeSet<String>, BootstrapError> {
+    let mut seen = BTreeSet::new();
+    let mut pending: Vec<_> = graph[owner].iter().collect();
+    while let Some(child) = pending.pop() {
+        if child == owner {
+            return Err(invalid("AMBIGUOUS_OWNERSHIP: cyclic Go package imports"));
+        }
+        if seen.insert(child.clone()) {
+            pending.extend(graph.get(child).ok_or_else(|| {
+                invalid(format!("UNRESOLVED_MODULE: missing Go package {child}"))
+            })?);
+        }
+    }
+    Ok(seen)
+}
+
+fn go_links(module: &str, owner: &str, graph: &GoGraph) -> Result<String, BootstrapError> {
+    use std::fmt::Write as _;
+    let closure = go_closure(graph, owner)?;
+    if owner.is_empty() && closure.len() + 1 != graph.len() {
+        return Err(unsupported_go_layout());
+    }
+    let mut links = String::new();
+    let up = if owner.is_empty() { ".." } else { "../.." };
+    for child in closure {
+        let indirect = if graph[owner].contains(&child) {
+            ""
+        } else {
+            " // indirect"
+        };
+        writeln!(links, "\nrequire {module}/{child} v0.0.0{indirect}").map_err(invalid)?;
+        writeln!(links, "replace {module}/{child} => {up}/{child}/_code").map_err(invalid)?;
+    }
+    Ok(links)
+}
+
+fn go_groups(
+    files: &Tree,
+    module: &str,
+) -> Result<(BTreeMap<String, Tree>, GoGraph), BootstrapError> {
+    let mut groups = BTreeMap::<String, Tree>::new();
+    let mut graph = GoGraph::new();
+    let mut entry_count = 0;
+    for (path, bytes) in files {
+        if path == "go.mod" {
+            continue;
+        }
+        let (owner, name) = path.split_once('/').unwrap_or(("", path));
+        if !owner.is_empty()
+            && (!crate::module_index::is_module_name(owner)
+                || matches!(owner, "vendor" | "testdata")
+                || owner
+                    .strip_prefix('v')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        {
+            return Err(unsupported_go_layout());
+        }
+        if name.contains('/')
+            || (name != "README.md" && Path::new(name).extension().is_none_or(|ext| ext != "go"))
+        {
+            return Err(unsupported_go_layout());
+        }
+        groups
+            .entry(owner.into())
+            .or_default()
+            .insert(name.into(), bytes.clone());
+        if name != "README.md"
+            && local_go_imports(
+                std::str::from_utf8(bytes).map_err(invalid)?,
+                module,
+                owner,
+                name.ends_with("_test.go"),
+                graph.entry(owner.into()).or_default(),
+            )?
+        {
+            entry_count += 1;
+        }
+    }
+    if entry_count != 1
+        || !graph.contains_key("")
+        || graph.len() != groups.len()
+        || graph.len() > 64
+    {
+        return Err(unsupported_go_layout());
+    }
+    Ok((groups, graph))
+}
+
+fn go_application(files: &Tree, manifest: &[u8]) -> Result<OnboardingOptions, BootstrapError> {
+    let text = std::str::from_utf8(manifest).map_err(invalid)?;
+    let module = go_module_path(text)?;
+    if !module
+        .split('/')
+        .next()
+        .is_some_and(|host| host.contains('.'))
+        || !text.lines().any(|l| l.trim() == "go 1.22")
+    {
+        return Err(unsupported_go_layout());
+    }
+    let (mut groups, graph) = go_groups(files, module)?;
+    let mut root = groups.remove("").ok_or_else(unsupported_go_layout)?;
+    root.insert("go.mod".into(), manifest.to_vec());
+    let mut options = flat_go_module(&root, "go.mod", manifest)?;
+    let id = options
+        .project_id
+        .as_ref()
+        .ok_or_else(unsupported_go_layout)?;
+    let mut moves = std::mem::take(&mut options.source_operations);
+    let original = moves
+        .iter_mut()
+        .find(|op| matches!(op,MigrationOperation::MovePath{source,..} if source=="go.mod"))
+        .ok_or_else(unsupported_go_layout)?;
+    *original = MigrationOperation::MoveAndEdit {
+        source: "go.mod".into(),
+        destination: "_code/go.mod".into(),
+        preimage: manifest.to_vec(),
+        postimage: format!("{text}\n{}", go_links(module, "", &graph)?).into_bytes(),
+    };
+    for (owner, mut group) in groups {
+        let header = format!("module {module}/{owner}\n\ngo 1.22\n");
+        group.insert("go.mod".into(), header.as_bytes().to_vec());
+        let child = flat_go_module(&group, "go.mod", header.as_bytes())?;
+        options
+            .authority_files
+            .push(child_contract(&child, id, &owner)?);
+        for op in child.source_operations {
+            let MigrationOperation::MovePath {
+                source,
+                destination,
+                preimage,
+            } = op
+            else {
+                return Err(unsupported_go_layout());
+            };
+            let destination = format!("{owner}/{destination}");
+            if source == "go.mod" {
+                moves.push(MigrationOperation::CreateFile {
+                    path: destination,
+                    postimage: format!("{header}{}", go_links(module, &owner, &graph)?)
+                        .into_bytes(),
+                });
+            } else {
+                moves.push(MigrationOperation::MovePath {
+                    source: format!("{owner}/{source}"),
+                    destination,
+                    preimage,
+                });
+            }
+        }
+    }
+    Ok(options.with_source_operations(moves))
+}
+
 fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
     if files
         .keys()
@@ -550,6 +802,9 @@ fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
         .iter()
         .find(|(path, _)| Path::new(path).file_name().is_some_and(|f| f == "go.mod"))
     {
+        if manifest == "go.mod" && files.keys().any(|path| path.contains('/')) {
+            return go_application(files, bytes);
+        }
         flat_go_module(files, manifest, bytes)
     } else if files
         .keys()
@@ -559,6 +814,28 @@ fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
     } else {
         rust_sources(files, None)
     }
+}
+
+fn child_contract(
+    options: &OnboardingOptions,
+    id: &str,
+    group: &str,
+) -> Result<OnboardingAuthorityFile, BootstrapError> {
+    let [authority] = options.authority_files.as_slice() else {
+        return Err(invalid("AMBIGUOUS_AUTHORITY: expected one child contract"));
+    };
+    let mut child: Value = serde_json::from_str(&authority.content).map_err(invalid)?;
+    let body = child
+        .as_object_mut()
+        .ok_or_else(|| invalid("Invalid child contract"))?;
+    body.remove("ecosystem");
+    body.insert("id".into(), json!(format!("{id}-{}", component_id(group))));
+    body.insert("display_name".into(), json!(group));
+    let child: ModuleContract = serde_json::from_value(child).map_err(invalid)?;
+    Ok(OnboardingAuthorityFile {
+        path: format!("{group}/contract.json"),
+        content: child.to_canonical_json().map_err(invalid)?,
+    })
 }
 
 /// Separate top-level source groups may become siblings only when each
@@ -603,21 +880,7 @@ fn discover_layout(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
     let mut moves = Vec::new();
     for (group, unit) in groups {
         let options = unit_options(&unit)?;
-        let [authority] = options.authority_files.as_slice() else {
-            return Err(invalid("AMBIGUOUS_AUTHORITY: expected one child contract"));
-        };
-        let mut child: Value = serde_json::from_str(&authority.content).map_err(invalid)?;
-        let body = child
-            .as_object_mut()
-            .ok_or_else(|| invalid("Invalid child contract"))?;
-        body.remove("ecosystem");
-        body.insert("id".into(), json!(format!("{id}-{}", component_id(group))));
-        body.insert("display_name".into(), json!(group));
-        let child: ModuleContract = serde_json::from_value(child).map_err(invalid)?;
-        artifacts.push(OnboardingAuthorityFile {
-            path: format!("{group}/contract.json"),
-            content: child.to_canonical_json().map_err(invalid)?,
-        });
+        artifacts.push(child_contract(&options, id, group)?);
         for mut op in options.source_operations {
             match &mut op {
                 MigrationOperation::MovePath {

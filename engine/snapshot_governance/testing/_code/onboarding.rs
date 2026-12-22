@@ -1944,3 +1944,107 @@ fn automatic_cargo_moves_and_rebinds_the_target_without_rewriting_authored_metad
         assert_eq!(fixture.files(), before);
     }
 }
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-041`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_go_command_binds_shared_transitive_imports_and_rejects_open_graphs() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let manifest = "module example.com/score\n\ngo 1.22\n";
+    let main = "package main\nimport (\n l \"example.com/score/left\"\n \"example.com/score/right\"\n)\nfunc main(){println(l.Value()+right.Value())}\n";
+    let left = "package left\nimport \"example.com/score/shared\"\nfunc Value() int{return shared.Value()}\n";
+    let right = "package right\nimport `example.com/score/shared`\nfunc Value() int{return shared.Value()+1}\n";
+    let shared =
+        "package shared\n// import \"example.com/score/ignored\"\nfunc Value() int{return 17}\n";
+    let files = [
+        ("go.mod", manifest),
+        ("main.go", main),
+        ("left/value.go", left),
+        ("right/value.go", right),
+        ("shared/value.go", shared),
+        ("shared/README.md", "# Shared notes\n\nKeep these notes.\n"),
+    ];
+    let fixture = Fixture::new(&files);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(plan) = discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("proposal")
+    };
+    assert_eq!(fixture.files(), before);
+    assert!(plan.is_ready(), "{}", json(&plan)["unresolved_choices"]);
+    assert!(
+        json(&plan)["limitations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str().unwrap().contains("test discovery"))
+    );
+    let applied =
+        serde_json::to_value(apply_repository_onboarding(&fixture.root, &plan).unwrap()).unwrap();
+    let debt = &applied["inspection"]["outstanding_readme_structure"];
+    assert!(debt.to_string().contains("shared/README.md"));
+    assert_eq!(applied["certification"], "NOT_ESTABLISHED");
+    let after = fixture.files();
+    let catalog = std::str::from_utf8(&after["_docs/mods.md"]).unwrap();
+    assert!(
+        catalog
+            .lines()
+            .any(|line| line.ends_with("](../shared/README.md)"))
+    );
+    assert!(fortress_core::documentation::review_readmes(&after, &after, None).is_err());
+    for (src, dst) in [
+        ("main.go", "_code/main.go"),
+        ("left/value.go", "left/_code/value.go"),
+        ("right/value.go", "right/_code/value.go"),
+        ("shared/value.go", "shared/_code/value.go"),
+        ("shared/README.md", "shared/README.md"),
+    ] {
+        assert_eq!(before[src], after[dst]);
+    }
+    let root = std::str::from_utf8(&after["_code/go.mod"]).unwrap();
+    assert!(root.starts_with(manifest));
+    assert!(root.contains("require example.com/score/shared v0.0.0 // indirect"));
+    assert!(root.contains("replace example.com/score/shared => ../shared/_code"));
+    for name in ["left", "right"] {
+        let path = format!("{name}/_code/go.mod");
+        assert!(
+            std::str::from_utf8(&after[&path])
+                .unwrap()
+                .contains("replace example.com/score/shared => ../../shared/_code")
+        );
+    }
+    let CanonicalDiscovery::Unchanged(repeat) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("repeat")
+    };
+    assert_eq!(&repeat["outstanding_readme_structure"], debt);
+    assert_eq!(repeat["operations"], serde_json::json!([]));
+    assert_eq!(fixture.files(), after);
+    for entry in [
+        "run()",
+        "main(x int)",
+        "main() int",
+        "main(){}\nfunc main()",
+    ] {
+        let mut bad = files;
+        let source = main.replace("main()", entry);
+        bad[1].1 = &source;
+        let invalid = Fixture::new(&bad);
+        assert!(discover_canonical_migration(&invalid.root).is_err());
+    }
+    for invalid in [
+        "package shared\nimport \"example.com/score/left\"\n",
+        "package shared\nimport \"example.com/score/absent\"\n",
+        "package shared\nimport \"other.example/tools\"\n",
+        "package shared\nimport \"example.com/score/sha\\x72ed\"\n",
+        "package main\nfunc main(){}\n",
+    ] {
+        let mut bad = files;
+        bad[4].1 = invalid;
+        let invalid = Fixture::new(&bad);
+        let original = invalid.files();
+        assert!(discover_canonical_migration(&invalid.root).is_err());
+        assert_eq!(invalid.files(), original);
+    }
+}
