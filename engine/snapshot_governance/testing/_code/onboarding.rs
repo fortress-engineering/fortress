@@ -357,6 +357,19 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     };
     assert_eq!(repeated["operations"], serde_json::json!([]));
     assert_eq!(fixture.files(), after);
+    for (path, source) in [
+        ("wrong.go", "package other\n"),
+        ("wrong_test.go", "package other_test\n"),
+        ("wrong.go", "not Go\n"),
+        ("wrong.go", "package main\nfunc X("),
+        ("wrong.go", "package main\nvar x=\"truncated"),
+        ("wrong.go", "package main\n/*"),
+    ] {
+        let invalid = Fixture::new(&[("go.mod", manifest), ("main.go", main), (path, source)]);
+        let before = invalid.files();
+        assert!(discover_canonical_migration(&invalid.root).is_err());
+        assert_eq!(invalid.files(), before);
+    }
     for pair in [
         [("go.mod", manifest), ("other/main.go", main)],
         [
@@ -1702,6 +1715,11 @@ fn automatic_cargo_moves_and_rebinds_the_target_without_rewriting_authored_metad
             CanonicalDiscovery::Unchanged(_)
         ));
         assert_eq!(fixture.files(), after);
+    }
+    for version in ["1.2", "01.0.0", "abcdef", "   "] {
+        let metadata = manifest.replace("0.1.0", version);
+        let invalid = Fixture::new(&[("Cargo.toml", &metadata), ("src/lib.rs", "pub fn f(){}")]);
+        assert!(discover_canonical_migration(&invalid.root).is_err());
     }
     for suffix in [
         "[workspace]\n",

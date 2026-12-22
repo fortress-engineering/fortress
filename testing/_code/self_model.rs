@@ -337,96 +337,7 @@ fn assert_required_test_coverage(graph: &ContractCoherencyGraph) {
             "{requirement}"
         );
     }
-    for (requirement, expected) in [
-        (
-            "TF-AGENT-INTEGRATION-0001-R01",
-            "T-TF-AGENT-INTEGRATION-0001-R01-008",
-        ),
-        (
-            "AF-MIGRATION-GOVERNANCE-0001-R04",
-            "T-AF-MIGRATION-GOVERNANCE-0001-R04-006",
-        ),
-        (
-            "AF-IMPLEMENTATION-OBSERVATION-0001-R01",
-            "T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-003",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-035",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-036",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-037",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-038",
-        ),
-        (
-            "TF-AGENT-INTEGRATION-0001-R01",
-            "T-TF-AGENT-INTEGRATION-0001-R01-007",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-031",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-032",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-033",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R23",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-034",
-        ),
-        (
-            "AF-CERTIFICATION-0001-R06",
-            "T-AF-CERTIFICATION-0001-R06-018",
-        ),
-        (
-            "AF-CERTIFICATION-0001-R06",
-            "T-AF-CERTIFICATION-0001-R06-019",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R28",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R28-034",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R28",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R28-035",
-        ),
-        (
-            "AF-STATE-EFFECT-ANALYSIS-0001-R08",
-            "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-008",
-        ),
-        (
-            "AF-STATE-EFFECT-ANALYSIS-0001-R08",
-            "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-009",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R29",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-021",
-        ),
-        (
-            "AF-SNAPSHOT-GOVERNANCE-0001-R29",
-            "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-022",
-        ),
-        (
-            "AF-STATE-EFFECT-ANALYSIS-0001-R08",
-            "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-007",
-        ),
-    ] {
+    for &(requirement, expected) in REQUIRED_SELF_MODEL_TESTS {
         assert!(
             graph.requirements()[requirement]
                 .tests()
@@ -435,6 +346,97 @@ fn assert_required_test_coverage(graph: &ContractCoherencyGraph) {
         );
     }
 }
+
+const REQUIRED_SELF_MODEL_TESTS: &[(&str, &str)] = &[
+    (
+        "TF-AGENT-INTEGRATION-0001-R01",
+        "T-TF-AGENT-INTEGRATION-0001-R01-008",
+    ),
+    (
+        "AF-MIGRATION-GOVERNANCE-0001-R04",
+        "T-AF-MIGRATION-GOVERNANCE-0001-R04-006",
+    ),
+    (
+        "AF-IMPLEMENTATION-OBSERVATION-0001-R01",
+        "T-AF-IMPLEMENTATION-OBSERVATION-0001-R01-003",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-035",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-036",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-037",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-038",
+    ),
+    (
+        "TF-AGENT-INTEGRATION-0001-R01",
+        "T-TF-AGENT-INTEGRATION-0001-R01-007",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-030",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-031",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-032",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-033",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R23",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R23-034",
+    ),
+    (
+        "AF-CERTIFICATION-0001-R06",
+        "T-AF-CERTIFICATION-0001-R06-018",
+    ),
+    (
+        "AF-CERTIFICATION-0001-R06",
+        "T-AF-CERTIFICATION-0001-R06-019",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R28",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R28-034",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R28",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R28-035",
+    ),
+    (
+        "AF-STATE-EFFECT-ANALYSIS-0001-R08",
+        "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-008",
+    ),
+    (
+        "AF-STATE-EFFECT-ANALYSIS-0001-R08",
+        "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-009",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R29",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-021",
+    ),
+    (
+        "AF-SNAPSHOT-GOVERNANCE-0001-R29",
+        "T-AF-SNAPSHOT-GOVERNANCE-0001-R29-022",
+    ),
+    (
+        "AF-STATE-EFFECT-ANALYSIS-0001-R08",
+        "T-AF-STATE-EFFECT-ANALYSIS-0001-R08-007",
+    ),
+];
 
 const REQUIRED_SELF_MODEL_TEST_COUNTS: &[(&str, usize)] = &[
     ("TF-AGENT-INTEGRATION-0001-R01", 8),

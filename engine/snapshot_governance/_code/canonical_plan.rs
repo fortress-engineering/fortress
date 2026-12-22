@@ -369,7 +369,8 @@ fn flat_go_module(
         .ok_or_else(|| invalid("Missing go.mod"))?;
     let mut duties = BTreeMap::new();
     let mut moves = Vec::new();
-    let mut ordinary_source = false;
+    let mut package = None;
+    let mut test_packages = std::collections::BTreeSet::new();
     for (path, bytes) in files {
         if path == "README.md" {
             continue;
@@ -395,7 +396,21 @@ fn flat_go_module(
                     "UNSUPPORTED_TRANSFORMATION: {name} requires native build context"
                 )));
             }
-            ordinary_source |= !name.ends_with("_test.go");
+            let declared = go_package_header(text).ok_or_else(|| {
+                invalid(format!(
+                    "UNSUPPORTED_TRANSFORMATION: incomplete Go package structure in {name}"
+                ))
+            })?;
+            if name.ends_with("_test.go") {
+                test_packages.insert(declared);
+            } else if package
+                .replace(declared)
+                .is_some_and(|prior| prior != declared)
+            {
+                return Err(invalid(
+                    "AMBIGUOUS_OWNERSHIP: multiple Go packages in the same directory",
+                ));
+            }
             "Contain Go source beside its original module manifest."
         } else {
             return Err(invalid(format!(
@@ -412,9 +427,18 @@ fn flat_go_module(
             });
         }
     }
-    if !ordinary_source {
+    let Some(package) = package else {
         return Err(invalid(
             "UNSUPPORTED_TRANSFORMATION: missing Go package source",
+        ));
+    };
+    let external = format!("{package}_test");
+    if test_packages
+        .iter()
+        .any(|name| *name != package && *name != external)
+    {
+        return Err(invalid(
+            "AMBIGUOUS_OWNERSHIP: test files refer to a different Go package",
         ));
     }
     code_plan(module.rsplit('/').next().unwrap_or(module), &duties, moves)
@@ -676,7 +700,7 @@ fn cargo_package(files: &Tree, manifest: &[u8]) -> Result<OnboardingOptions, Boo
         || package
             .get("version")
             .and_then(toml::Value::as_str)
-            .is_none_or(str::is_empty)
+            .is_none_or(|s| semver::Version::parse(s).is_err())
         || !name.starts_with(|c: char| c.is_ascii_alphabetic())
         || !name
             .bytes()
@@ -721,4 +745,95 @@ fn cargo_package(files: &Tree, manifest: &[u8]) -> Result<OnboardingOptions, Boo
         });
     }
     Ok(options.with_source_operations(moves))
+}
+
+/// This is a structural admission check only. Native build and behavior
+/// evidence still require the selected Go toolchain and target context.
+fn go_package_header(text: &str) -> Option<&str> {
+    let header = text
+        .lines()
+        .map(str::trim)
+        .find(|s| !s.is_empty() && !s.starts_with("//"))?;
+    let mut words = header.split("//").next()?.split_ascii_whitespace();
+    if words.next()? != "package" {
+        return None;
+    }
+    let name = words.next()?;
+    if words.next().is_some()
+        || name == "_"
+        || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || matches!(
+            name,
+            "break"
+                | "default"
+                | "func"
+                | "interface"
+                | "select"
+                | "case"
+                | "defer"
+                | "go"
+                | "map"
+                | "struct"
+                | "chan"
+                | "else"
+                | "goto"
+                | "package"
+                | "switch"
+                | "const"
+                | "fallthrough"
+                | "if"
+                | "range"
+                | "type"
+                | "continue"
+                | "for"
+                | "import"
+                | "return"
+                | "var"
+        )
+    {
+        return None;
+    }
+    let mut stack = Vec::new();
+    let mut bytes = text.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        match b {
+            0 => return None,
+            b'/' if bytes.next_if_eq(&b'/').is_some() => {
+                bytes.find(|&ch| ch == b'\n');
+            }
+            b'/' if bytes.next_if_eq(&b'*').is_some() => loop {
+                if bytes.next()? == b'*' && bytes.next_if_eq(&b'/').is_some() {
+                    break;
+                }
+            },
+            b'"' | b'\'' | b'`' => loop {
+                let ch = bytes.next()?;
+                if ch == b {
+                    break;
+                }
+                if b != b'`' {
+                    if ch == b'\n' {
+                        return None;
+                    }
+                    if ch == b'\\' && bytes.next()? == b'\n' {
+                        return None;
+                    }
+                }
+            },
+            b'(' | b'[' | b'{' => {
+                if stack.len() >= 1024 {
+                    return None;
+                }
+                stack.push(match b {
+                    b'(' => b')',
+                    b'[' => b']',
+                    _ => b'}',
+                });
+            }
+            b')' | b']' | b'}' if stack.pop()? != b => return None,
+            _ => {}
+        }
+    }
+    stack.is_empty().then_some(name)
 }
