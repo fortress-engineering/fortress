@@ -126,6 +126,9 @@ fn list_tools(candidates: bool) -> Value {
         tools.push(tool("fortress_plan_canonical",
             "Discover an automatic physical Draft.5 migration on the loaded repository. Initial relocation supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules, passive Markdown collections with stable links, and schema-validated JSON records. Review the exact proposal before authorized application. An unchanged result covers structural checks only. No writes or project execution.",
             &json!({"type":"object","additionalProperties":false})));
+        tools.push(tool("fortress_python_project",
+            "Observe static Python project metadata, sibling lock identities and dependency-group references. No runtime selection, requirement validation or project execution.",
+            &json!({"type":"object","additionalProperties":false,"required":["manifest"],"properties":{"manifest":{"type":"string","maxLength":4096,"minLength":1}}})));
     }
     json!({"tools":tools})
 }
@@ -163,6 +166,7 @@ fn execute(
             | "fortress_evaluate_candidate"
             | "fortress_docs"
             | "fortress_plan_canonical"
+            | "fortress_python_project"
     ) && let Some(storage) = storage
     {
         return match candidate(&call.name, call.arguments, root, storage, workspace, cancel) {
@@ -327,6 +331,17 @@ fn candidate(
         message: message.into(),
         transaction_ref: None,
     };
+    if name == "fortress_python_project" {
+        let path = args
+            .get("manifest")
+            .and_then(Value::as_str)
+            .filter(|_| args.as_object().is_some_and(|o| o.len() == 1))
+            .ok_or_else(|| error("INVALID_PARAMETERS", "Expected one manifest path."))?;
+        let report =
+            fortress_core::python_project_observation::observe_python_project_inventory(root, path)
+                .map_err(|e| error("PYTHON_PROJECT", &e.to_string()))?;
+        return serde_json::to_value(report).map_err(|e| error("RESULT_ENCODING", &e.to_string()));
+    }
     if name == "fortress_plan_canonical" {
         return canonical_request(root, &args, cancel);
     }

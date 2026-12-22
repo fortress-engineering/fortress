@@ -1007,6 +1007,99 @@ mod project_metadata {
             .unwrap()
     }
 
+    /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R31-004`
+    /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R31
+    #[test]
+    fn inventory_tracks_sibling_locks_and_bounded_group_inclusions() {
+        use fortress_core::python_project_observation::observe_python_project_inventory;
+        let fixture = Fixture::new("group-inventory");
+        let read = || {
+            serde_json::to_value(observe_python_project_inventory(&fixture.root, MANIFEST).unwrap())
+                .unwrap()
+        };
+        let schema: Value =
+            serde_json::from_str(include_str!("../../_data/python_metadata_schema_v2.json"))
+                .unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        assert_eq!(read()["dependency_groups"]["status"], "MISSING");
+        let private = "demo @ https://invalid.example/private.whl";
+        let data = format!(
+            "[dependency-groups]\nBase_Lib=['{private}']\nQA=[{{include-group='base.lib'}},'demo',{{include-group='BASE--lib'}}]\n"
+        );
+        write(&fixture, MANIFEST, data.as_bytes());
+        for name in [
+            "pylock.toml",
+            "pylock.ci.toml",
+            "pylock..toml",
+            "pylock.ci.dev.toml",
+            "sub/pylock.child.toml",
+        ] {
+            write(
+                &fixture,
+                &format!("packages/native lib/{name}"),
+                b"original",
+            );
+        }
+        let old = observe(&fixture);
+        assert_eq!(old["schema_version"], 1);
+        assert_eq!(old["lock_files"].as_array().unwrap().len(), 1);
+        assert!(old.get("dependency_groups").is_none());
+        let value = read();
+        validator.validate(&value).unwrap();
+        assert!(!value.to_string().contains("private.whl"));
+        assert_eq!(value["lock_files"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            value["lock_files"][0]["path"],
+            "packages/native lib/pylock.ci.toml"
+        );
+        let groups = &value["dependency_groups"]["groups"];
+        assert_eq!(groups["base-lib"]["name"], "Base_Lib");
+        assert_eq!(
+            groups["qa"]["expanded_requirement_digests"],
+            json!([
+                digest(private.as_bytes()),
+                digest(b"demo"),
+                digest(private.as_bytes())
+            ])
+        );
+        write(&fixture, "packages/native lib/pylock.ci.toml", b"changed");
+        let changed = read();
+        assert_ne!(changed["source_view_digest"], value["source_view_digest"]);
+        assert_eq!(changed["lock_files"][0]["sha256"], digest(b"changed"));
+        for (data, reason) in [
+            ("a_b=[]\nA-B=[]", "DUPLICATE_NORMALIZED_GROUP"),
+            ("a=[{include-group='missing'}]", "UNKNOWN_INCLUDED_GROUP"),
+            (
+                "a=[{include-group='b'}]\nb=[{include-group='A'}]",
+                "CYCLIC_GROUP_INCLUSION",
+            ),
+            ("a=[{include-group='a',other=true}]", "INVALID_GROUP_ENTRY"),
+            ("a=4", "INVALID_GROUP_LIST"),
+            ("_bad=[]", "INVALID_GROUP_NAME"),
+        ] {
+            write(
+                &fixture,
+                MANIFEST,
+                format!("[dependency-groups]\n{data}\n").as_bytes(),
+            );
+            let invalid = read();
+            validator.validate(&invalid).unwrap();
+            assert_eq!(invalid["dependency_groups"]["reason"], reason);
+        }
+        let mut huge = String::from("[dependency-groups]\ng0=['demo']\n");
+        for i in 0..16 {
+            use std::fmt::Write;
+            writeln!(
+                huge,
+                "g{}=[{{include-group='g{i}'}},{{include-group='g{i}'}}]",
+                i + 1
+            )
+            .unwrap();
+        }
+        write(&fixture, MANIFEST, huge.as_bytes());
+        assert_eq!(read()["dependency_groups"]["status"], "UNAVAILABLE");
+    }
+
     /// `T-AF-SNAPSHOT-GOVERNANCE-0001-R31-001`
     /// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R31
     #[test]

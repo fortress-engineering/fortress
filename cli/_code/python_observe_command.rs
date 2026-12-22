@@ -232,28 +232,33 @@ pub(super) fn run_project<O: Write, E: Write>(
     output: &mut O,
     error: &mut E,
 ) -> io::Result<u8> {
-    let [project, manifest] = arguments else {
-        writeln!(
-            error,
-            "usage: fortress source-artifacts --observe-python-project PROJECT PYPROJECT_PATH"
-        )?;
-        return Ok(super::EXIT_USAGE);
+    use fortress_core::python_project_observation::{
+        observe_python_project_inventory, observe_python_project_metadata,
     };
-    let observation =
-        match fortress_core::python_project_observation::observe_python_project_metadata(
-            Path::new(project),
-            manifest,
-        ) {
-            Ok(result) => result,
-            Err(failure) => {
-                writeln!(
-                    error,
-                    "Python project observation failed: {}",
-                    readable_text(&failure.to_string())
-                )?;
-                return Ok(super::EXIT_USAGE);
-            }
-        };
+    let result = match arguments {
+        [project, manifest] => observe_python_project_metadata(Path::new(project), manifest),
+        [project, manifest, option] if option == "--inventory" => {
+            observe_python_project_inventory(Path::new(project), manifest)
+        }
+        _ => {
+            writeln!(
+                error,
+                "usage: fortress source-artifacts --observe-python-project PROJECT PYPROJECT_PATH [--inventory]"
+            )?;
+            return Ok(super::EXIT_USAGE);
+        }
+    };
+    let observation = match result {
+        Ok(result) => result,
+        Err(failure) => {
+            writeln!(
+                error,
+                "Python project observation failed: {}",
+                readable_text(&failure.to_string())
+            )?;
+            return Ok(super::EXIT_USAGE);
+        }
+    };
     let report = serde_json::to_value(observation).map_err(io::Error::other)?;
     let bytes = canonical(&report).map_err(io::Error::other)?;
     super::write_projection(None, output, &bytes)?;

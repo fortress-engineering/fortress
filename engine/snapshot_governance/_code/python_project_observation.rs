@@ -8,7 +8,7 @@ use crate::affected_analysis::sha256;
 use crate::native_observation::{NativeSource, NativeSourceError};
 use crate::observation::is_canonical_relative_path;
 use crate::source_architecture::python_project_metadata::{
-    PythonProjectMetadata, inspect_pyproject,
+    DependencyGroups, PythonProjectMetadata, inspect_groups, inspect_pyproject,
 };
 
 const SCHEMA: &str = "urn:fortress:derived:v1:python-project-metadata";
@@ -37,6 +37,8 @@ pub struct PythonProjectObservation {
     metadata: PythonProjectMetadata,
     lock_files: Vec<MetadataFile>,
     environment_marker: Option<MetadataFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dependency_groups: Option<DependencyGroups>,
     runtime_selection: &'static str,
 }
 
@@ -49,6 +51,8 @@ pub enum PythonProjectObservationError {
     SourceUnavailable(String),
     /// The physical source or directory changed during inspection.
     SourceChanged,
+    /// Too many sibling locks, or a path outside the wire limit.
+    LockInventoryLimit,
 }
 
 impl std::fmt::Display for PythonProjectObservationError {
@@ -60,6 +64,7 @@ impl std::fmt::Display for PythonProjectObservationError {
             Self::SourceUnavailable(detail) => {
                 write!(formatter, "PYTHON_PROJECT_SOURCE_UNAVAILABLE: {detail}")
             }
+            Self::LockInventoryLimit => formatter.write_str("PYTHON_LOCK_INVENTORY_LIMIT"),
             Self::SourceChanged => formatter.write_str("PYTHON_PROJECT_SOURCE_CHANGED"),
         }
     }
@@ -90,6 +95,32 @@ pub fn observe_python_project_metadata(
     root: &Path,
     manifest_path: &str,
 ) -> Result<PythonProjectObservation, PythonProjectObservationError> {
+    observe_project(root, manifest_path, false)
+}
+
+/// Observe named sibling lock files and static dependency-group inclusions.
+/// Raw requirement strings are represented by exact UTF-8 digests. This does
+/// not select a lock, validate specifiers or execute repository code.
+/// # Errors
+/// Refuses changes, unsupported paths and excessive lock inventories.
+pub fn observe_python_project_inventory(
+    root: &Path,
+    manifest_path: &str,
+) -> Result<PythonProjectObservation, PythonProjectObservationError> {
+    observe_project(root, manifest_path, true)
+}
+
+fn named_lock(name: &str) -> bool {
+    name.strip_prefix("pylock.")
+        .and_then(|rest| rest.strip_suffix(".toml"))
+        .is_some_and(|tag| !tag.is_empty() && !tag.contains(['.', '/']))
+}
+
+fn observe_project(
+    root: &Path,
+    manifest_path: &str,
+    inventory: bool,
+) -> Result<PythonProjectObservation, PythonProjectObservationError> {
     let manifest_directory = selected_directory(manifest_path)?;
     let source = NativeSource::capture(root, "Python")?;
     let bytes = source.view.bytes(manifest_path);
@@ -100,9 +131,40 @@ pub fn observe_python_project_metadata(
             sha256: sha256(bytes),
         })
     };
+    let mut locks: Vec<_> = [
+        "Pipfile.lock",
+        "pdm.lock",
+        "poetry.lock",
+        "pylock.toml",
+        "uv.lock",
+    ]
+    .into_iter()
+    .filter_map(file)
+    .collect();
+    if inventory {
+        for (path, content) in &source.view {
+            if path
+                .strip_prefix(manifest_directory)
+                .is_some_and(named_lock)
+            {
+                if locks.len() >= 128 || path.len() > MAX_SELECTED_PATH_BYTES {
+                    return Err(PythonProjectObservationError::LockInventoryLimit);
+                }
+                locks.push(MetadataFile {
+                    path: path.clone(),
+                    sha256: sha256(content),
+                });
+            }
+        }
+        locks.sort_by(|a, b| a.path.cmp(&b.path));
+    }
     let observation = PythonProjectObservation {
-        schema: SCHEMA,
-        schema_version: 1,
+        schema: if inventory {
+            "urn:fortress:derived:v2:python-project-metadata"
+        } else {
+            SCHEMA
+        },
+        schema_version: if inventory { 2 } else { 1 },
         scope: "STATIC_DECLARATIONS_ONLY",
         source_fingerprint: source.binding.source_fingerprint.clone(),
         source_view_digest: source.view.digest().to_owned(),
@@ -111,16 +173,8 @@ pub fn observe_python_project_metadata(
         manifest_path: manifest_path.to_owned(),
         manifest_sha256: bytes.map(sha256),
         metadata: inspect_pyproject(bytes),
-        lock_files: [
-            "Pipfile.lock",
-            "pdm.lock",
-            "poetry.lock",
-            "pylock.toml",
-            "uv.lock",
-        ]
-        .into_iter()
-        .filter_map(file)
-        .collect(),
+        lock_files: locks,
+        dependency_groups: inventory.then(|| inspect_groups(bytes)),
         environment_marker: file(".venv/pyvenv.cfg"),
         runtime_selection: "UNESTABLISHED",
     };

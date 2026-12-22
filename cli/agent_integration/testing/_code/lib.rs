@@ -1160,7 +1160,8 @@ fn installed_mcp_previews_exact_candidate_without_writing_or_claiming_authority(
     client.send(&json!({"jsonrpc":"2.0","id":5,"method":"tools/list"}));
     let listing = client.receive();
     let tools = listing["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 6);
+    assert_eq!(tools[5]["name"], "fortress_python_project");
     assert_eq!(tools[4]["name"], "fortress_plan_canonical");
     assert_eq!(tools[3]["name"], "fortress_docs");
     assert_eq!(tools[1]["name"], "fortress_candidate_base");
@@ -1170,6 +1171,7 @@ fn installed_mcp_previews_exact_candidate_without_writing_or_claiming_authority(
             .iter()
             .all(|tool| tool["annotations"]["readOnlyHint"] == true)
     );
+    check_python_inventory(&mut client);
     let preparation = tools[1]["description"].as_str().unwrap();
     assert!(preparation.contains("base_source_ref") && preparation.contains("context_ref"));
     let evaluation = tools[2]["description"].as_str().unwrap();
@@ -1481,4 +1483,40 @@ fn reviewed_canonical_invocation_is_pinned_isolated_and_consumed() {
         );
         writer.close();
     }
+}
+
+fn check_python_inventory(client: &mut Client) {
+    let manifest = "pyproject.toml";
+    fs::write(
+        client.root.join(manifest),
+        "[dependency-groups]\ntest=['demo']\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_fortress"))
+        .args(["source-artifacts", "--observe-python-project"])
+        .arg(&client.root)
+        .args([manifest, "--inventory"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(observed["dependency_groups"]["status"], "DECLARED");
+    client.send(&call(
+        110,
+        "fortress_python_project",
+        json!({"manifest":manifest}),
+    ));
+    let result = client.receive();
+    assert_eq!(result["result"]["structuredContent"], observed);
+    client.send(&call(
+        111,
+        "fortress_python_project",
+        json!({"manifest":"../pyproject.toml"}),
+    ));
+    assert_eq!(client.receive()["result"]["isError"], true);
+    fs::remove_file(client.root.join(manifest)).unwrap();
 }
