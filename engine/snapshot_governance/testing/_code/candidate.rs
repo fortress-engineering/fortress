@@ -1657,16 +1657,19 @@ fn differential_operations(
     operations
 }
 
-/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R22-028`
-/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R22
-#[test]
-fn semantic_return_edit_resolves_one_exact_operand_and_preserves_all_other_bytes() {
+fn return_check(
+    path: &'static str,
+) -> impl Fn(
+    &str,
+    &[&str],
+    &str,
+    &str,
+) -> Result<Vec<Op>, fortress_core::migration_governance::MigrationError> {
     use fortress_core::candidate::{CandidateInput, RETURN_EDIT_SCHEMA};
     let schema: serde_json::Value = serde_json::from_str(RETURN_EDIT_SCHEMA).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
-    let check = |text: &str, steps: &[&str], expected: &str, replacement: &str| {
+    move |text: &str, steps: &[&str], expected: &str, replacement: &str| {
         let fixture = Fixture::new(false);
-        let path = "src/lib.rs";
         fs::write(fixture.root.join(path), text).unwrap();
         let work = fixture.open();
         let input = serde_json::json!({
@@ -1690,7 +1693,14 @@ fn semantic_return_edit_resolves_one_exact_operand_and_preserves_all_other_bytes
         let request = resolve(input);
         assert_eq!(fs::read(fixture.root.join(path)).unwrap(), text.as_bytes());
         request.map(|req| req.operations)
-    };
+    }
+}
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R22-028`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R22
+#[test]
+fn semantic_return_edit_resolves_one_exact_operand_and_preserves_all_other_bytes() {
+    let check = return_check("src/lib.rs");
     let original = "// café 🏔 17\r\nfn other() -> u32 { 17 }\r\npub fn score(x:u32) -> u32 { return (x * 17) + /* 17 */ 17; }\r\n";
     let changed = original.replace("x * 17", "x * 4096");
     let steps = &["left", "right"];
@@ -1726,11 +1736,52 @@ fn semantic_return_edit_resolves_one_exact_operand_and_preserves_all_other_bytes
     );
     for invalid in [
         "fn score()->u32{17} fn score()->u32{17}",
+        "fn score()->u32{17} fn r#score()->u32{17}",
         "fn score()->u32{17u32}",
         "fn score()->u32{0x11}",
         "fn score()->u32{17;}",
         "fn score()->u32{value!(17)}",
         "fn other()->u32{17}",
+    ] {
+        assert!(check(invalid, &[], "17", "9").is_err(), "{invalid}");
+    }
+}
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R22-029`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R22
+#[test]
+fn semantic_return_edit_go_checks_final_single_return_and_preserves_trivia() {
+    let check = return_check("src/main.go");
+
+    let original = "// café 🏔 17\r\npackage main\r\nfunc other() int {return 17}\r\nfunc score(x int) int {if x==0 {return 17}; return (x * /* 17 */ 17) + 17 /* end */}\r\n";
+    let changed = original.replace("*/ 17)", "*/ 4096)");
+    let steps = &["left", "right"];
+    for (before, after, a, b) in [
+        (original, changed.as_str(), "17", "4096"),
+        (changed.as_str(), original, "4096", "17"),
+    ] {
+        assert_eq!(
+            check(before, steps, a, b).unwrap(),
+            vec![Op::ReplaceFile {
+                path: "src/main.go".into(),
+                preimage: before.as_bytes().to_vec(),
+                postimage: after.as_bytes().to_vec()
+            }]
+        );
+    }
+    assert_eq!(
+        check(original, steps, "1", "9").unwrap_err().code,
+        "STALE_PREIMAGE"
+    );
+    assert!(check(original, &["left"], "17", "9").is_err());
+    for invalid in [
+        "func score() int {return 17}",
+        "package p\nfunc score() int {return 17}\nfunc score() int {return 17}",
+        "package p\nfunc (t T) score() int {return 17}",
+        "package p\nfunc score() (int,int) {return 17,17}",
+        "package p\nfunc score() int {return 017}",
+        "package p\nfunc score() int {return 17 +}",
+        "package p\nfunc score() int {return f(17)}",
     ] {
         assert!(check(invalid, &[], "17", "9").is_err(), "{invalid}");
     }

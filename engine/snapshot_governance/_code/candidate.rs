@@ -201,7 +201,7 @@ impl ReturnEdit {
         };
         if Path::new(&self.path)
             .extension()
-            .is_none_or(|ext| ext != "rs")
+            .is_none_or(|ext| ext != "rs" && ext != "go")
             || self.return_path.len() > 64
             || self.function.is_empty()
             || self.function.len() > 256
@@ -210,7 +210,7 @@ impl ReturnEdit {
         {
             return Err(error(
                 "INVALID_PARAMETERS",
-                "Expected a Rust function and canonical unsigned decimal literals",
+                "Expected a Rust or Go function and canonical unsigned decimal literals",
             ));
         }
         let start_byte = self.locate(bytes, &self.expected)?;
@@ -243,6 +243,7 @@ impl ReturnEdit {
     }
 
     fn locate(&self, bytes: &[u8], expected: &str) -> Result<usize, MigrationError> {
+        use syn::ext::IdentExt as _;
         let unsupported = || {
             error(
                 "UNSUPPORTED_TARGET",
@@ -250,14 +251,25 @@ impl ReturnEdit {
             )
         };
         let source = std::str::from_utf8(bytes)
-            .map_err(|_| error("INVALID_UTF8", "Rust file must be UTF-8"))?;
+            .map_err(|_| error("INVALID_UTF8", "Source file must be UTF-8"))?;
+        if Path::new(&self.path)
+            .extension()
+            .is_some_and(|ext| ext == "go")
+        {
+            return self.locate_go(source, expected);
+        }
         crate::observation::admit_rust(source).map_err(|reason| error("RESOURCE_LIMIT", reason))?;
         crate::observation::input_retention::preflight_input(source.len())
             .map_err(|_| error("RESOURCE_LIMIT", "Rust parser budget exceeded"))?;
         let ast = syn::parse_str::<syn::File>(source)
             .map_err(|_| error("INVALID_SOURCE", "Rust syntax unavailable"))?;
         let mut matches = ast.items.iter().filter_map(|item| match item {
-            syn::Item::Fn(f) if f.sig.ident == self.function.as_str() => Some(f),
+            syn::Item::Fn(f)
+                if f.sig.ident.unraw()
+                    == self.function.strip_prefix("r#").unwrap_or(&self.function) =>
+            {
+                Some(f)
+            }
             _ => None,
         });
         let function = matches.next().ok_or_else(unsupported)?;
@@ -289,6 +301,102 @@ impl ReturnEdit {
                         return Err(error("STALE_PREIMAGE", "Selected integer spelling differs"));
                     }
                     return Ok(span.start);
+                }
+                _ => return Err(unsupported()),
+            };
+        }
+    }
+}
+
+fn go_only_child(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    let mut cursor = node.walk();
+    let mut nodes = node.named_children(&mut cursor).filter(|n| !n.is_extra());
+    let child = nodes.next()?;
+    nodes.next().is_none().then_some(child)
+}
+
+impl ReturnEdit {
+    fn locate_go(&self, source: &str, expected: &str) -> Result<usize, MigrationError> {
+        let unsupported = || {
+            error(
+                "UNSUPPORTED_TARGET",
+                "Expected a unique Go function with a final single-value return and decimal operand",
+            )
+        };
+        if source.len() > 1024 * 1024 {
+            return Err(error("RESOURCE_LIMIT", "Go selection exceeds one MiB"));
+        }
+        if matches!(self.function.as_str(), "_" | "init") || source.contains('\0') {
+            return Err(unsupported());
+        }
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_go::LANGUAGE.into())
+            .map_err(|_| error("INVALID_SOURCE", "Unavailable Go grammar"))?;
+        let tree = parser.parse(source, None).ok_or_else(unsupported)?;
+        let root = tree.root_node();
+        if root.has_error() {
+            return Err(error("INVALID_SOURCE", "Go syntax recovery required"));
+        }
+        let mut cursor = root.walk();
+        let mut declarations = root.named_children(&mut cursor).filter(|n| !n.is_extra());
+        if declarations
+            .next()
+            .is_none_or(|n| n.kind() != "package_clause")
+        {
+            return Err(unsupported());
+        }
+        let mut selected = None;
+        for item in declarations {
+            match item.kind() {
+                "function_declaration" => {
+                    let name = item.child_by_field_name("name").ok_or_else(unsupported)?;
+                    if source.get(name.byte_range()) == Some(self.function.as_str())
+                        && selected.replace(item).is_some()
+                    {
+                        return Err(unsupported());
+                    }
+                }
+                "method_declaration" | "import_declaration" | "var_declaration"
+                | "const_declaration" | "type_declaration" => (),
+                _ => return Err(unsupported()),
+            }
+        }
+        let function = selected.ok_or_else(unsupported)?;
+        function
+            .child_by_field_name("result")
+            .ok_or_else(unsupported)?;
+        let list = function
+            .child_by_field_name("body")
+            .and_then(go_only_child)
+            .filter(|n| n.kind() == "statement_list")
+            .ok_or_else(unsupported)?;
+        let mut cursor = list.walk();
+        let ret = list
+            .named_children(&mut cursor)
+            .filter(|n| !n.is_extra())
+            .last()
+            .filter(|n| n.kind() == "return_statement")
+            .ok_or_else(unsupported)?;
+        let mut expr = go_only_child(ret)
+            .filter(|n| n.kind() == "expression_list")
+            .and_then(go_only_child)
+            .ok_or_else(unsupported)?;
+        let mut steps = self.return_path.iter();
+        loop {
+            expr = match expr.kind() {
+                "parenthesized_expression" => go_only_child(expr).ok_or_else(unsupported)?,
+                "binary_expression" => expr
+                    .child_by_field_name(match steps.next().ok_or_else(unsupported)? {
+                        Operand::Left => "left",
+                        Operand::Right => "right",
+                    })
+                    .ok_or_else(unsupported)?,
+                "int_literal" if steps.next().is_none() => {
+                    if source.get(expr.byte_range()) != Some(expected) {
+                        return Err(error("STALE_PREIMAGE", "Selected integer spelling differs"));
+                    }
+                    return Ok(expr.start_byte());
                 }
                 _ => return Err(unsupported()),
             };

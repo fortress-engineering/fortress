@@ -120,7 +120,7 @@ fn list_tools(candidates: bool) -> Value {
             "Call with empty arguments before evaluating a candidate. Use the returned base_source_ref and context_ref in fortress_evaluate_candidate. Preparing the physical base can run bounded Fortress analysis without executing project code.",
             &json!({"type":"object","additionalProperties":false})));
         tools.push(tool("fortress_evaluate_candidate",
-            "Evaluate exact file operations or version 1 source edits against a pinned base and context. Pin the original file digest. Supply byte offsets or select a Rust free function and return_path of left/right binary operands, ignoring parentheses. An empty path selects a direct decimal literal. Only syntax and exact spelling are checked by selection. PROPOSED is a hypothetical result, with no permission to write or certify. For STALE_BASE, reconnect and obtain a fresh base before rebuilding the request. An oversized result requires the native overlay command and preloaded candidate inspection.",
+            "Evaluate exact file operations or version 1 source edits against a pinned base and context. Pin the original file digest. Supply byte offsets or select a Rust or Go free function by its final return and return_path of left/right binary operands, ignoring parentheses. An empty path selects a direct decimal literal. Only syntax and exact spelling are checked by selection. PROPOSED is a hypothetical result, with no permission to write or certify. For STALE_BASE, reconnect and obtain a fresh base before rebuilding the request. An oversized result requires the native overlay command and preloaded candidate inspection.",
             &candidate_argument()));
     }
     if candidates {
