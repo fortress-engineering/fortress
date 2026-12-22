@@ -646,3 +646,22 @@ impl ContentAssessment {
         Ok(findings)
     }
 }
+
+/// Reuse the governed collection validator before proposing any record moves.
+/// No schema, record identity, closed-world membership or relationship is synthesized.
+pub(crate) fn validate_record_inputs(
+    files: &BTreeMap<String, Vec<u8>>,
+    schema: &str,
+    paths: &[&str],
+    identity: &str,
+) -> bool {
+    content_records::Records {
+        files,
+        owner: "",
+        scope: "records",
+        schema,
+        identity,
+        members: None,
+    }
+    .assess(paths, &mut BTreeMap::new())
+}

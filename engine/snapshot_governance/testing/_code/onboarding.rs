@@ -460,6 +460,64 @@ fn automatic_workspace_keeps_rust_go_and_publications_in_distinct_physical_modul
     assert_eq!(invalid.files(), before);
 }
 
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-037`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_dataset_reuses_snapshot_validation_and_reconciles_schema_paths() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    let schema = r#"{"type":"object","properties":{"id":{"type":"string"},"count":{"type":"integer","minimum":0}},"required":["id","count"]}"#;
+    let a = r#"{"id":"lake","count":12}"#;
+    let b = r#"{"id":"river","count":39}"#;
+    let fixture = Fixture::new(&[
+        ("schema.json", schema),
+        ("records/lake.json", a),
+        ("records/river.json", b),
+    ]);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(proposal) =
+        discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("expected plan")
+    };
+    assert!(
+        proposal.is_ready(),
+        "{} {}",
+        json(&proposal)["unresolved_choices"],
+        json(&proposal)["predicted_findings"]
+    );
+    assert_eq!(fixture.files(), before);
+    apply_repository_onboarding(&fixture.root, &proposal).unwrap();
+    let after = fixture.files();
+    assert_eq!(after["_data/schema/record.json"], schema.as_bytes());
+    assert_eq!(after["_data/dataset/lake.json"], a.as_bytes());
+    assert_eq!(after["_data/dataset/river.json"], b.as_bytes());
+    let contract: Value = serde_json::from_slice(&after["contract.json"]).unwrap();
+    assert_eq!(
+        contract["content"][0]["representation"]["schema"],
+        "_data/schema/record.json"
+    );
+    assert!(matches!(
+        discover_canonical_migration(&fixture.root).unwrap(),
+        CanonicalDiscovery::Unchanged(_)
+    ));
+    assert_eq!(after, fixture.files());
+    for record in [
+        a,
+        r#"{"id":"estuary","count":-1}"#,
+        r#"{"id":"x","id":"y","count":1}"#,
+        r#"{"count":1}"#,
+    ] {
+        let invalid = Fixture::new(&[
+            ("schema.json", schema),
+            ("records/lake.json", a),
+            ("records/other.json", record),
+        ]);
+        let before = invalid.files();
+        assert!(discover_canonical_migration(&invalid.root).is_err());
+        assert_eq!(invalid.files(), before);
+    }
+}
+
 struct Fixture {
     root: PathBuf,
 }

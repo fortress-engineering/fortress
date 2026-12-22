@@ -440,6 +440,9 @@ fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
 type Tree = BTreeMap<String, Vec<u8>>;
 
 fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
+    if files.contains_key("schema.json") {
+        return record_collection(files);
+    }
     if let Some((manifest, bytes)) = files
         .iter()
         .find(|(path, _)| Path::new(path).file_name().is_some_and(|f| f == "go.mod"))
@@ -535,5 +538,79 @@ fn discover_layout(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
             .with_mode(OnboardingMode::Canonical)
             .with_authority_files(artifacts)
             .with_source_operations(moves),
+    )
+}
+
+/// Admit only an existing schema and a flat set of JSON records with one
+/// declared, required string identity. Preserve the schema and record bytes.
+fn record_collection(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
+    const SCHEMA: &str = "schema.json";
+    const TARGET: &str = "_data/schema/record.json";
+    const SCOPE: &str = "_data/dataset";
+    let schema: Value = crate::wire::parse_strict_json_bytes(&files[SCHEMA]).map_err(invalid)?;
+    let candidates = ["id", "key"]
+        .into_iter()
+        .filter(|key| {
+            schema["properties"][*key]["type"] == "string"
+                && schema["required"]
+                    .as_array()
+                    .is_some_and(|required| required.iter().any(|r| r == *key))
+        })
+        .collect::<Vec<_>>();
+    let [identity] = candidates.as_slice() else {
+        return Err(invalid(
+            "AMBIGUOUS_IDENTITY: expected exactly one required string id or key",
+        ));
+    };
+    let mut paths = Vec::new();
+    let mut moves = vec![MigrationOperation::MovePath {
+        source: SCHEMA.into(),
+        destination: TARGET.into(),
+        preimage: files[SCHEMA].clone(),
+    }];
+    for (path, bytes) in files {
+        if matches!(path.as_str(), SCHEMA | "README.md") {
+            continue;
+        }
+        let name = path
+            .strip_prefix("records/")
+            .filter(|name| {
+                !name.contains('/') && Path::new(name).extension().is_some_and(|e| e == "json")
+            })
+            .ok_or_else(|| {
+                invalid(format!(
+                    "UNSUPPORTED_TRANSFORMATION: {path} is outside the flat record collection"
+                ))
+            })?;
+        paths.push(path.as_str());
+        moves.push(MigrationOperation::MovePath {
+            source: path.clone(),
+            destination: format!("{SCOPE}/{name}"),
+            preimage: bytes.clone(),
+        });
+    }
+    if !crate::placement::validate_record_inputs(files, SCHEMA, &paths, identity) {
+        return Err(invalid(
+            "INVALID_COLLECTION: verify the existing schema, records and unique identities",
+        ));
+    }
+    let display = "Records";
+    let id = "PF-RECORDS";
+    let contract:ModuleContract=serde_json::from_value(json!({
+        "$schema":crate::contract_coherency::CONTENT_CONTRACT_SCHEMA,"schema_version":5,
+        "id":id,"display_name":display,
+        "ecosystem":{"repository_grammar":1,"standard":{"id":"STD-FORTRESS-ENGINEERING","edition":crate::standard::DOCS_EDITION}},
+        "provides":[],"requires":[],"relationships":[],"constraints":[],"guarantees":[],
+        "features":[],"behavior":[],
+        "content":[{"scope":SCOPE,"responsibility":"Contain the observed JSON records under their supplied schema.","representation":{"kind":"records","schema":TARGET,"identity":identity}}]
+    })).map_err(invalid)?;
+    Ok(
+        OnboardingOptions::new(Some(id.into()), Some(display.into()))
+            .with_mode(OnboardingMode::Canonical)
+            .with_source_operations(moves)
+            .with_authority_files(vec![OnboardingAuthorityFile {
+                path: "contract.json".into(),
+                content: contract.to_canonical_json().map_err(invalid)?,
+            }]),
     )
 }

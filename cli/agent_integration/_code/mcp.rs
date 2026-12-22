@@ -124,7 +124,7 @@ fn list_tools(candidates: bool) -> Value {
             "Check Draft.5 documentation, preview operations or request a sync plan for review. Submit a reviewed plan through fortress docs sync. This connection cannot authorize writes.",
             &json!({"type":"object","additionalProperties":false,"required":["mode"],"properties":{"mode":{"enum":["check","preview","sync"]}}})));
         tools.push(tool("fortress_plan_canonical",
-            "Discover an automatic physical Draft.5 migration on the loaded repository. Initial relocation supports standalone Rust, flat Go modules and passive Markdown collections with stable links. Review the exact proposal before authorized application. An unchanged result covers structural checks only. No writes or project execution.",
+            "Discover an automatic physical Draft.5 migration on the loaded repository. Initial relocation supports standalone Rust, flat Go modules, passive Markdown collections with stable links, and schema-validated JSON records. Review the exact proposal before authorized application. An unchanged result covers structural checks only. No writes or project execution.",
             &json!({"type":"object","additionalProperties":false})));
     }
     json!({"tools":tools})
