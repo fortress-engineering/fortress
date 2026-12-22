@@ -1,6 +1,8 @@
 //! Local MCP stdio translation of inspection, previews and a separate host-pinned canonical invocation.
 
-use fortress_core::candidate::{CandidateInput, CandidateWorkspace, SOURCE_EDIT_SCHEMA};
+use fortress_core::candidate::{
+    CandidateInput, CandidateWorkspace, RETURN_EDIT_SCHEMA, SOURCE_EDIT_SCHEMA,
+};
 use fortress_core::development_governance::{NoGrantValidator, UnmediatedHost};
 use fortress_core::migration_adapter::CanonicalMigrationAuthority;
 use fortress_core::query::{MAX_REQUEST_BYTES, QueryRequest, QueryService};
@@ -97,7 +99,9 @@ fn candidate_argument() -> Value {
     });
     let edits: Value =
         serde_json::from_str(SOURCE_EDIT_SCHEMA).expect("registered source edit schema");
-    request_argument(&json!({"oneOf":[operations, edits]}))
+    let returns: Value =
+        serde_json::from_str(RETURN_EDIT_SCHEMA).expect("registered return edit schema");
+    request_argument(&json!({"oneOf":[operations, edits,returns]}))
 }
 
 fn tool(name: &str, description: &str, schema: &Value) -> Value {
@@ -116,7 +120,7 @@ fn list_tools(candidates: bool) -> Value {
             "Call with empty arguments before evaluating a candidate. Use the returned base_source_ref and context_ref in fortress_evaluate_candidate. Preparing the physical base can run bounded Fortress analysis without executing project code.",
             &json!({"type":"object","additionalProperties":false})));
         tools.push(tool("fortress_evaluate_candidate",
-            "Evaluate exact file operations or version 1 source edits against a pinned base and context. Supply the original file digest and UTF-8 byte offsets for edits. PROPOSED is a hypothetical result, with no permission to write or certify. For STALE_BASE, reconnect and obtain a fresh base before rebuilding the request. An oversized result requires the native overlay command and preloaded candidate inspection.",
+            "Evaluate exact file operations or version 1 source edits against a pinned base and context. Pin the original file digest. Supply byte offsets or select a Rust free function and return_path of left/right binary operands, ignoring parentheses. An empty path selects a direct decimal literal. Only syntax and exact spelling are checked by selection. PROPOSED is a hypothetical result, with no permission to write or certify. For STALE_BASE, reconnect and obtain a fresh base before rebuilding the request. An oversized result requires the native overlay command and preloaded candidate inspection.",
             &candidate_argument()));
     }
     if candidates {

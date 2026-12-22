@@ -143,7 +143,7 @@ fn registered_schemas_are_unique_json_schema_documents() {
         .expect("schema manifest must contain a schemas array");
     let mut identities = HashSet::with_capacity(paths.len());
 
-    assert_eq!(paths.len(), 191 + NATIVE_SCHEMAS.len());
+    assert_eq!(paths.len(), 192 + NATIVE_SCHEMAS.len());
     assert_eq!(
         read_json("engine/migration_governance/_data/migration_plan_schema_v3.json")["$id"],
         "urn:fortress:derived:v3:migration-plan"
@@ -165,6 +165,12 @@ fn registered_schemas_are_unique_json_schema_documents() {
         "urn:fortress:schema:v3:repository-bootstrap-proposal"
     );
 
+    let returns = "engine/snapshot_governance/_data/return_edit_schema_v1.json";
+    assert!(paths.iter().any(|entry| entry == returns));
+    assert_eq!(
+        read_json(returns)["$id"],
+        "urn:fortress:derived:v1:return-edit-request"
+    );
     let edits = "engine/snapshot_governance/_data/source_edit_schema_v1.json";
     assert!(paths.iter().any(|entry| entry == edits));
     assert_eq!(

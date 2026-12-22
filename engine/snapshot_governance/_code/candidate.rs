@@ -126,6 +126,7 @@ pub struct CandidateInput(InputForm);
 enum InputForm {
     Operations(Box<CandidateRequest>),
     Edits(EditRequest),
+    Return(ReturnEdit),
 }
 
 #[derive(Deserialize)]
@@ -150,6 +151,151 @@ struct TextChange {
 /// Registered source-edit input schema for interface discovery.
 pub const SOURCE_EDIT_SCHEMA: &str = include_str!("../_data/source_edit_schema_v1.json");
 
+/// Registered syntax-directed proposal input. Never grants write authority.
+pub const RETURN_EDIT_SCHEMA: &str = include_str!("../_data/return_edit_schema_v1.json");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReturnEdit {
+    schema_version: u16,
+    base_source_ref: String,
+    context_ref: String,
+    path: String,
+    file_ref: String,
+    function: String,
+    return_path: Vec<Operand>,
+    expected: String,
+    replacement: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Operand {
+    Left,
+    Right,
+}
+
+impl ReturnEdit {
+    fn resolve(self, workspace: &CandidateWorkspace) -> Result<CandidateRequest, MigrationError> {
+        if self.schema_version != 1 {
+            return Err(error(
+                "UNSUPPORTED_VERSION",
+                "Expected return edit request v1",
+            ));
+        }
+        let base = workspace.physical_source();
+        let bytes = base
+            .bytes(&self.path)
+            .filter(|bytes| {
+                self.base_source_ref == workspace.base_source_ref()
+                    && self.context_ref == workspace.context_ref()
+                    && crate::portable::digest(bytes) == self.file_ref
+            })
+            .ok_or_else(|| error("STALE_BASE", "Source, context or file identity differs"))?;
+        let decimal = |value: &str| {
+            !value.is_empty()
+                && value.len() <= 39
+                && (value == "0" || !value.starts_with('0'))
+                && value.bytes().all(|c| c.is_ascii_digit())
+                && value.parse::<u128>().is_ok()
+        };
+        if Path::new(&self.path)
+            .extension()
+            .is_none_or(|ext| ext != "rs")
+            || self.return_path.len() > 64
+            || self.function.is_empty()
+            || self.function.len() > 256
+            || !decimal(&self.expected)
+            || !decimal(&self.replacement)
+        {
+            return Err(error(
+                "INVALID_PARAMETERS",
+                "Expected a Rust function and canonical unsigned decimal literals",
+            ));
+        }
+        let start_byte = self.locate(bytes, &self.expected)?;
+        let operation = MigrationOperation::edit_source(
+            base,
+            &self.base_source_ref,
+            &self.path,
+            &[crate::migration_governance::SourceEdit {
+                start_byte,
+                expected: &self.expected,
+                replacement: &self.replacement,
+            }],
+        )?;
+        let MigrationOperation::ReplaceFile { postimage, .. } = &operation else {
+            return Err(error("INVALID_SOURCE_EDIT", "Expected replacement"));
+        };
+        if self.locate(postimage, &self.replacement)? != start_byte {
+            return Err(error(
+                "INVALID_SOURCE_EDIT",
+                "Return selection changed after editing",
+            ));
+        }
+        Ok(CandidateRequest {
+            schema_version: 1,
+            base_source_ref: self.base_source_ref,
+            context_ref: self.context_ref,
+            operations: vec![operation],
+            comparison_context: ComparisonContext::default(),
+        })
+    }
+
+    fn locate(&self, bytes: &[u8], expected: &str) -> Result<usize, MigrationError> {
+        let unsupported = || {
+            error(
+                "UNSUPPORTED_TARGET",
+                "Expected one unambiguous free function and a decimal return operand",
+            )
+        };
+        let source = std::str::from_utf8(bytes)
+            .map_err(|_| error("INVALID_UTF8", "Rust file must be UTF-8"))?;
+        crate::observation::admit_rust(source).map_err(|reason| error("RESOURCE_LIMIT", reason))?;
+        crate::observation::input_retention::preflight_input(source.len())
+            .map_err(|_| error("RESOURCE_LIMIT", "Rust parser budget exceeded"))?;
+        let ast = syn::parse_str::<syn::File>(source)
+            .map_err(|_| error("INVALID_SOURCE", "Rust syntax unavailable"))?;
+        let mut matches = ast.items.iter().filter_map(|item| match item {
+            syn::Item::Fn(f) if f.sig.ident == self.function.as_str() => Some(f),
+            _ => None,
+        });
+        let function = matches.next().ok_or_else(unsupported)?;
+        if matches.next().is_some() || !function.attrs.is_empty() || !ast.attrs.is_empty() {
+            return Err(unsupported());
+        }
+        let Some(syn::Stmt::Expr(tail, semi)) = function.block.stmts.last() else {
+            return Err(unsupported());
+        };
+        let mut expr = match tail {
+            syn::Expr::Return(ret) => ret.expr.as_deref().ok_or_else(unsupported)?,
+            _ if semi.is_none() => tail,
+            _ => return Err(unsupported()),
+        };
+        let mut steps = self.return_path.iter();
+        loop {
+            expr = match expr {
+                syn::Expr::Paren(p) => &p.expr,
+                syn::Expr::Binary(binary) => match steps.next().ok_or_else(unsupported)? {
+                    Operand::Left => &binary.left,
+                    Operand::Right => &binary.right,
+                },
+                syn::Expr::Lit(literal) if steps.next().is_none() => {
+                    let syn::Lit::Int(int) = &literal.lit else {
+                        return Err(unsupported());
+                    };
+                    let span = int.span().byte_range();
+                    if source.get(span.clone()) != Some(expected) || int.to_string() != expected {
+                        return Err(error("STALE_PREIMAGE", "Selected integer spelling differs"));
+                    }
+                    return Ok(span.start);
+                }
+                _ => return Err(unsupported()),
+            };
+        }
+    }
+}
+
 impl CandidateInput {
     /// Resolve precise edit coordinates on the pinned physical base. An edit
     /// requires prior knowledge of the entire file digest. No search, implicit
@@ -164,6 +310,7 @@ impl CandidateInput {
         let input = match self.0 {
             InputForm::Operations(request) => return Ok(*request),
             InputForm::Edits(input) => input,
+            InputForm::Return(input) => return input.resolve(workspace),
         };
         if input.schema_version != 1 {
             return Err(error(

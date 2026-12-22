@@ -1656,3 +1656,82 @@ fn differential_operations(
     }
     operations
 }
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R22-028`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R22
+#[test]
+fn semantic_return_edit_resolves_one_exact_operand_and_preserves_all_other_bytes() {
+    use fortress_core::candidate::{CandidateInput, RETURN_EDIT_SCHEMA};
+    let schema: serde_json::Value = serde_json::from_str(RETURN_EDIT_SCHEMA).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let check = |text: &str, steps: &[&str], expected: &str, replacement: &str| {
+        let fixture = Fixture::new(false);
+        let path = "src/lib.rs";
+        fs::write(fixture.root.join(path), text).unwrap();
+        let work = fixture.open();
+        let input = serde_json::json!({
+            "schema_version":1,"base_source_ref":work.base_source_ref(),"context_ref":work.context_ref(),
+            "path":path,"file_ref":fortress_core::portable::digest(text.as_bytes()),
+            "function":"score","return_path":steps,"expected":expected,"replacement":replacement
+        });
+        assert!(validator.is_valid(&input));
+        let resolve = |v: serde_json::Value| {
+            serde_json::from_value::<CandidateInput>(v)
+                .unwrap()
+                .resolve(&work)
+        };
+        let mut stale = input.clone();
+        stale["file_ref"] = serde_json::json!(fortress_core::portable::digest(b"other"));
+        assert_eq!(resolve(stale).unwrap_err().code, "STALE_BASE");
+        let mut mixed = input.clone();
+        mixed["edits"] = serde_json::json!([]);
+        assert!(!validator.is_valid(&mixed));
+        assert!(serde_json::from_value::<CandidateInput>(mixed).is_err());
+        let request = resolve(input);
+        assert_eq!(fs::read(fixture.root.join(path)).unwrap(), text.as_bytes());
+        request.map(|req| req.operations)
+    };
+    let original = "// café 🏔 17\r\nfn other() -> u32 { 17 }\r\npub fn score(x:u32) -> u32 { return (x * 17) + /* 17 */ 17; }\r\n";
+    let changed = original.replace("x * 17", "x * 4096");
+    let steps = &["left", "right"];
+    let op = |before: &str, after: &str| {
+        vec![Op::ReplaceFile {
+            path: "src/lib.rs".into(),
+            preimage: before.as_bytes().to_vec(),
+            postimage: after.as_bytes().to_vec(),
+        }]
+    };
+    assert_eq!(
+        check(original, steps, "17", "4096").unwrap(),
+        op(original, &changed)
+    );
+    assert_eq!(
+        check(&changed, steps, "4096", "17").unwrap(),
+        op(&changed, original)
+    );
+    assert_eq!(
+        check(original, steps, "17", "17").unwrap(),
+        op(original, original)
+    );
+    assert_eq!(
+        check(original, steps, "1", "9").unwrap_err().code,
+        "STALE_PREIMAGE"
+    );
+    assert!(check(original, &["left"], "17", "9").is_err());
+    assert!(check(original, &["right", "right"], "17", "9").is_err());
+    let plain = "pub fn score()->u32 {17}";
+    assert_eq!(
+        check(plain, &[], "17", "9").unwrap(),
+        op(plain, "pub fn score()->u32 {9}")
+    );
+    for invalid in [
+        "fn score()->u32{17} fn score()->u32{17}",
+        "fn score()->u32{17u32}",
+        "fn score()->u32{0x11}",
+        "fn score()->u32{17;}",
+        "fn score()->u32{value!(17)}",
+        "fn other()->u32{17}",
+    ] {
+        assert!(check(invalid, &[], "17", "9").is_err(), "{invalid}");
+    }
+}

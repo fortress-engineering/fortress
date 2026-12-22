@@ -5591,6 +5591,28 @@
       }
     },
     {
+      "schema_id": "urn:fortress:derived:v1:return-edit-request",
+      "schema_path": "engine/snapshot_governance/_data/return_edit_schema_v1.json",
+      "version": 1,
+      "writer": {
+        "status": "AUTHORED",
+        "source": null
+      },
+      "reader": {
+        "status": "SUPPORTED",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "migration": "NONE",
+      "identity_algorithm": {
+        "id": "versioned-explicit-identity",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      },
+      "content_hash_algorithm": {
+        "id": "rfc8785-jcs-sha256",
+        "source": "engine/snapshot_governance/_code/candidate.rs"
+      }
+    },
+    {
       "schema_id": "urn:fortress:derived:v1:hypothetical-evaluation",
       "schema_path": "engine/snapshot_governance/_data/hypothetical_evaluation_schema_v1.json",
       "version": 1,

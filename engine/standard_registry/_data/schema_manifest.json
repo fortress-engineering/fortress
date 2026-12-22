@@ -261,6 +261,7 @@
     "engine/snapshot_governance/_data/candidate_request_schema_v1.json",
     "engine/snapshot_governance/_data/candidate_request_schema_v2.json",
     "engine/snapshot_governance/_data/source_edit_schema_v1.json",
+    "engine/snapshot_governance/_data/return_edit_schema_v1.json",
     "engine/snapshot_governance/_data/hypothetical_evaluation_schema_v1.json",
     "engine/snapshot_governance/_data/hypothetical_evaluation_schema_v2.json",
     "engine/snapshot_governance/_data/candidate_reconciliation_schema_v1.json",
