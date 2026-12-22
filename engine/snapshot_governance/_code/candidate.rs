@@ -329,37 +329,20 @@ impl ReturnEdit {
         if matches!(self.function.as_str(), "_" | "init") || source.contains('\0') {
             return Err(unsupported());
         }
-        let mut parser = tree_sitter::Parser::new();
-        parser
-            .set_language(&tree_sitter_go::LANGUAGE.into())
-            .map_err(|_| error("INVALID_SOURCE", "Unavailable Go grammar"))?;
-        let tree = parser.parse(source, None).ok_or_else(unsupported)?;
+        let (tree, _) = crate::go_observation::go_file_syntax(source)
+            .ok_or_else(|| error("INVALID_SOURCE", "Expected complete Go file syntax"))?;
         let root = tree.root_node();
-        if root.has_error() {
-            return Err(error("INVALID_SOURCE", "Go syntax recovery required"));
-        }
         let mut cursor = root.walk();
-        let mut declarations = root.named_children(&mut cursor).filter(|n| !n.is_extra());
-        if declarations
-            .next()
-            .is_none_or(|n| n.kind() != "package_clause")
-        {
-            return Err(unsupported());
-        }
         let mut selected = None;
-        for item in declarations {
-            match item.kind() {
-                "function_declaration" => {
-                    let name = item.child_by_field_name("name").ok_or_else(unsupported)?;
-                    if source.get(name.byte_range()) == Some(self.function.as_str())
-                        && selected.replace(item).is_some()
-                    {
-                        return Err(unsupported());
-                    }
-                }
-                "method_declaration" | "import_declaration" | "var_declaration"
-                | "const_declaration" | "type_declaration" => (),
-                _ => return Err(unsupported()),
+        for item in root
+            .named_children(&mut cursor)
+            .filter(|n| n.kind() == "function_declaration")
+        {
+            let name = item.child_by_field_name("name").ok_or_else(unsupported)?;
+            if source.get(name.byte_range()) == Some(self.function.as_str())
+                && selected.replace(item).is_some()
+            {
+                return Err(unsupported());
             }
         }
         let function = selected.ok_or_else(unsupported)?;

@@ -1718,3 +1718,49 @@ fn source_failure(error: NativeSourceError) -> GoObservationError {
         NativeSourceError::Changed => GoObservationError::SourceChanged,
     }
 }
+
+/// Parse a complete Go file without starting a native worker or executing repository code.
+/// The grammar also accepts fragments, so require the package first, then imports,
+/// then declarations. This is syntax evidence only, independent of host observations.
+pub(crate) fn go_file_syntax(source: &str) -> Option<(tree_sitter::Tree, &str)> {
+    if source.len() > 1024 * 1024 || source.contains('\0') {
+        return None;
+    }
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_go::LANGUAGE.into()).ok()?;
+    let tree = parser.parse(source, None)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let package = {
+        let mut cursor = root.walk();
+        let mut nodes = root
+            .named_children(&mut cursor)
+            .filter(|node| !node.is_extra());
+        let clause = nodes
+            .next()
+            .filter(|node| node.kind() == "package_clause")?;
+        let mut names = clause.walk();
+        let identifier = clause
+            .named_children(&mut names)
+            .find(|n| n.kind() == "package_identifier")?;
+        let name = source
+            .get(identifier.byte_range())
+            .filter(|name| *name != "_")?;
+        let mut imports = true;
+        for item in nodes {
+            match item.kind() {
+                "import_declaration" if imports => (),
+                "function_declaration"
+                | "method_declaration"
+                | "const_declaration"
+                | "var_declaration"
+                | "type_declaration" => imports = false,
+                _ => return None,
+            }
+        }
+        name
+    };
+    Some((tree, package))
+}

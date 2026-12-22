@@ -811,17 +811,8 @@ fn cargo_package(files: &Tree, manifest: &[u8]) -> Result<OnboardingOptions, Boo
 /// This is a structural admission check only. Native build and behavior
 /// evidence still require the selected Go toolchain and target context.
 fn go_package_header(text: &str) -> Option<&str> {
-    let header = text
-        .lines()
-        .map(str::trim)
-        .find(|s| !s.is_empty() && !s.starts_with("//"))?;
-    let mut words = header.split("//").next()?.split_ascii_whitespace();
-    if words.next()? != "package" {
-        return None;
-    }
-    let name = words.next()?;
-    if words.next().is_some()
-        || name == "_"
+    let (_, name) = crate::go_observation::go_file_syntax(text)?;
+    if name == "_"
         || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         || matches!(

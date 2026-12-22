@@ -381,7 +381,7 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
     let manifest = "module example.com/calculation\n\ngo 1.22\n";
     let main = "package main\nfunc main() { _ = score(3) }\n";
-    let value = "package main\nfunc score(x int) int { return 7*x+5 }\n";
+    let value = "/* License retained. */\npackage /* package note */ main\nfunc score(x int) int { return 7*x+5 }\n";
     let fixture = Fixture::new(&[("go.mod", manifest), ("main.go", main), ("value.go", value)]);
     let before = fixture.files();
     let CanonicalDiscovery::Proposed(proposal) =
@@ -411,6 +411,16 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     for (path, source) in [
         ("wrong.go", "package other\n"),
         ("wrong_test.go", "package other_test\n"),
+        (
+            "wrong.go",
+            "package main\nfunc score() int { return 17 + }\n",
+        ),
+        ("wrong.go", "package main\npackage main\n"),
+        ("wrong.go", "package main\nscore := 17\n"),
+        (
+            "wrong.go",
+            "package main\nfunc score() {}\nimport \"fmt\"\n",
+        ),
         ("wrong.go", "not Go\n"),
         ("wrong.go", "package main\nfunc X("),
         ("wrong.go", "package main\nvar x=\"truncated"),
