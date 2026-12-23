@@ -188,3 +188,56 @@ fn selected_directory(path: &str) -> Result<&str, PythonProjectObservationError>
         .filter(|_| path.len() <= MAX_SELECTED_PATH_BYTES && is_canonical_relative_path(path))
         .ok_or(PythonProjectObservationError::InvalidManifestPath)
 }
+
+/// Inspect Python src layout roles in one immutable physical manifest. Explicit
+/// directories may lack markers. Automatic discovery selects observed manifests
+/// only. The projection does not establish importability or build selection.
+/// # Errors
+/// Refuses empty selections, unsupported or conflicting scopes, shadowed
+/// canonical Modules, and source drift during observation.
+pub fn observe_python_layout(
+    root: &Path,
+    directories: Option<&[String]>,
+) -> Result<serde_json::Value, String> {
+    use crate::filing::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
+    use crate::observation::{ObservationPolicy, observe_source_manifest};
+    let capture =
+        || observe_source_manifest(root, &ObservationPolicy::default()).map_err(|e| e.to_string());
+    let observed = capture()?;
+    let paths = observed
+        .entries()
+        .iter()
+        .map(|entry| ObservedLayoutPath {
+            path: entry.repository_relative_path(),
+            limitation: entry.limitation_ref(),
+        })
+        .collect::<Vec<_>>();
+    let scopes = if let Some(selected) = directories {
+        selected.iter().map(String::as_str).collect::<Vec<_>>()
+    } else {
+        paths
+            .iter()
+            .filter(|p| p.limitation.is_none())
+            .filter_map(|p| {
+                if p.path == FILE_NAME {
+                    Some(".")
+                } else {
+                    p.path.strip_suffix("/pyproject.toml")
+                }
+            })
+            .take(17)
+            .collect()
+    };
+    if !(1..=16).contains(&scopes.len()) {
+        return Err("INVALID_LAYOUT_SELECTION_COUNT".into());
+    }
+    let profiles = scopes
+        .into_iter()
+        .map(LayoutExtension::python_src)
+        .collect::<Result<Vec<_>, _>>()?;
+    let report = inspect_layout_extensions(&paths, observed.entries_digest(), &profiles)?;
+    if capture()?.entries_digest() != observed.entries_digest() {
+        return Err("PYTHON_LAYOUT_SOURCE_CHANGED".into());
+    }
+    Ok(report)
+}

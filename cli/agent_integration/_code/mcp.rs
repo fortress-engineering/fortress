@@ -133,6 +133,9 @@ fn list_tools(candidates: bool) -> Value {
         tools.push(tool("fortress_python_project",
             "Observe static Python project metadata, sibling lock identities and dependency-group references. No runtime selection, requirement validation or project execution.",
             &json!({"type":"object","additionalProperties":false,"required":["manifest"],"properties":{"manifest":{"type":"string","maxLength":4096,"minLength":1}}})));
+        tools.push(tool("fortress_python_layout",
+            "Inspect native Python src roles for observed pyproject.toml markers. Optionally select project directories relative to this root, using . for the root itself. No runtime, package ownership or certification is inferred.",
+            &json!({"type":"object","additionalProperties":false,"properties":{"directories":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","minLength":1,"maxLength":254}}}})));
     }
     json!({"tools":tools})
 }
@@ -171,6 +174,7 @@ fn execute(
             | "fortress_docs"
             | "fortress_plan_canonical"
             | "fortress_python_project"
+            | "fortress_python_layout"
     ) && let Some(storage) = storage
     {
         return match candidate(&call.name, call.arguments, root, storage, workspace, cancel) {
@@ -321,6 +325,52 @@ fn canonical_request(
     }
 }
 
+fn python_request(name: &str, args: &Value, root: &Path) -> Result<Value, MigrationError> {
+    let error = |code: &str, message: &str| MigrationError {
+        code: code.into(),
+        message: message.into(),
+        transaction_ref: None,
+    };
+    if name == "fortress_python_layout" {
+        let selected = match args.as_object() {
+            Some(map) if map.is_empty() => None,
+            Some(map) if map.len() == 1 && map.contains_key("directories") => Some(
+                serde_json::from_value::<Vec<String>>(args["directories"].clone())
+                    .map_err(|_| error("INVALID_PARAMETERS", "Expected project directories."))?,
+            ),
+            _ => {
+                return Err(error(
+                    "INVALID_PARAMETERS",
+                    "Expected optional project directories.",
+                ));
+            }
+        };
+        let report = fortress_core::python_project_observation::observe_python_layout(
+            root,
+            selected.as_deref(),
+        )
+        .map_err(|e| error("PYTHON_LAYOUT", &e))?;
+        if report.to_string().len() > RESPONSE_BYTES / 4 {
+            return Err(error(
+                "RESOURCE_LIMIT",
+                "Use the native layout command for large reports.",
+            ));
+        }
+        return Ok(report);
+    }
+    {
+        let path = args
+            .get("manifest")
+            .and_then(Value::as_str)
+            .filter(|_| args.as_object().is_some_and(|o| o.len() == 1))
+            .ok_or_else(|| error("INVALID_PARAMETERS", "Expected one manifest path."))?;
+        let report =
+            fortress_core::python_project_observation::observe_python_project_inventory(root, path)
+                .map_err(|e| error("PYTHON_PROJECT", &e.to_string()))?;
+        serde_json::to_value(report).map_err(|e| error("RESULT_ENCODING", &e.to_string()))
+    }
+}
+
 fn candidate(
     name: &str,
     args: Value,
@@ -335,16 +385,8 @@ fn candidate(
         message: message.into(),
         transaction_ref: None,
     };
-    if name == "fortress_python_project" {
-        let path = args
-            .get("manifest")
-            .and_then(Value::as_str)
-            .filter(|_| args.as_object().is_some_and(|o| o.len() == 1))
-            .ok_or_else(|| error("INVALID_PARAMETERS", "Expected one manifest path."))?;
-        let report =
-            fortress_core::python_project_observation::observe_python_project_inventory(root, path)
-                .map_err(|e| error("PYTHON_PROJECT", &e.to_string()))?;
-        return serde_json::to_value(report).map_err(|e| error("RESULT_ENCODING", &e.to_string()));
+    if matches!(name, "fortress_python_layout" | "fortress_python_project") {
+        return python_request(name, &args, root);
     }
     if name == "fortress_plan_canonical" {
         return canonical_request(root, &args, cancel);

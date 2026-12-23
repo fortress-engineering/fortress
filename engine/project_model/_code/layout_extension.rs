@@ -83,6 +83,28 @@ fn version(value: &str) -> bool {
 }
 
 impl LayoutExtension {
+    /// Construct the installed Python src profile at an exact portable root.
+    /// The template is pinned separately from the scoped instance. Its immutable
+    /// instance ID lets disjoint projects use the same version in one report.
+    /// # Errors
+    /// Rejects unsafe scopes, invalid installed definitions and altered template bytes.
+    pub fn python_src(directory: &str) -> Result<Self, String> {
+        const TEMPLATE: &[u8] = include_bytes!("../_data/python_src_layout_v1.json");
+        const PIN: &str = "sha256:170e050e071107624c6e31ecea3518ea764fce93440a6b36d01e622825fdd2fa";
+        let template = Self::from_pinned_bytes(TEMPLATE, PIN)?;
+        if directory == "." {
+            return Ok(template);
+        }
+        let mut instance: Value = serde_json::from_slice(TEMPLATE).map_err(|e| e.to_string())?;
+        instance["id"] = json!(format!(
+            "python.src.{:x}",
+            Sha256::digest(directory.as_bytes())
+        ));
+        let bytes = serde_json::to_vec(&instance).map_err(|e| e.to_string())?;
+        let digest = format!("sha256:{:x}", Sha256::digest(&bytes));
+        Self::from_pinned_bytes_at(&bytes, &digest, directory)
+    }
+
     /// Admits exact pinned bytes rather than discovering extension files in the candidate.
     ///
     /// # Errors

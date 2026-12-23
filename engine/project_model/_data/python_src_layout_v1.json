@@ -1,0 +1,66 @@
+{
+  "$schema": "urn:fortress:schema:v1:layout-extension",
+  "schema_version": 1,
+  "id": "python.src",
+  "version": "1.0.0",
+  "filing_model": "2.0.0",
+  "mode": "NATIVE_ANALYSIS",
+  "ecosystem": "python",
+  "marker": "pyproject.toml",
+  "entries": [
+    {
+      "path": "pyproject.toml",
+      "kind": "FILE",
+      "role": "CONFIGURATION",
+      "opaque": false
+    },
+    {
+      "path": "src",
+      "kind": "DIRECTORY",
+      "role": "SOURCE",
+      "opaque": true
+    },
+    {
+      "path": "tests",
+      "kind": "DIRECTORY",
+      "role": "TEST",
+      "opaque": true
+    },
+    {
+      "path": "docs",
+      "kind": "DIRECTORY",
+      "role": "DOCUMENTATION",
+      "opaque": true
+    },
+    {
+      "path": "vendor",
+      "kind": "DIRECTORY",
+      "role": "VENDORED",
+      "opaque": true
+    },
+    {
+      "path": "uv.lock",
+      "kind": "FILE",
+      "role": "CONFIGURATION",
+      "opaque": false
+    },
+    {
+      "path": "poetry.lock",
+      "kind": "FILE",
+      "role": "CONFIGURATION",
+      "opaque": false
+    },
+    {
+      "path": "pylock.toml",
+      "kind": "FILE",
+      "role": "CONFIGURATION",
+      "opaque": false
+    },
+    {
+      "path": "pdm.lock",
+      "kind": "FILE",
+      "role": "CONFIGURATION",
+      "opaque": false
+    }
+  ]
+}

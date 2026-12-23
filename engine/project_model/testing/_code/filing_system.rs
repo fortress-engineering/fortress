@@ -94,6 +94,7 @@ fn explicit_extension_preserves_module_identity_and_no_profile_can_shadow_it() {
     assert_eq!(missing["entries"][0]["state"], "UNESTABLISHED_MARKER");
     assert!(missing["entries"][1]["role"].is_null());
     check_scoped_layout(&workspace);
+    check_python_project_scopes();
     let shadow = [ObservedLayoutPath {
         path: "src/contract.json",
         limitation: None,
@@ -101,6 +102,70 @@ fn explicit_extension_preserves_module_identity_and_no_profile_can_shadow_it() {
     assert_eq!(
         inspect_layout_extensions(&shadow, &digest(b"subject"), &[profile]).unwrap_err(),
         "LAYOUT_SHADOWS_CANONICAL_MODULE"
+    );
+}
+
+fn check_python_project_scopes() {
+    use fortress_core::filing::{LayoutExtension, ObservedLayoutPath, inspect_layout_extensions};
+    use fortress_core::portable::digest;
+    let mut paths = [
+        "a/pyproject.toml",
+        "a/src/pkg/core.py",
+        "a/tests/test_core.py",
+        "a/vendor/a.py",
+        "a/uv.lock",
+        "b/pyproject.toml",
+        "b/src/other/__init__.py",
+        "a/src/linked.py",
+        "b/not_src.py",
+    ]
+    .map(|path| ObservedLayoutPath {
+        path,
+        limitation: None,
+    });
+    paths[7].limitation = Some("SYMLINK_UNFOLLOWED");
+    let inspect = |dirs: &[&str]| {
+        let profiles = dirs
+            .iter()
+            .map(|dir| LayoutExtension::python_src(dir))
+            .collect::<Result<Vec<_>, _>>()?;
+        inspect_layout_extensions(&paths, &digest(b"fixture"), &profiles)
+    };
+    let report = inspect(&["a", "b"]).unwrap();
+    assert_eq!(report, inspect(&["b", "a"]).unwrap());
+    assert_eq!(report["authority"], "ANALYSIS_ONLY");
+    assert_ne!(report["profiles"][0]["id"], report["profiles"][1]["id"]);
+    assert_ne!(
+        report["profiles"][0]["digest"],
+        report["profiles"][1]["digest"]
+    );
+    let entries = &report["entries"];
+    for (i, role) in [
+        (0, "CONFIGURATION"),
+        (1, "SOURCE"),
+        (2, "TEST"),
+        (3, "VENDORED"),
+        (4, "CONFIGURATION"),
+        (6, "SOURCE"),
+    ] {
+        assert_eq!(entries[i]["role"], role);
+    }
+    assert_eq!(entries[7]["state"], "NOT_OBSERVED");
+    assert_eq!(entries[8]["state"], "UNCLASSIFIED");
+    assert_eq!(inspect(&["b", "b"]).unwrap_err(), "DUPLICATE_LAYOUT_ID");
+    assert_eq!(
+        inspect(&["a", "A"]).unwrap_err(),
+        "CONFLICTING_LAYOUT_ENTRY"
+    );
+    assert_eq!(
+        inspect(&["a", "a/src/pkg"]).unwrap_err(),
+        "CONFLICTING_LAYOUT_ENTRY"
+    );
+    assert_eq!(inspect(&[".."]).unwrap_err(), "INVALID_LAYOUT_SCOPE");
+    let missing = inspect(&["c"]).unwrap();
+    assert_eq!(
+        missing["profiles"][0]["applicability"],
+        "UNESTABLISHED_MARKER"
     );
 }
 

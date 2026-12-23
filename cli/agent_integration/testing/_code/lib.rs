@@ -1160,7 +1160,8 @@ fn installed_mcp_previews_exact_candidate_without_writing_or_claiming_authority(
     client.send(&json!({"jsonrpc":"2.0","id":5,"method":"tools/list"}));
     let listing = client.receive();
     let tools = listing["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 7);
+    assert_eq!(tools[6]["name"], "fortress_python_layout");
     assert_eq!(tools[5]["name"], "fortress_python_project");
     assert_eq!(tools[4]["name"], "fortress_plan_canonical");
     assert_eq!(tools[3]["name"], "fortress_docs");
@@ -1587,6 +1588,25 @@ fn check_python_inventory(client: &mut Client) {
         111,
         "fortress_python_project",
         json!({"manifest":"../pyproject.toml"}),
+    ));
+    assert_eq!(client.receive()["result"]["isError"], true);
+    let layout = Command::new(env!("CARGO_BIN_EXE_fortress"))
+        .args(["layout", "inspect"])
+        .arg(&client.root)
+        .arg("--python-workspace")
+        .output()
+        .unwrap();
+    assert!(layout.status.success());
+    let expected: Value = serde_json::from_slice(&layout.stdout).unwrap();
+    assert_eq!(expected["profiles"][0]["id"], "python.src");
+    for (id, arguments) in [(112, json!({})), (113, json!({"directories":["."]}))] {
+        client.send(&call(id, "fortress_python_layout", arguments));
+        assert_eq!(client.receive()["result"]["structuredContent"], expected);
+    }
+    client.send(&call(
+        114,
+        "fortress_python_layout",
+        json!({"directories":[".."]}),
     ));
     assert_eq!(client.receive()["result"]["isError"], true);
     fs::remove_file(client.root.join(manifest)).unwrap();

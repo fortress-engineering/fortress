@@ -40,6 +40,13 @@ fn inspect(arguments: &[String]) -> Result<Vec<u8>, String> {
     if verb != "inspect" || flags.is_empty() || flags.len() > 67 {
         return Err("unsupported layout operation or selection count".into());
     }
+    if matches!(flags,[flag] if flag=="--python-workspace") {
+        let report = fortress_core::python_project_observation::observe_python_layout(
+            Path::new(root),
+            None,
+        )?;
+        return fortress_core::portable::canonical(&report).map_err(|error| error.to_string());
+    }
     let mut profiles = Vec::new();
     let (index, mut remaining) = match flags {
         [flag, file, pin, rest @ ..] if flag == "--tracked-paths" => {
@@ -49,6 +56,13 @@ fn inspect(arguments: &[String]) -> Result<Vec<u8>, String> {
         _ => (None, flags),
     };
     while !remaining.is_empty() {
+        if let [flag, scope, rest @ ..] = remaining
+            && flag == "--python-project"
+        {
+            profiles.push(LayoutExtension::python_src(scope)?);
+            remaining = rest;
+            continue;
+        }
         let (directory, file, pin, rest) = match remaining {
             [flag, file, pin, rest @ ..] if flag == "--profile" => (None, file, pin, rest),
             [flag, directory, file, pin, rest @ ..] if flag == "--profile-at" => {
