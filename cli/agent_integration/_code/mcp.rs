@@ -430,6 +430,10 @@ fn candidate(
     }
 }
 
+/// The launcher supplies a single action with the repository, plan and tool
+/// already bound. No client-selected path reaches this capability.
+pub(super) type GoVerification<'a> = dyn Fn(&AtomicBool) -> Result<Value, String> + Sync + 'a;
+
 /// The installed host selects the repository and digest at process startup.
 /// This session has no inspection cache, shell, policy override or generic writer.
 pub(super) fn serve_reviewed<R: BufRead + Send + 'static, W: Write>(
@@ -437,7 +441,7 @@ pub(super) fn serve_reviewed<R: BufRead + Send + 'static, W: Write>(
     output: &mut W,
     root: &Path,
     pin: &str,
-    host: Option<crate::go_native_suite::GoSuiteHost<'_>>,
+    host: Option<&GoVerification<'_>>,
 ) -> io::Result<()> {
     let active = Active::default();
     let _cancel_on_disconnect = CancelActive(Arc::clone(&active));
@@ -484,7 +488,7 @@ fn reviewed_call(
     pin: &str,
     available: &mut bool,
     cancel: &AtomicBool,
-    host: Option<crate::go_native_suite::GoSuiteHost<'_>>,
+    host: Option<&GoVerification<'_>>,
 ) -> Value {
     let (name, description) = if host.is_some() {
         (
@@ -521,24 +525,22 @@ fn reviewed_call(
     if !std::mem::take(available) {
         return tool_result(id, json!({"error":{"code":"INVOCATION_CONSUMED"}}), true);
     }
-    let outcome =
-        std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .name("fortress-reviewed-onboarding".into())
-                .stack_size(8 * 1024 * 1024)
-                .spawn_scoped(scope, || match host {
-                    None => apply_reviewed(root, pin, cancel),
-                    Some(go) => crate::go_native_suite::verify_reviewed_go(go, pin, cancel)
-                        .map_err(|message| MigrationError {
-                            code: "GO_VERIFICATION_UNAVAILABLE".into(),
-                            message,
-                            transaction_ref: None,
-                        }),
-                })
-                .ok()?
-                .join()
-                .ok()
-        });
+    let outcome = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("fortress-reviewed-onboarding".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, || match host {
+                None => apply_reviewed(root, pin, cancel),
+                Some(verify) => verify(cancel).map_err(|message| MigrationError {
+                    code: "GO_VERIFICATION_UNAVAILABLE".into(),
+                    message,
+                    transaction_ref: None,
+                }),
+            })
+            .ok()?
+            .join()
+            .ok()
+    });
     match outcome {
         Some(Ok(result)) => tool_result(id, result, false),
         Some(Err(error)) => tool_result(id, json!({"error":error}), true),

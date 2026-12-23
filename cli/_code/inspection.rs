@@ -30,12 +30,17 @@ fn serve_reviewed(
         )?;
         return Ok(crate::EXIT_USAGE);
     }
+    let verify = host.map(|go| {
+        move |cancel: &AtomicBool| crate::go_native_suite::verify_reviewed_go(go, digest, cancel)
+    });
     crate::agent_mcp::serve_reviewed(
         io::BufReader::new(io::stdin()),
         output,
         &root.canonicalize()?,
         digest,
-        host,
+        verify
+            .as_ref()
+            .map(|f| f as &crate::agent_mcp::GoVerification<'_>),
     )
     .map(|()| crate::EXIT_SUCCESS)
 }
