@@ -55,6 +55,17 @@ pub fn reviewed_go_sources(
     root: &Path,
     pin: &str,
 ) -> Result<(super::SourceView, super::SourceView), BootstrapError> {
+    let proposal = load_go_review(root, pin)?;
+    let plan = proposal
+        .migration_plan
+        .as_ref()
+        .ok_or_else(|| invalid("Missing migration plan"))?;
+    let (actual, _) = super::observe_onboarding_target(root, plan, pin)?;
+    let original = go_preimage(&proposal, &actual)?;
+    Ok((original, actual))
+}
+
+fn load_go_review(root: &Path, pin: &str) -> Result<OnboardingProposal, BootstrapError> {
     let path = super::ControlLayout::standard()
         .onboarding_proposal_path(pin)
         .ok_or_else(|| invalid("Invalid onboarding proposal digest"))?;
@@ -66,12 +77,14 @@ pub fn reviewed_go_sources(
     {
         return Err(invalid("Expected a ready pinned canonical migration"));
     }
-    let plan = proposal
-        .migration_plan
-        .as_ref()
-        .ok_or_else(|| invalid("Missing migration plan"))?;
-    let (actual, _) = super::observe_onboarding_target(root, plan, pin)?;
-    let mut files = actual.files().clone();
+    Ok(proposal)
+}
+
+fn go_preimage(
+    proposal: &OnboardingProposal,
+    target: &super::SourceView,
+) -> Result<super::SourceView, BootstrapError> {
+    let mut files = target.files().clone();
     for operation in &proposal.operations {
         let (path, postimage) = operation.destination().ok_or_else(unsupported_go_layout)?;
         if files.remove(path).as_deref() != Some(postimage) {
@@ -98,13 +111,112 @@ pub fn reviewed_go_sources(
         return Err(invalid("Original inventory differs from reviewed source"));
     }
     if !original.files().contains_key("go.mod")
-        || !actual.files().contains_key("_code/go.mod")
+        || !target.files().contains_key("_code/go.mod")
         || super::canonical(&discover_layout(original.files())?)?
             != super::canonical(&proposal.request)?
     {
         return Err(unsupported_go_layout());
     }
-    Ok((original, actual))
+    Ok(original)
+}
+
+/// Project the current canonical tree back onto its reviewed Go distribution paths.
+/// Only unchanged layout transformations may be inverted. Ordinary source edits
+/// come from the live tree and must reproduce the same automatic filing decisions.
+/// # Errors
+/// Refuses missing inputs, changed authority or dependency placement, unresolved
+/// structural findings, stale documentation and non-round-tripping content.
+pub fn canonical_go_distribution(
+    root: &Path,
+    pin: &str,
+) -> Result<(super::SourceView, Value), BootstrapError> {
+    let proposal = load_go_review(root, pin)?;
+    let (current, fingerprint) = observed_source(root)?;
+    let inspected = inspect_existing(root, &current, &fingerprint)?;
+    let CanonicalDiscovery::Unchanged(inspection) = inspected else {
+        return Err(unsupported_go_layout());
+    };
+    let mut target = current.clone();
+    let mut edits = Tree::new();
+    for op in &proposal.operations {
+        let (dest, reviewed) = op.destination().ok_or_else(unsupported_go_layout)?;
+        let live = target.get_mut(dest).ok_or_else(unsupported_go_layout)?;
+        if live == reviewed {
+            continue;
+        }
+        match op {
+            MigrationOperation::MovePath { source, .. }
+                if Path::new(source).extension().is_some_and(|ext| ext == "go") =>
+            {
+                edits.insert(source.clone(), live.clone());
+            }
+            MigrationOperation::CreateFile { .. }
+                if dest.split('/').any(|part| part == "_docs") => {}
+            _ => {
+                return Err(invalid(format!(
+                    "Changed Go distribution mapping at {dest}"
+                )));
+            }
+        }
+        *live = reviewed.to_vec();
+    }
+    let target = super::SourceView::from_bytes(target).map_err(invalid)?;
+    let plan = proposal
+        .migration_plan
+        .as_ref()
+        .ok_or_else(unsupported_go_layout)?;
+    if target.digest() != plan.target_source_ref() {
+        return Err(invalid(
+            "Go distribution requires a reviewed source inventory",
+        ));
+    }
+    let original = go_preimage(&proposal, &target)?;
+    let mut files = original.files().clone();
+    files.extend(edits);
+    let mut options = proposal.request.clone();
+    for operation in &mut options.source_operations {
+        if let MigrationOperation::MovePath {
+            source,
+            destination,
+            preimage,
+        } = operation
+        {
+            let content = current.get(destination).ok_or_else(unsupported_go_layout)?;
+            if files.get(source) != Some(content) {
+                return Err(invalid("Go distribution path differs from live source"));
+            }
+            preimage.clone_from(content);
+        }
+    }
+    if super::canonical(&discover_layout(&files)?)? != super::canonical(&options)? {
+        return Err(invalid(
+            "Go distribution would change the reviewed package or dependency layout",
+        ));
+    }
+    let module = go_module_path(
+        std::str::from_utf8(files.get("go.mod").ok_or_else(unsupported_go_layout)?)
+            .map_err(invalid)?,
+    )?
+    .to_owned();
+    let distribution = super::SourceView::from_bytes(files).map_err(invalid)?;
+    let inventory = distribution
+        .files()
+        .iter()
+        .map(|(path, bytes)| {
+            json!({
+                "path":path,"byte_count":bytes.len(),"content_digest":super::sha256_bytes(bytes)
+            })
+        })
+        .collect::<Vec<_>>();
+    let source = super::SourceView::from_bytes(current).map_err(invalid)?;
+    let report = json!({"status":"GO_DISTRIBUTION_PREVIEW","proposal_digest":pin,
+        "source_ref":source.digest(),"distribution_ref":distribution.digest(),
+        "matches_original":distribution==original,"module":module,"files":inventory,
+        "outstanding_readme_structure":inspection["outstanding_readme_structure"],
+        "outstanding_readme_explanations":inspection["outstanding_readme_explanations"],
+        "certification":"NOT_ESTABLISHED","project_code_execution":"NOT_RUN",
+        "publication":"NOT_PERFORMED"});
+    Ok((distribution, report))
 }
 
 fn inspect_existing(

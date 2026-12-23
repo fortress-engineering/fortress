@@ -108,7 +108,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "serve",
         aliases: &[],
         description: "Serve inspection over bounded stdio. A separate --authorize-canonical session permits one host-reviewed MCP migration.",
-        usage: "fortress serve --stdio|--mcp [path] [--selection key] [--state path] [--decision receipt] [--proposal file] [--comparison-state reference] [--flow-authoring] [--native-control-registration external-file sha256:digest] [--candidate-storage external-directory] | fortress serve --mcp /absolute/repository --authorize-canonical sha256:digest | fortress serve --mcp /absolute/repository --verify-canonical-go sha256:digest --go-tool /absolute/go --go-tool-sha sha256:digest --go-scratch /absolute/scratch",
+        usage: "fortress serve --stdio|--mcp [path] [--selection key] [--state path] [--decision receipt] [--proposal file] [--comparison-state reference] [--flow-authoring] [--native-control-registration external-file sha256:digest] [--candidate-storage external-directory] | fortress serve --mcp /absolute/repository --authorize-canonical sha256:digest | fortress serve --mcp /absolute/repository --verify-canonical-go sha256:digest --go-tool /absolute/go --go-tool-sha sha256:digest --go-scratch /absolute/scratch | fortress serve --mcp /absolute/repository --package-canonical-go sha256:digest [--source-digest sha256:digest --package-parent /external/directory]",
     },
     CommandDescriptor {
         id: "CMD-REPOSITORY-LAYOUT",
@@ -206,7 +206,7 @@ const BUILTIN_COMMANDS: &[CommandDescriptor] = &[
         name: "init",
         aliases: &[],
         description: "Review native or canonical repository onboarding and explicitly apply through shared transactions.",
-        usage: "fortress init [path] [--project-id ID --display-name NAME] [--mode native|canonical] [--request path] [--format human|json] [--output path] | fortress init inspect|review|apply|recover [path] --proposal path | fortress init verify-go path --proposal-digest sha256:digest --go-tool /absolute/go --go-tool-sha sha256:digest --go-scratch /absolute/scratch",
+        usage: "fortress init [path] [--project-id ID --display-name NAME] [--mode native|canonical] [--request path] [--format human|json] [--output path] | fortress init inspect|review|apply|recover [path] --proposal path | fortress init verify-go path --proposal-digest sha256:digest --go-tool /absolute/go --go-tool-sha sha256:digest --go-scratch /absolute/scratch | fortress init package-go path --proposal-digest sha256:digest [--source-digest sha256:digest --package-parent /external/directory]",
     },
     CommandDescriptor {
         id: "CMD-MODULE-INSPECTION",

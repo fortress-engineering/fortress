@@ -1754,6 +1754,64 @@ fn stage_files(
     Ok(root)
 }
 
+pub(super) fn package_go(
+    root: &Path,
+    pin: &str,
+    options: &[String],
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    use fortress_core::bootstrap::canonical_go_distribution;
+    use fortress_core::migration_governance::MigrationEvaluator as _;
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let (view, mut report) = canonical_go_distribution(&root, pin).map_err(|e| e.to_string())?;
+    if report.to_string().len() > 900_000 {
+        return Err("RESOURCE_LIMIT: Go package inventory".into());
+    }
+    if options.is_empty() {
+        return Ok(report);
+    }
+    let [source_flag, source, parent_flag, parent] = options else {
+        return Err("INVALID_ARGUMENT: expected --source-digest and --package-parent".into());
+    };
+    if source_flag != "--source-digest"
+        || parent_flag != "--package-parent"
+        || report["source_ref"] != source.as_str()
+    {
+        return Err("STALE_SOURCE: expected the exact reviewed package source".into());
+    }
+    let parent = Path::new(parent);
+    super::verifier_process::require_external_asset(parent, &root)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err("CANCELLED".into());
+    }
+    let scratch = ScratchSession::create(
+        &parent.canonicalize().map_err(|e| e.to_string())?,
+        "go-package",
+    )?;
+    let staged = stage_files(&view, &scratch.path)?;
+    let observed = fortress_core::migration_adapter::CanonicalMigrationEvaluator
+        .observe(&staged)
+        .map_err(|e| e.to_string())?;
+    if observed != view
+        || canonical_go_distribution(&root, pin).map_err(|e| e.to_string())?
+            != (view, report.clone())
+    {
+        return Err("SOURCE_DRIFT: Go package export changed".into());
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err("CANCELLED".into());
+    }
+    let folder = scratch
+        .path
+        .file_name()
+        .and_then(|p| p.to_str())
+        .ok_or("Invalid Go package directory")?;
+    report["package_directory"] = json!(format!("{folder}/project"));
+    report["status"] = json!("GO_DISTRIBUTION_EXPORTED");
+    scratch.retain();
+    Ok(report)
+}
+
 pub(super) fn with_staged_view<T>(
     view: &fortress_core::observation::SourceView,
     parent: &Path,

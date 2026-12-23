@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 fn serve_reviewed(
     path: &str,
     digest: &str,
-    host: Option<crate::go_native_suite::GoSuiteHost<'_>>,
+    host: Option<crate::agent_mcp::GoInvocation<'_>>,
     output: &mut impl Write,
     error: &mut impl Write,
 ) -> io::Result<u8> {
@@ -30,17 +30,12 @@ fn serve_reviewed(
         )?;
         return Ok(crate::EXIT_USAGE);
     }
-    let verify = host.map(|go| {
-        move |cancel: &AtomicBool| crate::go_native_suite::verify_reviewed_go(go, digest, cancel)
-    });
     crate::agent_mcp::serve_reviewed(
         io::BufReader::new(io::stdin()),
         output,
         &root.canonicalize()?,
         digest,
-        verify
-            .as_ref()
-            .map(|f| f as &crate::agent_mcp::GoVerification<'_>),
+        host,
     )
     .map(|()| crate::EXIT_SUCCESS)
 }
@@ -72,7 +67,31 @@ pub(super) fn run<O: Write, E: Write>(
             )?;
             return Ok(crate::EXIT_USAGE);
         };
-        return serve_reviewed(path, digest, Some(host), output, error);
+        let verify =
+            |cancel: &AtomicBool| crate::go_native_suite::verify_reviewed_go(host, digest, cancel);
+        return serve_reviewed(
+            path,
+            digest,
+            Some(crate::agent_mcp::GoInvocation::Verify(&verify)),
+            output,
+            error,
+        );
+    }
+    if name == "serve"
+        && let [transport, path, flag, digest, rest @ ..] = arguments
+        && transport == "--mcp"
+        && flag == "--package-canonical-go"
+    {
+        let package = |cancel: &AtomicBool| {
+            crate::go_native_suite::package_go(std::path::Path::new(path), digest, rest, cancel)
+        };
+        return serve_reviewed(
+            path,
+            digest,
+            Some(crate::agent_mcp::GoInvocation::Package(&package)),
+            output,
+            error,
+        );
     }
     run_inspection(name, arguments, output, error)
 }

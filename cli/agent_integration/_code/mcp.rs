@@ -432,7 +432,12 @@ fn candidate(
 
 /// The launcher supplies a single action with the repository, plan and tool
 /// already bound. No client-selected path reaches this capability.
-pub(super) type GoVerification<'a> = dyn Fn(&AtomicBool) -> Result<Value, String> + Sync + 'a;
+pub(super) type GoAction<'a> = dyn Fn(&AtomicBool) -> Result<Value, String> + Sync + 'a;
+#[derive(Clone, Copy)]
+pub(super) enum GoInvocation<'a> {
+    Verify(&'a GoAction<'a>),
+    Package(&'a GoAction<'a>),
+}
 
 /// The installed host selects the repository and digest at process startup.
 /// This session has no inspection cache, shell, policy override or generic writer.
@@ -441,7 +446,7 @@ pub(super) fn serve_reviewed<R: BufRead + Send + 'static, W: Write>(
     output: &mut W,
     root: &Path,
     pin: &str,
-    host: Option<&GoVerification<'_>>,
+    host: Option<GoInvocation<'_>>,
 ) -> io::Result<()> {
     let active = Active::default();
     let _cancel_on_disconnect = CancelActive(Arc::clone(&active));
@@ -488,9 +493,14 @@ fn reviewed_call(
     pin: &str,
     available: &mut bool,
     cancel: &AtomicBool,
-    host: Option<&GoVerification<'_>>,
+    host: Option<GoInvocation<'_>>,
 ) -> Value {
-    let (name, description) = if host.is_some() {
+    let (name, description) = if matches!(host, Some(GoInvocation::Package(_))) {
+        (
+            "fortress_package_canonical_go",
+            "Preview or export the reviewed Go distribution once using only host-selected source and output settings. No project execution or publication.",
+        )
+    } else if host.is_some() {
         (
             "fortress_verify_canonical_go",
             "Execute trusted native Go tests once on staged copies of the host-pinned original and migrated source. No sandbox or certification.",
@@ -507,7 +517,7 @@ fn reviewed_call(
             json!({"tools":[{
                 "name":name,"description":description,
                 "inputSchema":{"type":"object","additionalProperties":false,"required":["proposal_digest"],"properties":{"proposal_digest":{"const":pin,"type":"string"}}},
-                "annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":host.is_some()}
+                "annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":matches!(host,Some(GoInvocation::Verify(_)))}
             }]}),
         );
     };
@@ -531,11 +541,20 @@ fn reviewed_call(
             .stack_size(8 * 1024 * 1024)
             .spawn_scoped(scope, || match host {
                 None => apply_reviewed(root, pin, cancel),
-                Some(verify) => verify(cancel).map_err(|message| MigrationError {
-                    code: "GO_VERIFICATION_UNAVAILABLE".into(),
-                    message,
-                    transaction_ref: None,
-                }),
+                Some(GoInvocation::Package(package)) => {
+                    package(cancel).map_err(|message| MigrationError {
+                        code: "GO_PACKAGE_UNAVAILABLE".into(),
+                        message,
+                        transaction_ref: None,
+                    })
+                }
+                Some(GoInvocation::Verify(verify)) => {
+                    verify(cancel).map_err(|message| MigrationError {
+                        code: "GO_VERIFICATION_UNAVAILABLE".into(),
+                        message,
+                        transaction_ref: None,
+                    })
+                }
             })
             .ok()?
             .join()

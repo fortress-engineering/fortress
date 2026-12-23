@@ -350,6 +350,10 @@ fn assert_required_test_coverage(graph: &ContractCoherencyGraph) {
 const REQUIRED_SELF_MODEL_TESTS: &[(&str, &str)] = &[
     (
         "TF-AGENT-INTEGRATION-0001-R01",
+        "T-TF-AGENT-INTEGRATION-0001-R01-009",
+    ),
+    (
+        "TF-AGENT-INTEGRATION-0001-R01",
         "T-TF-AGENT-INTEGRATION-0001-R01-008",
     ),
     (
@@ -447,7 +451,7 @@ const REQUIRED_SELF_MODEL_TESTS: &[(&str, &str)] = &[
 ];
 
 const REQUIRED_SELF_MODEL_TEST_COUNTS: &[(&str, usize)] = &[
-    ("TF-AGENT-INTEGRATION-0001-R01", 8),
+    ("TF-AGENT-INTEGRATION-0001-R01", 9),
     ("TF-AGENT-INTEGRATION-0001-R02", 7),
     ("TF-AGENT-INTEGRATION-0001-R03", 2),
     ("TF-AGENT-INTEGRATION-0001-R04", 1),

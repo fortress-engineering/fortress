@@ -333,6 +333,18 @@ pub(super) fn go_host<'a>(
 
 fn execute(args: &[String], output: &mut impl Write) -> Result<(), String> {
     if let [verb, root, flag, pin, rest @ ..] = args
+        && verb == "package-go"
+        && flag == "--proposal-digest"
+    {
+        let report = crate::go_native_suite::package_go(
+            Path::new(root),
+            pin,
+            rest,
+            &std::sync::atomic::AtomicBool::new(false),
+        )?;
+        return writeln!(output, "{report}").map_err(|e| e.to_string());
+    }
+    if let [verb, root, flag, pin, rest @ ..] = args
         && verb == "verify-go"
         && flag == "--proposal-digest"
     {

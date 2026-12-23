@@ -397,6 +397,13 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     assert_eq!(before, fixture.files());
     apply_repository_onboarding(&fixture.root, &proposal).unwrap();
     let after = fixture.files();
+    let (distribution, report) =
+        fortress_core::bootstrap::canonical_go_distribution(&fixture.root, proposal.digest())
+            .unwrap();
+    assert_eq!(distribution.files(), &before);
+    assert_eq!(report["matches_original"], true);
+    assert_eq!(fixture.files(), after);
+
     let pair =
         fortress_core::bootstrap::reviewed_go_sources(&fixture.root, proposal.digest()).unwrap();
     assert_eq!(pair.0.files(), &before);
@@ -427,6 +434,25 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
         fortress_core::bootstrap::reviewed_go_sources(&fixture.root, proposal.digest()).is_err()
     );
     std::fs::write(fixture.root.join("_code/value.go"), value).unwrap();
+    let changed = value.replace("7*x+5", "8*x+5");
+    std::fs::write(fixture.root.join("_code/value.go"), &changed).unwrap();
+    let (updated, changed_report) =
+        fortress_core::bootstrap::canonical_go_distribution(&fixture.root, proposal.digest())
+            .unwrap();
+    assert_eq!(updated.files()["value.go"], changed.as_bytes());
+    assert_ne!(updated.digest(), distribution.digest());
+    assert_eq!(changed_report["matches_original"], false);
+    std::fs::write(fixture.root.join("_code/value.go"), value).unwrap();
+    std::fs::write(
+        fixture.root.join("_code/go.mod"),
+        "module example.net/different\n",
+    )
+    .unwrap();
+    assert!(
+        fortress_core::bootstrap::canonical_go_distribution(&fixture.root, proposal.digest())
+            .is_err()
+    );
+    std::fs::write(fixture.root.join("_code/go.mod"), manifest).unwrap();
     for (path, source) in [
         ("wrong.go", "package other\n"),
         ("wrong_test.go", "package other_test\n"),
@@ -2004,6 +2030,8 @@ fn automatic_go_command_binds_shared_transitive_imports_and_rejects_open_graphs(
     assert!(debt.to_string().contains("shared/README.md"));
     assert_eq!(applied["certification"], "NOT_ESTABLISHED");
     let after = fixture.files();
+    check_distribution(&fixture, &plan, &before, &after);
+
     let catalog = std::str::from_utf8(&after["_docs/mods.md"]).unwrap();
     assert!(
         catalog
@@ -2098,6 +2126,8 @@ fn automatic_go_root_workflow_preserves_legacy_manifest_and_scopes_registration(
     assert!(plan.is_ready(), "{}", json(&plan)["unresolved_choices"]);
     apply_repository_onboarding(&fixture.root, &plan).unwrap();
     let after = fixture.files();
+    check_distribution(&fixture, &plan, &before, &after);
+
     for path in ["LICENSE", "README.md"] {
         assert_eq!(after[path], before[path]);
     }
@@ -2161,4 +2191,17 @@ fn automatic_go_root_workflow_preserves_legacy_manifest_and_scopes_registration(
         assert!(discover_canonical_migration(&invalid.root).is_err());
         assert_eq!(snapshot, invalid.files());
     }
+}
+
+fn check_distribution(
+    fixture: &Fixture,
+    plan: &OnboardingProposal,
+    before: &BTreeMap<String, Vec<u8>>,
+    after: &BTreeMap<String, Vec<u8>>,
+) {
+    let (distribution, report) =
+        fortress_core::bootstrap::canonical_go_distribution(&fixture.root, plan.digest()).unwrap();
+    assert_eq!(distribution.files(), before);
+    assert_eq!(report["matches_original"], true);
+    assert_eq!(&fixture.files(), after);
 }

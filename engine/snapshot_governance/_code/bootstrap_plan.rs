@@ -29,7 +29,10 @@ use crate::state_governance::ComparisonContext;
 
 #[path = "canonical_plan.rs"]
 mod automatic;
-pub use automatic::{CanonicalDiscovery, discover_canonical_migration, reviewed_go_sources};
+pub use automatic::{
+    CanonicalDiscovery, canonical_go_distribution, discover_canonical_migration,
+    reviewed_go_sources,
+};
 
 /// Current versioned reviewed repository-adoption record.
 pub const ONBOARDING_PROPOSAL_SCHEMA: &str = "urn:fortress:schema:v2:repository-bootstrap-proposal";

@@ -1591,3 +1591,113 @@ fn check_python_inventory(client: &mut Client) {
     assert_eq!(client.receive()["result"]["isError"], true);
     fs::remove_file(client.root.join(manifest)).unwrap();
 }
+
+/// `T-TF-AGENT-INTEGRATION-0001-R01-009`
+/// Fortress requirement: TF-AGENT-INTEGRATION-0001-R01
+#[test]
+fn go_package_export_has_a_fixed_host_destination_and_exact_source() {
+    let mut client = Client::launch_fixture(false, true);
+    client.initialize();
+    client.close();
+    let root = client.owned.join("package-source");
+    fs::create_dir(&root).unwrap();
+    let source = "package score\nfunc Value() int { return 3 }\n";
+    fs::write(root.join("go.mod"), "module example.org/score\n\ngo 1.22\n").unwrap();
+    fs::write(root.join("score.go"), source).unwrap();
+    let pin = apply_package_fixture(&root, &client.owned);
+    let pin = pin.as_str();
+    let bin = env!("CARGO_BIN_EXE_fortress");
+    let mut package = Command::new(bin);
+    package
+        .args(["init", "package-go"])
+        .arg(&root)
+        .args(["--proposal-digest", pin]);
+    let preview = package.output().unwrap();
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let report: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let source_ref = report["source_ref"].as_str().unwrap();
+    assert_eq!(report["matches_original"], true);
+    assert!(
+        !package
+            .args(["--source-digest", source_ref, "--package-parent"])
+            .arg(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let mut command = Command::new(bin);
+    command
+        .args(["serve", "--mcp"])
+        .arg(&root)
+        .args([
+            "--package-canonical-go",
+            pin,
+            "--source-digest",
+            source_ref,
+            "--package-parent",
+        ])
+        .arg(&client.owned);
+    let mut host = Client::connect(client.owned.join("export"), root.clone(), command);
+    host.initialize();
+    let name = "fortress_package_canonical_go";
+    host.send(&call(
+        2,
+        name,
+        json!({"proposal_digest":pin,"output":"elsewhere"}),
+    ));
+    assert_eq!(host.receive()["error"]["code"], -32602);
+    let args = json!({"proposal_digest":pin});
+    host.send(&call(3, name, args.clone()));
+    let result = host.messages.recv_timeout(Duration::from_mins(3)).unwrap();
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    let actual = &result["result"]["structuredContent"];
+    assert_eq!(actual["distribution_ref"], report["distribution_ref"]);
+    let dest = client
+        .owned
+        .join(actual["package_directory"].as_str().unwrap());
+    assert!(dest.starts_with(&client.owned) && !dest.starts_with(&root));
+    assert_eq!(fs::read_to_string(dest.join("score.go")).unwrap(), source);
+    assert_eq!(fs::read_dir(dest).unwrap().count(), 2);
+    assert_eq!(
+        fs::read_to_string(root.join("_code/score.go")).unwrap(),
+        source
+    );
+    host.send(&call(4, name, args));
+    assert_eq!(
+        host.receive()["result"]["structuredContent"]["error"]["code"],
+        "INVOCATION_CONSUMED"
+    );
+    host.close();
+}
+
+fn apply_package_fixture(root: &std::path::Path, owned: &std::path::Path) -> String {
+    let bin = env!("CARGO_BIN_EXE_fortress");
+    let plan = Command::new(bin)
+        .arg("init")
+        .arg(root)
+        .args(["--mode", "automatic", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(plan.status.success());
+    let value: Value = serde_json::from_slice(&plan.stdout).unwrap();
+    let pin = value["proposal_digest"].as_str().unwrap();
+    let path = owned.join("plan.json");
+    fs::write(&path, &plan.stdout).unwrap();
+    assert!(
+        Command::new(bin)
+            .args(["init", "apply"])
+            .arg(root)
+            .arg("--proposal")
+            .arg(path)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    pin.to_owned()
+}

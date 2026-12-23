@@ -1632,6 +1632,7 @@ fn controlled_cargo(
 }
 
 struct SuiteScratch {
+    retained: bool,
     path: PathBuf,
     identity: DirectoryIdentity,
 }
@@ -1648,13 +1649,21 @@ impl SuiteScratch {
         ));
         fs::create_dir(&path).map_err(|error| error.to_string())?;
         let identity = DirectoryIdentity::capture(&path).map_err(|error| error.to_string())?;
-        Ok(Self { path, identity })
+        Ok(Self {
+            path,
+            identity,
+            retained: false,
+        })
+    }
+
+    fn retain(mut self) {
+        self.retained = true;
     }
 }
 
 impl Drop for SuiteScratch {
     fn drop(&mut self) {
-        if self.identity.matches(&self.path).unwrap_or(false) {
+        if !self.retained && self.identity.matches(&self.path).unwrap_or(false) {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
