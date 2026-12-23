@@ -1342,7 +1342,7 @@ pub fn evaluate_source_architecture(
         };
         let mut regions = compile_regions(
             &artifact_observations,
-            input.standard_edition == crate::standard::DOCS_EDITION,
+            crate::standard::has_generated_docs(input.standard_edition),
             authored_responsibility.is_some(),
             verifications
                 .get(path)
@@ -1570,7 +1570,7 @@ fn resolve_profile(
             SOURCE_ARTIFACT_RULE_ID,
             artifact_id,
             path,
-            if input.standard_edition == crate::standard::DOCS_EDITION {
+            if crate::standard::has_generated_docs(input.standard_edition) {
                 "The owning contract lacks a substantive file responsibility."
             } else {
                 "Canonical code_docs.md contains no substantive responsibility for this source artifact."
@@ -1936,7 +1936,7 @@ fn canonical_findings(
             FindingCategory::Source,
             if conclusion.rule_id == SOURCE_PROFILE_RULE_ID {
                 PROFILE_REMEDIATION
-            } else if standard_edition == crate::standard::DOCS_EDITION {
+            } else if crate::standard::has_generated_docs(standard_edition) {
                 "Declare the single file responsibility in the owning contract file_responsibilities, register or correct the applicable language profile, and align observed composition with exactly one permitted archetype without suppressing unsupported coverage."
             } else {
                 ARTIFACT_REMEDIATION

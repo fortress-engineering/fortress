@@ -2048,3 +2048,98 @@ fn automatic_go_command_binds_shared_transitive_imports_and_rejects_open_graphs(
         assert_eq!(invalid.files(), original);
     }
 }
+
+/// `T-AF-SNAPSHOT-GOVERNANCE-0001-R23-042`
+/// Fortress requirement: AF-SNAPSHOT-GOVERNANCE-0001-R23
+#[test]
+fn automatic_go_root_workflow_preserves_legacy_manifest_and_scopes_registration() {
+    use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+    use fortress_core::placement::evaluate_module_grammar;
+    let workflow = "box: golang\r\nbuild:\r\n  steps:\r\n    - setup-go-workspace\r\n    # go test ./...\r\n    - script:\r\n        name: native tests\r\n        code: |\r\n          go test ./...\r\n";
+    let files = [
+        ("go.mod", "module example.com/units\n"),
+        (
+            "units.go",
+            "package units\nfunc Format() string {return \"units\"}\n",
+        ),
+        ("LICENSE", "License text.\n"),
+        (
+            "README.md",
+            "# Units\n\nUse Format. Contact <units@example.org>.\n",
+        ),
+        ("wercker.yml", workflow),
+    ];
+    let fixture = Fixture::new(&files);
+    let before = fixture.files();
+    let CanonicalDiscovery::Proposed(plan) = discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("proposal")
+    };
+    assert_eq!(fixture.files(), before);
+    assert!(plan.is_ready(), "{}", json(&plan)["unresolved_choices"]);
+    apply_repository_onboarding(&fixture.root, &plan).unwrap();
+    let after = fixture.files();
+    for path in ["LICENSE", "README.md"] {
+        assert_eq!(after[path], before[path]);
+    }
+    assert_eq!(after["_code/go.mod"], before["go.mod"]);
+    assert_eq!(
+        after["wercker.yml"],
+        workflow
+            .replace("          go test", "          cd _code && go test")
+            .as_bytes()
+    );
+    let mut paths = after.keys().cloned().collect::<Vec<_>>();
+    assert!(
+        evaluate_module_grammar(&paths, "1.0.0-draft.5")
+            .unwrap()
+            .iter()
+            .any(|f| f.location().path() == Some("wercker.yml"))
+    );
+    for name in ["wercker.yml", ".travis.yml"] {
+        paths.retain(|p| p != "wercker.yml" && p != ".travis.yml");
+        paths.push(name.to_owned());
+        assert!(
+            !evaluate_module_grammar(&paths, "1.0.0-draft.6")
+                .unwrap()
+                .iter()
+                .any(|f| f.location().path() == Some(name))
+        );
+    }
+    let CanonicalDiscovery::Unchanged(again) = discover_canonical_migration(&fixture.root).unwrap()
+    else {
+        panic!("repeat")
+    };
+    assert_eq!(again["operations"], serde_json::json!([]));
+    assert_eq!(fixture.files(), after);
+    let mut broken = files;
+    broken[3].1 = "# Units\n\n[missing](units@example.org)\n";
+    let invalid = Fixture::new(&broken);
+    let snapshot = invalid.files();
+    let CanonicalDiscovery::Proposed(blocked) =
+        discover_canonical_migration(&invalid.root).unwrap()
+    else {
+        panic!("blocked proposal")
+    };
+    assert!(!blocked.is_ready());
+    assert!(
+        json(&blocked)["predicted_findings"]
+            .to_string()
+            .contains("BROKEN_RELATIVE_LINK")
+    );
+    assert_eq!(invalid.files(), snapshot);
+    for unknown in [
+        "echo go test ./...",
+        "go test ./... && echo extra",
+        "go test ./...\n          go build .",
+        "go test ./...\r# extra",
+    ] {
+        let mut bad = files;
+        let content = workflow.replace("          go test ./...", &format!("          {unknown}"));
+        bad[4].1 = &content;
+        let invalid = Fixture::new(&bad);
+        let snapshot = invalid.files();
+        assert!(discover_canonical_migration(&invalid.root).is_err());
+        assert_eq!(snapshot, invalid.files());
+    }
+}

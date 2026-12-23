@@ -5530,7 +5530,9 @@ fn certification_bundle_from_stack_with_suite<S: Serialize>(
         let installed = crate::standard::INSTALLED_CERTIFICATION_PROFILE;
         if stack.standard.digest()
             != installed_edition(Some(
-                if stack.standard.edition() == crate::standard::DOCS_EDITION {
+                if stack.standard.edition() == crate::standard::CI_EDITION {
+                    CI_MANIFEST
+                } else if stack.standard.edition() == crate::standard::DOCS_EDITION {
                     DOCS_MANIFEST
                 } else {
                     CONTENT_MANIFEST
@@ -8219,7 +8221,7 @@ fn build_affected_snapshot(
         }
         for (module_id, module) in ccg.modules() {
             let contract_path = module.contract_path();
-            if ccg.standard_edition() == crate::standard::DOCS_EDITION {
+            if crate::standard::has_generated_docs(ccg.standard_edition()) {
                 let intent = crate::documentation::readme_intent(
                     module.contract(),
                     module.path(),
@@ -8444,7 +8446,7 @@ fn build_affected_snapshot(
         .observed_files
         .keys()
         .filter(|path| {
-            if prepared.standard.bundle.edition() == crate::standard::DOCS_EDITION {
+            if crate::standard::has_generated_docs(prepared.standard.bundle.edition()) {
                 path.as_str() == "contract.json" || path.ends_with("/contract.json")
             } else {
                 path.as_str() == "_docs/code_docs.md" || path.ends_with("/_docs/code_docs.md")
@@ -9199,7 +9201,7 @@ fn projection_dependencies_from_files(
 ) -> Result<Vec<ProjectionDependency>, AuditError> {
     let mut dependencies = Vec::new();
     let generated = kind == ProjectionKind::SourceArtifacts
-        && standard.bundle.edition() == crate::standard::DOCS_EDITION;
+        && crate::standard::has_generated_docs(standard.bundle.edition());
     for (path, bytes) in observed_files {
         if generated
             && crate::affected_analysis::classify_authority_path(path)
@@ -10684,6 +10686,7 @@ pub(crate) fn migration_standard(source: &SourceView) -> Result<StandardBundle, 
     load_standard(source.files(), true).map(|standard| standard.bundle)
 }
 
+const CI_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest_v6.json";
 const DOCS_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest_v5.json";
 const CONTENT_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest_v4.json";
 const COMMAND_MANIFEST: &str = "engine/standard_registry/_data/standard_manifest_v3.json";
@@ -10694,6 +10697,7 @@ fn selected_manifest(files: &BTreeMap<String, Vec<u8>>) -> Option<&'static str> 
     let contract = crate::contract_coherency::ModuleContract::from_json_str(source).ok()?;
     let standard = contract.ecosystem()?.standard();
     match (standard.id(), standard.edition()) {
+        ("STD-FORTRESS-ENGINEERING", crate::standard::CI_EDITION) => Some(CI_MANIFEST),
         ("STD-FORTRESS-ENGINEERING", crate::standard::DOCS_EDITION) => Some(DOCS_MANIFEST),
         ("STD-FORTRESS-ENGINEERING", crate::standard::CONTENT_EDITION) => Some(CONTENT_MANIFEST),
         ("STD-FORTRESS-ENGINEERING", "1.0.0-draft.3") => Some(COMMAND_MANIFEST),
@@ -10701,11 +10705,17 @@ fn selected_manifest(files: &BTreeMap<String, Vec<u8>>) -> Option<&'static str> 
     }
 }
 
-pub(crate) fn installed_documentation_digest() -> Result<String, AuditError> {
-    Ok(installed_edition(Some(DOCS_MANIFEST))?
+pub(crate) fn installed_documentation_digest(edition: &str) -> Result<String, AuditError> {
+    Ok(
+        installed_edition(Some(if edition == crate::standard::CI_EDITION {
+            CI_MANIFEST
+        } else {
+            DOCS_MANIFEST
+        }))?
         .bundle
         .digest()
-        .into())
+        .into(),
+    )
 }
 
 fn installed_edition(selected: Option<&str>) -> Result<LoadedStandard, AuditError> {
@@ -10717,33 +10727,40 @@ fn installed_edition(selected: Option<&str>) -> Result<LoadedStandard, AuditErro
                     "engine/architecture_evaluation/_data/realization_rule_v2.json",
                     crate::architecture_realization::COMMAND_REALIZATION_RULE_SOURCE,
                 );
-            } else if selected == DOCS_MANIFEST
+            } else if matches!(selected, DOCS_MANIFEST | CI_MANIFEST)
                 && rule.0 == "engine/source_architecture/_data/source_artifact_rule.json"
             {
                 *rule = (
                     "engine/source_architecture/_data/source_artifact_rule_v2.json",
                     crate::source_architecture::DOCS_ARTIFACT_RULE,
                 );
-            } else if selected == DOCS_MANIFEST
+            } else if matches!(selected, DOCS_MANIFEST | CI_MANIFEST)
                 && rule.0 == "engine/reference_resolution/_data/reference_rule.json"
             {
                 *rule = (
                     "engine/reference_resolution/_data/reference_rule_v2.json",
                     crate::reference_resolution::DOCS_REFERENCE_RULE,
                 );
-            } else if selected == DOCS_MANIFEST
+            } else if matches!(selected, DOCS_MANIFEST | CI_MANIFEST)
                 && rule.0 == "engine/snapshot_governance/_data/contract_rule.json"
             {
                 *rule = (
                     "engine/snapshot_governance/_data/contract_rule_v2.json",
                     include_str!("../_data/contract_rule_v2.json"),
                 );
-            } else if selected == DOCS_MANIFEST
+            } else if matches!(selected, DOCS_MANIFEST | CI_MANIFEST)
                 && rule.0 == "engine/snapshot_governance/_data/documentation_rule.json"
             {
                 *rule = (
                     "engine/snapshot_governance/_data/documentation_rule_v2.json",
                     include_str!("../_data/documentation_rule_v2.json"),
+                );
+            } else if selected == CI_MANIFEST
+                && rule.0 == "engine/snapshot_governance/_data/module_rule.json"
+            {
+                *rule = (
+                    "engine/snapshot_governance/_data/module_rule_v4.json",
+                    include_str!("../_data/module_rule_v4.json"),
                 );
             } else if selected == DOCS_MANIFEST
                 && rule.0 == "engine/snapshot_governance/_data/module_rule.json"
@@ -10761,7 +10778,9 @@ fn installed_edition(selected: Option<&str>) -> Result<LoadedStandard, AuditErro
                 );
             }
         }
-        if selected == DOCS_MANIFEST {
+        if selected == CI_MANIFEST {
+            (CI_MANIFEST, crate::standard::CI_STANDARD_MANIFEST)
+        } else if selected == DOCS_MANIFEST {
             (DOCS_MANIFEST, crate::standard::DOCS_STANDARD_MANIFEST)
         } else if selected == CONTENT_MANIFEST {
             (CONTENT_MANIFEST, crate::standard::CONTENT_STANDARD_MANIFEST)

@@ -424,10 +424,35 @@ fn exact_draft_standard_documents_load_as_one_validated_bundle() {
     let generated = StandardBundle::from_json_documents(&docs, &revised).unwrap();
     assert_eq!(generated.edition(), "1.0.0-draft.5");
     assert_eq!(generated.rules().len(), bundle.rules().len());
+    verify_ci_edition(&root, &docs, &revised);
     assert!(matches!(
         StandardBundle::from_json_documents(&manifest, &[(paths[0], sources[0].as_str())]),
         Err(StandardLoadError::MissingRuleDocument(_))
     ));
+}
+
+fn verify_ci_edition(root: &std::path::Path, docs: &str, rules: &[(&str, &str)]) {
+    let ci =
+        fs::read_to_string(root.join("engine/standard_registry/_data/standard_manifest_v6.json"))
+            .unwrap();
+    assert!(StandardBundle::from_json_documents(&ci, rules).is_err());
+    let path = "engine/snapshot_governance/_data/module_rule_v4.json";
+    let rule = fs::read_to_string(root.join(path)).unwrap();
+    let mut revised = rules.to_vec();
+    *revised
+        .iter_mut()
+        .find(|(old, _)| *old == "engine/snapshot_governance/_data/module_rule_v3.json")
+        .unwrap() = (path, &rule);
+    assert!(StandardBundle::from_json_documents(docs, &revised).is_err());
+    let selected = StandardBundle::from_json_documents(&ci, &revised).unwrap();
+    assert_eq!(selected.edition(), "1.0.0-draft.6");
+    assert_eq!(selected.rules().len(), rules.len());
+    assert_ne!(
+        selected.digest(),
+        StandardBundle::from_json_documents(docs, rules)
+            .unwrap()
+            .digest()
+    );
 }
 
 fn documentation_rules(root: &std::path::Path) -> [(String, String, String); 5] {

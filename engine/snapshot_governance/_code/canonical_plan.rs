@@ -21,7 +21,7 @@ pub enum CanonicalDiscovery {
 
 /// Discovers a physical migration without an operator-supplied operation inventory.
 /// Supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules and closed Go applications, bounded Python libraries and passive Markdown. Reinspection
-/// applies to physical Draft.5 repositories regardless of implementation language.
+/// applies to physical Draft.5 and Draft.6 repositories regardless of implementation language.
 /// # Errors
 /// Refuses unsupported layouts, competing authority and unstable observations.
 pub fn discover_canonical_migration(
@@ -66,7 +66,7 @@ fn inspect_existing(
         .map_err(invalid)?;
     if contract
         .ecosystem()
-        .is_none_or(|e| e.standard().edition() != crate::standard::DOCS_EDITION)
+        .is_none_or(|e| !crate::standard::has_generated_docs(e.standard().edition()))
     {
         return Err(invalid(
             "EDITION_CHANGE_REQUIRED: preserve the existing Standard binding",
@@ -411,6 +411,128 @@ fn documentary_collection(
     )
 }
 
+/// A closed, line-preserving subset of Wercker's Go script steps. Every
+/// recognized command executes in the new module root. The engine never runs it.
+fn wercker_go_steps(bytes: &[u8]) -> Result<Vec<u8>, BootstrapError> {
+    let unknown = || invalid("UNSUPPORTED_TRANSFORMATION: unresolved Wercker build steps");
+    let source = std::str::from_utf8(bytes).map_err(invalid)?;
+    if source.len() > 65536
+        || source.chars().any(|c| {
+            c.is_control() && c != '\n' && c != '\r'
+                || matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
+        })
+    {
+        return Err(unknown());
+    }
+    let mut output = String::new();
+    let mut header = ["box: golang", "build:", "  steps:"].into_iter();
+    let mut state = 0;
+    let mut commands = 0;
+    let mut setup = false;
+    for raw in source.split_inclusive('\n') {
+        let line = raw
+            .strip_suffix("\r\n")
+            .or_else(|| raw.strip_suffix('\n'))
+            .unwrap_or(raw);
+        if line.contains('\r') {
+            return Err(unknown());
+        }
+        if line.trim_matches(' ').is_empty()
+            || (line.trim_start_matches(' ').starts_with('#') && !line.starts_with("          "))
+        {
+            output.push_str(raw);
+            continue;
+        }
+        if let Some(expected) = header.next() {
+            if expected != line {
+                return Err(unknown());
+            }
+        } else {
+            match (state, line) {
+                (0, "    - setup-go-workspace") if !setup && commands == 0 => setup = true,
+                (0, "    - script:") => state = 1,
+                (1, name)
+                    if name.strip_prefix("        name: ").is_some_and(|title| {
+                        title.starts_with(|c: char| c.is_ascii_alphabetic())
+                            && title
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b" -_".contains(&c))
+                    }) =>
+                {
+                    state = 2;
+                }
+                (2, "        code: |") => state = 3,
+                (
+                    3,
+                    "          go get"
+                    | "          go build ./..."
+                    | "          go test ./..."
+                    | "          go vet ./..."
+                    | "          go install ./...",
+                ) => {
+                    output.push_str("          cd _code && ");
+                    output.push_str(&raw[10..]);
+                    commands += 1;
+                    state = 0;
+                    continue;
+                }
+                _ => return Err(unknown()),
+            }
+        }
+        output.push_str(raw);
+    }
+    if commands == 0 || state != 0 {
+        return Err(unknown());
+    }
+    Ok(output.into_bytes())
+}
+
+fn go_project(
+    files: &Tree,
+    manifest: &str,
+    bytes: &[u8],
+) -> Result<OnboardingOptions, BootstrapError> {
+    if manifest != "go.mod" {
+        return flat_go_module(files, manifest, bytes);
+    }
+    let mut inputs = Tree::new();
+    for (name, content) in files {
+        match name.as_str() {
+            "LICENSE" | "LICENSE.md" | "wercker.yml" => (),
+            _ => {
+                inputs.insert(name.clone(), content.clone());
+            }
+        }
+    }
+    let mut plan = if inputs.keys().any(|p| p.contains('/')) {
+        if files.contains_key("wercker.yml") {
+            return Err(unsupported_go_layout());
+        }
+        go_application(&inputs, bytes)?
+    } else {
+        flat_go_module(&inputs, manifest, bytes)?
+    };
+    if let Some(workflow) = files.get("wercker.yml") {
+        let [authority] = plan.authority_files.as_mut_slice() else {
+            return Err(unsupported_go_layout());
+        };
+        let mut contract: Value = serde_json::from_str(&authority.content).map_err(invalid)?;
+        contract["ecosystem"]["standard"]["edition"] = json!(crate::standard::CI_EDITION);
+        authority.content = serde_json::from_value::<ModuleContract>(contract)
+            .map_err(invalid)?
+            .to_canonical_json()
+            .map_err(invalid)?;
+        let mut operations = std::mem::take(&mut plan.source_operations);
+        operations.push(MigrationOperation::ReplaceFile {
+            path: "wercker.yml".into(),
+            preimage: workflow.clone(),
+            postimage: wercker_go_steps(workflow)?,
+        });
+        plan = plan.with_source_operations(operations);
+    }
+    Ok(plan)
+}
+
 /// Preserve one Go package as a physical unit with its own manifest. This is
 /// a filing decision only. Package semantics still require the native worker.
 fn flat_go_module(
@@ -435,7 +557,7 @@ fn flat_go_module(
             .filter(|name| !name.contains('/'))
             .ok_or_else(|| invalid("UNSUPPORTED_TRANSFORMATION: expected one flat Go module"))?;
         let duty = if name == "go.mod" {
-            "Declare the observed Go module path and language version."
+            "Declare the observed Go module path and any explicit language version."
         } else if Path::new(name).extension().is_some_and(|ext| ext == "go") {
             let text = std::str::from_utf8(bytes).map_err(invalid)?;
             if text.contains("//go:")
@@ -499,8 +621,8 @@ fn flat_go_module(
     code_plan(module.rsplit('/').next().unwrap_or(module), &duties, moves)
 }
 
-/// A deliberately narrow manifest shape rules out local replace and toolchain
-/// directives. Never treat these two observed lines as a native build proof.
+/// Preserve an omitted Go version exactly. Reject additional directives such as
+/// local replacements and toolchain requests without native resolution.
 fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let path = lines
@@ -516,7 +638,10 @@ fn go_module_path(text: &str) -> Result<&str, BootstrapError> {
             })
         })
         .ok_or_else(|| invalid("UNSUPPORTED_TRANSFORMATION: unsupported Go module identity"))?;
-    let version = lines.next().and_then(|line| line.strip_prefix("go 1."));
+    let Some(directive) = lines.next() else {
+        return Ok(path);
+    };
+    let version = directive.strip_prefix("go 1.");
     if !version.is_some_and(|version| {
         version.split('.').count() <= 2
             && version
@@ -802,10 +927,7 @@ fn unit_options(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
         .iter()
         .find(|(path, _)| Path::new(path).file_name().is_some_and(|f| f == "go.mod"))
     {
-        if manifest == "go.mod" && files.keys().any(|path| path.contains('/')) {
-            return go_application(files, bytes);
-        }
-        flat_go_module(files, manifest, bytes)
+        go_project(files, manifest, bytes)
     } else if files
         .keys()
         .all(|path| Path::new(path).extension().is_some_and(|ext| ext == "md"))
@@ -879,6 +1001,14 @@ fn discover_layout(files: &Tree) -> Result<OnboardingOptions, BootstrapError> {
     }];
     let mut moves = Vec::new();
     for (group, unit) in groups {
+        if unit.contains_key("wercker.yml")
+            || unit.contains_key("LICENSE")
+            || unit.contains_key("LICENSE.md")
+        {
+            return Err(invalid(
+                "UNSUPPORTED_TRANSFORMATION: project-root metadata in a child Module",
+            ));
+        }
         let options = unit_options(&unit)?;
         artifacts.push(child_contract(&options, id, group)?);
         for mut op in options.source_operations {

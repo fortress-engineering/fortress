@@ -962,7 +962,7 @@ impl MarkdownInspection<'_> {
                 .expected_relationships
                 .contains(&(source_owner.to_owned(), target.clone()));
         let child_catalog_projection = path.ends_with(
-            if self.ccg.standard_edition() == crate::standard::DOCS_EDITION {
+            if crate::standard::has_generated_docs(self.ccg.standard_edition()) {
                 "_docs/mods.md"
             } else {
                 "_docs/modules_docs.md"
@@ -1556,7 +1556,11 @@ fn collect_dependency_paths(
 fn markdown_links(source: &str) -> Vec<String> {
     Parser::new(source)
         .filter_map(|event| match event {
-            Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.into_string()),
+            Event::Start(Tag::Link {
+                dest_url,
+                link_type,
+                ..
+            }) if link_type != pulldown_cmark::LinkType::Email => Some(dest_url.into_string()),
             _ => None,
         })
         .collect()
@@ -1579,7 +1583,7 @@ pub fn project_readme_relationships(
         .modules()
         .get(source_module)
         .ok_or_else(|| ProjectionError::UnknownModule(source_module.into()))?;
-    if ccg.standard_edition() == crate::standard::DOCS_EDITION {
+    if crate::standard::has_generated_docs(ccg.standard_edition()) {
         return Ok(readme.to_owned());
     }
     let expected = ccg

@@ -62,7 +62,8 @@ def source_assets():
     registry = json.loads((ROOT / SCHEMA_REGISTRY).read_bytes())
     command_manifest = "engine/standard_registry/_data/standard_manifest_v3.json"
     standards = (STANDARD, command_manifest, "engine/standard_registry/_data/standard_manifest_v4.json",
-                 "engine/standard_registry/_data/standard_manifest_v5.json")
+                 "engine/standard_registry/_data/standard_manifest_v5.json",
+                 "engine/standard_registry/_data/standard_manifest_v6.json")
     rules = {rule for path in standards for rule in json.loads((ROOT / path).read_bytes())["rules"]}
     names = {*registry["schemas"], *rules, SCHEMA_REGISTRY, *standards,
              "engine/standard_registry/_data/compatibility_catalog_v1.json",

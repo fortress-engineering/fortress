@@ -319,7 +319,7 @@ impl<H: HostCoverage, V: GrantValidator> MigrationAuthority
     }
 }
 
-/// Local policy for an explicitly requested Draft.5 synchronization.
+/// Local policy for explicit synchronization of generated documentation.
 /// The installed evaluator must reconstruct every edit from the original snapshot.
 /// This port has no issuer and cannot approve any protected change.
 pub struct DocumentationAuthority;
@@ -377,11 +377,12 @@ impl DocumentationAuthority {
                 "Documentation synchronization cannot change governing authority",
             ));
         }
-        let installed = crate::audit::installed_documentation_digest().map_err(convert)?;
         let selected = crate::audit::migration_standard(source).map_err(convert)?;
+        let installed =
+            crate::audit::installed_documentation_digest(selected.edition()).map_err(convert)?;
         if selected.digest() != installed {
             return Err(convert(
-                "The original Standard differs from installed Draft.5",
+                "The original Standard differs from its installed documentation edition",
             ));
         }
         let layout = crate::control_layout::ControlLayout::standard();
@@ -396,8 +397,13 @@ impl DocumentationAuthority {
         )
         .map_err(convert)?;
         let assurance = !project.assurance_profiles().is_empty();
+        let edition = if selected.edition() == crate::standard::CI_EDITION {
+            "draft6"
+        } else {
+            "draft5"
+        };
         let binding = crate::portable::digest(
-            format!("draft5-local-generated-companions-only-v1/{installed}").as_bytes(),
+            format!("{edition}-local-generated-companions-only-v1/{installed}").as_bytes(),
         );
         TrustedBasePolicy::from_host(
             base.state.digest().map_err(authority_error)?,

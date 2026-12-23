@@ -2432,12 +2432,12 @@ impl<'a> Resolver<'a> {
         let mut id_to_path = BTreeMap::<String, String>::new();
         for (module_path, (contract_path, contract, _)) in &loaded {
             if contract.schema_version == 8
-                && self.standard.edition != crate::standard::DOCS_EDITION
+                && !crate::standard::has_generated_docs(&self.standard.edition)
             {
                 self.violation(
                     contract_path,
                     "/file_responsibilities",
-                    "file responsibilities require Draft.5",
+                    "file responsibilities require a generated documentation edition",
                 );
             }
             if contract.schema_version >= 5

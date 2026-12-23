@@ -23,6 +23,34 @@ pub const REPO_MODULE_RULE_ID: &str = "REPO-MODULE-001";
 
 const REMEDIATION: &str = "Converge the path to the canonical Project Filing System grammar: retain README.md and contract.json at every Module root; place lowercase snake_case child Modules directly beneath their parent; use only _code, _data, _docs, and _info for Fortress structure; keep project source files flat under _code; use the closed documentation set; and use the shallowest valid Data/Info role, collection, version, and partition structure.";
 
+fn filing_profiles(edition: &str) -> FilingSystemProfiles {
+    use crate::filing::{
+        EcosystemFilingProfile, RegisteredRootEntry, RootEntryClassification, RootEntryKind,
+    };
+    let registry = FilingSystemProfiles::standard();
+    if edition != crate::standard::CI_EDITION {
+        return registry;
+    }
+    let mut profiles = registry.profiles().to_vec();
+    let entries = ["wercker.yml", ".travis.yml"]
+        .into_iter()
+        .map(|name| {
+            RegisteredRootEntry::new(
+                name,
+                RootEntryKind::File,
+                RootEntryClassification::EcosystemRequired,
+            )
+        })
+        .collect();
+    profiles.push(EcosystemFilingProfile::new(
+        "ECOSYSTEM-CI-0001",
+        entries,
+        vec![],
+        vec![],
+    ));
+    FilingSystemProfiles::from_profiles(profiles).expect("installed CI profile must validate")
+}
+
 /// Evaluates observed repository paths using the Standard-owned ecosystem profiles.
 ///
 /// # Errors
@@ -32,7 +60,7 @@ pub fn evaluate_module_grammar(
     observed_paths: &[String],
     standard_edition: &str,
 ) -> Result<Vec<CanonicalFinding>, FindingError> {
-    let profiles = FilingSystemProfiles::standard();
+    let profiles = filing_profiles(standard_edition);
     evaluate_module_grammar_with_profiles(observed_paths, standard_edition, &profiles)
 }
 
@@ -53,7 +81,7 @@ pub fn evaluate_module_grammar_with_profiles(
         crate::filing::analyze_filing_structure(
             observed_paths,
             profiles,
-            if standard_edition == crate::standard::DOCS_EDITION {
+            if crate::standard::has_generated_docs(standard_edition) {
                 FilingGrammar::Generated
             } else {
                 FilingGrammar::Universal
@@ -248,8 +276,8 @@ pub fn assess_governed_content(
     let mut source_dependencies = BTreeMap::new();
     let filing = analyze_filing_inventory(
         &paths,
-        &FilingSystemProfiles::standard(),
-        if graph.standard_edition() == crate::standard::DOCS_EDITION {
+        &filing_profiles(graph.standard_edition()),
+        if crate::standard::has_generated_docs(graph.standard_edition()) {
             FilingGrammar::Generated
         } else {
             FilingGrammar::Universal

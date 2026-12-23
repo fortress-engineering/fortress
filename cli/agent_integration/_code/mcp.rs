@@ -125,10 +125,10 @@ fn list_tools(candidates: bool) -> Value {
     }
     if candidates {
         tools.push(tool("fortress_docs",
-            "Check Draft.5 documentation, preview operations or request a sync plan for review. Submit a reviewed plan through fortress docs sync. This connection cannot authorize writes.",
+            "Check generated documentation, preview operations or request a sync plan for review. Submit a reviewed plan through fortress docs sync. This connection cannot authorize writes.",
             &json!({"type":"object","additionalProperties":false,"required":["mode"],"properties":{"mode":{"enum":["check","preview","sync"]}}})));
         tools.push(tool("fortress_plan_canonical",
-            "Discover an automatic physical Draft.5 migration on the loaded repository. Initial relocation supports standalone Rust, single-target Cargo packages with no dependencies, flat Go modules, passive Markdown collections with stable links, and schema-validated JSON records. Review the exact proposal before authorized application. An unchanged result covers structural checks only. No writes or project execution.",
+            "Discover a physical migration for supported Rust, Cargo, Go, Python, Markdown, JSON and mixed layouts. Review the proposed Standard edition, including Draft.6 for supported root CI workflows. Review the exact proposal before authorized application. An unchanged result covers structural checks only. No writes or project execution.",
             &json!({"type":"object","additionalProperties":false})));
         tools.push(tool("fortress_python_project",
             "Observe static Python project metadata, sibling lock identities and dependency-group references. No runtime selection, requirement validation or project execution.",

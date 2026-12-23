@@ -46,7 +46,7 @@ pub(crate) fn pending_explanation(finding: &CanonicalFinding) -> bool {
 /// Never extend this to missing files, invalid encoding, links or generated catalogs.
 pub(crate) fn authored_readme_debt(finding: &CanonicalFinding) -> bool {
     if finding.rule_id() != REPO_DOCS_RULE_ID
-        || finding.standard_edition() != crate::standard::DOCS_EDITION
+        || !crate::standard::has_generated_docs(finding.standard_edition())
         || !finding
             .location()
             .path()
@@ -143,15 +143,13 @@ pub fn review_readmes(
     };
     let previous = contracts(before)?;
     let current = contracts(after)?;
-    if current
+    let edition = current
         .get("")
         .and_then(ModuleContract::ecosystem)
-        .is_none_or(|e| e.standard().edition() != crate::standard::DOCS_EDITION)
-    {
-        return Err("Review requires a Draft.5 target".into());
-    }
-    let report = evaluate_documentation_files(after, crate::standard::DOCS_EDITION)
-        .map_err(|e| e.to_string())?;
+        .map(|e| e.standard().edition())
+        .filter(|e| crate::standard::has_generated_docs(e))
+        .ok_or("Review requires a generated documentation target")?;
+    let report = evaluate_documentation_files(after, edition).map_err(|e| e.to_string())?;
     if !report.is_success() {
         return Err(report.to_json_pretty().map_err(|e| e.to_string())?);
     }
@@ -222,12 +220,12 @@ pub fn migrate_documentation(
     if contracts
         .get("")
         .and_then(ModuleContract::ecosystem)
-        .is_some_and(|e| e.standard().edition() == crate::standard::DOCS_EDITION)
+        .is_some_and(|e| crate::standard::has_generated_docs(e.standard().edition()))
         && !before
             .keys()
             .any(|path| path.contains("_docs/") && path.ends_with("_docs.md"))
     {
-        return Err("Draft.5 already selected. Use docs preview.".into());
+        return Err("Generated documentation already selected. Use docs preview.".into());
     }
     let mut target = before.clone();
     let mut knowledge = BTreeMap::new();
@@ -297,7 +295,7 @@ pub fn migrate_documentation(
     )
 }
 
-/// Plans only changed Draft.5 companions, preserving preimages for journal recovery.
+/// Plans only changed generated companions, preserving preimages for journal recovery.
 ///
 /// # Errors
 /// Refuses historical or ambiguous authority, unknown sidecars and invalid target documentation.
@@ -315,9 +313,11 @@ pub fn documentation_operations(
         .and_then(ModuleContract::ecosystem)
         .map(crate::contract_coherency::ContractEcosystem::standard);
     if !standard.is_some_and(|s| {
-        s.id() == "STD-FORTRESS-ENGINEERING" && s.edition() == crate::standard::DOCS_EDITION
+        s.id() == "STD-FORTRESS-ENGINEERING" && crate::standard::has_generated_docs(s.edition())
     }) {
-        return Err("Documentation sync requires a reviewed Draft.5 conversion".into());
+        return Err(
+            "Documentation sync requires a reviewed generated documentation edition".into(),
+        );
     }
     let expected = generate_documentation(files)?;
     let mut target = files.clone();
@@ -354,8 +354,11 @@ pub fn documentation_operations(
             None => operations.push(MigrationOperation::CreateFile { path, postimage }),
         }
     }
-    let result = evaluate_documentation_files(&target, crate::standard::DOCS_EDITION)
-        .map_err(|e| e.to_string())?;
+    let result = evaluate_documentation_files(
+        &target,
+        standard.ok_or("Missing documentation Standard")?.edition(),
+    )
+    .map_err(|e| e.to_string())?;
     if result.findings().iter().any(|f| !pending_explanation(f)) {
         return Err(result.to_json_pretty().map_err(|e| e.to_string())?);
     }
@@ -376,7 +379,7 @@ pub fn matches_documentation_plan(
         && expected.iter().all(|op| plan.operations().contains(op)))
 }
 
-/// Projects Draft.5 companion bytes without reading any existing companion.
+/// Projects generated companion bytes without reading any existing companion.
 ///
 /// # Errors
 /// Rejects invalid contracts, missing authored intent and unresolved children.
@@ -904,7 +907,7 @@ pub(crate) fn propose_canonical_documentation(
     if contracts
         .get("")
         .and_then(ModuleContract::ecosystem)
-        .is_some_and(|e| e.standard().edition() == crate::standard::DOCS_EDITION)
+        .is_some_and(|e| crate::standard::has_generated_docs(e.standard().edition()))
     {
         return initial_documentation(files, &contracts);
     }
@@ -1105,7 +1108,7 @@ pub(crate) fn owned_code_file_responsibilities(
     let mut entries = Vec::new();
     for (module_id, module) in ccg.modules() {
         let module_path = module.path();
-        if ccg.standard_edition() == crate::standard::DOCS_EDITION {
+        if crate::standard::has_generated_docs(ccg.standard_edition()) {
             for (name, intent) in module.contract().file_responsibilities() {
                 let path = if let Some(paths) = logical.get(module_id.as_str()) {
                     if !paths.contains(name.as_str()) {
@@ -1447,7 +1450,7 @@ fn evaluate_documentation_files_with_ccg(
         REPO_DOCS_RULE_ID,
         1,
         FindingCategory::Documentation,
-        if standard_edition == crate::standard::DOCS_EDITION {
+        if crate::standard::has_generated_docs(standard_edition) {
             "Restore the ordered developer README and contract intent, resolve broken links and review the exact companion differences with fortress docs preview before sync."
         } else {
             REMEDIATION
@@ -1485,7 +1488,7 @@ fn evaluate_documentation_files_with_ccg(
     context.load_contracts()?;
     context.validate_contract_graph()?;
     context.parse_markdown()?;
-    if standard_edition == crate::standard::DOCS_EDITION {
+    if crate::standard::has_generated_docs(standard_edition) {
         context.validate_generated()?;
     } else {
         context.validate_markdown_documents()?;
@@ -1550,7 +1553,7 @@ impl EvaluationContext<'_> {
                 )?;
             }
 
-            if self.standard_edition == crate::standard::DOCS_EDITION {
+            if crate::standard::has_generated_docs(self.standard_edition) {
                 continue;
             }
             for (physical, documentation) in [
@@ -1758,7 +1761,7 @@ impl EvaluationContext<'_> {
     }
 
     fn parse_markdown(&mut self) -> Result<(), FindingError> {
-        let names = if self.standard_edition == crate::standard::DOCS_EDITION {
+        let names = if crate::standard::has_generated_docs(self.standard_edition) {
             crate::filing::GENERATED_DOCS
         } else {
             CANONICAL_DOCS
@@ -1963,7 +1966,7 @@ impl EvaluationContext<'_> {
             || module_name(module).to_owned(),
             |contract| contract.display_name().to_owned(),
         );
-        let current = self.standard_edition == crate::standard::DOCS_EDITION;
+        let current = crate::standard::has_generated_docs(self.standard_edition);
         let mut sections = vec!["Purpose", "Responsibility", "Scope"];
         if current {
             for name in ["Rationale", "Semantics", "Constraints"] {
@@ -2716,7 +2719,11 @@ impl MarkdownDocument {
                 Event::Start(Tag::Image { dest_url, .. }) if publication => {
                     document.links.push(dest_url.into_string());
                 }
-                Event::Start(Tag::Link { dest_url, .. }) => {
+                Event::Start(Tag::Link {
+                    dest_url,
+                    link_type,
+                    ..
+                }) if link_type != pulldown_cmark::LinkType::Email => {
                     let destination = dest_url.into_string();
                     document.links.push(destination.clone());
                     if let Some(builder) = &mut heading {

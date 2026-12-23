@@ -1429,6 +1429,9 @@ fn build_proposal(
     if options.source_operations.iter().any(|op| matches!(op, MigrationOperation::CreateFile{path,..} if path.ends_with("/_code/go.mod"))) {
         limitations.push("The proposed local Go modules change build roots and test discovery. Review every new go.mod and local replacement. Run Go checks in each _code directory because a single ./... pattern will omit sibling modules. Native compilation, platform selection, downstream compatibility and behavior remain unverified.".into());
     }
+    if options.source_operations.iter().any(|op|matches!(op,MigrationOperation::MovePath{source,destination,..} if source=="go.mod" && destination=="_code/go.mod")){
+        limitations.push("The Go build root moves to _code. Public module discovery and downstream installation from the original repository root require separate distribution verification. This proposal does not authorize publishing or executing workflows.".into());
+    }
     limitations.extend(observation_limits);
     let boundary_view = CandidateChangeSet::new_simultaneous(
         &source,
@@ -2151,15 +2154,13 @@ fn inspect_authored_explanations(
     };
     let root = ModuleContract::from_json_str(std::str::from_utf8(bytes).map_err(invalid)?)
         .map_err(invalid)?;
-    if root
+    if let Some(edition) = root
         .ecosystem()
-        .is_some_and(|e| e.standard().edition() == crate::standard::DOCS_EDITION)
+        .map(|e| e.standard().edition())
+        .filter(|edition| crate::standard::has_generated_docs(edition))
     {
-        let report = crate::documentation::evaluate_documentation_files(
-            actual.files(),
-            crate::standard::DOCS_EDITION,
-        )
-        .map_err(invalid)?;
+        let report = crate::documentation::evaluate_documentation_files(actual.files(), edition)
+            .map_err(invalid)?;
         inspection["outstanding_readme_structure"] = serde_json::to_value(
             report
                 .findings()
