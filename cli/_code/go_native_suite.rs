@@ -1365,8 +1365,21 @@ fn prepare_native_go(
     }
     let scratch = go_scratch(&scratch_parent)?;
     let before = source_digest(&root)?;
-    let mut version = go_command(host.go_executable, &root, &scratch.path);
+    let expected = check_go_version(host, &root, &scratch.path, false)?;
+    Ok((root, scratch, before, expected))
+}
+
+fn check_go_version(
+    host: GoSuiteHost<'_>,
+    root: &Path,
+    scratch: &Path,
+    isolated: bool,
+) -> Result<&'static str, String> {
+    let mut version = go_command(host.go_executable, root, scratch);
     version.arg("version");
+    if isolated {
+        version.env("GOWORK", "off");
+    }
     let (version_bytes, status) = run_go(version, host.go_sha256, 4096, false)?;
     let version = std::str::from_utf8(&version_bytes)
         .map_err(|error| error.to_string())?
@@ -1379,7 +1392,7 @@ fn prepare_native_go(
     if status != 0 || version != expected {
         return Err("native Go toolchain differs from the qualified pin".into());
     }
-    Ok((root, scratch, before, expected))
+    Ok(expected)
 }
 
 pub(super) fn observe_test_bodies(
@@ -1716,14 +1729,12 @@ fn test_go_executable() -> Option<PathBuf> {
     go.is_file().then_some(go)
 }
 /// Give the native compiler a private copy of exactly the proposed bytes.
-pub(super) fn with_staged_view<T>(
+fn stage_files(
     view: &fortress_core::observation::SourceView,
-    parent: &Path,
-    run: impl FnOnce(&Path) -> Result<T, String>,
-) -> Result<T, String> {
+    scratch: &Path,
+) -> Result<PathBuf, String> {
     use std::io::Write as _;
-    let scratch = go_scratch(&parent.canonicalize().map_err(|e| e.to_string())?)?;
-    let root = scratch.path.join("project");
+    let root = scratch.join("project");
     fs::create_dir(&root).map_err(|e| e.to_string())?;
     for (path, bytes) in view.files() {
         if !fortress_core::observation::is_canonical_relative_path(path)
@@ -1740,6 +1751,16 @@ pub(super) fn with_staged_view<T>(
             .and_then(|mut file| file.write_all(bytes))
             .map_err(|e| e.to_string())?;
     }
+    Ok(root)
+}
+
+pub(super) fn with_staged_view<T>(
+    view: &fortress_core::observation::SourceView,
+    parent: &Path,
+    run: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let scratch = go_scratch(&parent.canonicalize().map_err(|e| e.to_string())?)?;
+    let root = stage_files(view, &scratch.path)?;
     let check = || {
         let source =
             fortress_core::audit::GoWorkspaceAuthoredSource::capture_for_test_discovery(&root)
@@ -1752,6 +1773,203 @@ pub(super) fn with_staged_view<T>(
     check()?;
     let result = run(&root)?;
     check()?;
+    Ok(result)
+}
+
+use fortress_core::observation::SourceView;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct ReviewedRun<'a> {
+    host: GoSuiteHost<'a>,
+    cancel: &'a AtomicBool,
+    root: &'a Path,
+    scratch: &'a Path,
+    view: &'a SourceView,
+}
+
+impl ReviewedRun<'_> {
+    fn check(&self) -> Result<(), String> {
+        use fortress_core::migration_governance::MigrationEvaluator as _;
+        if self.cancel.load(Ordering::Acquire) {
+            return Err("CANCELLED".into());
+        }
+        let current = fortress_core::migration_adapter::CanonicalMigrationEvaluator
+            .observe(self.root)
+            .map_err(|e| e.to_string())?;
+        if &current != self.view {
+            return Err("SOURCE_DRIFT: staged Go migration source changed".into());
+        }
+        Ok(())
+    }
+
+    fn invoke(&self, dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+        self.check()?;
+        let mut command = go_command(self.host.go_executable, dir, self.scratch);
+        command.env("GOWORK", "off").args(args);
+        for name in ["TMP", "TEMP", "TMPDIR", "HOME", "USERPROFILE"] {
+            command.env(name, self.scratch.join("temp"));
+        }
+        let (raw, status) = run_go(command, self.host.go_sha256, REPORT_LIMIT, false)?;
+        self.check()?;
+        if status != 0 {
+            return Err(format!(
+                "Go {} failed with status {status}, output digest {}",
+                args[0],
+                digest(&raw)
+            ));
+        }
+        Ok(raw)
+    }
+
+    fn observe(&self, relative: &str) -> Result<Value, String> {
+        use fortress_core::go_suite::{GoTestIdentity, GoTestOutcome, observe_go_test_json};
+        let dir = self.root.join(relative);
+        let package = String::from_utf8(self.invoke(
+            &dir,
+            &["list", "-mod=readonly", "-f", "{{.ImportPath}}", "."],
+        )?)
+        .map_err(|e| e.to_string())?
+        .trim()
+        .to_owned();
+        let list = self.invoke(
+            &dir,
+            &["test", "-mod=readonly", "-count=1", "-list", "^Test", "."],
+        )?;
+        let mut tests = std::str::from_utf8(&list)
+            .map_err(|e| e.to_string())?
+            .lines()
+            .filter(|name| name.starts_with("Test"))
+            .map(|name| GoTestIdentity::new(&package, name))
+            .collect::<Vec<_>>();
+        tests.sort();
+        if tests.is_empty() || tests.len() > 4096 {
+            return Err(format!("Expected 1 to 4096 native tests in {package}"));
+        }
+        let raw = self.invoke(
+            &dir,
+            &[
+                "test",
+                "-mod=readonly",
+                "-count=1",
+                "-timeout=90s",
+                "-json",
+                ".",
+            ],
+        )?;
+        let observed = observe_go_test_json(&raw, std::slice::from_ref(&package), &tests, 0)
+            .map_err(|e| e.to_string())?;
+        if observed
+            .tests()
+            .iter()
+            .any(|t| t.verification_outcome() != GoTestOutcome::Pass)
+            || observed
+                .packages()
+                .iter()
+                .any(|(_, o)| *o != GoTestOutcome::Pass)
+        {
+            return Err(format!("Incomplete native test pass in {package}"));
+        }
+        Ok(
+            json!({"package":package,"tests":tests.iter().map(GoTestIdentity::name).collect::<Vec<_>>(),
+            "directory":relative,"list_ref":digest(&list),"report_ref":observed.payload_digest()}),
+        )
+    }
+}
+
+fn reviewed_side(
+    host: GoSuiteHost<'_>,
+    view: &SourceView,
+    dirs: &[String],
+    replay: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    let scratch = go_scratch(
+        &host
+            .scratch_parent
+            .canonicalize()
+            .map_err(|e| e.to_string())?,
+    )?;
+    let root = stage_files(view, &scratch.path)?;
+    let run = ReviewedRun {
+        host,
+        cancel,
+        root: &root,
+        scratch: &scratch.path,
+        view,
+    };
+    run.check()?;
+    if let Some(pin) = replay {
+        use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};
+        let plan = discover_canonical_migration(&root).map_err(|e| e.to_string())?;
+        if !matches!(plan,CanonicalDiscovery::Proposed(p) if p.digest()==pin) {
+            return Err("Automatic rediscovery differs from the approved proposal".into());
+        }
+        run.check()?;
+    }
+    let version = check_go_version(host, &root, &scratch.path, true)?;
+    let packages = dirs
+        .iter()
+        .map(|dir| run.observe(dir))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({"source_ref":view.digest(),"toolchain":version,"packages":packages}))
+}
+
+pub(super) fn verify_reviewed_go(
+    host: GoSuiteHost<'_>,
+    pin: &str,
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    let root = host
+        .project_root
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    for asset in [host.go_executable, host.scratch_parent] {
+        super::verifier_process::require_external_asset(asset, &root)?;
+    }
+    let load =
+        || fortress_core::bootstrap::reviewed_go_sources(&root, pin).map_err(|e| e.to_string());
+    let (original, actual) = load()?;
+    let after_dirs = actual
+        .files()
+        .keys()
+        .filter_map(|p| p.strip_suffix("/go.mod").map(str::to_owned))
+        .collect::<Vec<_>>();
+    if after_dirs.is_empty() || after_dirs.len() > 32 {
+        return Err("Expected 1 to 32 reviewed Go modules".into());
+    }
+    let before_dirs = after_dirs
+        .iter()
+        .map(|dir| {
+            if dir == "_code" {
+                Ok(".".to_string())
+            } else {
+                dir.strip_suffix("/_code")
+                    .map(str::to_owned)
+                    .ok_or("Unexpected module location")
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let before = reviewed_side(host, &original, &before_dirs, Some(pin), cancel)
+        .map_err(|e| format!("ORIGINAL_GO_OBSERVATION: {e}"))?;
+    let after = reviewed_side(host, &actual, &after_dirs, None, cancel)
+        .map_err(|e| format!("MIGRATED_GO_OBSERVATION: {e}"))?;
+    if load()? != (original, actual) || cancel.load(Ordering::Acquire) {
+        return Err("Cancelled or stale migration observation".into());
+    }
+    for index in 0..after_dirs.len() {
+        for key in ["package", "tests"] {
+            if before["packages"][index][key] != after["packages"][index][key] {
+                return Err("Go package or native test inventory changed".into());
+            }
+        }
+    }
+    let result = json!({"status":"MATCHING_NATIVE_TEST_PASSES","proposal_digest":pin,"go_tool_ref":host.go_sha256,
+        "before":before,"after":after,"actual_certification":false,
+        "scope":"Matching top-level Go test identities and passing outcomes only. Distribution and full equivalence remain unverified."});
+    if result.to_string().len() > 1024 * 1024 {
+        return Err("RESOURCE_LIMIT: Go migration report".into());
+    }
     Ok(result)
 }
 

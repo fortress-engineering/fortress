@@ -397,6 +397,20 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     assert_eq!(before, fixture.files());
     apply_repository_onboarding(&fixture.root, &proposal).unwrap();
     let after = fixture.files();
+    let pair =
+        fortress_core::bootstrap::reviewed_go_sources(&fixture.root, proposal.digest()).unwrap();
+    assert_eq!(pair.0.files(), &before);
+    let records = after
+        .keys()
+        .filter(|path| !pair.1.files().contains_key(*path))
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), 2);
+    assert!(records[0].starts_with("__fortress/proposals/onboarding/"));
+    assert!(records[1].starts_with("__fortress/records/migrations/"));
+    for (path, bytes) in pair.1.files() {
+        assert_eq!(bytes, &after[path]);
+    }
+    assert!(fortress_core::bootstrap::reviewed_go_sources(&fixture.root, "../proposal").is_err());
     for (path, bytes) in before {
         assert_eq!(after[&format!("_code/{path}")], bytes);
         assert!(!after.contains_key(&path));
@@ -408,6 +422,11 @@ fn automatic_go_relocation_keeps_package_and_manifest_together() {
     };
     assert_eq!(repeated["operations"], serde_json::json!([]));
     assert_eq!(fixture.files(), after);
+    std::fs::write(fixture.root.join("_code/value.go"), "package main").unwrap();
+    assert!(
+        fortress_core::bootstrap::reviewed_go_sources(&fixture.root, proposal.digest()).is_err()
+    );
+    std::fs::write(fixture.root.join("_code/value.go"), value).unwrap();
     for (path, source) in [
         ("wrong.go", "package other\n"),
         ("wrong_test.go", "package other_test\n"),

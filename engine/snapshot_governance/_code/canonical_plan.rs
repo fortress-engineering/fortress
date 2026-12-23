@@ -47,6 +47,66 @@ pub fn discover_canonical_migration(
     }
 }
 
+/// Recover an automatic root Go migration's exact source pair for an external
+/// observation host. The caller must independently authorize any code execution.
+/// # Errors
+/// Rejects stale targets, mismatched reviews and unsupported source layouts.
+pub fn reviewed_go_sources(
+    root: &Path,
+    pin: &str,
+) -> Result<(super::SourceView, super::SourceView), BootstrapError> {
+    let path = super::ControlLayout::standard()
+        .onboarding_proposal_path(pin)
+        .ok_or_else(|| invalid("Invalid onboarding proposal digest"))?;
+    let proposal =
+        OnboardingProposal::from_json_str(&super::load_onboarding_record(&root.join(path))?)?;
+    if proposal.digest() != pin
+        || !proposal.is_ready()
+        || proposal.mode != OnboardingMode::Canonical
+    {
+        return Err(invalid("Expected a ready pinned canonical migration"));
+    }
+    let plan = proposal
+        .migration_plan
+        .as_ref()
+        .ok_or_else(|| invalid("Missing migration plan"))?;
+    let (actual, _) = super::observe_onboarding_target(root, plan, pin)?;
+    let mut files = actual.files().clone();
+    for operation in &proposal.operations {
+        let (path, postimage) = operation.destination().ok_or_else(unsupported_go_layout)?;
+        if files.remove(path).as_deref() != Some(postimage) {
+            return Err(invalid("Migration postimage mismatch"));
+        }
+    }
+    for operation in &proposal.operations {
+        if let Some((path, bytes)) = operation.original()
+            && files.insert(path.to_owned(), bytes.to_vec()).is_some()
+        {
+            return Err(invalid("Overlapping migration preimages"));
+        }
+    }
+    let original = super::SourceView::from_bytes(files).map_err(invalid)?;
+    if original.digest() != proposal.base_source_ref
+        || original.files().len() != proposal.source_inventory.len()
+        || proposal.source_inventory.iter().any(|entry| {
+            original.files().get(&entry.path).is_none_or(|bytes| {
+                bytes.len() != entry.byte_count
+                    || super::sha256_bytes(bytes) != entry.content_digest
+            })
+        })
+    {
+        return Err(invalid("Original inventory differs from reviewed source"));
+    }
+    if !original.files().contains_key("go.mod")
+        || !actual.files().contains_key("_code/go.mod")
+        || super::canonical(&discover_layout(original.files())?)?
+            != super::canonical(&proposal.request)?
+    {
+        return Err(unsupported_go_layout());
+    }
+    Ok((original, actual))
+}
+
 fn inspect_existing(
     root: &Path,
     files: &BTreeMap<String, Vec<u8>>,

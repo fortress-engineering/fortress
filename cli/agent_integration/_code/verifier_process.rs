@@ -73,7 +73,15 @@ pub(crate) fn outside_inputs(tool: &Path, roots: &[&Path]) -> Result<bool, Porta
         .map(|root| DirectoryIdentity::capture(root))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| unavailable(&error))?;
-    for ancestor in tool.ancestors().skip(1) {
+    // A directory capability can name the protected root itself, including
+    // through another spelling. Compare its own physical identity as well.
+    let skip = usize::from(
+        !tool
+            .metadata()
+            .map_err(|error| unavailable(&error))?
+            .is_dir(),
+    );
+    for ancestor in tool.ancestors().skip(skip) {
         for root in &identities {
             if root
                 .matches(ancestor)

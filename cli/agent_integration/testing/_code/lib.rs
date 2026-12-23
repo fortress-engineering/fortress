@@ -1482,7 +1482,78 @@ fn reviewed_canonical_invocation_is_pinned_isolated_and_consumed() {
             "INVOCATION_CONSUMED"
         );
         writer.close();
+        if !stale {
+            check_verification_boundary(&client, pin);
+        }
     }
+}
+
+fn check_verification_boundary(client: &Client, pin: &str) {
+    let executable = env!("CARGO_BIN_EXE_fortress");
+    for scratch in [client.root.clone(), client.root.join("_code")] {
+        let refused = Command::new(executable)
+            .args(["init", "verify-go"])
+            .arg(&client.root)
+            .args([
+                "--proposal-digest",
+                pin,
+                "--go-tool",
+                executable,
+                "--go-tool-sha",
+                pin,
+                "--go-scratch",
+            ])
+            .arg(scratch)
+            .output()
+            .unwrap();
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("asset belongs to the project"));
+    }
+    let mut command = Command::new(executable);
+    command
+        .args(["serve", "--mcp"])
+        .arg(&client.root)
+        .args([
+            "--verify-canonical-go",
+            pin,
+            "--go-tool",
+            executable,
+            "--go-tool-sha",
+            pin,
+            "--go-scratch",
+        ])
+        .arg(client.owned.join("storage"));
+    let mut verifier = Client::connect(client.owned.join("verifier"), client.root.clone(), command);
+    verifier.initialize();
+    verifier.send(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+    let tools = verifier.receive();
+    let name = "fortress_verify_canonical_go";
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(tools["result"]["tools"][0]["name"], name);
+    let args = json!({"proposal_digest":pin});
+    verifier.send(&call(3, "fortress_apply_canonical", args.clone()));
+    assert_eq!(verifier.receive()["error"]["code"], -32602);
+    verifier.send(&call(
+        4,
+        name,
+        json!({"proposal_digest":pin,"go_tool":"untrusted"}),
+    ));
+    assert_eq!(verifier.receive()["error"]["code"], -32602);
+    verifier.send(&call(5, name, args.clone()));
+    let rejected = verifier
+        .messages
+        .recv_timeout(Duration::from_mins(2))
+        .unwrap();
+    assert_eq!(
+        rejected["result"]["structuredContent"]["error"]["code"],
+        "GO_VERIFICATION_UNAVAILABLE"
+    );
+    verifier.send(&call(6, name, args));
+    assert_eq!(
+        verifier.receive()["result"]["structuredContent"]["error"]["code"],
+        "INVOCATION_CONSUMED"
+    );
+    verifier.close();
 }
 
 fn check_python_inventory(client: &mut Client) {

@@ -313,7 +313,38 @@ fn render_action(
     }
     Ok(document)
 }
+pub(super) fn go_host<'a>(
+    root: &'a Path,
+    args: &'a [String],
+) -> Option<crate::go_native_suite::GoSuiteHost<'a>> {
+    let [tool, path, sha, digest, scratch, dir] = args else {
+        return None;
+    };
+    if tool != "--go-tool" || sha != "--go-tool-sha" || scratch != "--go-scratch" {
+        return None;
+    }
+    Some(crate::go_native_suite::GoSuiteHost {
+        project_root: root,
+        go_executable: Path::new(path),
+        go_sha256: digest,
+        scratch_parent: Path::new(dir),
+    })
+}
+
 fn execute(args: &[String], output: &mut impl Write) -> Result<(), String> {
+    if let [verb, root, flag, pin, rest @ ..] = args
+        && verb == "verify-go"
+        && flag == "--proposal-digest"
+    {
+        let host = go_host(Path::new(root), rest)
+            .ok_or("INVALID_ARGUMENT: expected explicit Go tool, digest and scratch directory")?;
+        let result = crate::go_native_suite::verify_reviewed_go(
+            host,
+            pin,
+            &std::sync::atomic::AtomicBool::new(false),
+        )?;
+        return writeln!(output, "{result}").map_err(|e| e.to_string());
+    }
     let parsed = parse_arguments(args)?;
     if parsed.values.get("--mode") == Some(&"automatic") {
         use fortress_core::bootstrap::{CanonicalDiscovery, discover_canonical_migration};

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 fn serve_reviewed(
     path: &str,
     digest: &str,
+    host: Option<crate::go_native_suite::GoSuiteHost<'_>>,
     output: &mut impl Write,
     error: &mut impl Write,
 ) -> io::Result<u8> {
@@ -34,6 +35,7 @@ fn serve_reviewed(
         output,
         &root.canonicalize()?,
         digest,
+        host,
     )
     .map(|()| crate::EXIT_SUCCESS)
 }
@@ -50,8 +52,32 @@ pub(super) fn run<O: Write, E: Write>(
         && transport == "--mcp"
         && flag == "--authorize-canonical"
     {
-        return serve_reviewed(path, digest, output, error);
+        return serve_reviewed(path, digest, None, output, error);
     }
+    if name == "serve"
+        && let [transport, path, flag, digest, rest @ ..] = arguments
+        && transport == "--mcp"
+        && flag == "--verify-canonical-go"
+    {
+        let Some(host) = crate::onboarding_command::go_host(std::path::Path::new(path), rest)
+        else {
+            writeln!(
+                error,
+                "Expected explicit Go tool, digest and scratch directory"
+            )?;
+            return Ok(crate::EXIT_USAGE);
+        };
+        return serve_reviewed(path, digest, Some(host), output, error);
+    }
+    run_inspection(name, arguments, output, error)
+}
+
+fn run_inspection<O: Write, E: Write>(
+    name: &str,
+    arguments: &[String],
+    output: &mut O,
+    error: &mut E,
+) -> io::Result<u8> {
     let parsed = match parse(name, arguments) {
         Ok(parsed) => parsed,
         Err(message) => {

@@ -437,6 +437,7 @@ pub(super) fn serve_reviewed<R: BufRead + Send + 'static, W: Write>(
     output: &mut W,
     root: &Path,
     pin: &str,
+    host: Option<crate::go_native_suite::GoSuiteHost<'_>>,
 ) -> io::Result<()> {
     let active = Active::default();
     let _cancel_on_disconnect = CancelActive(Arc::clone(&active));
@@ -449,7 +450,7 @@ pub(super) fn serve_reviewed<R: BufRead + Send + 'static, W: Write>(
             Incoming::Reply(mut value) => {
                 if value.pointer("/result/protocolVersion").is_some() {
                     value["result"]["instructions"] = json!(
-                        "Only the canonical migration authorized by the launching host is available. A single attempt consumes the invocation. Reinspect with a new connection."
+                        "Only the canonical operation authorized by the launching host is available. A single attempt consumes the invocation. Reinspect with a new connection."
                     );
                 }
                 value
@@ -462,7 +463,7 @@ pub(super) fn serve_reviewed<R: BufRead + Send + 'static, W: Write>(
                 let response = if cancel.load(Ordering::Acquire) {
                     cancelled(&id)
                 } else {
-                    reviewed_call(&id, request, root, pin, &mut available, &cancel)
+                    reviewed_call(&id, request, root, pin, &mut available, &cancel, host)
                 };
                 // A committed receipt must survive a late cancellation.
                 lock(&active)?.remove(&id);
@@ -483,19 +484,30 @@ fn reviewed_call(
     pin: &str,
     available: &mut bool,
     cancel: &AtomicBool,
+    host: Option<crate::go_native_suite::GoSuiteHost<'_>>,
 ) -> Value {
-    const NAME: &str = "fortress_apply_canonical";
+    let (name, description) = if host.is_some() {
+        (
+            "fortress_verify_canonical_go",
+            "Execute trusted native Go tests once on staged copies of the host-pinned original and migrated source. No sandbox or certification.",
+        )
+    } else {
+        (
+            "fortress_apply_canonical",
+            "Apply only the host-authorized canonical proposal once. Rechecks the complete live proposal and transaction preconditions. No project execution or certification.",
+        )
+    };
     let Work::Call(call) = request else {
         return ok(
             id,
             json!({"tools":[{
-                "name":NAME,"description":"Apply only the host-authorized canonical proposal once. Rechecks the complete live proposal and transaction preconditions. No project execution or certification.",
+                "name":name,"description":description,
                 "inputSchema":{"type":"object","additionalProperties":false,"required":["proposal_digest"],"properties":{"proposal_digest":{"const":pin,"type":"string"}}},
-                "annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}
+                "annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":host.is_some()}
             }]}),
         );
     };
-    if call.name != NAME
+    if call.name != name
         || call.arguments != json!({"proposal_digest":pin})
         || call.metadata.is_some()
     {
@@ -509,15 +521,24 @@ fn reviewed_call(
     if !std::mem::take(available) {
         return tool_result(id, json!({"error":{"code":"INVOCATION_CONSUMED"}}), true);
     }
-    let outcome = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .name("fortress-reviewed-onboarding".into())
-            .stack_size(8 * 1024 * 1024)
-            .spawn_scoped(scope, || apply_reviewed(root, pin, cancel))
-            .ok()?
-            .join()
-            .ok()
-    });
+    let outcome =
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("fortress-reviewed-onboarding".into())
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, || match host {
+                    None => apply_reviewed(root, pin, cancel),
+                    Some(go) => crate::go_native_suite::verify_reviewed_go(go, pin, cancel)
+                        .map_err(|message| MigrationError {
+                            code: "GO_VERIFICATION_UNAVAILABLE".into(),
+                            message,
+                            transaction_ref: None,
+                        }),
+                })
+                .ok()?
+                .join()
+                .ok()
+        });
     match outcome {
         Some(Ok(result)) => tool_result(id, result, false),
         Some(Err(error)) => tool_result(id, json!({"error":error}), true),
