@@ -1,0 +1,200 @@
+{
+  "$schema": "urn:fortress:schema:v1:verified-behavioral-flow-graph",
+  "schema_version": 1,
+  "project_id": "PF-FORTRESS",
+  "certification_source_digest": "sha256:4a7967150e3369685d313726a9176b64ea503b4f6f83269e2d8da8f139269394",
+  "certification_digest": "sha256:2b2bfc8647b7de0daefa339b4c52b199dc748778b892de31acc7797dda5c1cda",
+  "view": "verified",
+  "features": [
+    {
+      "feature": "AF-FORTRESS-AUDIT-0001",
+      "feature_requirement_evidence": [
+        "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03",
+        "sha256:fe47de0f95bac1ececef51c91dba945225c53b3e9bb3089cd2c241dcfe27cf58"
+      ],
+      "checkpoints": [
+        {
+          "id": "CHK-ARCHITECTURE-EVALUATED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-FAILED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-INTERPRETED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-PASSED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-REQUESTED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-RESULT-CLASSIFIED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-CONTRACT-ECOSYSTEM-COMPILED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-IMPLEMENTATION-OBSERVED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-REPOSITORY-STABILIZED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-RULES-EVALUATED",
+          "intended": true,
+          "realized": true,
+          "verification": "VERIFIED_STATIC_AND_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "CHK-ARCHITECTURE-EVALUATED->CHK-RULES-EVALUATED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-INTERPRETED->CHK-REPOSITORY-STABILIZED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-REQUESTED->CHK-AUDIT-INTERPRETED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-RESULT-CLASSIFIED->CHK-AUDIT-FAILED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-AUDIT-RESULT-CLASSIFIED->CHK-AUDIT-PASSED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-CONTRACT-ECOSYSTEM-COMPILED->CHK-IMPLEMENTATION-OBSERVED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-IMPLEMENTATION-OBSERVED->CHK-ARCHITECTURE-EVALUATED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-REPOSITORY-STABILIZED->CHK-CONTRACT-ECOSYSTEM-COMPILED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        },
+        {
+          "id": "CHK-RULES-EVALUATED->CHK-AUDIT-RESULT-CLASSIFIED",
+          "intended": true,
+          "realized": false,
+          "verification": "VERIFIED_EXECUTED",
+          "evidence_refs": [
+            "sha256:24d76f2a49f5c39805dd5541fc4786374de35dad30a202d19943e5379424cf03"
+          ]
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "VERIFIED_EXECUTED": 9,
+    "VERIFIED_STATIC_AND_EXECUTED": 10
+  },
+  "provenance": [
+    "Intended, realized, and verification dimensions remain separate.",
+    "Feature Requirement tests are not attributed to exact edges without a verification binding."
+  ]
+}
